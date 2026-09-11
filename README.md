@@ -1,0 +1,102 @@
+# Service 360 APIs
+
+Multi-module backend boilerplate built with **Node.js + Express + TypeScript**.
+
+## Stack
+
+| Layer | Library |
+|---|---|
+| HTTP | Express 4 |
+| Language | TypeScript (strict, decorators) |
+| DI | TypeDI |
+| ORM | TypeORM → PostgreSQL |
+| Validation | Zod |
+| API spec | tsoa (OpenAPI 3 / Swagger) |
+| Docs UI | swagger-ui-express |
+| Auth | JWT (jsonwebtoken) |
+
+## Quick start
+
+```bash
+# 1. Install dependencies
+npm install
+
+# 2. Copy the environment template and edit
+cp .env.example .env
+
+# 3. Make sure PostgreSQL is running, then
+npm run dev
+# → http://localhost:3000
+# → http://localhost:3000/api-docs (Swagger UI)
+
+# 4. (Re)generate the OpenAPI spec when you change controllers
+npm run generate:swagger
+
+# 5. Build for production
+npm run build && npm start
+```
+
+## Project structure
+
+```
+src/
+├── index.ts                   # Bootstrap (reflect-metadata → DB → listen)
+├── app.ts                     # Express app assembly
+├── config/
+│   ├── constants.ts           # Hard-coded constants
+│   ├── env.ts                 # dotenv + Zod-validated env
+│   ├── db.ts                  # TypeORM DataSource
+│   └── container.ts           # TypeDI Container export
+├── middlewares/
+│   ├── auth.ts                # JWT Bearer verification
+│   ├── cors.ts                # CORS configuration
+│   ├── errors.ts              # 404 + global error handler
+│   ├── swagger.ts             # swagger-ui-express mount
+│   └── validation.ts          # Zod → 400 middleware
+├── modules/
+│   └── users/
+│       ├── users.router.ts    # Manual Express Router
+│       ├── users.controller.ts# tsoa-decorated (spec-only)
+│       ├── users.service.ts   # Business logic (@Service)
+│       ├── users.repository.ts# Data-access (@Service)
+│       ├── users.dto.ts       # tsoa request / response models
+│       └── users.schema.ts    # Zod validation schemas
+├── models/
+│   ├── entities/              # TypeORM entities
+│   ├── types/                 # Shared TS types (+ Express augmentation)
+│   └── interfaces/            # Repository / Service contracts
+├── utils/
+│   ├── asyncHandler.ts
+│   ├── apiResponse.ts
+│   ├── apiError.ts
+│   ├── httpStatus.ts
+│   ├── jwt.ts
+│   └── logger.ts
+└── generated/                 # tsoa output (gitignored)
+```
+
+## Creating a new module
+
+1. Create `src/modules/<name>/` with the 6 files (see `users/` for the blueprint).
+2. Register the entity in `src/config/db.ts` → `entities: […]`.
+3. Mount the router in `src/app.ts` → `app.use(\`${API_PREFIX}/<name>\`, <Name>Router)`.
+4. Run `npm run generate:swagger` to refresh the spec.
+5. Add a new migration if needed: `npm run typeorm migration:generate src/migrations/<Description>`.
+
+## Environment variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `NODE_ENV` | `development` | `development` \| `production` \| `test` |
+| `PORT` | `3000` | HTTP port |
+| `DATABASE_HOST` | `localhost` | PostgreSQL host |
+| `DATABASE_PORT` | `5432` | PostgreSQL port |
+| `DATABASE_USER` | `postgres` | PostgreSQL user |
+| `DATABASE_PASSWORD` | `postgres` | PostgreSQL password |
+| `DATABASE_NAME` | `service_360` | PostgreSQL database |
+| `DB_SYNCHRONIZE` | `false` | Auto-sync schema (dev only!) |
+| `DB_LOGGING` | `false` | Enable SQL logging |
+| `JWT_SECRET` | *(required)* | 32+ char secret for token signing |
+| `JWT_EXPIRES_IN` | `1d` | Token expiry |
+| `CORS_ORIGIN` | `*` | Allowed origin |
+| `API_PREFIX` | `/api/v1` | Global URL prefix |
