@@ -1,0 +1,1169 @@
+{
+	"openapi": "3.0.0",
+	"components": {
+		"examples": {},
+		"headers": {},
+		"parameters": {},
+		"requestBodies": {},
+		"responses": {},
+		"schemas": {
+			"User": {
+				"properties": {
+					"userId": {
+						"type": "string"
+					},
+					"organizationId": {
+						"type": "string"
+					},
+					"roleId": {
+						"type": "string"
+					},
+					"firstName": {
+						"type": "string"
+					},
+					"lastName": {
+						"type": "string"
+					},
+					"email": {
+						"type": "string"
+					},
+					"mobileNumber": {
+						"type": "string",
+						"nullable": true
+					},
+					"passwordHash": {
+						"type": "string"
+					},
+					"lastLoginDate": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"emailVerifiedDate": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"mobileVerifiedDate": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"createdDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"updatedDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"createdBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"updatedBy": {
+						"type": "string",
+						"nullable": true
+					}
+				},
+				"required": [
+					"userId",
+					"organizationId",
+					"roleId",
+					"firstName",
+					"lastName",
+					"email",
+					"mobileNumber",
+					"passwordHash",
+					"lastLoginDate",
+					"emailVerifiedDate",
+					"mobileVerifiedDate",
+					"isActive",
+					"createdDate",
+					"updatedDate",
+					"createdBy",
+					"updatedBy"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"CreateUserInput": {
+				"description": "Request body for creating a user.",
+				"properties": {
+					"firstName": {
+						"type": "string",
+						"description": "First name (1–100 characters)."
+					},
+					"lastName": {
+						"type": "string",
+						"description": "Last name (1–100 characters)."
+					},
+					"email": {
+						"type": "string",
+						"description": "A valid email address."
+					}
+				},
+				"required": [
+					"firstName",
+					"lastName",
+					"email"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"UpdateUserInput": {
+				"description": "Request body for updating a user (all fields optional).",
+				"properties": {
+					"firstName": {
+						"type": "string",
+						"description": "First name (1–100 characters)."
+					},
+					"lastName": {
+						"type": "string",
+						"description": "Last name (1–100 characters)."
+					},
+					"email": {
+						"type": "string",
+						"description": "A valid email address."
+					},
+					"isActive": {
+						"type": "boolean",
+						"description": "Whether the user account is active."
+					}
+				},
+				"type": "object",
+				"additionalProperties": false
+			},
+			"MasterRecord": {
+				"description": "Tenant-scoped master row returned by CRUD endpoints.",
+				"properties": {
+					"organizationId": {
+						"type": "string"
+					},
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"icon": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"createdDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"updatedDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"createdBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"updatedBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"locationId": {
+						"type": "string"
+					},
+					"colorId": {
+						"type": "string"
+					},
+					"customerCategoryId": {
+						"type": "string"
+					},
+					"customerTypeId": {
+						"type": "string"
+					},
+					"customerTagId": {
+						"type": "string"
+					},
+					"leadSourceId": {
+						"type": "string"
+					},
+					"leadStatusId": {
+						"type": "string"
+					},
+					"followUpTypeId": {
+						"type": "string"
+					},
+					"followUpResultId": {
+						"type": "string"
+					},
+					"priorityId": {
+						"type": "string"
+					},
+					"lostReasonId": {
+						"type": "string"
+					},
+					"brandId": {
+						"type": "string"
+					},
+					"unitId": {
+						"type": "string"
+					},
+					"mainAreas": {
+						"items": {
+							"type": "string"
+						},
+						"type": "array",
+						"nullable": true
+					},
+					"referencePerson": {
+						"type": "string",
+						"nullable": true
+					},
+					"referencePhone": {
+						"type": "string",
+						"nullable": true
+					}
+				},
+				"required": [
+					"organizationId",
+					"code",
+					"name",
+					"description",
+					"displayOrder",
+					"color",
+					"icon",
+					"isDefault",
+					"isActive",
+					"createdDate",
+					"updatedDate",
+					"createdBy",
+					"updatedBy"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"MasterListResult": {
+				"description": "Paginated master list.",
+				"properties": {
+					"totalPages": {
+						"type": "number",
+						"format": "double"
+					},
+					"totalElements": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageOffset": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageSize": {
+						"type": "number",
+						"format": "double"
+					},
+					"data": {
+						"items": {
+							"$ref": "#/components/schemas/MasterRecord"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"totalPages",
+					"totalElements",
+					"pageOffset",
+					"pageSize",
+					"data"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"MasterResourceKey": {
+				"type": "string",
+				"enum": [
+					"locations",
+					"colors",
+					"customer-categories",
+					"customer-types",
+					"customer-tags",
+					"lead-sources",
+					"lead-statuses",
+					"follow-up-types",
+					"follow-up-results",
+					"priorities",
+					"lost-reasons",
+					"brands",
+					"units"
+				]
+			},
+			"Record_string._old-unknown--new-unknown__": {
+				"properties": {},
+				"additionalProperties": {
+					"properties": {
+						"new": {},
+						"old": {}
+					},
+					"required": [
+						"new",
+						"old"
+					],
+					"type": "object"
+				},
+				"type": "object",
+				"description": "Construct a type with a set of properties K of type T"
+			},
+			"MasterAuditRecord": {
+				"description": "One master_audit_log row.",
+				"properties": {
+					"auditId": {
+						"type": "string"
+					},
+					"organizationId": {
+						"type": "string"
+					},
+					"masterTable": {
+						"type": "string"
+					},
+					"recordId": {
+						"type": "string"
+					},
+					"action": {
+						"type": "string",
+						"enum": [
+							"INSERT",
+							"UPDATE",
+							"DELETE"
+						]
+					},
+					"fieldChanges": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/Record_string._old-unknown--new-unknown__"
+							}
+						],
+						"nullable": true
+					},
+					"performedBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"performedDate": {
+						"type": "number",
+						"format": "double"
+					}
+				},
+				"required": [
+					"auditId",
+					"organizationId",
+					"masterTable",
+					"recordId",
+					"action",
+					"fieldChanges",
+					"performedBy",
+					"performedDate"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"CreateMasterInput": {
+				"description": "Request body for creating a master row. Extra fields apply to specific resources.",
+				"properties": {
+					"code": {
+						"type": "string",
+						"description": "Unique code within the organization (1–50 characters)."
+					},
+					"name": {
+						"type": "string",
+						"description": "Display name (1–255 characters)."
+					},
+					"description": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional description."
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double",
+						"description": "Sort order (>= 0)."
+					},
+					"color": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional hex or token color."
+					},
+					"icon": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional icon token."
+					},
+					"isDefault": {
+						"type": "boolean",
+						"description": "Whether this row is the default choice."
+					},
+					"isActive": {
+						"type": "boolean",
+						"description": "Whether this row is active."
+					},
+					"mainAreas": {
+						"items": {
+							"type": "string"
+						},
+						"type": "array",
+						"nullable": true,
+						"description": "Location main areas (locations only)."
+					},
+					"referencePerson": {
+						"type": "string",
+						"nullable": true,
+						"description": "Lead source reference person (lead-sources only)."
+					},
+					"referencePhone": {
+						"type": "string",
+						"nullable": true,
+						"description": "Lead source reference phone (lead-sources only)."
+					}
+				},
+				"required": [
+					"code",
+					"name"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"UpdateMasterInput": {
+				"description": "Request body for updating a master row (all fields optional).",
+				"properties": {
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"icon": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"mainAreas": {
+						"items": {
+							"type": "string"
+						},
+						"type": "array",
+						"nullable": true
+					},
+					"referencePerson": {
+						"type": "string",
+						"nullable": true
+					},
+					"referencePhone": {
+						"type": "string",
+						"nullable": true
+					}
+				},
+				"type": "object",
+				"additionalProperties": false
+			},
+			"AuthUser": {
+				"description": "Public user fields returned from auth endpoints (never includes password).",
+				"properties": {
+					"userId": {
+						"type": "string"
+					},
+					"firstName": {
+						"type": "string"
+					},
+					"lastName": {
+						"type": "string"
+					},
+					"email": {
+						"type": "string"
+					},
+					"organizationId": {
+						"type": "string"
+					},
+					"roleId": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"userId",
+					"firstName",
+					"lastName",
+					"email",
+					"organizationId",
+					"roleId"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"AuthResponse": {
+				"description": "Successful register or login payload.",
+				"properties": {
+					"token": {
+						"type": "string"
+					},
+					"user": {
+						"$ref": "#/components/schemas/AuthUser"
+					}
+				},
+				"required": [
+					"token",
+					"user"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"RegisterInput": {
+				"description": "Request body for creating an organization and its first admin user.",
+				"properties": {
+					"firstName": {
+						"type": "string",
+						"description": "First name (1–100 characters)."
+					},
+					"lastName": {
+						"type": "string",
+						"description": "Last name (1–100 characters)."
+					},
+					"email": {
+						"type": "string",
+						"description": "A valid email address (globally unique)."
+					},
+					"password": {
+						"type": "string",
+						"description": "Password (8–128 characters)."
+					},
+					"organizationName": {
+						"type": "string",
+						"description": "Organization display name."
+					},
+					"mobileNumber": {
+						"type": "string",
+						"description": "Optional mobile number (E.164, max 20)."
+					}
+				},
+				"required": [
+					"firstName",
+					"lastName",
+					"email",
+					"password",
+					"organizationName"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"LoginInput": {
+				"description": "Request body for email/password login.",
+				"properties": {
+					"email": {
+						"type": "string",
+						"description": "A valid email address."
+					},
+					"password": {
+						"type": "string",
+						"description": "Account password."
+					}
+				},
+				"required": [
+					"email",
+					"password"
+				],
+				"type": "object",
+				"additionalProperties": false
+			}
+		},
+		"securitySchemes": {
+			"token": {
+				"type": "http",
+				"scheme": "bearer",
+				"bearerFormat": "JWT"
+			}
+		}
+	},
+	"info": {
+		"title": "Service 360 APIs",
+		"version": "1.0.0",
+		"description": "Multi-module backend boilerplate — Node · Express · TypeScript · TypeDI · TypeORM · Zod",
+		"contact": {}
+	},
+	"paths": {
+		"/api/users": {
+			"post": {
+				"operationId": "CreateUser",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/User"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Users"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateUserInput"
+							}
+						}
+					}
+				}
+			},
+			"get": {
+				"operationId": "GetUsers",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/User"
+									},
+									"type": "array"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Users"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": []
+			}
+		},
+		"/api/users/{id}": {
+			"get": {
+				"operationId": "GetUserById",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/User"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Users"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			},
+			"put": {
+				"operationId": "UpdateUser",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "boolean"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Users"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateUserInput"
+							}
+						}
+					}
+				}
+			},
+			"delete": {
+				"operationId": "DeleteUser",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "boolean"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Users"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/{resource}": {
+			"get": {
+				"operationId": "List",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MasterListResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "resource",
+						"required": true,
+						"schema": {
+							"$ref": "#/components/schemas/MasterResourceKey"
+						}
+					},
+					{
+						"in": "query",
+						"name": "page",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "limit",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "search",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "query",
+						"name": "isActive",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				]
+			},
+			"post": {
+				"operationId": "Create",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MasterRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "resource",
+						"required": true,
+						"schema": {
+							"$ref": "#/components/schemas/MasterResourceKey"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateMasterInput"
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/masters/{resource}/{id}/audit": {
+			"get": {
+				"operationId": "GetAudit",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/MasterAuditRecord"
+									},
+									"type": "array"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "resource",
+						"required": true,
+						"schema": {
+							"$ref": "#/components/schemas/MasterResourceKey"
+						}
+					},
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/{resource}/{id}": {
+			"get": {
+				"operationId": "GetById",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MasterRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "resource",
+						"required": true,
+						"schema": {
+							"$ref": "#/components/schemas/MasterResourceKey"
+						}
+					},
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			},
+			"put": {
+				"operationId": "Update",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MasterRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "resource",
+						"required": true,
+						"schema": {
+							"$ref": "#/components/schemas/MasterResourceKey"
+						}
+					},
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateMasterInput"
+							}
+						}
+					}
+				}
+			},
+			"delete": {
+				"operationId": "SoftDelete",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"properties": {
+										"success": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"success"
+									],
+									"type": "object"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "resource",
+						"required": true,
+						"schema": {
+							"$ref": "#/components/schemas/MasterResourceKey"
+						}
+					},
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/auth/register": {
+			"post": {
+				"operationId": "Register",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/AuthResponse"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Auth"
+				],
+				"security": [],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/RegisterInput"
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/auth/login": {
+			"post": {
+				"operationId": "Login",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/AuthResponse"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Auth"
+				],
+				"security": [],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/LoginInput"
+							}
+						}
+					}
+				}
+			}
+		}
+	},
+	"servers": [
+		{
+			"url": "/"
+		}
+	]
+}
