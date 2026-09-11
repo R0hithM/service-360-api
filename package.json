@@ -7,7 +7,7 @@
     "predev": "npm run swagger",
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
     "build": "tsc",
-    "start": "node dist/index.js",
+    "start": "npm run build && node dist/index.js",
     "swagger": "tsoa spec",
     "typeorm": "typeorm-ts-node-commonjs -d src/config/db.ts",
     "format": "prettier --write \"src/**/*.ts\""
