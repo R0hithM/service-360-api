@@ -49,4 +49,4 @@ jobs:
             docker rm service_api_container || true
 
             # Run the new container
-            docker run -d --name service_api_container --restart unless-stopped -p 9000:8000 ${{ secrets.DOCKERHUB_USERNAME }}/service-360-api:latest
+            docker run -d --name service_api_container --restart unless-stopped -p 9000:8000 --env-file /MySpace/service-360/.env ${{ secrets.DOCKERHUB_USERNAME }}/service-360-api:latest
