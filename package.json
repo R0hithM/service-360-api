@@ -4,11 +4,12 @@
   "description": "Service 360 APIs — multi-module backend boilerplate",
   "main": "dist/index.js",
   "scripts": {
-    "predev": "npm run swagger",
+    "predev": "npm run generate:swagger",
+    "prebuild": "npm run generate:swagger",
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
     "build": "tsc",
     "start": "npm run build && node dist/index.js",
-    "swagger": "tsoa spec",
+    "generate:swagger": "tsoa spec",
     "typeorm": "typeorm-ts-node-commonjs -d src/config/db.ts",
     "format": "prettier --write \"src/**/*.ts\""
   },
