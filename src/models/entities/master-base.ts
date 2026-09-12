@@ -21,9 +21,6 @@ export abstract class MasterBase {
   @Column({ type: 'varchar', length: 20, nullable: true })
   color!: string | null;
 
-  @Column({ type: 'varchar', length: 50, nullable: true })
-  icon!: string | null;
-
   @Column({ type: 'boolean', name: 'is_default', default: false })
   isDefault!: boolean;
 

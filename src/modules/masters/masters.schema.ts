@@ -26,8 +26,6 @@ export interface CreateMasterInput {
   displayOrder?: number;
   /** Optional hex or token color. */
   color?: string | null;
-  /** Optional icon token. */
-  icon?: string | null;
   /** Whether this row is the default choice. */
   isDefault?: boolean;
   /** Whether this row is active. */
@@ -47,7 +45,6 @@ export interface UpdateMasterInput {
   description?: string | null;
   displayOrder?: number;
   color?: string | null;
-  icon?: string | null;
   isDefault?: boolean;
   isActive?: boolean;
   mainAreas?: string[] | null;
@@ -69,7 +66,6 @@ export interface MasterRecord {
   description: string | null;
   displayOrder: number;
   color: string | null;
-  icon: string | null;
   isDefault: boolean;
   isActive: boolean;
   createdDate: number;
@@ -145,7 +141,6 @@ const genericCreateShape = {
   description: z.string().nullable().optional(),
   displayOrder: z.number().int().min(0).optional(),
   color: z.string().max(20).nullable().optional(),
-  icon: z.string().max(50).nullable().optional(),
   isDefault: z.boolean().optional(),
   isActive: z.boolean().optional(),
 };
@@ -156,7 +151,6 @@ const genericUpdateShape = {
   description: z.string().nullable().optional(),
   displayOrder: z.number().int().min(0).optional(),
   color: z.string().max(20).nullable().optional(),
-  icon: z.string().max(50).nullable().optional(),
   isDefault: z.boolean().optional(),
   isActive: z.boolean().optional(),
 };
