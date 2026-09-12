@@ -1,27 +1,45 @@
 import { DataSource } from 'typeorm';
 import { env } from './env';
+import { AmcPlan } from '../models/entities/amc-plan';
+import { LeadSource } from '../models/entities/lead-source';
+import { Location } from '../models/entities/location';
+import { MasterAuditLog } from '../models/entities/master-audit-log';
 import { Organization } from '../models/entities/organization';
+import { PaymentMode } from '../models/entities/payment-mode';
 import { Permission } from '../models/entities/permission';
+import { Product } from '../models/entities/product';
 import { Role } from '../models/entities/role';
 import { RolePermission } from '../models/entities/role-permission';
-import { User } from '../models/entities/user';
-import { UserPermission } from '../models/entities/user-permission';
-import { Location } from '../models/entities/location';
-import { LeadSource } from '../models/entities/lead-source';
-import { MasterAuditLog } from '../models/entities/master-audit-log';
 import {
   Brand,
   Color,
+  ComplaintType,
   CustomerCategory,
   CustomerTag,
   CustomerType,
+  ExpenseCategory,
   FollowUpResult,
   FollowUpType,
   LeadStatus,
   LostReason,
   Priority,
+  ProductCategory,
+  QuotationStatus,
+  SalesStatus,
+  ServiceStatus,
+  ServiceType,
+  Skill,
+  StockAdjustmentReason,
   Unit,
+  VisitType,
+  WarrantyType,
 } from '../models/entities/simple-masters';
+import { SparePart } from '../models/entities/spare-part';
+import { Supplier } from '../models/entities/supplier';
+import { Tax } from '../models/entities/tax';
+import { User } from '../models/entities/user';
+import { UserPermission } from '../models/entities/user-permission';
+import { Warranty } from '../models/entities/warranty';
 
 export const dbConfig = new DataSource({
   type: 'postgres',
@@ -50,6 +68,24 @@ export const dbConfig = new DataSource({
     LostReason,
     Brand,
     Unit,
+    ProductCategory,
+    WarrantyType,
+    ServiceType,
+    ComplaintType,
+    ServiceStatus,
+    Skill,
+    VisitType,
+    StockAdjustmentReason,
+    QuotationStatus,
+    SalesStatus,
+    ExpenseCategory,
+    Tax,
+    Product,
+    SparePart,
+    AmcPlan,
+    Warranty,
+    Supplier,
+    PaymentMode,
     MasterAuditLog,
   ],
   logging: false,

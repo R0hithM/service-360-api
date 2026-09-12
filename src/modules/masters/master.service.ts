@@ -5,7 +5,13 @@ import { MasterFieldChanges } from '../../models/entities/master-audit-log';
 import { unixSeconds } from '../../utils/unix-time';
 import { MasterAuditRepository } from './master-audit.repository';
 import { MasterRepository } from './master.repository';
-import { MASTER_CONFIGS, MasterEntity, MasterResourceKey } from './masters.config';
+import {
+  MASTER_CONFIGS,
+  MasterEntity,
+  MasterResourceConfig,
+  MasterResourceKey,
+} from './masters.config';
+import { AUDIT_FIELDS, buildCreateRow, buildUpdatePatch } from './masters.mapper';
 import {
   CreateMasterInput,
   ListMastersQuery,
@@ -15,29 +21,16 @@ import {
   UpdateMasterInput,
 } from './masters.schema';
 
-const AUDIT_FIELDS: { prop: keyof MasterEntity | string; col: string }[] = [
-  { prop: 'code', col: 'code' },
-  { prop: 'name', col: 'name' },
-  { prop: 'description', col: 'description' },
-  { prop: 'displayOrder', col: 'display_order' },
-  { prop: 'color', col: 'color' },
-  { prop: 'isDefault', col: 'is_default' },
-  { prop: 'isActive', col: 'is_active' },
-  { prop: 'mainAreas', col: 'main_areas' },
-  { prop: 'referencePerson', col: 'reference_person' },
-  { prop: 'referencePhone', col: 'reference_phone' },
-];
-
-function isCodeConflict(error: unknown): boolean {
+function isUniqueConflict(error: unknown, fragment: string): boolean {
   if (!(error instanceof QueryFailedError)) {
     return false;
   }
   const driverError = error.driverError as { code?: string; constraint?: string };
-  return driverError.code === '23505' && Boolean(driverError.constraint?.includes('_org_code'));
+  return driverError.code === '23505' && Boolean(driverError.constraint?.includes(fragment));
 }
 
 function valuesEqual(left: unknown, right: unknown): boolean {
-  if (Array.isArray(left) || Array.isArray(right)) {
+  if (Array.isArray(left) || Array.isArray(right) || (left && typeof left === 'object')) {
     return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
   }
   return left === right;
@@ -85,6 +78,8 @@ export class MasterService {
       limit: query.limit,
       search: query.search,
       isActive: query.isActive,
+      orderByDisplayOrder: config.hasDisplayOrder,
+      searchSku: config.searchSku,
     });
     const totalPages = totalElements === 0 ? 0 : Math.ceil(totalElements / query.limit);
     return {
@@ -130,28 +125,8 @@ export class MasterService {
   ): Promise<MasterRecord> {
     const config = MASTER_CONFIGS[resource];
     const now = unixSeconds();
-    const row: Partial<MasterEntity> = {
-      organizationId,
-      code: input.code,
-      name: input.name,
-      description: input.description ?? null,
-      displayOrder: input.displayOrder ?? 0,
-      color: input.color ?? null,
-      isDefault: input.isDefault ?? false,
-      isActive: input.isActive ?? true,
-      createdDate: now,
-      updatedDate: now,
-      createdBy: userId,
-      updatedBy: userId,
-    };
-    if (resource === 'locations') {
-      row.mainAreas = input.mainAreas ?? null;
-    }
-    if (resource === 'lead-sources') {
-      row.referencePerson = input.referencePerson ?? null;
-      row.referencePhone = input.referencePhone ?? null;
-    }
-
+    await this.assertForeignKeys(config, organizationId, input);
+    const row = buildCreateRow(config, organizationId, userId, now, input);
     const fieldChanges = diffMasterFields({}, row);
     try {
       const saved = await this.masterRepository.createWithAudit(
@@ -169,10 +144,7 @@ export class MasterService {
       );
       return toRecord(saved);
     } catch (error) {
-      if (isCodeConflict(error)) {
-        throw new ApiError('Masters.create', 'Code already exists for this organization');
-      }
-      throw error;
+      this.rethrowUniqueConflict('Masters.create', error);
     }
   }
 
@@ -194,22 +166,8 @@ export class MasterService {
       throw new ApiError('Masters.update', 'Master record not found');
     }
 
-    const patch: Partial<MasterEntity> = { updatedBy: userId };
-    if (input.code !== undefined) patch.code = input.code;
-    if (input.name !== undefined) patch.name = input.name;
-    if (input.description !== undefined) patch.description = input.description;
-    if (input.displayOrder !== undefined) patch.displayOrder = input.displayOrder;
-    if (input.color !== undefined) patch.color = input.color;
-    if (input.isDefault !== undefined) patch.isDefault = input.isDefault;
-    if (input.isActive !== undefined) patch.isActive = input.isActive;
-    if (resource === 'locations' && input.mainAreas !== undefined) {
-      patch.mainAreas = input.mainAreas;
-    }
-    if (resource === 'lead-sources') {
-      if (input.referencePerson !== undefined) patch.referencePerson = input.referencePerson;
-      if (input.referencePhone !== undefined) patch.referencePhone = input.referencePhone;
-    }
-
+    await this.assertForeignKeys(config, organizationId, input);
+    const patch = buildUpdatePatch(config, userId, input);
     const after = { ...existing, ...patch };
     const fieldChanges = diffMasterFields(existing, after);
     const now = unixSeconds();
@@ -235,10 +193,7 @@ export class MasterService {
       );
       return toRecord(saved);
     } catch (error) {
-      if (isCodeConflict(error)) {
-        throw new ApiError('Masters.update', 'Code already exists for this organization');
-      }
-      throw error;
+      this.rethrowUniqueConflict('Masters.update', error);
     }
   }
 
@@ -281,5 +236,54 @@ export class MasterService {
       },
     );
     return true;
+  }
+
+  private rethrowUniqueConflict(type: string, error: unknown): never {
+    if (isUniqueConflict(error, '_org_sku')) {
+      throw new ApiError(type, 'SKU already exists for this organization');
+    }
+    if (isUniqueConflict(error, '_org_code')) {
+      throw new ApiError(type, 'Code already exists for this organization');
+    }
+    throw error;
+  }
+
+  private async assertForeignKeys(
+    config: MasterResourceConfig,
+    organizationId: string,
+    input: CreateMasterInput | UpdateMasterInput,
+  ): Promise<void> {
+    const checks: { resource: MasterResourceKey; id: string | null | undefined; label: string }[] =
+      [];
+    if (config.extraKind === 'product' || config.extraKind === 'spare-part') {
+      checks.push({ resource: 'brands', id: input.brandId, label: 'Brand' });
+      checks.push({ resource: 'colors', id: input.colorId, label: 'Color' });
+      checks.push({ resource: 'taxes', id: input.taxId, label: 'Tax' });
+      checks.push({ resource: 'units', id: input.unitId, label: 'Unit' });
+    }
+    if (config.extraKind === 'product') {
+      checks.push({ resource: 'product-categories', id: input.categoryId, label: 'Product category' });
+      checks.push({
+        resource: 'warranty-types',
+        id: input.warrantyTypeId,
+        label: 'Warranty type',
+      });
+    }
+
+    for (const check of checks) {
+      if (!check.id) {
+        continue;
+      }
+      const target = MASTER_CONFIGS[check.resource];
+      const row = await this.masterRepository.findById(
+        target.entity,
+        target.pk,
+        organizationId,
+        check.id,
+      );
+      if (!row) {
+        throw new ApiError('Masters.foreignKey', `${check.label} not found in this organization`);
+      }
+    }
   }
 }

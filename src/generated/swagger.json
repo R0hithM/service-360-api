@@ -137,6 +137,37 @@
 				"type": "object",
 				"additionalProperties": false
 			},
+			"BarcodeOption": {
+				"type": "string",
+				"enum": [
+					"auto",
+					"manual"
+				]
+			},
+			"ReferralRewardType": {
+				"type": "string",
+				"enum": [
+					"Fixed Amount",
+					"Percentage"
+				]
+			},
+			"RenewalType": {
+				"type": "string",
+				"enum": [
+					"Time-based",
+					"Usage-based",
+					"None"
+				]
+			},
+			"PaymentType": {
+				"type": "string",
+				"enum": [
+					"Cash",
+					"UPI",
+					"Bank",
+					"Card"
+				]
+			},
 			"MasterRecord": {
 				"description": "Tenant-scoped master row returned by CRUD endpoints.",
 				"properties": {
@@ -152,17 +183,6 @@
 					"description": {
 						"type": "string",
 						"nullable": true
-					},
-					"displayOrder": {
-						"type": "number",
-						"format": "double"
-					},
-					"color": {
-						"type": "string",
-						"nullable": true
-					},
-					"isDefault": {
-						"type": "boolean"
 					},
 					"isActive": {
 						"type": "boolean"
@@ -182,6 +202,17 @@
 					"updatedBy": {
 						"type": "string",
 						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
 					},
 					"locationId": {
 						"type": "string"
@@ -217,9 +248,66 @@
 						"type": "string"
 					},
 					"brandId": {
-						"type": "string"
+						"type": "string",
+						"nullable": true
 					},
 					"unitId": {
+						"type": "string"
+					},
+					"productCategoryId": {
+						"type": "string"
+					},
+					"warrantyTypeId": {
+						"type": "string",
+						"nullable": true
+					},
+					"serviceTypeId": {
+						"type": "string"
+					},
+					"complaintTypeId": {
+						"type": "string"
+					},
+					"serviceStatusId": {
+						"type": "string"
+					},
+					"skillId": {
+						"type": "string"
+					},
+					"visitTypeId": {
+						"type": "string"
+					},
+					"stockAdjustmentReasonId": {
+						"type": "string"
+					},
+					"quotationStatusId": {
+						"type": "string"
+					},
+					"salesStatusId": {
+						"type": "string"
+					},
+					"expenseCategoryId": {
+						"type": "string"
+					},
+					"taxId": {
+						"type": "string",
+						"nullable": true
+					},
+					"productId": {
+						"type": "string"
+					},
+					"sparePartId": {
+						"type": "string"
+					},
+					"amcPlanId": {
+						"type": "string"
+					},
+					"warrantyId": {
+						"type": "string"
+					},
+					"supplierId": {
+						"type": "string"
+					},
+					"paymentModeId": {
 						"type": "string"
 					},
 					"mainAreas": {
@@ -236,6 +324,184 @@
 					"referencePhone": {
 						"type": "string",
 						"nullable": true
+					},
+					"hsn": {
+						"type": "string",
+						"nullable": true
+					},
+					"price": {
+						"type": "number",
+						"format": "double"
+					},
+					"rate": {
+						"type": "number",
+						"format": "double"
+					},
+					"cgst": {
+						"type": "number",
+						"format": "double"
+					},
+					"sgst": {
+						"type": "number",
+						"format": "double"
+					},
+					"igst": {
+						"type": "number",
+						"format": "double"
+					},
+					"sku": {
+						"type": "string"
+					},
+					"categoryId": {
+						"type": "string",
+						"nullable": true
+					},
+					"mrp": {
+						"type": "number",
+						"format": "double"
+					},
+					"sellPrice": {
+						"type": "number",
+						"format": "double"
+					},
+					"cost": {
+						"type": "number",
+						"format": "double"
+					},
+					"stock": {
+						"type": "number",
+						"format": "double"
+					},
+					"reorderLevel": {
+						"type": "number",
+						"format": "double"
+					},
+					"negativeStockAllowed": {
+						"type": "boolean"
+					},
+					"specs": {
+						"items": {},
+						"type": "array",
+						"nullable": true
+					},
+					"warrantyMonths": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"barcodeOption": {
+						"$ref": "#/components/schemas/BarcodeOption"
+					},
+					"barcode": {
+						"type": "string",
+						"nullable": true
+					},
+					"referralRewardType": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/ReferralRewardType"
+							}
+						],
+						"nullable": true
+					},
+					"referralRewardValue": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"renewalMonths": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"renewalType": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/RenewalType"
+							}
+						],
+						"nullable": true
+					},
+					"visits": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"coverage": {
+						"type": "string",
+						"nullable": true
+					},
+					"validityMonths": {
+						"type": "number",
+						"format": "double"
+					},
+					"includeUnderWarranty": {
+						"type": "boolean"
+					},
+					"duration": {
+						"type": "string",
+						"nullable": true
+					},
+					"contactPerson": {
+						"type": "string",
+						"nullable": true
+					},
+					"phone": {
+						"type": "string",
+						"nullable": true
+					},
+					"email": {
+						"type": "string",
+						"nullable": true
+					},
+					"address": {
+						"type": "string",
+						"nullable": true
+					},
+					"gstin": {
+						"type": "string",
+						"nullable": true
+					},
+					"supplierType": {
+						"type": "string",
+						"nullable": true
+					},
+					"paymentType": {
+						"$ref": "#/components/schemas/PaymentType"
+					},
+					"currency": {
+						"type": "string"
+					},
+					"upiId": {
+						"type": "string",
+						"nullable": true
+					},
+					"bankName": {
+						"type": "string",
+						"nullable": true
+					},
+					"accountNo": {
+						"type": "string",
+						"nullable": true
+					},
+					"ifsc": {
+						"type": "string",
+						"nullable": true
+					},
+					"gateway": {
+						"type": "string",
+						"nullable": true
+					},
+					"charge": {
+						"type": "number",
+						"format": "double"
+					},
+					"ledgerAccount": {
+						"type": "string",
+						"nullable": true
+					},
+					"instantSettlement": {
+						"type": "boolean"
 					}
 				},
 				"required": [
@@ -243,9 +509,6 @@
 					"code",
 					"name",
 					"description",
-					"displayOrder",
-					"color",
-					"isDefault",
 					"isActive",
 					"createdDate",
 					"updatedDate",
@@ -306,7 +569,25 @@
 					"priorities",
 					"lost-reasons",
 					"brands",
-					"units"
+					"units",
+					"product-categories",
+					"warranty-types",
+					"service-types",
+					"complaint-types",
+					"service-statuses",
+					"skills",
+					"visit-types",
+					"stock-adjustment-reasons",
+					"quotation-statuses",
+					"sales-statuses",
+					"expense-categories",
+					"taxes",
+					"products",
+					"spare-parts",
+					"amc-plans",
+					"warranties",
+					"suppliers",
+					"payment-modes"
 				]
 			},
 			"Record_string._old-unknown--new-unknown__": {
@@ -382,53 +663,240 @@
 				"description": "Request body for creating a master row. Extra fields apply to specific resources.",
 				"properties": {
 					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters)."
+						"type": "string"
 					},
 					"name": {
-						"type": "string",
-						"description": "Display name (1–255 characters)."
+						"type": "string"
 					},
 					"description": {
 						"type": "string",
-						"nullable": true,
-						"description": "Optional description."
+						"nullable": true
 					},
 					"displayOrder": {
 						"type": "number",
-						"format": "double",
-						"description": "Sort order (>= 0)."
+						"format": "double"
 					},
 					"color": {
 						"type": "string",
-						"nullable": true,
-						"description": "Optional hex or token color."
+						"nullable": true
 					},
 					"isDefault": {
-						"type": "boolean",
-						"description": "Whether this row is the default choice."
+						"type": "boolean"
 					},
 					"isActive": {
-						"type": "boolean",
-						"description": "Whether this row is active."
+						"type": "boolean"
 					},
 					"mainAreas": {
 						"items": {
 							"type": "string"
 						},
 						"type": "array",
-						"nullable": true,
-						"description": "Location main areas (locations only)."
+						"nullable": true
 					},
 					"referencePerson": {
 						"type": "string",
-						"nullable": true,
-						"description": "Lead source reference person (lead-sources only)."
+						"nullable": true
 					},
 					"referencePhone": {
 						"type": "string",
-						"nullable": true,
-						"description": "Lead source reference phone (lead-sources only)."
+						"nullable": true
+					},
+					"hsn": {
+						"type": "string",
+						"nullable": true
+					},
+					"price": {
+						"type": "number",
+						"format": "double"
+					},
+					"rate": {
+						"type": "number",
+						"format": "double"
+					},
+					"cgst": {
+						"type": "number",
+						"format": "double"
+					},
+					"sgst": {
+						"type": "number",
+						"format": "double"
+					},
+					"igst": {
+						"type": "number",
+						"format": "double"
+					},
+					"sku": {
+						"type": "string"
+					},
+					"brandId": {
+						"type": "string",
+						"nullable": true
+					},
+					"categoryId": {
+						"type": "string",
+						"nullable": true
+					},
+					"colorId": {
+						"type": "string",
+						"nullable": true
+					},
+					"mrp": {
+						"type": "number",
+						"format": "double"
+					},
+					"sellPrice": {
+						"type": "number",
+						"format": "double"
+					},
+					"cost": {
+						"type": "number",
+						"format": "double"
+					},
+					"taxId": {
+						"type": "string",
+						"nullable": true
+					},
+					"unitId": {
+						"type": "string"
+					},
+					"stock": {
+						"type": "number",
+						"format": "double"
+					},
+					"reorderLevel": {
+						"type": "number",
+						"format": "double"
+					},
+					"negativeStockAllowed": {
+						"type": "boolean"
+					},
+					"specs": {
+						"items": {},
+						"type": "array",
+						"nullable": true
+					},
+					"warrantyMonths": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"warrantyTypeId": {
+						"type": "string",
+						"nullable": true
+					},
+					"barcodeOption": {
+						"$ref": "#/components/schemas/BarcodeOption"
+					},
+					"barcode": {
+						"type": "string",
+						"nullable": true
+					},
+					"referralRewardType": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/ReferralRewardType"
+							}
+						],
+						"nullable": true
+					},
+					"referralRewardValue": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"renewalMonths": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"renewalType": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/RenewalType"
+							}
+						],
+						"nullable": true
+					},
+					"visits": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"coverage": {
+						"type": "string",
+						"nullable": true
+					},
+					"validityMonths": {
+						"type": "number",
+						"format": "double"
+					},
+					"includeUnderWarranty": {
+						"type": "boolean"
+					},
+					"duration": {
+						"type": "string",
+						"nullable": true
+					},
+					"contactPerson": {
+						"type": "string",
+						"nullable": true
+					},
+					"phone": {
+						"type": "string",
+						"nullable": true
+					},
+					"email": {
+						"type": "string",
+						"nullable": true
+					},
+					"address": {
+						"type": "string",
+						"nullable": true
+					},
+					"gstin": {
+						"type": "string",
+						"nullable": true
+					},
+					"supplierType": {
+						"type": "string",
+						"nullable": true
+					},
+					"paymentType": {
+						"$ref": "#/components/schemas/PaymentType"
+					},
+					"currency": {
+						"type": "string"
+					},
+					"upiId": {
+						"type": "string",
+						"nullable": true
+					},
+					"bankName": {
+						"type": "string",
+						"nullable": true
+					},
+					"accountNo": {
+						"type": "string",
+						"nullable": true
+					},
+					"ifsc": {
+						"type": "string",
+						"nullable": true
+					},
+					"gateway": {
+						"type": "string",
+						"nullable": true
+					},
+					"charge": {
+						"type": "number",
+						"format": "double"
+					},
+					"ledgerAccount": {
+						"type": "string",
+						"nullable": true
+					},
+					"instantSettlement": {
+						"type": "boolean"
 					}
 				},
 				"required": [
@@ -479,6 +947,203 @@
 					"referencePhone": {
 						"type": "string",
 						"nullable": true
+					},
+					"hsn": {
+						"type": "string",
+						"nullable": true
+					},
+					"price": {
+						"type": "number",
+						"format": "double"
+					},
+					"rate": {
+						"type": "number",
+						"format": "double"
+					},
+					"cgst": {
+						"type": "number",
+						"format": "double"
+					},
+					"sgst": {
+						"type": "number",
+						"format": "double"
+					},
+					"igst": {
+						"type": "number",
+						"format": "double"
+					},
+					"sku": {
+						"type": "string"
+					},
+					"brandId": {
+						"type": "string",
+						"nullable": true
+					},
+					"categoryId": {
+						"type": "string",
+						"nullable": true
+					},
+					"colorId": {
+						"type": "string",
+						"nullable": true
+					},
+					"mrp": {
+						"type": "number",
+						"format": "double"
+					},
+					"sellPrice": {
+						"type": "number",
+						"format": "double"
+					},
+					"cost": {
+						"type": "number",
+						"format": "double"
+					},
+					"taxId": {
+						"type": "string",
+						"nullable": true
+					},
+					"unitId": {
+						"type": "string"
+					},
+					"stock": {
+						"type": "number",
+						"format": "double"
+					},
+					"reorderLevel": {
+						"type": "number",
+						"format": "double"
+					},
+					"negativeStockAllowed": {
+						"type": "boolean"
+					},
+					"specs": {
+						"items": {},
+						"type": "array",
+						"nullable": true
+					},
+					"warrantyMonths": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"warrantyTypeId": {
+						"type": "string",
+						"nullable": true
+					},
+					"barcodeOption": {
+						"$ref": "#/components/schemas/BarcodeOption"
+					},
+					"barcode": {
+						"type": "string",
+						"nullable": true
+					},
+					"referralRewardType": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/ReferralRewardType"
+							}
+						],
+						"nullable": true
+					},
+					"referralRewardValue": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"renewalMonths": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"renewalType": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/RenewalType"
+							}
+						],
+						"nullable": true
+					},
+					"visits": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"coverage": {
+						"type": "string",
+						"nullable": true
+					},
+					"validityMonths": {
+						"type": "number",
+						"format": "double"
+					},
+					"includeUnderWarranty": {
+						"type": "boolean"
+					},
+					"duration": {
+						"type": "string",
+						"nullable": true
+					},
+					"contactPerson": {
+						"type": "string",
+						"nullable": true
+					},
+					"phone": {
+						"type": "string",
+						"nullable": true
+					},
+					"email": {
+						"type": "string",
+						"nullable": true
+					},
+					"address": {
+						"type": "string",
+						"nullable": true
+					},
+					"gstin": {
+						"type": "string",
+						"nullable": true
+					},
+					"supplierType": {
+						"type": "string",
+						"nullable": true
+					},
+					"paymentType": {
+						"$ref": "#/components/schemas/PaymentType"
+					},
+					"currency": {
+						"type": "string"
+					},
+					"upiId": {
+						"type": "string",
+						"nullable": true
+					},
+					"bankName": {
+						"type": "string",
+						"nullable": true
+					},
+					"accountNo": {
+						"type": "string",
+						"nullable": true
+					},
+					"ifsc": {
+						"type": "string",
+						"nullable": true
+					},
+					"gateway": {
+						"type": "string",
+						"nullable": true
+					},
+					"charge": {
+						"type": "number",
+						"format": "double"
+					},
+					"ledgerAccount": {
+						"type": "string",
+						"nullable": true
+					},
+					"instantSettlement": {
+						"type": "boolean"
 					}
 				},
 				"type": "object",

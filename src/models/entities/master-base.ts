@@ -1,8 +1,8 @@
 import { Column } from 'typeorm';
 import { unixTimestampTransformer } from '../../utils/unix-time';
 
-/** Shared columns for tenant-scoped master tables (PK is declared on each entity). */
-export abstract class MasterBase {
+/** Shared tenant + audit columns for master tables. */
+export abstract class TenantMaster {
   @Column({ type: 'uuid', name: 'organization_id' })
   organizationId!: string;
 
@@ -14,15 +14,6 @@ export abstract class MasterBase {
 
   @Column({ type: 'text', nullable: true })
   description!: string | null;
-
-  @Column({ type: 'int', name: 'display_order', default: 0 })
-  displayOrder!: number;
-
-  @Column({ type: 'varchar', length: 20, nullable: true })
-  color!: string | null;
-
-  @Column({ type: 'boolean', name: 'is_default', default: false })
-  isDefault!: boolean;
 
   @Column({ type: 'boolean', name: 'is_active', default: true })
   isActive!: boolean;
@@ -38,4 +29,16 @@ export abstract class MasterBase {
 
   @Column({ type: 'uuid', name: 'updated_by', nullable: true })
   updatedBy!: string | null;
+}
+
+/** Shared columns for tenant-scoped lookup masters (PK is declared on each entity). */
+export abstract class MasterBase extends TenantMaster {
+  @Column({ type: 'int', name: 'display_order', default: 0 })
+  displayOrder!: number;
+
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  color!: string | null;
+
+  @Column({ type: 'boolean', name: 'is_default', default: false })
+  isDefault!: boolean;
 }
