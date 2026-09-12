@@ -93,13 +93,9 @@ CREATE TABLE product_categories (
     code                 VARCHAR(50)  NOT NULL,
     name                 VARCHAR(255) NOT NULL,
     description          TEXT,
-    parent_id            UUID,
     hsn                  VARCHAR(15),
-    default_tax_slab     VARCHAR(10),
-    default_services     TEXT,
     display_order        INTEGER      NOT NULL DEFAULT 0,
     color                VARCHAR(20),
-    icon                 VARCHAR(50),
     is_default           BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active            BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date         BIGINT       NOT NULL,
@@ -107,7 +103,6 @@ CREATE TABLE product_categories (
     created_by           UUID,
     updated_by           UUID,
     CHECK (display_order >= 0),
-    CHECK (parent_id IS NULL OR parent_id <> product_category_id),
     CONSTRAINT fk_product_categories_organization FOREIGN KEY (organization_id)
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_product_categories_org_id   UNIQUE (organization_id, product_category_id),
@@ -134,10 +129,6 @@ CREATE TABLE taxes (
     cgst             NUMERIC(5,2) NOT NULL DEFAULT 0,
     sgst             NUMERIC(5,2) NOT NULL DEFAULT 0,
     igst             NUMERIC(5,2) NOT NULL DEFAULT 0,
-    tax_type         VARCHAR(20)  NOT NULL DEFAULT 'GST',  -- GST/VAT/Cess/TDS
-    hsn              VARCHAR(50),
-    effective_from   BIGINT,
-    apply_on_shipping BOOLEAN      NOT NULL DEFAULT FALSE,
     display_order    INTEGER      NOT NULL DEFAULT 0,
     color            VARCHAR(20),
     icon             VARCHAR(50),
@@ -208,26 +199,21 @@ CREATE TABLE products (
     tax_id               UUID,
     hsn                  VARCHAR(15),
     unit_id              UUID NOT NULL,
-    warranty_months      INTEGER,
-    warramty_type_id     UUID,
     stock                INTEGER      NOT NULL DEFAULT 0,
     reorder_level        INTEGER      NOT NULL DEFAULT 0,
     negative_stock_allowed BOOLEAN      NOT NULL DEFAULT FALSE,
     specs                JSONB,         -- [["Capacity","8 L"], ...]
+    warranty_months      INTEGER,
+    warranty_type_id     UUID,
     barcode_option       VARCHAR(10)  NOT NULL DEFAULT 'auto',  -- auto|manual
     barcode              VARCHAR(50),
     referral_reward_type VARCHAR(20),  -- Fixed Amount|Percentage
     referral_reward_value NUMERIC(12,2),
-    display_order        INTEGER      NOT NULL DEFAULT 0,
-    color                VARCHAR(20),
-    icon                 VARCHAR(50),
-    is_default           BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active            BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date         BIGINT       NOT NULL,
     updated_date         BIGINT       NOT NULL,
     created_by           UUID,
     updated_by           UUID,
-    CHECK (display_order >= 0),
     CHECK (mrp        >= 0),
     CHECK (sell_price  >= 0),
     CHECK (cost        >= 0),
@@ -247,7 +233,7 @@ CREATE TABLE products (
         REFERENCES taxes (organization_id, tax_id) ON DELETE SET NULL,
     CONSTRAINT fk_products_unit FOREIGN KEY (organization_id, unit_id)
         REFERENCES units (organization_id, unit_id) ON DELETE RESTRICT,
-    CONSTRAINT fk_products_warranty_type FOREIGN KEY (organization_id, warramty_type_id)
+    CONSTRAINT fk_products_warranty_type FOREIGN KEY (organization_id, warranty_type_id)
         REFERENCES warranty_types (organization_id, warranty_type_id) ON DELETE SET NULL,
     CONSTRAINT uq_products_org_id   UNIQUE (organization_id, product_id),
     CONSTRAINT uq_products_org_code UNIQUE (organization_id, code),
@@ -260,47 +246,10 @@ CREATE INDEX idx_products_category         ON products (organization_id, categor
 CREATE TRIGGER trg_products_ts BEFORE INSERT OR UPDATE ON products
     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
-
--- product_models [key=model, kind=productModel]
-CREATE TABLE product_models (
-    product_model_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id  UUID NOT NULL,
-    code             VARCHAR(50)  NOT NULL,
-    name             VARCHAR(255) NOT NULL,
-    description      TEXT,
-    product_id       UUID NOT NULL,
-    sku              VARCHAR(100),
-    price            NUMERIC(12,2) NOT NULL DEFAULT 0,
-    capacity         VARCHAR(50),
-    display_order    INTEGER      NOT NULL DEFAULT 0,
-    color            VARCHAR(20),
-    icon             VARCHAR(50),
-    is_default       BOOLEAN      NOT NULL DEFAULT FALSE,
-    is_active        BOOLEAN      NOT NULL DEFAULT TRUE,
-    created_date     BIGINT       NOT NULL,
-    updated_date     BIGINT       NOT NULL,
-    created_by       UUID,
-    updated_by       UUID,
-    CHECK (display_order >= 0),
-    CHECK (price >= 0),
-    CONSTRAINT fk_product_models_organization FOREIGN KEY (organization_id)
-        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
-    CONSTRAINT fk_product_models_product FOREIGN KEY (organization_id, product_id)
-        REFERENCES products (organization_id, product_id) ON DELETE CASCADE,
-    CONSTRAINT uq_product_models_org_id   UNIQUE (organization_id, product_model_id),
-    CONSTRAINT uq_product_models_org_code UNIQUE (organization_id, code)
-);
-CREATE INDEX idx_product_models_organization_id ON product_models (organization_id);
-CREATE INDEX idx_product_models_is_active        ON product_models (is_active);
-CREATE INDEX idx_product_models_product         ON product_models (organization_id, product_id);
-CREATE TRIGGER trg_product_models_ts BEFORE INSERT OR UPDATE ON product_models
-    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
-
 -- spare_parts [key=spare, kind=sparePart]
 CREATE TABLE spare_parts (
     spare_part_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id   UUID NOT NULL,
-    parent_product_id UUID,
     code              VARCHAR(50)  NOT NULL,
     name              VARCHAR(255) NOT NULL,
     description       TEXT,
@@ -311,32 +260,32 @@ CREATE TABLE spare_parts (
     sell_price        NUMERIC(12,2) NOT NULL DEFAULT 0,
     cost              NUMERIC(12,2) NOT NULL DEFAULT 0,
     stock             INTEGER      NOT NULL DEFAULT 0,
-    unit               VARCHAR(20),
+    reorder_level     INTEGER      NOT NULL DEFAULT 0,
+    negative_stock_allowed BOOLEAN      NOT NULL DEFAULT FALSE,
+    unit_id           UUID NOT NULL,
     tax_id            UUID,
     hsn               VARCHAR(15),
     barcode_option    VARCHAR(10)  NOT NULL DEFAULT 'auto',  -- auto|manual
     barcode           VARCHAR(50),
+    specs             JSONB,         -- [["Capacity","8 L"], ...]
     renewal_months    INTEGER,
     renewal_type      VARCHAR(20),   -- Time-based|Usage-based|None
-    display_order     INTEGER      NOT NULL DEFAULT 0,
-    color             VARCHAR(20),
-    icon              VARCHAR(50),
-    is_default        BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active         BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date      BIGINT       NOT NULL,
     updated_date      BIGINT       NOT NULL,
     created_by        UUID,
     updated_by        UUID,
-    CHECK (display_order >= 0),
     CHECK (sell_price >= 0),
     CHECK (cost >= 0),
     CHECK (stock >= 0),
     CHECK (barcode_option IN ('auto','manual')),
     CONSTRAINT fk_spare_parts_organization FOREIGN KEY (organization_id)
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
-    CONSTRAINT fk_products_brand FOREIGN KEY (organization_id, brand_id)
+    CONSTRAINT fk_spare_parts_brand FOREIGN KEY (organization_id, brand_id)
         REFERENCES brands (organization_id, brand_id) ON DELETE RESTRICT,
-    CONSTRAINT fk_products_color FOREIGN KEY (organization_id, color_id)
+    CONSTRAINT fk_spare_parts_unit FOREIGN KEY (organization_id, unit_id)
+        REFERENCES units (organization_id, unit_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_spare_parts_color FOREIGN KEY (organization_id, color_id)
         REFERENCES colors (organization_id, color_id) ON DELETE SET NULL,
     CONSTRAINT fk_spare_parts_tax FOREIGN KEY (organization_id, tax_id)
         REFERENCES taxes (organization_id, tax_id) ON DELETE SET NULL,
@@ -347,6 +296,7 @@ CREATE TABLE spare_parts (
 CREATE INDEX idx_spare_parts_organization_id ON spare_parts (organization_id);
 CREATE INDEX idx_spare_parts_is_active        ON spare_parts (is_active);
 CREATE INDEX idx_spare_parts_parent          ON spare_parts (organization_id, parent_product_id);
+CREATE INDEX idx_spare_parts_reorder_level   ON spare_parts (reorder_level);
 CREATE TRIGGER trg_spare_parts_ts BEFORE INSERT OR UPDATE ON spare_parts
     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
@@ -365,7 +315,6 @@ CREATE TABLE service_types (
     price            NUMERIC(12,2) NOT NULL DEFAULT 0,
     display_order    INTEGER      NOT NULL DEFAULT 0,
     color            VARCHAR(20),
-    icon             VARCHAR(50),
     is_default       BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active        BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date     BIGINT       NOT NULL,
@@ -393,7 +342,6 @@ CREATE TABLE complaint_types (
     description        TEXT,
     display_order       INTEGER      NOT NULL DEFAULT 0,
     color              VARCHAR(20),
-    icon               VARCHAR(50),
     is_default         BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active          BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date       BIGINT       NOT NULL,
@@ -420,7 +368,6 @@ CREATE TABLE service_statuses (
     description        TEXT,
     display_order       INTEGER      NOT NULL DEFAULT 0,
     color              VARCHAR(20),
-    icon               VARCHAR(50),
     is_default         BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active          BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date       BIGINT       NOT NULL,
@@ -448,7 +395,6 @@ CREATE TABLE skills (
     description      TEXT,
     display_order    INTEGER      NOT NULL DEFAULT 0,
     color            VARCHAR(20),
-    icon             VARCHAR(50),
     is_default       BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active        BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date     BIGINT       NOT NULL,
@@ -475,7 +421,6 @@ CREATE TABLE visit_types (
     description      TEXT,
     display_order    INTEGER      NOT NULL DEFAULT 0,
     color            VARCHAR(20),
-    icon             VARCHAR(50),
     is_default       BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active        BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date     BIGINT       NOT NULL,
@@ -512,8 +457,6 @@ CREATE TABLE amc_plans (
     include_under_warranty BOOLEAN     NOT NULL DEFAULT TRUE,
     display_order        INTEGER      NOT NULL DEFAULT 0,
     color                VARCHAR(20),
-    icon                 VARCHAR(50),
-    is_default           BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active            BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date         BIGINT       NOT NULL,
     updated_date         BIGINT       NOT NULL,
@@ -546,7 +489,6 @@ CREATE TABLE warranties (
     visits           INTEGER,
     display_order    INTEGER      NOT NULL DEFAULT 0,
     color            VARCHAR(20),
-    icon             VARCHAR(50),
     is_default       BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active        BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date     BIGINT       NOT NULL,
@@ -555,7 +497,6 @@ CREATE TABLE warranties (
     updated_by       UUID,
     CHECK (display_order >= 0),
     CHECK (visits IS NULL OR visits >= 0),
-    CHECK (coverage IS NULL OR coverage IN ('parts only','labor only','parts plus labor')),
     CONSTRAINT fk_warranties_organization FOREIGN KEY (organization_id)
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_warranties_org_id   UNIQUE (organization_id, warranty_id),
@@ -584,10 +525,7 @@ CREATE TABLE suppliers (
     address         TEXT,
     gstin           VARCHAR(15),
     supplier_type   VARCHAR(50),   -- Manufacturer|Distributor|Wholesaler|Importer|Sub-contractor
-    display_order   INTEGER      NOT NULL DEFAULT 0,
     color           VARCHAR(20),
-    icon            VARCHAR(50),
-    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date    BIGINT       NOT NULL,
     updated_date    BIGINT       NOT NULL,
@@ -605,67 +543,35 @@ CREATE TRIGGER trg_suppliers_ts BEFORE INSERT OR UPDATE ON suppliers
     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
 -- warehouses [key=warehouse, kind=warehouse]
-CREATE TABLE warehouses (
-    warehouse_id    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id UUID NOT NULL,
-    code            VARCHAR(50)  NOT NULL,
-    name            VARCHAR(255) NOT NULL,
-    description     TEXT,
-    address         TEXT,
-    incharge        VARCHAR(150),
-    capacity        VARCHAR(50),
-    display_order   INTEGER      NOT NULL DEFAULT 0,
-    color           VARCHAR(20),
-    icon            VARCHAR(50),
-    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
-    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
-    created_date    BIGINT       NOT NULL,
-    updated_date    BIGINT       NOT NULL,
-    created_by      UUID,
-    updated_by      UUID,
-    CHECK (display_order >= 0),
-    CONSTRAINT fk_warehouses_organization FOREIGN KEY (organization_id)
-        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
-    CONSTRAINT uq_warehouses_org_id   UNIQUE (organization_id, warehouse_id),
-    CONSTRAINT uq_warehouses_org_code UNIQUE (organization_id, code)
-);
-CREATE INDEX idx_warehouses_organization_id ON warehouses (organization_id);
-CREATE INDEX idx_warehouses_is_active        ON warehouses (is_active);
-CREATE TRIGGER trg_warehouses_ts BEFORE INSERT OR UPDATE ON warehouses
-    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+-- CREATE TABLE warehouses (
+--     warehouse_id    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+--     organization_id UUID NOT NULL,
+--     code            VARCHAR(50)  NOT NULL,
+--     name            VARCHAR(255) NOT NULL,
+--     description     TEXT,
+--     address         TEXT,
+--     incharge        VARCHAR(150),
+--     capacity        VARCHAR(50),
+--     display_order   INTEGER      NOT NULL DEFAULT 0,
+--     color           VARCHAR(20),
+--     icon            VARCHAR(50),
+--     is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+--     is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+--     created_date    BIGINT       NOT NULL,
+--     updated_date    BIGINT       NOT NULL,
+--     created_by      UUID,
+--     updated_by      UUID,
+--     CHECK (display_order >= 0),
+--     CONSTRAINT fk_warehouses_organization FOREIGN KEY (organization_id)
+--         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+--     CONSTRAINT uq_warehouses_org_id   UNIQUE (organization_id, warehouse_id),
+--     CONSTRAINT uq_warehouses_org_code UNIQUE (organization_id, code)
+-- );
+-- CREATE INDEX idx_warehouses_organization_id ON warehouses (organization_id);
+-- CREATE INDEX idx_warehouses_is_active        ON warehouses (is_active);
+-- CREATE TRIGGER trg_warehouses_ts BEFORE INSERT OR UPDATE ON warehouses
+--     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
-
--- barcodes [key=barcode, kind=barcode]
-CREATE TABLE barcodes (
-    barcode_id      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id UUID NOT NULL,
-    code            VARCHAR(50)  NOT NULL,
-    name            VARCHAR(255) NOT NULL,
-    description     TEXT,
-    product_sku     VARCHAR(100) NOT NULL,
-    barcode         VARCHAR(50)  NOT NULL,
-    barcode_type    VARCHAR(20),   -- Auto Generated|Enter Manually
-    display_order   INTEGER      NOT NULL DEFAULT 0,
-    color           VARCHAR(20),
-    icon            VARCHAR(50),
-    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
-    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
-    created_date    BIGINT       NOT NULL,
-    updated_date    BIGINT       NOT NULL,
-    created_by      UUID,
-    updated_by      UUID,
-    CHECK (display_order >= 0),
-    CHECK (barcode_type IS NULL OR barcode_type IN ('Auto Generated','Enter Manually')),
-    CONSTRAINT fk_barcodes_organization FOREIGN KEY (organization_id)
-        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
-    CONSTRAINT uq_barcodes_org_id   UNIQUE (organization_id, barcode_id),
-    CONSTRAINT uq_barcodes_org_code UNIQUE (organization_id, code),
-    CONSTRAINT uq_barcodes_org_barcode UNIQUE (organization_id, barcode)
-);
-CREATE INDEX idx_barcodes_organization_id ON barcodes (organization_id);
-CREATE INDEX idx_barcodes_is_active        ON barcodes (is_active);
-CREATE TRIGGER trg_barcodes_ts BEFORE INSERT OR UPDATE ON barcodes
-    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
 -- stock_adjustment_reasons [key=stk-reason, kind=stockAdjustmentReason]
 CREATE TABLE stock_adjustment_reasons (
@@ -676,7 +582,6 @@ CREATE TABLE stock_adjustment_reasons (
     description                TEXT,
     display_order              INTEGER      NOT NULL DEFAULT 0,
     color                      VARCHAR(20),
-    icon                       VARCHAR(50),
     is_default                 BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active                  BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date               BIGINT       NOT NULL,
@@ -700,44 +605,44 @@ CREATE TRIGGER trg_stock_adjustment_reasons_ts BEFORE INSERT OR UPDATE ON stock_
 -- =============================================================================
 
 -- discounts [key=disc-type, kind=discount]
-CREATE TABLE discounts (
-    discount_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id UUID NOT NULL,
-    code            VARCHAR(50)  NOT NULL,
-    name            VARCHAR(255) NOT NULL,
-    description     TEXT,
-    discount_type   VARCHAR(20)  NOT NULL DEFAULT 'Percentage', -- Percentage|Flat|Bulk
-    value           NUMERIC(12,2) NOT NULL DEFAULT 0,
-    min_qty         INTEGER      NOT NULL DEFAULT 1,
-    max_amount      NUMERIC(12,2) NOT NULL DEFAULT 0,
-    applies_to      VARCHAR(100),  -- All Products|Water Purifier|HVAC|...
-    valid_from      BIGINT,
-    valid_to        BIGINT,
-    stackable       BOOLEAN      NOT NULL DEFAULT FALSE,
-    auto_apply      BOOLEAN      NOT NULL DEFAULT FALSE,
-    display_order   INTEGER      NOT NULL DEFAULT 0,
-    color           VARCHAR(20),
-    icon            VARCHAR(50),
-    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
-    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
-    created_date    BIGINT       NOT NULL,
-    updated_date    BIGINT       NOT NULL,
-    created_by      UUID,
-    updated_by      UUID,
-    CHECK (display_order >= 0),
-    CHECK (value >= 0),
-    CHECK (min_qty >= 1),
-    CHECK (max_amount >= 0),
-    CHECK (discount_type IN ('Percentage','Flat','Bulk')),
-    CONSTRAINT fk_discounts_organization FOREIGN KEY (organization_id)
-        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
-    CONSTRAINT uq_discounts_org_id   UNIQUE (organization_id, discount_id),
-    CONSTRAINT uq_discounts_org_code UNIQUE (organization_id, code)
-);
-CREATE INDEX idx_discounts_organization_id ON discounts (organization_id);
-CREATE INDEX idx_discounts_is_active        ON discounts (is_active);
-CREATE TRIGGER trg_discounts_ts BEFORE INSERT OR UPDATE ON discounts
-    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+-- CREATE TABLE discounts (
+--     discount_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+--     organization_id UUID NOT NULL,
+--     code            VARCHAR(50)  NOT NULL,
+--     name            VARCHAR(255) NOT NULL,
+--     description     TEXT,
+--     discount_type   VARCHAR(20)  NOT NULL DEFAULT 'Percentage', -- Percentage|Flat|Bulk
+--     value           NUMERIC(12,2) NOT NULL DEFAULT 0,
+--     min_qty         INTEGER      NOT NULL DEFAULT 1,
+--     max_amount      NUMERIC(12,2) NOT NULL DEFAULT 0,
+--     applies_to      VARCHAR(100),  -- All Products|Water Purifier|HVAC|...
+--     valid_from      BIGINT,
+--     valid_to        BIGINT,
+--     stackable       BOOLEAN      NOT NULL DEFAULT FALSE,
+--     auto_apply      BOOLEAN      NOT NULL DEFAULT FALSE,
+--     display_order   INTEGER      NOT NULL DEFAULT 0,
+--     color           VARCHAR(20),
+--     icon            VARCHAR(50),
+--     is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+--     is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+--     created_date    BIGINT       NOT NULL,
+--     updated_date    BIGINT       NOT NULL,
+--     created_by      UUID,
+--     updated_by      UUID,
+--     CHECK (display_order >= 0),
+--     CHECK (value >= 0),
+--     CHECK (min_qty >= 1),
+--     CHECK (max_amount >= 0),
+--     CHECK (discount_type IN ('Percentage','Flat','Bulk')),
+--     CONSTRAINT fk_discounts_organization FOREIGN KEY (organization_id)
+--         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+--     CONSTRAINT uq_discounts_org_id   UNIQUE (organization_id, discount_id),
+--     CONSTRAINT uq_discounts_org_code UNIQUE (organization_id, code)
+-- );
+-- CREATE INDEX idx_discounts_organization_id ON discounts (organization_id);
+-- CREATE INDEX idx_discounts_is_active        ON discounts (is_active);
+-- CREATE TRIGGER trg_discounts_ts BEFORE INSERT OR UPDATE ON discounts
+--     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
 -- quotation_statuses [key=quot-status, kind=generic]
 CREATE TABLE quotation_statuses (
@@ -748,7 +653,6 @@ CREATE TABLE quotation_statuses (
     description          TEXT,
     display_order        INTEGER      NOT NULL DEFAULT 0,
     color                VARCHAR(20),
-    icon                 VARCHAR(50),
     is_default           BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active            BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date         BIGINT       NOT NULL,
@@ -775,7 +679,6 @@ CREATE TABLE sales_statuses (
     description      TEXT,
     display_order    INTEGER      NOT NULL DEFAULT 0,
     color            VARCHAR(20),
-    icon             VARCHAR(50),
     is_default       BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active        BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date     BIGINT       NOT NULL,
@@ -806,7 +709,6 @@ CREATE TABLE payment_modes (
     name                VARCHAR(255) NOT NULL,   -- Cash|UPI|Bank|Card
     description         TEXT,
     payment_type        VARCHAR(20)  NOT NULL,  -- Cash|UPI|Bank|Card
-    name_optional       VARCHAR(150),
     currency            VARCHAR(10)  NOT NULL DEFAULT 'INR',
     upi_id              VARCHAR(100),
     bank_name           VARCHAR(150),
@@ -818,8 +720,6 @@ CREATE TABLE payment_modes (
     instant_settlement  BOOLEAN      NOT NULL DEFAULT FALSE,
     display_order       INTEGER      NOT NULL DEFAULT 0,
     color               VARCHAR(20),
-    icon                VARCHAR(50),
-    is_default          BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active           BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date        BIGINT       NOT NULL,
     updated_date        BIGINT       NOT NULL,
@@ -847,7 +747,6 @@ CREATE TABLE expense_categories (
     description          TEXT,
     display_order        INTEGER      NOT NULL DEFAULT 0,
     color                VARCHAR(20),
-    icon                 VARCHAR(50),
     is_default           BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active            BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date         BIGINT       NOT NULL,
@@ -872,142 +771,103 @@ CREATE TRIGGER trg_expense_categories_ts BEFORE INSERT OR UPDATE ON expense_cate
 
 -- templates [key=tpl-email|tpl-wa, kind=template]
 --   Covers both Email Template Master and WhatsApp Template Master.
-CREATE TABLE templates (
-    template_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id UUID NOT NULL,
-    code            VARCHAR(50)  NOT NULL,
-    name            VARCHAR(255) NOT NULL,
-    description     TEXT,
-    channel         VARCHAR(20)  NOT NULL,   -- Email|SMS|WhatsApp
-    subject         VARCHAR(255),
-    body            TEXT,
-    language        VARCHAR(30)  NOT NULL DEFAULT 'English',
-    display_order   INTEGER      NOT NULL DEFAULT 0,
-    color           VARCHAR(20),
-    icon            VARCHAR(50),
-    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
-    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
-    created_date    BIGINT       NOT NULL,
-    updated_date    BIGINT       NOT NULL,
-    created_by      UUID,
-    updated_by      UUID,
-    CHECK (display_order >= 0),
-    CHECK (channel IN ('Email','SMS','WhatsApp')),
-    CONSTRAINT fk_templates_organization FOREIGN KEY (organization_id)
-        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
-    CONSTRAINT uq_templates_org_id   UNIQUE (organization_id, template_id),
-    CONSTRAINT uq_templates_org_code UNIQUE (organization_id, code)
-);
-CREATE INDEX idx_templates_organization_id ON templates (organization_id);
-CREATE INDEX idx_templates_is_active        ON templates (is_active);
-CREATE TRIGGER trg_templates_ts BEFORE INSERT OR UPDATE ON templates
-    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+-- CREATE TABLE templates (
+--     template_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+--     organization_id UUID NOT NULL,
+--     code            VARCHAR(50)  NOT NULL,
+--     name            VARCHAR(255) NOT NULL,
+--     description     TEXT,
+--     channel         VARCHAR(20)  NOT NULL,   -- Email|SMS|WhatsApp
+--     subject         VARCHAR(255),
+--     body            TEXT,
+--     language        VARCHAR(30)  NOT NULL DEFAULT 'English',
+--     display_order   INTEGER      NOT NULL DEFAULT 0,
+--     color           VARCHAR(20),
+--     icon            VARCHAR(50),
+--     is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+--     is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+--     created_date    BIGINT       NOT NULL,
+--     updated_date    BIGINT       NOT NULL,
+--     created_by      UUID,
+--     updated_by      UUID,
+--     CHECK (display_order >= 0),
+--     CHECK (channel IN ('Email','SMS','WhatsApp')),
+--     CONSTRAINT fk_templates_organization FOREIGN KEY (organization_id)
+--         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+--     CONSTRAINT uq_templates_org_id   UNIQUE (organization_id, template_id),
+--     CONSTRAINT uq_templates_org_code UNIQUE (organization_id, code)
+-- );
+-- CREATE INDEX idx_templates_organization_id ON templates (organization_id);
+-- CREATE INDEX idx_templates_is_active        ON templates (is_active);
+-- CREATE TRIGGER trg_templates_ts BEFORE INSERT OR UPDATE ON templates
+--     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
 -- =============================================================================
 -- DOCUMENT GROUP
 -- =============================================================================
 
 -- invoice_templates [key=inv-tpl, kind=generic]
-CREATE TABLE invoice_templates (
-    invoice_template_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id     UUID NOT NULL,
-    code                 VARCHAR(50)  NOT NULL,
-    name                 VARCHAR(255) NOT NULL,
-    description          TEXT,
-    template_type        VARCHAR(20),   -- Sales|Quotation|Purchase
-    layout               VARCHAR(20),   -- A4|Thermal|Letter
-    features             JSONB,
-    display_order        INTEGER      NOT NULL DEFAULT 0,
-    color                VARCHAR(20),
-    icon                 VARCHAR(50),
-    is_default           BOOLEAN      NOT NULL DEFAULT FALSE,
-    is_active            BOOLEAN      NOT NULL DEFAULT TRUE,
-    created_date         BIGINT       NOT NULL,
-    updated_date         BIGINT       NOT NULL,
-    created_by           UUID,
-    updated_by           UUID,
-    CHECK (display_order >= 0),
-    CHECK (template_type IS NULL OR template_type IN ('Sales','Quotation','Purchase')),
-    CHECK (layout IS NULL OR layout IN ('A4','Thermal','Letter')),
-    CONSTRAINT fk_invoice_templates_organization FOREIGN KEY (organization_id)
-        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
-    CONSTRAINT uq_invoice_templates_org_id   UNIQUE (organization_id, invoice_template_id),
-    CONSTRAINT uq_invoice_templates_org_code UNIQUE (organization_id, code)
-);
-CREATE INDEX idx_invoice_templates_organization_id ON invoice_templates (organization_id);
-CREATE INDEX idx_invoice_templates_is_active        ON invoice_templates (is_active);
-CREATE TRIGGER trg_invoice_templates_ts BEFORE INSERT OR UPDATE ON invoice_templates
-    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+-- CREATE TABLE invoice_templates (
+--     invoice_template_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+--     organization_id     UUID NOT NULL,
+--     code                 VARCHAR(50)  NOT NULL,
+--     name                 VARCHAR(255) NOT NULL,
+--     description          TEXT,
+--     template_type        VARCHAR(20),   -- Sales|Quotation|Purchase
+--     layout               VARCHAR(20),   -- A4|Thermal|Letter
+--     features             JSONB,
+--     display_order        INTEGER      NOT NULL DEFAULT 0,
+--     color                VARCHAR(20),
+--     icon                 VARCHAR(50),
+--     is_default           BOOLEAN      NOT NULL DEFAULT FALSE,
+--     is_active            BOOLEAN      NOT NULL DEFAULT TRUE,
+--     created_date         BIGINT       NOT NULL,
+--     updated_date         BIGINT       NOT NULL,
+--     created_by           UUID,
+--     updated_by           UUID,
+--     CHECK (display_order >= 0),
+--     CHECK (template_type IS NULL OR template_type IN ('Sales','Quotation','Purchase')),
+--     CHECK (layout IS NULL OR layout IN ('A4','Thermal','Letter')),
+--     CONSTRAINT fk_invoice_templates_organization FOREIGN KEY (organization_id)
+--         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+--     CONSTRAINT uq_invoice_templates_org_id   UNIQUE (organization_id, invoice_template_id),
+--     CONSTRAINT uq_invoice_templates_org_code UNIQUE (organization_id, code)
+-- );
+-- CREATE INDEX idx_invoice_templates_organization_id ON invoice_templates (organization_id);
+-- CREATE INDEX idx_invoice_templates_is_active        ON invoice_templates (is_active);
+-- CREATE TRIGGER trg_invoice_templates_ts BEFORE INSERT OR UPDATE ON invoice_templates
+--     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
 -- number_series [key=num-series, kind=generic]
-CREATE TABLE number_series (
-    number_series_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id   UUID NOT NULL,
-    code              VARCHAR(50)  NOT NULL,
-    name              VARCHAR(255) NOT NULL,
-    description       TEXT,
-    invoice_type       VARCHAR(20),   -- Invoice|Quotation|Service|Purchase
-    prefix            VARCHAR(20),
-    format            VARCHAR(100),  -- e.g. INV/2026/####
-    display_order     INTEGER      NOT NULL DEFAULT 0,
-    color             VARCHAR(20),
-    icon              VARCHAR(50),
-    is_default        BOOLEAN      NOT NULL DEFAULT FALSE,
-    is_active         BOOLEAN      NOT NULL DEFAULT TRUE,
-    created_date      BIGINT       NOT NULL,
-    updated_date      BIGINT       NOT NULL,
-    created_by        UUID,
-    updated_by        UUID,
-    CHECK (display_order >= 0),
-    CHECK (invoice_type IS NULL OR invoice_type IN ('Invoice','Quotation','Service','Purchase')),
-    CONSTRAINT fk_number_series_organization FOREIGN KEY (organization_id)
-        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
-    CONSTRAINT uq_number_series_org_id   UNIQUE (organization_id, number_series_id),
-    CONSTRAINT uq_number_series_org_code UNIQUE (organization_id, code)
-);
-CREATE INDEX idx_number_series_organization_id ON number_series (organization_id);
-CREATE INDEX idx_number_series_is_active        ON number_series (is_active);
-CREATE TRIGGER trg_number_series_ts BEFORE INSERT OR UPDATE ON number_series
-    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
-
-
--- =============================================================================
--- DESIGNATIONS (referenced in form components, kind=designation)
--- =============================================================================
-CREATE TABLE designations (
-    designation_id  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id UUID NOT NULL,
-    code             VARCHAR(50)  NOT NULL,
-    name             VARCHAR(255) NOT NULL,
-    description      TEXT,
-    display_order    INTEGER      NOT NULL DEFAULT 0,
-    color            VARCHAR(20),
-    icon             VARCHAR(50),
-    is_default       BOOLEAN      NOT NULL DEFAULT FALSE,
-    is_active        BOOLEAN      NOT NULL DEFAULT TRUE,
-    created_date     BIGINT       NOT NULL,
-    updated_date     BIGINT       NOT NULL,
-    created_by       UUID,
-    updated_by       UUID,
-    CHECK (display_order >= 0),
-    CONSTRAINT fk_designations_organization FOREIGN KEY (organization_id)
-        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
-    CONSTRAINT uq_designations_org_id   UNIQUE (organization_id, designation_id),
-    CONSTRAINT uq_designations_org_code UNIQUE (organization_id, code)
-);
-CREATE INDEX idx_designations_organization_id ON designations (organization_id);
-CREATE INDEX idx_designations_is_active        ON designations (is_active);
-CREATE TRIGGER trg_designations_ts BEFORE INSERT OR UPDATE ON designations
-    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
-
-
-
--- product_categories self-reference (parent must be in same org)
-ALTER TABLE product_categories
-    ADD CONSTRAINT fk_product_categories_parent
-        FOREIGN KEY (organization_id, parent_id)
-        REFERENCES product_categories (organization_id, product_category_id)
-        ON DELETE RESTRICT;
+-- CREATE TABLE number_series (
+--     number_series_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+--     organization_id   UUID NOT NULL,
+--     code              VARCHAR(50)  NOT NULL,
+--     name              VARCHAR(255) NOT NULL,
+--     description       TEXT,
+--     invoice_type       VARCHAR(20),   -- Invoice|Quotation|Service|Purchase
+--     prefix            VARCHAR(20),
+--     format            VARCHAR(100),  -- e.g. INV/2026/####
+--     display_order     INTEGER      NOT NULL DEFAULT 0,
+--     color             VARCHAR(20),
+--     icon              VARCHAR(50),
+--     is_default        BOOLEAN      NOT NULL DEFAULT FALSE,
+--     is_active         BOOLEAN      NOT NULL DEFAULT TRUE,
+--     created_date      BIGINT       NOT NULL,
+--     updated_date      BIGINT       NOT NULL,
+--     created_by        UUID,
+--     updated_by        UUID,
+--     CHECK (display_order >= 0),
+--     CHECK (invoice_type IS NULL OR invoice_type IN ('Invoice','Quotation','Service','Purchase')),
+--     CONSTRAINT fk_number_series_organization FOREIGN KEY (organization_id)
+--         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+--     CONSTRAINT uq_number_series_org_id   UNIQUE (organization_id, number_series_id),
+--     CONSTRAINT uq_number_series_org_code UNIQUE (organization_id, code)
+-- );
+-- CREATE INDEX idx_number_series_organization_id ON number_series (organization_id);
+-- CREATE INDEX idx_number_series_is_active        ON number_series (is_active);
+-- CREATE TRIGGER trg_number_series_ts BEFORE INSERT OR UPDATE ON number_series
+--     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
 
 -- =============================================================================
