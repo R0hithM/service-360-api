@@ -161,10 +161,6 @@
 						"type": "string",
 						"nullable": true
 					},
-					"icon": {
-						"type": "string",
-						"nullable": true
-					},
 					"isDefault": {
 						"type": "boolean"
 					},
@@ -249,7 +245,6 @@
 					"description",
 					"displayOrder",
 					"color",
-					"icon",
 					"isDefault",
 					"isActive",
 					"createdDate",
@@ -409,11 +404,6 @@
 						"nullable": true,
 						"description": "Optional hex or token color."
 					},
-					"icon": {
-						"type": "string",
-						"nullable": true,
-						"description": "Optional icon token."
-					},
 					"isDefault": {
 						"type": "boolean",
 						"description": "Whether this row is the default choice."
@@ -466,10 +456,6 @@
 						"format": "double"
 					},
 					"color": {
-						"type": "string",
-						"nullable": true
-					},
-					"icon": {
 						"type": "string",
 						"nullable": true
 					},

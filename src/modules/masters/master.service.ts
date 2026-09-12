@@ -21,7 +21,6 @@ const AUDIT_FIELDS: { prop: keyof MasterEntity | string; col: string }[] = [
   { prop: 'description', col: 'description' },
   { prop: 'displayOrder', col: 'display_order' },
   { prop: 'color', col: 'color' },
-  { prop: 'icon', col: 'icon' },
   { prop: 'isDefault', col: 'is_default' },
   { prop: 'isActive', col: 'is_active' },
   { prop: 'mainAreas', col: 'main_areas' },
@@ -138,7 +137,6 @@ export class MasterService {
       description: input.description ?? null,
       displayOrder: input.displayOrder ?? 0,
       color: input.color ?? null,
-      icon: input.icon ?? null,
       isDefault: input.isDefault ?? false,
       isActive: input.isActive ?? true,
       createdDate: now,
@@ -202,7 +200,6 @@ export class MasterService {
     if (input.description !== undefined) patch.description = input.description;
     if (input.displayOrder !== undefined) patch.displayOrder = input.displayOrder;
     if (input.color !== undefined) patch.color = input.color;
-    if (input.icon !== undefined) patch.icon = input.icon;
     if (input.isDefault !== undefined) patch.isDefault = input.isDefault;
     if (input.isActive !== undefined) patch.isActive = input.isActive;
     if (resource === 'locations' && input.mainAreas !== undefined) {
