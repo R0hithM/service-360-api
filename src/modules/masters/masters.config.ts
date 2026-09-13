@@ -103,6 +103,7 @@ export interface MasterResourceConfig {
   pk: string;
   entity: EntityTarget<MasterEntity>;
   extraKind: MasterExtraKind;
+  codePrefix: string;
   hasDisplayOrder: boolean;
   hasColor: boolean;
   hasIsDefault: boolean;
@@ -113,6 +114,7 @@ function standard(
   tableName: string,
   pk: string,
   entity: EntityTarget<MasterEntity>,
+  codePrefix: string,
   extraKind: MasterExtraKind = 'none',
 ): MasterResourceConfig {
   return {
@@ -120,6 +122,7 @@ function standard(
     pk,
     entity,
     extraKind,
+    codePrefix,
     hasDisplayOrder: true,
     hasColor: true,
     hasIsDefault: true,
@@ -128,49 +131,53 @@ function standard(
 }
 
 export const MASTER_CONFIGS: Record<MasterResourceKey, MasterResourceConfig> = {
-  locations: standard('locations', 'locationId', Location, 'location'),
-  colors: standard('colors', 'colorId', Color),
+  locations: standard('locations', 'locationId', Location, 'LOC', 'location'),
+  colors: standard('colors', 'colorId', Color, 'CLR'),
   'customer-categories': standard(
     'customer_categories',
     'customerCategoryId',
     CustomerCategory,
+    'CCT',
   ),
-  'customer-types': standard('customer_types', 'customerTypeId', CustomerType),
-  'customer-tags': standard('customer_tags', 'customerTagId', CustomerTag),
-  'lead-sources': standard('lead_sources', 'leadSourceId', LeadSource, 'lead-source'),
-  'lead-statuses': standard('lead_statuses', 'leadStatusId', LeadStatus),
-  'follow-up-types': standard('follow_up_types', 'followUpTypeId', FollowUpType),
-  'follow-up-results': standard('follow_up_results', 'followUpResultId', FollowUpResult),
-  priorities: standard('priorities', 'priorityId', Priority),
-  'lost-reasons': standard('lost_reasons', 'lostReasonId', LostReason),
-  brands: standard('brands', 'brandId', Brand),
-  units: standard('units', 'unitId', Unit),
+  'customer-types': standard('customer_types', 'customerTypeId', CustomerType, 'CTP'),
+  'customer-tags': standard('customer_tags', 'customerTagId', CustomerTag, 'TAG'),
+  'lead-sources': standard('lead_sources', 'leadSourceId', LeadSource, 'SRC', 'lead-source'),
+  'lead-statuses': standard('lead_statuses', 'leadStatusId', LeadStatus, 'LST'),
+  'follow-up-types': standard('follow_up_types', 'followUpTypeId', FollowUpType, 'FUT'),
+  'follow-up-results': standard('follow_up_results', 'followUpResultId', FollowUpResult, 'FUR'),
+  priorities: standard('priorities', 'priorityId', Priority, 'PRI'),
+  'lost-reasons': standard('lost_reasons', 'lostReasonId', LostReason, 'LSR'),
+  brands: standard('brands', 'brandId', Brand, 'BRD'),
+  units: standard('units', 'unitId', Unit, 'UNT'),
   'product-categories': standard(
     'product_categories',
     'productCategoryId',
     ProductCategory,
+    'PCT',
     'product-category',
   ),
-  'warranty-types': standard('warranty_types', 'warrantyTypeId', WarrantyType),
-  'service-types': standard('service_types', 'serviceTypeId', ServiceType, 'service-type'),
-  'complaint-types': standard('complaint_types', 'complaintTypeId', ComplaintType),
-  'service-statuses': standard('service_statuses', 'serviceStatusId', ServiceStatus),
-  skills: standard('skills', 'skillId', Skill),
-  'visit-types': standard('visit_types', 'visitTypeId', VisitType),
+  'warranty-types': standard('warranty_types', 'warrantyTypeId', WarrantyType, 'WTY'),
+  'service-types': standard('service_types', 'serviceTypeId', ServiceType, 'SVT', 'service-type'),
+  'complaint-types': standard('complaint_types', 'complaintTypeId', ComplaintType, 'CPT'),
+  'service-statuses': standard('service_statuses', 'serviceStatusId', ServiceStatus, 'SST'),
+  skills: standard('skills', 'skillId', Skill, 'SKL'),
+  'visit-types': standard('visit_types', 'visitTypeId', VisitType, 'VST'),
   'stock-adjustment-reasons': standard(
     'stock_adjustment_reasons',
     'stockAdjustmentReasonId',
     StockAdjustmentReason,
+    'SAR',
   ),
-  'quotation-statuses': standard('quotation_statuses', 'quotationStatusId', QuotationStatus),
-  'sales-statuses': standard('sales_statuses', 'salesStatusId', SalesStatus),
-  'expense-categories': standard('expense_categories', 'expenseCategoryId', ExpenseCategory),
-  taxes: standard('taxes', 'taxId', Tax, 'tax'),
+  'quotation-statuses': standard('quotation_statuses', 'quotationStatusId', QuotationStatus, 'QST'),
+  'sales-statuses': standard('sales_statuses', 'salesStatusId', SalesStatus, 'SLS'),
+  'expense-categories': standard('expense_categories', 'expenseCategoryId', ExpenseCategory, 'EXC'),
+  taxes: standard('taxes', 'taxId', Tax, 'TAX', 'tax'),
   products: {
     tableName: 'products',
     pk: 'productId',
     entity: Product,
     extraKind: 'product',
+    codePrefix: 'PRD',
     hasDisplayOrder: false,
     hasColor: false,
     hasIsDefault: false,
@@ -181,15 +188,16 @@ export const MASTER_CONFIGS: Record<MasterResourceKey, MasterResourceConfig> = {
     pk: 'sparePartId',
     entity: SparePart,
     extraKind: 'spare-part',
+    codePrefix: 'SPR',
     hasDisplayOrder: false,
     hasColor: false,
     hasIsDefault: false,
     searchSku: true,
   },
-  'amc-plans': standard('amc_plans', 'amcPlanId', AmcPlan, 'amc-plan'),
-  warranties: standard('warranties', 'warrantyId', Warranty, 'warranty'),
-  suppliers: standard('suppliers', 'supplierId', Supplier, 'supplier'),
-  'payment-modes': standard('payment_modes', 'paymentModeId', PaymentMode, 'payment-mode'),
+  'amc-plans': standard('amc_plans', 'amcPlanId', AmcPlan, 'AMC', 'amc-plan'),
+  warranties: standard('warranties', 'warrantyId', Warranty, 'WRT', 'warranty'),
+  suppliers: standard('suppliers', 'supplierId', Supplier, 'SPL', 'supplier'),
+  'payment-modes': standard('payment_modes', 'paymentModeId', PaymentMode, 'PMD', 'payment-mode'),
 };
 
 export function isSpecializedMaster(resource: MasterResourceKey): boolean {

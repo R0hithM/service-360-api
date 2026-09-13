@@ -11,7 +11,7 @@ import {
   MasterResourceConfig,
   MasterResourceKey,
 } from './masters.config';
-import { AUDIT_FIELDS, buildCreateRow, buildUpdatePatch } from './masters.mapper';
+import { AUDIT_FIELDS, buildUpdatePatch } from './masters.mapper';
 import {
   CreateMasterInput,
   ListMastersQuery,
@@ -126,21 +126,13 @@ export class MasterService {
     const config = MASTER_CONFIGS[resource];
     const now = unixSeconds();
     await this.assertForeignKeys(config, organizationId, input);
-    const row = buildCreateRow(config, organizationId, userId, now, input);
-    const fieldChanges = diffMasterFields({}, row);
     try {
       const saved = await this.masterRepository.createWithAudit(
-        config.entity,
-        row,
-        {
-          organizationId,
-          masterTable: config.tableName,
-          action: 'INSERT',
-          fieldChanges,
-          performedBy: userId,
-          performedDate: now,
-        },
-        config.pk,
+        config,
+        organizationId,
+        userId,
+        now,
+        input,
       );
       return toRecord(saved);
     } catch (error) {

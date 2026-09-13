@@ -2,7 +2,10 @@ import { Service } from 'typedi';
 import { EntityTarget, FindOptionsWhere } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { MasterAuditLog, MasterFieldChanges } from '../../models/entities/master-audit-log';
-import { MasterEntity } from './masters.config';
+import { allocateNextMasterCode } from './master-code';
+import { MasterEntity, MasterResourceConfig } from './masters.config';
+import { AUDIT_FIELDS, buildCreateRow } from './masters.mapper';
+import { CreateMasterInput } from './masters.schema';
 
 export interface MasterListFilter {
   organizationId: string;
@@ -77,16 +80,34 @@ export class MasterRepository {
   }
 
   createWithAudit(
-    entity: EntityTarget<MasterEntity>,
-    row: Partial<MasterEntity>,
-    audit: Omit<MasterAuditWrite, 'recordId'>,
-    pk: string,
+    config: MasterResourceConfig,
+    organizationId: string,
+    userId: string,
+    now: number,
+    input: CreateMasterInput,
   ): Promise<MasterEntity> {
     return dbConfig.transaction(async (manager) => {
-      const saved = await manager.getRepository(entity).save(row as MasterEntity);
+      const code = await allocateNextMasterCode(manager, config, organizationId);
+      const row = buildCreateRow(config, organizationId, userId, now, input, code);
+      const saved = await manager.getRepository(config.entity).save(row as MasterEntity);
+      const fieldChanges: MasterFieldChanges = { code: { old: null, new: code } };
+      for (const { prop, col } of AUDIT_FIELDS) {
+        if (prop === 'code') {
+          continue;
+        }
+        const value = row[String(prop)];
+        if (value !== undefined) {
+          fieldChanges[col] = { old: null, new: value ?? null };
+        }
+      }
       await manager.getRepository(MasterAuditLog).save({
-        ...audit,
-        recordId: String(saved[pk]),
+        organizationId,
+        masterTable: config.tableName,
+        action: 'INSERT',
+        fieldChanges,
+        performedBy: userId,
+        performedDate: now,
+        recordId: String(saved[config.pk]),
       });
       return saved;
     });

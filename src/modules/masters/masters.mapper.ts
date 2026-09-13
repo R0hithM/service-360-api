@@ -280,10 +280,11 @@ export function buildCreateRow(
   userId: string,
   now: number,
   input: CreateMasterInput,
+  code: string,
 ): Partial<MasterEntity> {
   const row: Partial<MasterEntity> = {
     organizationId,
-    code: input.code,
+    code,
     name: input.name,
     description: input.description ?? null,
     isActive: input.isActive ?? true,
@@ -311,7 +312,6 @@ export function buildUpdatePatch(
   input: UpdateMasterInput,
 ): Partial<MasterEntity> {
   const patch: Partial<MasterEntity> = { updatedBy: userId };
-  if (input.code !== undefined) patch.code = input.code;
   if (input.name !== undefined) patch.name = input.name;
   if (input.description !== undefined) patch.description = input.description;
   if (config.hasDisplayOrder && input.displayOrder !== undefined) {

@@ -318,10 +318,6 @@
 			},
 			"CreateLocationInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters)."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -358,7 +354,6 @@
 					}
 				},
 				"required": [
-					"code",
 					"name"
 				],
 				"type": "object",
@@ -366,9 +361,6 @@
 			},
 			"UpdateLocationInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -527,10 +519,6 @@
 			},
 			"CreateLeadSourceInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters)."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -568,7 +556,6 @@
 					}
 				},
 				"required": [
-					"code",
 					"name"
 				],
 				"type": "object",
@@ -576,9 +563,6 @@
 			},
 			"UpdateLeadSourceInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -721,10 +705,6 @@
 			},
 			"CreateProductCategoryInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters)."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -758,7 +738,6 @@
 					}
 				},
 				"required": [
-					"code",
 					"name"
 				],
 				"type": "object",
@@ -766,9 +745,6 @@
 			},
 			"UpdateProductCategoryInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -907,10 +883,6 @@
 			},
 			"CreateServiceTypeInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters)."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -944,7 +916,6 @@
 					}
 				},
 				"required": [
-					"code",
 					"name"
 				],
 				"type": "object",
@@ -952,9 +923,6 @@
 			},
 			"UpdateServiceTypeInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -1108,10 +1076,6 @@
 			},
 			"CreateTaxInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters)."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -1157,7 +1121,6 @@
 					}
 				},
 				"required": [
-					"code",
 					"name"
 				],
 				"type": "object",
@@ -1165,9 +1128,6 @@
 			},
 			"UpdateTaxInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -1416,9 +1376,6 @@
 			},
 			"CreateProductInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -1514,7 +1471,6 @@
 					}
 				},
 				"required": [
-					"code",
 					"name",
 					"sku",
 					"unitId"
@@ -1524,9 +1480,6 @@
 			},
 			"UpdateProductInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -1809,9 +1762,6 @@
 			},
 			"CreateSparePartInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -1894,7 +1844,6 @@
 					}
 				},
 				"required": [
-					"code",
 					"name",
 					"sku",
 					"unitId"
@@ -1904,9 +1853,6 @@
 			},
 			"UpdateSparePartInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -2131,10 +2077,6 @@
 			},
 			"CreateAmcPlanInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters)."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -2187,7 +2129,6 @@
 					}
 				},
 				"required": [
-					"code",
 					"name"
 				],
 				"type": "object",
@@ -2195,9 +2136,6 @@
 			},
 			"UpdateAmcPlanInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -2366,10 +2304,6 @@
 			},
 			"CreateWarrantyInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters)."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -2412,7 +2346,6 @@
 					}
 				},
 				"required": [
-					"code",
 					"name"
 				],
 				"type": "object",
@@ -2420,9 +2353,6 @@
 			},
 			"UpdateWarrantyInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -2609,10 +2539,6 @@
 			},
 			"CreateSupplierInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters)."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -2670,7 +2596,6 @@
 					}
 				},
 				"required": [
-					"code",
 					"name"
 				],
 				"type": "object",
@@ -2678,9 +2603,6 @@
 			},
 			"UpdateSupplierInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -2894,10 +2816,6 @@
 			},
 			"CreatePaymentModeInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters)."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -2964,7 +2882,6 @@
 					}
 				},
 				"required": [
-					"code",
 					"name",
 					"paymentType"
 				],
@@ -2973,9 +2890,6 @@
 			},
 			"UpdatePaymentModeInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -3224,12 +3138,8 @@
 				]
 			},
 			"CreateSimpleMasterInput": {
-				"description": "Request body for creating a 13-column lookup master.",
+				"description": "Request body for creating a 13-column lookup master. Code is assigned by the server.",
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters)."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -3259,18 +3169,14 @@
 					}
 				},
 				"required": [
-					"code",
 					"name"
 				],
 				"type": "object",
 				"additionalProperties": false
 			},
 			"UpdateSimpleMasterInput": {
-				"description": "Request body for updating a 13-column lookup master (all fields optional).",
+				"description": "Request body for updating a 13-column lookup master (all fields optional). Code cannot be changed.",
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -3609,7 +3515,7 @@
 					}
 				},
 				"tags": [
-					"Masters / locations"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -3668,7 +3574,7 @@
 					}
 				},
 				"tags": [
-					"Masters / locations"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -3707,7 +3613,7 @@
 					}
 				},
 				"tags": [
-					"Masters / locations"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -3742,7 +3648,7 @@
 					}
 				},
 				"tags": [
-					"Masters / locations"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -3775,7 +3681,7 @@
 					}
 				},
 				"tags": [
-					"Masters / locations"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -3818,7 +3724,7 @@
 					}
 				},
 				"tags": [
-					"Masters / locations"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -3853,7 +3759,7 @@
 					}
 				},
 				"tags": [
-					"Masters / lead-sources"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -3912,7 +3818,7 @@
 					}
 				},
 				"tags": [
-					"Masters / lead-sources"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -3951,7 +3857,7 @@
 					}
 				},
 				"tags": [
-					"Masters / lead-sources"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -3986,7 +3892,7 @@
 					}
 				},
 				"tags": [
-					"Masters / lead-sources"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4019,7 +3925,7 @@
 					}
 				},
 				"tags": [
-					"Masters / lead-sources"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4062,7 +3968,7 @@
 					}
 				},
 				"tags": [
-					"Masters / lead-sources"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4097,7 +4003,7 @@
 					}
 				},
 				"tags": [
-					"Masters / product-categories"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4156,7 +4062,7 @@
 					}
 				},
 				"tags": [
-					"Masters / product-categories"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4195,7 +4101,7 @@
 					}
 				},
 				"tags": [
-					"Masters / product-categories"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4230,7 +4136,7 @@
 					}
 				},
 				"tags": [
-					"Masters / product-categories"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4263,7 +4169,7 @@
 					}
 				},
 				"tags": [
-					"Masters / product-categories"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4306,7 +4212,7 @@
 					}
 				},
 				"tags": [
-					"Masters / product-categories"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4341,7 +4247,7 @@
 					}
 				},
 				"tags": [
-					"Masters / service-types"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4400,7 +4306,7 @@
 					}
 				},
 				"tags": [
-					"Masters / service-types"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4439,7 +4345,7 @@
 					}
 				},
 				"tags": [
-					"Masters / service-types"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4474,7 +4380,7 @@
 					}
 				},
 				"tags": [
-					"Masters / service-types"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4507,7 +4413,7 @@
 					}
 				},
 				"tags": [
-					"Masters / service-types"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4550,7 +4456,7 @@
 					}
 				},
 				"tags": [
-					"Masters / service-types"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4585,7 +4491,7 @@
 					}
 				},
 				"tags": [
-					"Masters / taxes"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4644,7 +4550,7 @@
 					}
 				},
 				"tags": [
-					"Masters / taxes"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4683,7 +4589,7 @@
 					}
 				},
 				"tags": [
-					"Masters / taxes"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4718,7 +4624,7 @@
 					}
 				},
 				"tags": [
-					"Masters / taxes"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4751,7 +4657,7 @@
 					}
 				},
 				"tags": [
-					"Masters / taxes"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4794,7 +4700,7 @@
 					}
 				},
 				"tags": [
-					"Masters / taxes"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4829,7 +4735,7 @@
 					}
 				},
 				"tags": [
-					"Masters / products"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4888,7 +4794,7 @@
 					}
 				},
 				"tags": [
-					"Masters / products"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4927,7 +4833,7 @@
 					}
 				},
 				"tags": [
-					"Masters / products"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4962,7 +4868,7 @@
 					}
 				},
 				"tags": [
-					"Masters / products"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -4995,7 +4901,7 @@
 					}
 				},
 				"tags": [
-					"Masters / products"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5038,7 +4944,7 @@
 					}
 				},
 				"tags": [
-					"Masters / products"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5073,7 +4979,7 @@
 					}
 				},
 				"tags": [
-					"Masters / spare-parts"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5132,7 +5038,7 @@
 					}
 				},
 				"tags": [
-					"Masters / spare-parts"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5171,7 +5077,7 @@
 					}
 				},
 				"tags": [
-					"Masters / spare-parts"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5206,7 +5112,7 @@
 					}
 				},
 				"tags": [
-					"Masters / spare-parts"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5239,7 +5145,7 @@
 					}
 				},
 				"tags": [
-					"Masters / spare-parts"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5282,7 +5188,7 @@
 					}
 				},
 				"tags": [
-					"Masters / spare-parts"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5317,7 +5223,7 @@
 					}
 				},
 				"tags": [
-					"Masters / amc-plans"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5376,7 +5282,7 @@
 					}
 				},
 				"tags": [
-					"Masters / amc-plans"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5415,7 +5321,7 @@
 					}
 				},
 				"tags": [
-					"Masters / amc-plans"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5450,7 +5356,7 @@
 					}
 				},
 				"tags": [
-					"Masters / amc-plans"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5483,7 +5389,7 @@
 					}
 				},
 				"tags": [
-					"Masters / amc-plans"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5526,7 +5432,7 @@
 					}
 				},
 				"tags": [
-					"Masters / amc-plans"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5561,7 +5467,7 @@
 					}
 				},
 				"tags": [
-					"Masters / warranties"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5620,7 +5526,7 @@
 					}
 				},
 				"tags": [
-					"Masters / warranties"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5659,7 +5565,7 @@
 					}
 				},
 				"tags": [
-					"Masters / warranties"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5694,7 +5600,7 @@
 					}
 				},
 				"tags": [
-					"Masters / warranties"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5727,7 +5633,7 @@
 					}
 				},
 				"tags": [
-					"Masters / warranties"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5770,7 +5676,7 @@
 					}
 				},
 				"tags": [
-					"Masters / warranties"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5805,7 +5711,7 @@
 					}
 				},
 				"tags": [
-					"Masters / suppliers"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5864,7 +5770,7 @@
 					}
 				},
 				"tags": [
-					"Masters / suppliers"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5903,7 +5809,7 @@
 					}
 				},
 				"tags": [
-					"Masters / suppliers"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5938,7 +5844,7 @@
 					}
 				},
 				"tags": [
-					"Masters / suppliers"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -5971,7 +5877,7 @@
 					}
 				},
 				"tags": [
-					"Masters / suppliers"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -6014,7 +5920,7 @@
 					}
 				},
 				"tags": [
-					"Masters / suppliers"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -6049,7 +5955,7 @@
 					}
 				},
 				"tags": [
-					"Masters / payment-modes"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -6108,7 +6014,7 @@
 					}
 				},
 				"tags": [
-					"Masters / payment-modes"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -6147,7 +6053,7 @@
 					}
 				},
 				"tags": [
-					"Masters / payment-modes"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -6182,7 +6088,7 @@
 					}
 				},
 				"tags": [
-					"Masters / payment-modes"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -6215,7 +6121,7 @@
 					}
 				},
 				"tags": [
-					"Masters / payment-modes"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -6258,7 +6164,7 @@
 					}
 				},
 				"tags": [
-					"Masters / payment-modes"
+					"Masters (individual)"
 				],
 				"security": [
 					{
@@ -6293,7 +6199,7 @@
 					}
 				},
 				"tags": [
-					"Masters (common 13-column)"
+					"Masters (common)"
 				],
 				"security": [
 					{
@@ -6360,7 +6266,7 @@
 					}
 				},
 				"tags": [
-					"Masters (common 13-column)"
+					"Masters (common)"
 				],
 				"security": [
 					{
@@ -6408,7 +6314,7 @@
 					}
 				},
 				"tags": [
-					"Masters (common 13-column)"
+					"Masters (common)"
 				],
 				"security": [
 					{
@@ -6451,7 +6357,7 @@
 					}
 				},
 				"tags": [
-					"Masters (common 13-column)"
+					"Masters (common)"
 				],
 				"security": [
 					{
@@ -6492,7 +6398,7 @@
 					}
 				},
 				"tags": [
-					"Masters (common 13-column)"
+					"Masters (common)"
 				],
 				"security": [
 					{
@@ -6551,7 +6457,7 @@
 					}
 				},
 				"tags": [
-					"Masters (common 13-column)"
+					"Masters (common)"
 				],
 				"security": [
 					{
