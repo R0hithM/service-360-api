@@ -309,6 +309,18 @@ export interface MasterListResult {
   data: MasterRecord[];
 }
 
+/** Aggregate counts for a single master resource within an organization. */
+export interface MasterCounts {
+  /** Total number of rows for the organization. */
+  total: number;
+  /** Rows where `is_active` is true. */
+  active: number;
+  /** Rows where `is_active` is false. */
+  inactive: number;
+  /** Rows where `is_default` is true (always 0 for tables without the column). */
+  default: number;
+}
+
 /** One master_audit_log row. */
 export interface MasterAuditRecord {
   auditId: string;

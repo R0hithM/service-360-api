@@ -58,6 +58,28 @@ function mountResource(resource: MasterResourceKey): Router {
     }
   });
 
+  resourceRouter.get('/counts', async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const result = isSpecializedMaster(resource)
+        ? await specializedMastersController.countsByResource(
+            resource as SpecializedMasterResourceKey,
+            organizationId,
+          )
+        : await mastersController.counts(
+            resource as SimpleMasterResourceKey,
+            organizationId,
+          );
+      res.json(result);
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(new ApiError('Masters.counts', error instanceof Error ? error.message : String(error)));
+    }
+  });
+
   resourceRouter.get(
     '/:id/audit',
     validate({ params: mastersSchemas.idParams }),

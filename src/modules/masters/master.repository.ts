@@ -79,6 +79,52 @@ export class MasterRepository {
     return { data, totalElements };
   }
 
+  /**
+   * Returns aggregate counts for a master resource scoped to the given
+   * organization. When the table has no `is_default` column the `default`
+   * count is reported as 0.
+   */
+  async counts(
+    entity: EntityTarget<MasterEntity>,
+    organizationId: string,
+    hasIsDefault: boolean,
+  ): Promise<{ total: number; active: number; inactive: number; defaultCount: number }> {
+    const qb = dbConfig
+      .getRepository(entity)
+      .createQueryBuilder('e')
+      .select('COUNT(*)', 'total')
+      .addSelect(
+        `SUM(CASE WHEN e.isActive = TRUE THEN 1 ELSE 0 END)`,
+        'active',
+      )
+      .addSelect(
+        `SUM(CASE WHEN e.isActive = FALSE THEN 1 ELSE 0 END)`,
+        'inactive',
+      )
+      .where('e.organizationId = :organizationId', { organizationId });
+
+    if (hasIsDefault) {
+      qb.addSelect(
+        `SUM(CASE WHEN e.isDefault = TRUE THEN 1 ELSE 0 END)`,
+        'defaultCount',
+      );
+    }
+
+    const raw = (await qb.getRawOne()) as {
+      total: string;
+      active: string | null;
+      inactive: string | null;
+      defaultCount?: string | null;
+    };
+
+    return {
+      total: Number(raw.total) || 0,
+      active: Number(raw.active) || 0,
+      inactive: Number(raw.inactive) || 0,
+      defaultCount: hasIsDefault ? Number(raw.defaultCount) || 0 : 0,
+    };
+  }
+
   createWithAudit(
     config: MasterResourceConfig,
     organizationId: string,

@@ -3,7 +3,7 @@ import { Service } from 'typedi';
 import { PAGINATION } from '../../config/constants';
 import { MasterService } from './master.service';
 import { SpecializedMasterResourceKey } from './masters.config';
-import { CreateMasterInput, MasterAuditRecord, UpdateMasterInput } from './masters.schema';
+import { CreateMasterInput, MasterAuditRecord, MasterCounts, UpdateMasterInput } from './masters.schema';
 import {
   AmcPlanListResult,
   AmcPlanRecord,
@@ -734,7 +734,114 @@ export class SpecializedMastersController {
     return { success };
   }
 
+  @Get('locations/counts')
+  public async countsLocations(
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterCounts> {
+    return this.masterService.counts('locations', organizationId);
+  }
+
+  @Get('lead-sources/counts')
+  public async countsLeadSources(
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterCounts> {
+    return this.masterService.counts('lead-sources', organizationId);
+  }
+
+  @Get('product-categories/counts')
+  public async countsProductCategories(
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterCounts> {
+    return this.masterService.counts('product-categories', organizationId);
+  }
+
+  @Get('service-types/counts')
+  public async countsServiceTypes(
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterCounts> {
+    return this.masterService.counts('service-types', organizationId);
+  }
+
+  @Get('taxes/counts')
+  public async countsTaxes(
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterCounts> {
+    return this.masterService.counts('taxes', organizationId);
+  }
+
+  @Get('products/counts')
+  public async countsProducts(
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterCounts> {
+    return this.masterService.counts('products', organizationId);
+  }
+
+  @Get('spare-parts/counts')
+  public async countsSpareParts(
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterCounts> {
+    return this.masterService.counts('spare-parts', organizationId);
+  }
+
+  @Get('amc-plans/counts')
+  public async countsAmcPlans(
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterCounts> {
+    return this.masterService.counts('amc-plans', organizationId);
+  }
+
+  @Get('warranties/counts')
+  public async countsWarranties(
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterCounts> {
+    return this.masterService.counts('warranties', organizationId);
+  }
+
+  @Get('suppliers/counts')
+  public async countsSuppliers(
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterCounts> {
+    return this.masterService.counts('suppliers', organizationId);
+  }
+
+  @Get('payment-modes/counts')
+  public async countsPaymentModes(
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterCounts> {
+    return this.masterService.counts('payment-modes', organizationId);
+  }
+
   /** Express router entry — dispatches to the typed resource methods above. */
+  public countsByResource(
+    resource: SpecializedMasterResourceKey,
+    organizationId = '',
+  ): Promise<MasterCounts> {
+    switch (resource) {
+      case 'locations':
+        return this.countsLocations(organizationId);
+      case 'lead-sources':
+        return this.countsLeadSources(organizationId);
+      case 'product-categories':
+        return this.countsProductCategories(organizationId);
+      case 'service-types':
+        return this.countsServiceTypes(organizationId);
+      case 'taxes':
+        return this.countsTaxes(organizationId);
+      case 'products':
+        return this.countsProducts(organizationId);
+      case 'spare-parts':
+        return this.countsSpareParts(organizationId);
+      case 'amc-plans':
+        return this.countsAmcPlans(organizationId);
+      case 'warranties':
+        return this.countsWarranties(organizationId);
+      case 'suppliers':
+        return this.countsSuppliers(organizationId);
+      case 'payment-modes':
+        return this.countsPaymentModes(organizationId);
+    }
+  }
+
   public listByResource(
     resource: SpecializedMasterResourceKey,
     page?: number,

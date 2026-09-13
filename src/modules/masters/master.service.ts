@@ -15,6 +15,7 @@ import {
   CreateMasterInput,
   ListMastersQuery,
   MasterAuditRecord,
+  MasterCounts,
   MasterListResult,
   MasterRecord,
   UpdateMasterInput,
@@ -92,6 +93,16 @@ export class MasterService {
       pageSize: query.limit,
       data: data.map(toRecord),
     };
+  }
+
+  async counts(resource: MasterResourceKey, organizationId: string): Promise<MasterCounts> {
+    const config = MASTER_CONFIGS[resource];
+    const result = await this.masterRepository.counts(
+      config.entity,
+      organizationId,
+      config.hasIsDefault,
+    );
+    return { total: result.total, active: result.active, inactive: result.inactive, default: result.defaultCount };
   }
 
   async getById(
