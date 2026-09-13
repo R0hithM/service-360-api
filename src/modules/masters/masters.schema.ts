@@ -351,10 +351,37 @@ export const masterIdParamsSchema: z.ZodType<MasterIdParams> = z.object({
 
 const optionalUuid = z.string().uuid().nullable().optional();
 
+function normalizeMasterCreateBody(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return value;
+  }
+  const body = { ...(value as Record<string, unknown>) };
+  if (body.displayOrder === undefined && body.order !== undefined) {
+    body.displayOrder = body.order;
+  }
+  if (typeof body.code === 'string') {
+    const trimmed = body.code.trim();
+    if (trimmed.length === 0) {
+      delete body.code;
+    } else {
+      body.code = trimmed;
+    }
+  }
+  if (body.isActive === undefined && typeof body.status === 'string') {
+    body.isActive = body.status === 'Active';
+  }
+  delete body.icon;
+  delete body.images;
+  delete body.meta;
+  delete body.status;
+  delete body.order;
+  return body;
+}
+
 const genericCreateShape = {
   name: z.string().min(1, 'Name is required').max(255),
   description: z.string().nullable().optional(),
-  displayOrder: z.number().int().min(0).optional(),
+  displayOrder: z.coerce.number().int().min(0).optional(),
   color: z.string().max(20).nullable().optional(),
   isDefault: z.boolean().optional(),
   isActive: z.boolean().optional(),
@@ -381,10 +408,15 @@ const productLikeUpdateBase = {
   isActive: z.boolean().optional(),
 };
 
-export const createMasterSchema: z.ZodType<CreateSimpleMasterInput> = z.object(genericCreateShape);
+function createBodySchema<T>(shape: z.ZodRawShape): z.ZodType<T> {
+  return z.preprocess(normalizeMasterCreateBody, z.object(shape)) as unknown as z.ZodType<T>;
+}
+
+export const createMasterSchema: z.ZodType<CreateSimpleMasterInput> =
+  createBodySchema<CreateSimpleMasterInput>(genericCreateShape);
 export const updateMasterSchema: z.ZodType<UpdateSimpleMasterInput> = z.object(genericUpdateShape);
 
-export const createLocationSchema: z.ZodType<CreateMasterInput> = z.object({
+export const createLocationSchema: z.ZodType<CreateMasterInput> = createBodySchema<CreateMasterInput>({
   ...genericCreateShape,
   mainAreas: z.array(z.string()).nullable().optional(),
 });
@@ -393,7 +425,7 @@ export const updateLocationSchema: z.ZodType<UpdateMasterInput> = z.object({
   mainAreas: z.array(z.string()).nullable().optional(),
 });
 
-export const createLeadSourceSchema: z.ZodType<CreateMasterInput> = z.object({
+export const createLeadSourceSchema: z.ZodType<CreateMasterInput> = createBodySchema<CreateMasterInput>({
   ...genericCreateShape,
   referencePerson: z.string().max(150).nullable().optional(),
   referencePhone: z.string().max(20).nullable().optional(),
@@ -404,7 +436,7 @@ export const updateLeadSourceSchema: z.ZodType<UpdateMasterInput> = z.object({
   referencePhone: z.string().max(20).nullable().optional(),
 });
 
-export const createProductCategorySchema: z.ZodType<CreateMasterInput> = z.object({
+export const createProductCategorySchema: z.ZodType<CreateMasterInput> = createBodySchema<CreateMasterInput>({
   ...genericCreateShape,
   hsn: z.string().max(15).nullable().optional(),
 });
@@ -413,7 +445,7 @@ export const updateProductCategorySchema: z.ZodType<UpdateMasterInput> = z.objec
   hsn: z.string().max(15).nullable().optional(),
 });
 
-export const createServiceTypeSchema: z.ZodType<CreateMasterInput> = z.object({
+export const createServiceTypeSchema: z.ZodType<CreateMasterInput> = createBodySchema<CreateMasterInput>({
   ...genericCreateShape,
   price: z.number().min(0).optional(),
 });
@@ -422,7 +454,7 @@ export const updateServiceTypeSchema: z.ZodType<UpdateMasterInput> = z.object({
   price: z.number().min(0).optional(),
 });
 
-export const createTaxSchema: z.ZodType<CreateMasterInput> = z.object({
+export const createTaxSchema: z.ZodType<CreateMasterInput> = createBodySchema<CreateMasterInput>({
   ...genericCreateShape,
   rate: z.number().min(0).optional(),
   cgst: z.number().min(0).optional(),
@@ -460,7 +492,7 @@ const productFields = {
   referralRewardValue: z.number().min(0).nullable().optional(),
 };
 
-export const createProductSchema: z.ZodType<CreateMasterInput> = z.object({
+export const createProductSchema: z.ZodType<CreateMasterInput> = createBodySchema<CreateMasterInput>({
   ...productLikeCreateBase,
   ...productFields,
 });
@@ -488,7 +520,7 @@ export const updateProductSchema: z.ZodType<UpdateMasterInput> = z.object({
   referralRewardValue: z.number().min(0).nullable().optional(),
 });
 
-export const createSparePartSchema: z.ZodType<CreateMasterInput> = z.object({
+export const createSparePartSchema: z.ZodType<CreateMasterInput> = createBodySchema<CreateMasterInput>({
   ...productLikeCreateBase,
   sku: z.string().min(1, 'SKU is required').max(100),
   brandId: optionalUuid,
@@ -529,7 +561,7 @@ export const updateSparePartSchema: z.ZodType<UpdateMasterInput> = z.object({
   renewalType: z.enum(['Time-based', 'Usage-based', 'None']).nullable().optional(),
 });
 
-export const createAmcPlanSchema: z.ZodType<CreateMasterInput> = z.object({
+export const createAmcPlanSchema: z.ZodType<CreateMasterInput> = createBodySchema<CreateMasterInput>({
   ...genericCreateShape,
   visits: z.number().int().min(0).optional(),
   price: z.number().min(0).optional(),
@@ -546,7 +578,7 @@ export const updateAmcPlanSchema: z.ZodType<UpdateMasterInput> = z.object({
   includeUnderWarranty: z.boolean().optional(),
 });
 
-export const createWarrantySchema: z.ZodType<CreateMasterInput> = z.object({
+export const createWarrantySchema: z.ZodType<CreateMasterInput> = createBodySchema<CreateMasterInput>({
   ...genericCreateShape,
   duration: z.string().max(30).nullable().optional(),
   coverage: z.string().max(50).nullable().optional(),
@@ -559,7 +591,7 @@ export const updateWarrantySchema: z.ZodType<UpdateMasterInput> = z.object({
   visits: z.number().int().min(0).nullable().optional(),
 });
 
-export const createSupplierSchema: z.ZodType<CreateMasterInput> = z.object({
+export const createSupplierSchema: z.ZodType<CreateMasterInput> = createBodySchema<CreateMasterInput>({
   ...genericCreateShape,
   contactPerson: z.string().max(150).nullable().optional(),
   phone: z.string().max(20).nullable().optional(),
@@ -584,7 +616,7 @@ export const updateSupplierSchema: z.ZodType<UpdateMasterInput> = z.object({
     .optional(),
 });
 
-export const createPaymentModeSchema: z.ZodType<CreateMasterInput> = z.object({
+export const createPaymentModeSchema: z.ZodType<CreateMasterInput> = createBodySchema<CreateMasterInput>({
   ...genericCreateShape,
   paymentType: z.enum(['Cash', 'UPI', 'Bank', 'Card']),
   currency: z.string().max(10).optional(),

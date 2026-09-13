@@ -182,6 +182,7 @@ export class MasterService {
               performedDate: now,
             }
           : null,
+        { clearOtherDefaults: Boolean(config.hasIsDefault && patch.isDefault === true) },
       );
       return toRecord(saved);
     } catch (error) {

@@ -5,7 +5,7 @@ node_modules/
 dist/
 
 # generated
-# src/generated/
+src/generated/
 
 # environment
 .env
