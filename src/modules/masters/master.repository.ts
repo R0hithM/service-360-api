@@ -1,5 +1,5 @@
 import { Service } from 'typedi';
-import { EntityTarget, FindOptionsWhere } from 'typeorm';
+import { EntityManager, EntityTarget, FindOptionsWhere } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { MasterAuditLog, MasterFieldChanges } from '../../models/entities/master-audit-log';
 import { MasterEntity } from './masters.config';
@@ -105,15 +105,13 @@ export class MasterRepository {
     payload: Partial<MasterEntity>,
     audit: Omit<MasterAuditWrite, 'recordId'>,
     pk: string,
+    options?: { clearOtherDefaults?: boolean },
   ): Promise<MasterEntity> {
     return dbConfig.transaction(async (manager) => {
-      const repository = manager.getRepository(entity);
-      const created = repository.create(payload as MasterEntity);
-      const saved = await repository.save(created);
-      const recordId = saved[pk];
-      if (recordId === undefined || recordId === null || String(recordId).length === 0) {
-        throw new Error('Persisted master record is missing its primary key');
+      if (options?.clearOtherDefaults && row.organizationId) {
+        await this.clearOtherDefaults(manager, entity, row.organizationId);
       }
+      const saved = await manager.getRepository(entity).save(row as MasterEntity);
       await manager.getRepository(MasterAuditLog).save({
         ...audit,
         recordId: String(recordId),
@@ -129,8 +127,12 @@ export class MasterRepository {
     id: string,
     patch: Partial<MasterEntity>,
     audit: MasterAuditWrite | null,
+    options?: { clearOtherDefaults?: boolean },
   ): Promise<MasterEntity> {
     return dbConfig.transaction(async (manager) => {
+      if (options?.clearOtherDefaults) {
+        await this.clearOtherDefaults(manager, entity, organizationId, { pk, id });
+      }
       await manager.getRepository(entity).update(
         { organizationId, [pk]: id } as FindOptionsWhere<MasterEntity>,
         patch,
@@ -143,5 +145,28 @@ export class MasterRepository {
       }
       return updated;
     });
+  }
+
+  /**
+   * Ensures at most one default per organization by clearing is_default on
+   * every other row. When `except` is omitted (create), all current defaults
+   * in the org are cleared.
+   */
+  private async clearOtherDefaults(
+    manager: EntityManager,
+    entity: EntityTarget<MasterEntity>,
+    organizationId: string,
+    except?: { pk: string; id: string },
+  ): Promise<void> {
+    const metadata = manager.getRepository(entity).metadata;
+    const tableName = metadata.tableName;
+    const params: unknown[] = [organizationId];
+    let sql = `UPDATE "${tableName}" SET is_default = FALSE WHERE organization_id = $1 AND is_default = TRUE`;
+    if (except) {
+      const pkName = metadata.findColumnWithPropertyName(except.pk)?.databaseName ?? except.pk;
+      params.push(except.id);
+      sql += ` AND "${pkName}" <> $2`;
+    }
+    await manager.query(sql, params);
   }
 }
