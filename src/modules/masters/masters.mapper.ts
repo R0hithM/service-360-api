@@ -283,7 +283,7 @@ export function buildCreateRow(
 ): Partial<MasterEntity> {
   const row: Partial<MasterEntity> = {
     organizationId,
-    code: input.code,
+    code: input.code ?? '',
     name: input.name,
     description: input.description ?? null,
     isActive: input.isActive ?? true,

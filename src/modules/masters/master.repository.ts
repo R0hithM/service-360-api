@@ -76,21 +76,45 @@ export class MasterRepository {
     return { data, totalElements };
   }
 
+  async nextCode(
+    entity: EntityTarget<MasterEntity>,
+    organizationId: string,
+    prefix: string,
+  ): Promise<string> {
+    const records = await dbConfig
+      .getRepository(entity)
+      .createQueryBuilder('e')
+      .select('e.code', 'code')
+      .where('e.organizationId = :organizationId', { organizationId })
+      .getRawMany<Record<string, string>>();
+
+    const pattern = new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\d+)$`, 'i');
+    let maxSerial = 0;
+    for (const record of records) {
+      const code = record.code ?? record.e_code ?? Object.values(record)[0];
+      const match = String(code ?? '').match(pattern);
+      if (match) {
+        maxSerial = Math.max(maxSerial, Number.parseInt(match[1], 10));
+      }
+    }
+    return `${prefix}${String(maxSerial + 1).padStart(3, '0')}`;
+  }
+
   createWithAudit(
     entity: EntityTarget<MasterEntity>,
-    row: Partial<MasterEntity>,
+    payload: Partial<MasterEntity>,
     audit: Omit<MasterAuditWrite, 'recordId'>,
     pk: string,
     options?: { clearOtherDefaults?: boolean },
   ): Promise<MasterEntity> {
     return dbConfig.transaction(async (manager) => {
-      if (options?.clearOtherDefaults && row.organizationId) {
-        await this.clearOtherDefaults(manager, entity, row.organizationId);
+      if (options?.clearOtherDefaults && audit.organizationId) {
+        await this.clearOtherDefaults(manager, entity, audit.organizationId);
       }
-      const saved = await manager.getRepository(entity).save(row as MasterEntity);
+      const saved = await manager.getRepository(entity).save(payload as MasterEntity);
       await manager.getRepository(MasterAuditLog).save({
         ...audit,
-        recordId: String(saved[pk]),
+        recordId: String((saved as MasterEntity)[pk]),
       });
       return saved;
     });

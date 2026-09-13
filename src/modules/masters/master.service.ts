@@ -125,13 +125,17 @@ export class MasterService {
   ): Promise<MasterRecord> {
     const config = MASTER_CONFIGS[resource];
     const now = unixSeconds();
-    await this.assertForeignKeys(config, organizationId, input);
-    const row = buildCreateRow(config, organizationId, userId, now, input);
-    const fieldChanges = diffMasterFields({}, row);
+    const code = input.code?.trim()
+      ? input.code.trim()
+      : await this.masterRepository.nextCode(config.entity, organizationId, config.codePrefix);
+    const payload: CreateMasterInput = { ...input, code };
+    await this.assertForeignKeys(config, organizationId, payload);
+    const record = buildCreateRow(config, organizationId, userId, now, payload);
+    const fieldChanges = diffMasterFields({}, record);
     try {
       const saved = await this.masterRepository.createWithAudit(
         config.entity,
-        row,
+        record,
         {
           organizationId,
           masterTable: config.tableName,
@@ -141,7 +145,7 @@ export class MasterService {
           performedDate: now,
         },
         config.pk,
-        { clearOtherDefaults: Boolean(config.hasIsDefault && row.isDefault) },
+        { clearOtherDefaults: Boolean(config.hasIsDefault && record.isDefault === true) },
       );
       return toRecord(saved);
     } catch (error) {
