@@ -145,7 +145,7 @@ export class MasterService {
           performedDate: now,
         },
         config.pk,
-        { clearOtherDefaults: Boolean(config.hasIsDefault && row.isDefault) },
+        { clearOtherDefaults: Boolean(config.hasIsDefault && record.isDefault === true) },
       );
       return toRecord(saved);
     } catch (error) {

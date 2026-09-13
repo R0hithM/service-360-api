@@ -108,13 +108,13 @@ export class MasterRepository {
     options?: { clearOtherDefaults?: boolean },
   ): Promise<MasterEntity> {
     return dbConfig.transaction(async (manager) => {
-      if (options?.clearOtherDefaults && row.organizationId) {
-        await this.clearOtherDefaults(manager, entity, row.organizationId);
+      if (options?.clearOtherDefaults && audit.organizationId) {
+        await this.clearOtherDefaults(manager, entity, audit.organizationId);
       }
-      const saved = await manager.getRepository(entity).save(row as MasterEntity);
+      const saved = await manager.getRepository(entity).save(payload as MasterEntity);
       await manager.getRepository(MasterAuditLog).save({
         ...audit,
-        recordId: String(recordId),
+        recordId: String((saved as MasterEntity)[pk]),
       });
       return saved;
     });
