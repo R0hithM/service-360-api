@@ -71,11 +71,10 @@ export class AuthRepository {
         });
         await manager.save(organization);
 
-        // Seed the default master rows (the 13 "ready" master tables owned by
-        // POSTGRES_DB.sql that have seed data in masters_schema.sql) for this
-        // new organization. Runs inside the same transaction so it is atomic
-        // with org/role/user creation. The SP is idempotent (ON CONFLICT DO
-        // NOTHING), so a retry with a different slug is safe.
+        // Seed default master rows for this new organization. Runs inside the
+        // same transaction so it is atomic with org/role/user creation. The SP
+        // is idempotent (ON CONFLICT DO NOTHING), so a retry with a different
+        // slug is safe.
         await manager.query('CALL sp_seed_organization_masters($1)', [
           organization.organizationId,
         ]);

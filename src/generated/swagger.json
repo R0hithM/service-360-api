@@ -137,8 +137,7 @@
 				"type": "object",
 				"additionalProperties": false
 			},
-			"MasterRecord": {
-				"description": "Tenant-scoped master row returned by CRUD endpoints.",
+			"LocationRecord": {
 				"properties": {
 					"organizationId": {
 						"type": "string"
@@ -158,10 +157,6 @@
 						"format": "double"
 					},
 					"color": {
-						"type": "string",
-						"nullable": true
-					},
-					"icon": {
 						"type": "string",
 						"nullable": true
 					},
@@ -190,55 +185,11 @@
 					"locationId": {
 						"type": "string"
 					},
-					"colorId": {
-						"type": "string"
-					},
-					"customerCategoryId": {
-						"type": "string"
-					},
-					"customerTypeId": {
-						"type": "string"
-					},
-					"customerTagId": {
-						"type": "string"
-					},
-					"leadSourceId": {
-						"type": "string"
-					},
-					"leadStatusId": {
-						"type": "string"
-					},
-					"followUpTypeId": {
-						"type": "string"
-					},
-					"followUpResultId": {
-						"type": "string"
-					},
-					"priorityId": {
-						"type": "string"
-					},
-					"lostReasonId": {
-						"type": "string"
-					},
-					"brandId": {
-						"type": "string"
-					},
-					"unitId": {
-						"type": "string"
-					},
 					"mainAreas": {
 						"items": {
 							"type": "string"
 						},
 						"type": "array",
-						"nullable": true
-					},
-					"referencePerson": {
-						"type": "string",
-						"nullable": true
-					},
-					"referencePhone": {
-						"type": "string",
 						"nullable": true
 					}
 				},
@@ -249,19 +200,19 @@
 					"description",
 					"displayOrder",
 					"color",
-					"icon",
 					"isDefault",
 					"isActive",
 					"createdDate",
 					"updatedDate",
 					"createdBy",
-					"updatedBy"
+					"updatedBy",
+					"locationId",
+					"mainAreas"
 				],
 				"type": "object",
 				"additionalProperties": false
 			},
-			"MasterListResult": {
-				"description": "Paginated master list.",
+			"LocationListResult": {
 				"properties": {
 					"totalPages": {
 						"type": "number",
@@ -281,7 +232,7 @@
 					},
 					"data": {
 						"items": {
-							"$ref": "#/components/schemas/MasterRecord"
+							"$ref": "#/components/schemas/LocationRecord"
 						},
 						"type": "array"
 					}
@@ -295,24 +246,6 @@
 				],
 				"type": "object",
 				"additionalProperties": false
-			},
-			"MasterResourceKey": {
-				"type": "string",
-				"enum": [
-					"locations",
-					"colors",
-					"customer-categories",
-					"customer-types",
-					"customer-tags",
-					"lead-sources",
-					"lead-statuses",
-					"follow-up-types",
-					"follow-up-results",
-					"priorities",
-					"lost-reasons",
-					"brands",
-					"units"
-				]
 			},
 			"Record_string._old-unknown--new-unknown__": {
 				"properties": {},
@@ -383,8 +316,7 @@
 				"type": "object",
 				"additionalProperties": false
 			},
-			"CreateMasterInput": {
-				"description": "Request body for creating a master row. Extra fields apply to specific resources.",
+			"CreateLocationInput": {
 				"properties": {
 					"code": {
 						"type": "string",
@@ -409,11 +341,6 @@
 						"nullable": true,
 						"description": "Optional hex or token color."
 					},
-					"icon": {
-						"type": "string",
-						"nullable": true,
-						"description": "Optional icon token."
-					},
 					"isDefault": {
 						"type": "boolean",
 						"description": "Whether this row is the default choice."
@@ -427,18 +354,7 @@
 							"type": "string"
 						},
 						"type": "array",
-						"nullable": true,
-						"description": "Location main areas (locations only)."
-					},
-					"referencePerson": {
-						"type": "string",
-						"nullable": true,
-						"description": "Lead source reference person (lead-sources only)."
-					},
-					"referencePhone": {
-						"type": "string",
-						"nullable": true,
-						"description": "Lead source reference phone (lead-sources only)."
+						"nullable": true
 					}
 				},
 				"required": [
@@ -448,8 +364,7 @@
 				"type": "object",
 				"additionalProperties": false
 			},
-			"UpdateMasterInput": {
-				"description": "Request body for updating a master row (all fields optional).",
+			"UpdateLocationInput": {
 				"properties": {
 					"code": {
 						"type": "string"
@@ -469,10 +384,6 @@
 						"type": "string",
 						"nullable": true
 					},
-					"icon": {
-						"type": "string",
-						"nullable": true
-					},
 					"isDefault": {
 						"type": "boolean"
 					},
@@ -485,6 +396,70 @@
 						},
 						"type": "array",
 						"nullable": true
+					}
+				},
+				"type": "object",
+				"additionalProperties": false
+			},
+			"MasterSoftDeleteResult": {
+				"properties": {
+					"success": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"success"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"LeadSourceRecord": {
+				"properties": {
+					"organizationId": {
+						"type": "string"
+					},
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"createdDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"updatedDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"createdBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"updatedBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"leadSourceId": {
+						"type": "string"
 					},
 					"referencePerson": {
 						"type": "string",
@@ -493,6 +468,2829 @@
 					"referencePhone": {
 						"type": "string",
 						"nullable": true
+					}
+				},
+				"required": [
+					"organizationId",
+					"code",
+					"name",
+					"description",
+					"displayOrder",
+					"color",
+					"isDefault",
+					"isActive",
+					"createdDate",
+					"updatedDate",
+					"createdBy",
+					"updatedBy",
+					"leadSourceId",
+					"referencePerson",
+					"referencePhone"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"LeadSourceListResult": {
+				"properties": {
+					"totalPages": {
+						"type": "number",
+						"format": "double"
+					},
+					"totalElements": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageOffset": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageSize": {
+						"type": "number",
+						"format": "double"
+					},
+					"data": {
+						"items": {
+							"$ref": "#/components/schemas/LeadSourceRecord"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"totalPages",
+					"totalElements",
+					"pageOffset",
+					"pageSize",
+					"data"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"CreateLeadSourceInput": {
+				"properties": {
+					"code": {
+						"type": "string",
+						"description": "Unique code within the organization (1–50 characters)."
+					},
+					"name": {
+						"type": "string",
+						"description": "Display name (1–255 characters)."
+					},
+					"description": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional description."
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double",
+						"description": "Sort order (>= 0)."
+					},
+					"color": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional hex or token color."
+					},
+					"isDefault": {
+						"type": "boolean",
+						"description": "Whether this row is the default choice."
+					},
+					"isActive": {
+						"type": "boolean",
+						"description": "Whether this row is active."
+					},
+					"referencePerson": {
+						"type": "string",
+						"nullable": true
+					},
+					"referencePhone": {
+						"type": "string",
+						"nullable": true
+					}
+				},
+				"required": [
+					"code",
+					"name"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"UpdateLeadSourceInput": {
+				"properties": {
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"referencePerson": {
+						"type": "string",
+						"nullable": true
+					},
+					"referencePhone": {
+						"type": "string",
+						"nullable": true
+					}
+				},
+				"type": "object",
+				"additionalProperties": false
+			},
+			"ProductCategoryRecord": {
+				"properties": {
+					"organizationId": {
+						"type": "string"
+					},
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"createdDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"updatedDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"createdBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"updatedBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"productCategoryId": {
+						"type": "string"
+					},
+					"hsn": {
+						"type": "string",
+						"nullable": true
+					}
+				},
+				"required": [
+					"organizationId",
+					"code",
+					"name",
+					"description",
+					"displayOrder",
+					"color",
+					"isDefault",
+					"isActive",
+					"createdDate",
+					"updatedDate",
+					"createdBy",
+					"updatedBy",
+					"productCategoryId",
+					"hsn"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"ProductCategoryListResult": {
+				"properties": {
+					"totalPages": {
+						"type": "number",
+						"format": "double"
+					},
+					"totalElements": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageOffset": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageSize": {
+						"type": "number",
+						"format": "double"
+					},
+					"data": {
+						"items": {
+							"$ref": "#/components/schemas/ProductCategoryRecord"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"totalPages",
+					"totalElements",
+					"pageOffset",
+					"pageSize",
+					"data"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"CreateProductCategoryInput": {
+				"properties": {
+					"code": {
+						"type": "string",
+						"description": "Unique code within the organization (1–50 characters)."
+					},
+					"name": {
+						"type": "string",
+						"description": "Display name (1–255 characters)."
+					},
+					"description": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional description."
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double",
+						"description": "Sort order (>= 0)."
+					},
+					"color": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional hex or token color."
+					},
+					"isDefault": {
+						"type": "boolean",
+						"description": "Whether this row is the default choice."
+					},
+					"isActive": {
+						"type": "boolean",
+						"description": "Whether this row is active."
+					},
+					"hsn": {
+						"type": "string",
+						"nullable": true
+					}
+				},
+				"required": [
+					"code",
+					"name"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"UpdateProductCategoryInput": {
+				"properties": {
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"hsn": {
+						"type": "string",
+						"nullable": true
+					}
+				},
+				"type": "object",
+				"additionalProperties": false
+			},
+			"ServiceTypeRecord": {
+				"properties": {
+					"organizationId": {
+						"type": "string"
+					},
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"createdDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"updatedDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"createdBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"updatedBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"serviceTypeId": {
+						"type": "string"
+					},
+					"price": {
+						"type": "number",
+						"format": "double"
+					}
+				},
+				"required": [
+					"organizationId",
+					"code",
+					"name",
+					"description",
+					"displayOrder",
+					"color",
+					"isDefault",
+					"isActive",
+					"createdDate",
+					"updatedDate",
+					"createdBy",
+					"updatedBy",
+					"serviceTypeId",
+					"price"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"ServiceTypeListResult": {
+				"properties": {
+					"totalPages": {
+						"type": "number",
+						"format": "double"
+					},
+					"totalElements": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageOffset": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageSize": {
+						"type": "number",
+						"format": "double"
+					},
+					"data": {
+						"items": {
+							"$ref": "#/components/schemas/ServiceTypeRecord"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"totalPages",
+					"totalElements",
+					"pageOffset",
+					"pageSize",
+					"data"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"CreateServiceTypeInput": {
+				"properties": {
+					"code": {
+						"type": "string",
+						"description": "Unique code within the organization (1–50 characters)."
+					},
+					"name": {
+						"type": "string",
+						"description": "Display name (1–255 characters)."
+					},
+					"description": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional description."
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double",
+						"description": "Sort order (>= 0)."
+					},
+					"color": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional hex or token color."
+					},
+					"isDefault": {
+						"type": "boolean",
+						"description": "Whether this row is the default choice."
+					},
+					"isActive": {
+						"type": "boolean",
+						"description": "Whether this row is active."
+					},
+					"price": {
+						"type": "number",
+						"format": "double"
+					}
+				},
+				"required": [
+					"code",
+					"name"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"UpdateServiceTypeInput": {
+				"properties": {
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"price": {
+						"type": "number",
+						"format": "double"
+					}
+				},
+				"type": "object",
+				"additionalProperties": false
+			},
+			"TaxRecord": {
+				"properties": {
+					"organizationId": {
+						"type": "string"
+					},
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"createdDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"updatedDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"createdBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"updatedBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"taxId": {
+						"type": "string"
+					},
+					"rate": {
+						"type": "number",
+						"format": "double"
+					},
+					"cgst": {
+						"type": "number",
+						"format": "double"
+					},
+					"sgst": {
+						"type": "number",
+						"format": "double"
+					},
+					"igst": {
+						"type": "number",
+						"format": "double"
+					}
+				},
+				"required": [
+					"organizationId",
+					"code",
+					"name",
+					"description",
+					"displayOrder",
+					"color",
+					"isDefault",
+					"isActive",
+					"createdDate",
+					"updatedDate",
+					"createdBy",
+					"updatedBy",
+					"taxId",
+					"rate",
+					"cgst",
+					"sgst",
+					"igst"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"TaxListResult": {
+				"properties": {
+					"totalPages": {
+						"type": "number",
+						"format": "double"
+					},
+					"totalElements": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageOffset": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageSize": {
+						"type": "number",
+						"format": "double"
+					},
+					"data": {
+						"items": {
+							"$ref": "#/components/schemas/TaxRecord"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"totalPages",
+					"totalElements",
+					"pageOffset",
+					"pageSize",
+					"data"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"CreateTaxInput": {
+				"properties": {
+					"code": {
+						"type": "string",
+						"description": "Unique code within the organization (1–50 characters)."
+					},
+					"name": {
+						"type": "string",
+						"description": "Display name (1–255 characters)."
+					},
+					"description": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional description."
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double",
+						"description": "Sort order (>= 0)."
+					},
+					"color": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional hex or token color."
+					},
+					"isDefault": {
+						"type": "boolean",
+						"description": "Whether this row is the default choice."
+					},
+					"isActive": {
+						"type": "boolean",
+						"description": "Whether this row is active."
+					},
+					"rate": {
+						"type": "number",
+						"format": "double"
+					},
+					"cgst": {
+						"type": "number",
+						"format": "double"
+					},
+					"sgst": {
+						"type": "number",
+						"format": "double"
+					},
+					"igst": {
+						"type": "number",
+						"format": "double"
+					}
+				},
+				"required": [
+					"code",
+					"name"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"UpdateTaxInput": {
+				"properties": {
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"rate": {
+						"type": "number",
+						"format": "double"
+					},
+					"cgst": {
+						"type": "number",
+						"format": "double"
+					},
+					"sgst": {
+						"type": "number",
+						"format": "double"
+					},
+					"igst": {
+						"type": "number",
+						"format": "double"
+					}
+				},
+				"type": "object",
+				"additionalProperties": false
+			},
+			"BarcodeOption": {
+				"type": "string",
+				"enum": [
+					"auto",
+					"manual"
+				]
+			},
+			"ReferralRewardType": {
+				"type": "string",
+				"enum": [
+					"Fixed Amount",
+					"Percentage"
+				]
+			},
+			"ProductRecord": {
+				"properties": {
+					"productId": {
+						"type": "string"
+					},
+					"organizationId": {
+						"type": "string"
+					},
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"sku": {
+						"type": "string"
+					},
+					"brandId": {
+						"type": "string",
+						"nullable": true
+					},
+					"categoryId": {
+						"type": "string",
+						"nullable": true
+					},
+					"colorId": {
+						"type": "string",
+						"nullable": true
+					},
+					"mrp": {
+						"type": "number",
+						"format": "double"
+					},
+					"sellPrice": {
+						"type": "number",
+						"format": "double"
+					},
+					"cost": {
+						"type": "number",
+						"format": "double"
+					},
+					"taxId": {
+						"type": "string",
+						"nullable": true
+					},
+					"hsn": {
+						"type": "string",
+						"nullable": true
+					},
+					"unitId": {
+						"type": "string"
+					},
+					"stock": {
+						"type": "number",
+						"format": "double"
+					},
+					"reorderLevel": {
+						"type": "number",
+						"format": "double"
+					},
+					"negativeStockAllowed": {
+						"type": "boolean"
+					},
+					"specs": {
+						"items": {},
+						"type": "array",
+						"nullable": true
+					},
+					"warrantyMonths": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"warrantyTypeId": {
+						"type": "string",
+						"nullable": true
+					},
+					"barcodeOption": {
+						"$ref": "#/components/schemas/BarcodeOption"
+					},
+					"barcode": {
+						"type": "string",
+						"nullable": true
+					},
+					"referralRewardType": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/ReferralRewardType"
+							}
+						],
+						"nullable": true
+					},
+					"referralRewardValue": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"createdDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"updatedDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"createdBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"updatedBy": {
+						"type": "string",
+						"nullable": true
+					}
+				},
+				"required": [
+					"productId",
+					"organizationId",
+					"code",
+					"name",
+					"description",
+					"sku",
+					"brandId",
+					"categoryId",
+					"colorId",
+					"mrp",
+					"sellPrice",
+					"cost",
+					"taxId",
+					"hsn",
+					"unitId",
+					"stock",
+					"reorderLevel",
+					"negativeStockAllowed",
+					"specs",
+					"warrantyMonths",
+					"warrantyTypeId",
+					"barcodeOption",
+					"barcode",
+					"referralRewardType",
+					"referralRewardValue",
+					"isActive",
+					"createdDate",
+					"updatedDate",
+					"createdBy",
+					"updatedBy"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"ProductListResult": {
+				"properties": {
+					"totalPages": {
+						"type": "number",
+						"format": "double"
+					},
+					"totalElements": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageOffset": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageSize": {
+						"type": "number",
+						"format": "double"
+					},
+					"data": {
+						"items": {
+							"$ref": "#/components/schemas/ProductRecord"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"totalPages",
+					"totalElements",
+					"pageOffset",
+					"pageSize",
+					"data"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"CreateProductInput": {
+				"properties": {
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"sku": {
+						"type": "string"
+					},
+					"brandId": {
+						"type": "string",
+						"nullable": true
+					},
+					"categoryId": {
+						"type": "string",
+						"nullable": true
+					},
+					"colorId": {
+						"type": "string",
+						"nullable": true
+					},
+					"mrp": {
+						"type": "number",
+						"format": "double"
+					},
+					"sellPrice": {
+						"type": "number",
+						"format": "double"
+					},
+					"cost": {
+						"type": "number",
+						"format": "double"
+					},
+					"taxId": {
+						"type": "string",
+						"nullable": true
+					},
+					"hsn": {
+						"type": "string",
+						"nullable": true
+					},
+					"unitId": {
+						"type": "string"
+					},
+					"stock": {
+						"type": "number",
+						"format": "double"
+					},
+					"reorderLevel": {
+						"type": "number",
+						"format": "double"
+					},
+					"negativeStockAllowed": {
+						"type": "boolean"
+					},
+					"specs": {
+						"items": {},
+						"type": "array",
+						"nullable": true
+					},
+					"warrantyMonths": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"warrantyTypeId": {
+						"type": "string",
+						"nullable": true
+					},
+					"barcodeOption": {
+						"$ref": "#/components/schemas/BarcodeOption"
+					},
+					"barcode": {
+						"type": "string",
+						"nullable": true
+					},
+					"referralRewardType": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/ReferralRewardType"
+							}
+						],
+						"nullable": true
+					},
+					"referralRewardValue": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					}
+				},
+				"required": [
+					"code",
+					"name",
+					"sku",
+					"unitId"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"UpdateProductInput": {
+				"properties": {
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"sku": {
+						"type": "string"
+					},
+					"brandId": {
+						"type": "string",
+						"nullable": true
+					},
+					"categoryId": {
+						"type": "string",
+						"nullable": true
+					},
+					"colorId": {
+						"type": "string",
+						"nullable": true
+					},
+					"mrp": {
+						"type": "number",
+						"format": "double"
+					},
+					"sellPrice": {
+						"type": "number",
+						"format": "double"
+					},
+					"cost": {
+						"type": "number",
+						"format": "double"
+					},
+					"taxId": {
+						"type": "string",
+						"nullable": true
+					},
+					"hsn": {
+						"type": "string",
+						"nullable": true
+					},
+					"unitId": {
+						"type": "string"
+					},
+					"stock": {
+						"type": "number",
+						"format": "double"
+					},
+					"reorderLevel": {
+						"type": "number",
+						"format": "double"
+					},
+					"negativeStockAllowed": {
+						"type": "boolean"
+					},
+					"specs": {
+						"items": {},
+						"type": "array",
+						"nullable": true
+					},
+					"warrantyMonths": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"warrantyTypeId": {
+						"type": "string",
+						"nullable": true
+					},
+					"barcodeOption": {
+						"$ref": "#/components/schemas/BarcodeOption"
+					},
+					"barcode": {
+						"type": "string",
+						"nullable": true
+					},
+					"referralRewardType": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/ReferralRewardType"
+							}
+						],
+						"nullable": true
+					},
+					"referralRewardValue": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					}
+				},
+				"type": "object",
+				"additionalProperties": false
+			},
+			"RenewalType": {
+				"type": "string",
+				"enum": [
+					"Time-based",
+					"Usage-based",
+					"None"
+				]
+			},
+			"SparePartRecord": {
+				"properties": {
+					"sparePartId": {
+						"type": "string"
+					},
+					"organizationId": {
+						"type": "string"
+					},
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"sku": {
+						"type": "string"
+					},
+					"brandId": {
+						"type": "string",
+						"nullable": true
+					},
+					"colorId": {
+						"type": "string",
+						"nullable": true
+					},
+					"mrp": {
+						"type": "number",
+						"format": "double"
+					},
+					"sellPrice": {
+						"type": "number",
+						"format": "double"
+					},
+					"cost": {
+						"type": "number",
+						"format": "double"
+					},
+					"stock": {
+						"type": "number",
+						"format": "double"
+					},
+					"reorderLevel": {
+						"type": "number",
+						"format": "double"
+					},
+					"negativeStockAllowed": {
+						"type": "boolean"
+					},
+					"unitId": {
+						"type": "string"
+					},
+					"taxId": {
+						"type": "string",
+						"nullable": true
+					},
+					"hsn": {
+						"type": "string",
+						"nullable": true
+					},
+					"barcodeOption": {
+						"$ref": "#/components/schemas/BarcodeOption"
+					},
+					"barcode": {
+						"type": "string",
+						"nullable": true
+					},
+					"specs": {
+						"items": {},
+						"type": "array",
+						"nullable": true
+					},
+					"renewalMonths": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"renewalType": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/RenewalType"
+							}
+						],
+						"nullable": true
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"createdDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"updatedDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"createdBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"updatedBy": {
+						"type": "string",
+						"nullable": true
+					}
+				},
+				"required": [
+					"sparePartId",
+					"organizationId",
+					"code",
+					"name",
+					"description",
+					"sku",
+					"brandId",
+					"colorId",
+					"mrp",
+					"sellPrice",
+					"cost",
+					"stock",
+					"reorderLevel",
+					"negativeStockAllowed",
+					"unitId",
+					"taxId",
+					"hsn",
+					"barcodeOption",
+					"barcode",
+					"specs",
+					"renewalMonths",
+					"renewalType",
+					"isActive",
+					"createdDate",
+					"updatedDate",
+					"createdBy",
+					"updatedBy"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"SparePartListResult": {
+				"properties": {
+					"totalPages": {
+						"type": "number",
+						"format": "double"
+					},
+					"totalElements": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageOffset": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageSize": {
+						"type": "number",
+						"format": "double"
+					},
+					"data": {
+						"items": {
+							"$ref": "#/components/schemas/SparePartRecord"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"totalPages",
+					"totalElements",
+					"pageOffset",
+					"pageSize",
+					"data"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"CreateSparePartInput": {
+				"properties": {
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"sku": {
+						"type": "string"
+					},
+					"brandId": {
+						"type": "string",
+						"nullable": true
+					},
+					"colorId": {
+						"type": "string",
+						"nullable": true
+					},
+					"mrp": {
+						"type": "number",
+						"format": "double"
+					},
+					"sellPrice": {
+						"type": "number",
+						"format": "double"
+					},
+					"cost": {
+						"type": "number",
+						"format": "double"
+					},
+					"stock": {
+						"type": "number",
+						"format": "double"
+					},
+					"reorderLevel": {
+						"type": "number",
+						"format": "double"
+					},
+					"negativeStockAllowed": {
+						"type": "boolean"
+					},
+					"unitId": {
+						"type": "string"
+					},
+					"taxId": {
+						"type": "string",
+						"nullable": true
+					},
+					"hsn": {
+						"type": "string",
+						"nullable": true
+					},
+					"barcodeOption": {
+						"$ref": "#/components/schemas/BarcodeOption"
+					},
+					"barcode": {
+						"type": "string",
+						"nullable": true
+					},
+					"specs": {
+						"items": {},
+						"type": "array",
+						"nullable": true
+					},
+					"renewalMonths": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"renewalType": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/RenewalType"
+							}
+						],
+						"nullable": true
+					}
+				},
+				"required": [
+					"code",
+					"name",
+					"sku",
+					"unitId"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"UpdateSparePartInput": {
+				"properties": {
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"sku": {
+						"type": "string"
+					},
+					"brandId": {
+						"type": "string",
+						"nullable": true
+					},
+					"colorId": {
+						"type": "string",
+						"nullable": true
+					},
+					"mrp": {
+						"type": "number",
+						"format": "double"
+					},
+					"sellPrice": {
+						"type": "number",
+						"format": "double"
+					},
+					"cost": {
+						"type": "number",
+						"format": "double"
+					},
+					"stock": {
+						"type": "number",
+						"format": "double"
+					},
+					"reorderLevel": {
+						"type": "number",
+						"format": "double"
+					},
+					"negativeStockAllowed": {
+						"type": "boolean"
+					},
+					"unitId": {
+						"type": "string"
+					},
+					"taxId": {
+						"type": "string",
+						"nullable": true
+					},
+					"hsn": {
+						"type": "string",
+						"nullable": true
+					},
+					"barcodeOption": {
+						"$ref": "#/components/schemas/BarcodeOption"
+					},
+					"barcode": {
+						"type": "string",
+						"nullable": true
+					},
+					"specs": {
+						"items": {},
+						"type": "array",
+						"nullable": true
+					},
+					"renewalMonths": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					},
+					"renewalType": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/RenewalType"
+							}
+						],
+						"nullable": true
+					}
+				},
+				"type": "object",
+				"additionalProperties": false
+			},
+			"AmcCoverage": {
+				"type": "string",
+				"enum": [
+					"Spare Parts",
+					"Labor",
+					"Both"
+				]
+			},
+			"AmcPlanRecord": {
+				"properties": {
+					"organizationId": {
+						"type": "string"
+					},
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"createdDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"updatedDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"createdBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"updatedBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"amcPlanId": {
+						"type": "string"
+					},
+					"visits": {
+						"type": "number",
+						"format": "double"
+					},
+					"price": {
+						"type": "number",
+						"format": "double"
+					},
+					"coverage": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/AmcCoverage"
+							}
+						],
+						"nullable": true
+					},
+					"validityMonths": {
+						"type": "number",
+						"format": "double"
+					},
+					"includeUnderWarranty": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"organizationId",
+					"code",
+					"name",
+					"description",
+					"displayOrder",
+					"color",
+					"isDefault",
+					"isActive",
+					"createdDate",
+					"updatedDate",
+					"createdBy",
+					"updatedBy",
+					"amcPlanId",
+					"visits",
+					"price",
+					"coverage",
+					"validityMonths",
+					"includeUnderWarranty"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"AmcPlanListResult": {
+				"properties": {
+					"totalPages": {
+						"type": "number",
+						"format": "double"
+					},
+					"totalElements": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageOffset": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageSize": {
+						"type": "number",
+						"format": "double"
+					},
+					"data": {
+						"items": {
+							"$ref": "#/components/schemas/AmcPlanRecord"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"totalPages",
+					"totalElements",
+					"pageOffset",
+					"pageSize",
+					"data"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"CreateAmcPlanInput": {
+				"properties": {
+					"code": {
+						"type": "string",
+						"description": "Unique code within the organization (1–50 characters)."
+					},
+					"name": {
+						"type": "string",
+						"description": "Display name (1–255 characters)."
+					},
+					"description": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional description."
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double",
+						"description": "Sort order (>= 0)."
+					},
+					"color": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional hex or token color."
+					},
+					"isDefault": {
+						"type": "boolean",
+						"description": "Whether this row is the default choice."
+					},
+					"isActive": {
+						"type": "boolean",
+						"description": "Whether this row is active."
+					},
+					"visits": {
+						"type": "number",
+						"format": "double"
+					},
+					"price": {
+						"type": "number",
+						"format": "double"
+					},
+					"coverage": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/AmcCoverage"
+							}
+						],
+						"nullable": true
+					},
+					"validityMonths": {
+						"type": "number",
+						"format": "double"
+					},
+					"includeUnderWarranty": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"code",
+					"name"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"UpdateAmcPlanInput": {
+				"properties": {
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"visits": {
+						"type": "number",
+						"format": "double"
+					},
+					"price": {
+						"type": "number",
+						"format": "double"
+					},
+					"coverage": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/AmcCoverage"
+							}
+						],
+						"nullable": true
+					},
+					"validityMonths": {
+						"type": "number",
+						"format": "double"
+					},
+					"includeUnderWarranty": {
+						"type": "boolean"
+					}
+				},
+				"type": "object",
+				"additionalProperties": false
+			},
+			"WarrantyRecord": {
+				"properties": {
+					"organizationId": {
+						"type": "string"
+					},
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"createdDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"updatedDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"createdBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"updatedBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"warrantyId": {
+						"type": "string"
+					},
+					"duration": {
+						"type": "string",
+						"nullable": true
+					},
+					"coverage": {
+						"type": "string",
+						"nullable": true
+					},
+					"visits": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					}
+				},
+				"required": [
+					"organizationId",
+					"code",
+					"name",
+					"description",
+					"displayOrder",
+					"color",
+					"isDefault",
+					"isActive",
+					"createdDate",
+					"updatedDate",
+					"createdBy",
+					"updatedBy",
+					"warrantyId",
+					"duration",
+					"coverage",
+					"visits"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"WarrantyListResult": {
+				"properties": {
+					"totalPages": {
+						"type": "number",
+						"format": "double"
+					},
+					"totalElements": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageOffset": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageSize": {
+						"type": "number",
+						"format": "double"
+					},
+					"data": {
+						"items": {
+							"$ref": "#/components/schemas/WarrantyRecord"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"totalPages",
+					"totalElements",
+					"pageOffset",
+					"pageSize",
+					"data"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"CreateWarrantyInput": {
+				"properties": {
+					"code": {
+						"type": "string",
+						"description": "Unique code within the organization (1–50 characters)."
+					},
+					"name": {
+						"type": "string",
+						"description": "Display name (1–255 characters)."
+					},
+					"description": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional description."
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double",
+						"description": "Sort order (>= 0)."
+					},
+					"color": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional hex or token color."
+					},
+					"isDefault": {
+						"type": "boolean",
+						"description": "Whether this row is the default choice."
+					},
+					"isActive": {
+						"type": "boolean",
+						"description": "Whether this row is active."
+					},
+					"duration": {
+						"type": "string",
+						"nullable": true
+					},
+					"coverage": {
+						"type": "string",
+						"nullable": true
+					},
+					"visits": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					}
+				},
+				"required": [
+					"code",
+					"name"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"UpdateWarrantyInput": {
+				"properties": {
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"duration": {
+						"type": "string",
+						"nullable": true
+					},
+					"coverage": {
+						"type": "string",
+						"nullable": true
+					},
+					"visits": {
+						"type": "number",
+						"format": "double",
+						"nullable": true
+					}
+				},
+				"type": "object",
+				"additionalProperties": false
+			},
+			"SupplierType": {
+				"type": "string",
+				"enum": [
+					"Manufacturer",
+					"Distributor",
+					"Wholesaler",
+					"Importer",
+					"Sub-contractor"
+				]
+			},
+			"SupplierRecord": {
+				"properties": {
+					"organizationId": {
+						"type": "string"
+					},
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"createdDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"updatedDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"createdBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"updatedBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"supplierId": {
+						"type": "string"
+					},
+					"contactPerson": {
+						"type": "string",
+						"nullable": true
+					},
+					"phone": {
+						"type": "string",
+						"nullable": true
+					},
+					"email": {
+						"type": "string",
+						"nullable": true
+					},
+					"address": {
+						"type": "string",
+						"nullable": true
+					},
+					"gstin": {
+						"type": "string",
+						"nullable": true
+					},
+					"supplierType": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/SupplierType"
+							}
+						],
+						"nullable": true
+					}
+				},
+				"required": [
+					"organizationId",
+					"code",
+					"name",
+					"description",
+					"displayOrder",
+					"color",
+					"isDefault",
+					"isActive",
+					"createdDate",
+					"updatedDate",
+					"createdBy",
+					"updatedBy",
+					"supplierId",
+					"contactPerson",
+					"phone",
+					"email",
+					"address",
+					"gstin",
+					"supplierType"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"SupplierListResult": {
+				"properties": {
+					"totalPages": {
+						"type": "number",
+						"format": "double"
+					},
+					"totalElements": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageOffset": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageSize": {
+						"type": "number",
+						"format": "double"
+					},
+					"data": {
+						"items": {
+							"$ref": "#/components/schemas/SupplierRecord"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"totalPages",
+					"totalElements",
+					"pageOffset",
+					"pageSize",
+					"data"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"CreateSupplierInput": {
+				"properties": {
+					"code": {
+						"type": "string",
+						"description": "Unique code within the organization (1–50 characters)."
+					},
+					"name": {
+						"type": "string",
+						"description": "Display name (1–255 characters)."
+					},
+					"description": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional description."
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double",
+						"description": "Sort order (>= 0)."
+					},
+					"color": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional hex or token color."
+					},
+					"isDefault": {
+						"type": "boolean",
+						"description": "Whether this row is the default choice."
+					},
+					"isActive": {
+						"type": "boolean",
+						"description": "Whether this row is active."
+					},
+					"contactPerson": {
+						"type": "string",
+						"nullable": true
+					},
+					"phone": {
+						"type": "string",
+						"nullable": true
+					},
+					"email": {
+						"type": "string",
+						"nullable": true
+					},
+					"address": {
+						"type": "string",
+						"nullable": true
+					},
+					"gstin": {
+						"type": "string",
+						"nullable": true
+					},
+					"supplierType": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/SupplierType"
+							}
+						],
+						"nullable": true
+					}
+				},
+				"required": [
+					"code",
+					"name"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"UpdateSupplierInput": {
+				"properties": {
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"contactPerson": {
+						"type": "string",
+						"nullable": true
+					},
+					"phone": {
+						"type": "string",
+						"nullable": true
+					},
+					"email": {
+						"type": "string",
+						"nullable": true
+					},
+					"address": {
+						"type": "string",
+						"nullable": true
+					},
+					"gstin": {
+						"type": "string",
+						"nullable": true
+					},
+					"supplierType": {
+						"allOf": [
+							{
+								"$ref": "#/components/schemas/SupplierType"
+							}
+						],
+						"nullable": true
+					}
+				},
+				"type": "object",
+				"additionalProperties": false
+			},
+			"PaymentType": {
+				"type": "string",
+				"enum": [
+					"Cash",
+					"UPI",
+					"Bank",
+					"Card"
+				]
+			},
+			"PaymentModeRecord": {
+				"properties": {
+					"organizationId": {
+						"type": "string"
+					},
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"createdDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"updatedDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"createdBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"updatedBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"paymentModeId": {
+						"type": "string"
+					},
+					"paymentType": {
+						"$ref": "#/components/schemas/PaymentType"
+					},
+					"currency": {
+						"type": "string"
+					},
+					"upiId": {
+						"type": "string",
+						"nullable": true
+					},
+					"bankName": {
+						"type": "string",
+						"nullable": true
+					},
+					"accountNo": {
+						"type": "string",
+						"nullable": true
+					},
+					"ifsc": {
+						"type": "string",
+						"nullable": true
+					},
+					"gateway": {
+						"type": "string",
+						"nullable": true
+					},
+					"charge": {
+						"type": "number",
+						"format": "double"
+					},
+					"ledgerAccount": {
+						"type": "string",
+						"nullable": true
+					},
+					"instantSettlement": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"organizationId",
+					"code",
+					"name",
+					"description",
+					"displayOrder",
+					"color",
+					"isDefault",
+					"isActive",
+					"createdDate",
+					"updatedDate",
+					"createdBy",
+					"updatedBy",
+					"paymentModeId",
+					"paymentType",
+					"currency",
+					"upiId",
+					"bankName",
+					"accountNo",
+					"ifsc",
+					"gateway",
+					"charge",
+					"ledgerAccount",
+					"instantSettlement"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"PaymentModeListResult": {
+				"properties": {
+					"totalPages": {
+						"type": "number",
+						"format": "double"
+					},
+					"totalElements": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageOffset": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageSize": {
+						"type": "number",
+						"format": "double"
+					},
+					"data": {
+						"items": {
+							"$ref": "#/components/schemas/PaymentModeRecord"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"totalPages",
+					"totalElements",
+					"pageOffset",
+					"pageSize",
+					"data"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"CreatePaymentModeInput": {
+				"properties": {
+					"code": {
+						"type": "string",
+						"description": "Unique code within the organization (1–50 characters)."
+					},
+					"name": {
+						"type": "string",
+						"description": "Display name (1–255 characters)."
+					},
+					"description": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional description."
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double",
+						"description": "Sort order (>= 0)."
+					},
+					"color": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional hex or token color."
+					},
+					"isDefault": {
+						"type": "boolean",
+						"description": "Whether this row is the default choice."
+					},
+					"isActive": {
+						"type": "boolean",
+						"description": "Whether this row is active."
+					},
+					"paymentType": {
+						"$ref": "#/components/schemas/PaymentType"
+					},
+					"currency": {
+						"type": "string"
+					},
+					"upiId": {
+						"type": "string",
+						"nullable": true
+					},
+					"bankName": {
+						"type": "string",
+						"nullable": true
+					},
+					"accountNo": {
+						"type": "string",
+						"nullable": true
+					},
+					"ifsc": {
+						"type": "string",
+						"nullable": true
+					},
+					"gateway": {
+						"type": "string",
+						"nullable": true
+					},
+					"charge": {
+						"type": "number",
+						"format": "double"
+					},
+					"ledgerAccount": {
+						"type": "string",
+						"nullable": true
+					},
+					"instantSettlement": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"code",
+					"name",
+					"paymentType"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"UpdatePaymentModeInput": {
+				"properties": {
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"paymentType": {
+						"$ref": "#/components/schemas/PaymentType"
+					},
+					"currency": {
+						"type": "string"
+					},
+					"upiId": {
+						"type": "string",
+						"nullable": true
+					},
+					"bankName": {
+						"type": "string",
+						"nullable": true
+					},
+					"accountNo": {
+						"type": "string",
+						"nullable": true
+					},
+					"ifsc": {
+						"type": "string",
+						"nullable": true
+					},
+					"gateway": {
+						"type": "string",
+						"nullable": true
+					},
+					"charge": {
+						"type": "number",
+						"format": "double"
+					},
+					"ledgerAccount": {
+						"type": "string",
+						"nullable": true
+					},
+					"instantSettlement": {
+						"type": "boolean"
+					}
+				},
+				"type": "object",
+				"additionalProperties": false
+			},
+			"SimpleMasterRecord": {
+				"description": "Tenant-scoped 13-column lookup row returned by the common master API.",
+				"properties": {
+					"organizationId": {
+						"type": "string"
+					},
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
+					},
+					"createdDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"updatedDate": {
+						"type": "number",
+						"format": "double"
+					},
+					"createdBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"updatedBy": {
+						"type": "string",
+						"nullable": true
+					},
+					"colorId": {
+						"type": "string"
+					},
+					"customerCategoryId": {
+						"type": "string"
+					},
+					"customerTypeId": {
+						"type": "string"
+					},
+					"customerTagId": {
+						"type": "string"
+					},
+					"leadStatusId": {
+						"type": "string"
+					},
+					"followUpTypeId": {
+						"type": "string"
+					},
+					"followUpResultId": {
+						"type": "string"
+					},
+					"priorityId": {
+						"type": "string"
+					},
+					"lostReasonId": {
+						"type": "string"
+					},
+					"brandId": {
+						"type": "string"
+					},
+					"unitId": {
+						"type": "string"
+					},
+					"warrantyTypeId": {
+						"type": "string"
+					},
+					"complaintTypeId": {
+						"type": "string"
+					},
+					"serviceStatusId": {
+						"type": "string"
+					},
+					"skillId": {
+						"type": "string"
+					},
+					"visitTypeId": {
+						"type": "string"
+					},
+					"stockAdjustmentReasonId": {
+						"type": "string"
+					},
+					"quotationStatusId": {
+						"type": "string"
+					},
+					"salesStatusId": {
+						"type": "string"
+					},
+					"expenseCategoryId": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"organizationId",
+					"code",
+					"name",
+					"description",
+					"displayOrder",
+					"color",
+					"isDefault",
+					"isActive",
+					"createdDate",
+					"updatedDate",
+					"createdBy",
+					"updatedBy"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"SimpleMasterListResult": {
+				"description": "Paginated 13-column master list.",
+				"properties": {
+					"totalPages": {
+						"type": "number",
+						"format": "double"
+					},
+					"totalElements": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageOffset": {
+						"type": "number",
+						"format": "double"
+					},
+					"pageSize": {
+						"type": "number",
+						"format": "double"
+					},
+					"data": {
+						"items": {
+							"$ref": "#/components/schemas/SimpleMasterRecord"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"totalPages",
+					"totalElements",
+					"pageOffset",
+					"pageSize",
+					"data"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"SimpleMasterResourceKey": {
+				"type": "string",
+				"enum": [
+					"colors",
+					"customer-categories",
+					"customer-types",
+					"customer-tags",
+					"lead-statuses",
+					"follow-up-types",
+					"follow-up-results",
+					"priorities",
+					"lost-reasons",
+					"brands",
+					"units",
+					"warranty-types",
+					"complaint-types",
+					"service-statuses",
+					"skills",
+					"visit-types",
+					"stock-adjustment-reasons",
+					"quotation-statuses",
+					"sales-statuses",
+					"expense-categories"
+				]
+			},
+			"CreateSimpleMasterInput": {
+				"description": "Request body for creating a 13-column lookup master.",
+				"properties": {
+					"code": {
+						"type": "string",
+						"description": "Unique code within the organization (1–50 characters)."
+					},
+					"name": {
+						"type": "string",
+						"description": "Display name (1–255 characters)."
+					},
+					"description": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional description."
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double",
+						"description": "Sort order (>= 0)."
+					},
+					"color": {
+						"type": "string",
+						"nullable": true,
+						"description": "Optional hex or token color."
+					},
+					"isDefault": {
+						"type": "boolean",
+						"description": "Whether this row is the default choice."
+					},
+					"isActive": {
+						"type": "boolean",
+						"description": "Whether this row is active."
+					}
+				},
+				"required": [
+					"code",
+					"name"
+				],
+				"type": "object",
+				"additionalProperties": false
+			},
+			"UpdateSimpleMasterInput": {
+				"description": "Request body for updating a 13-column lookup master (all fields optional).",
+				"properties": {
+					"code": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"description": {
+						"type": "string",
+						"nullable": true
+					},
+					"displayOrder": {
+						"type": "number",
+						"format": "double"
+					},
+					"color": {
+						"type": "string",
+						"nullable": true
+					},
+					"isDefault": {
+						"type": "boolean"
+					},
+					"isActive": {
+						"type": "boolean"
 					}
 				},
 				"type": "object",
@@ -795,6 +3593,2690 @@
 				]
 			}
 		},
+		"/api/masters/locations": {
+			"get": {
+				"operationId": "ListLocations",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/LocationListResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / locations"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "query",
+						"name": "page",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "limit",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "search",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "query",
+						"name": "isActive",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				]
+			},
+			"post": {
+				"operationId": "CreateLocations",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/LocationRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / locations"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateLocationInput"
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/masters/locations/{id}/audit": {
+			"get": {
+				"operationId": "GetLocationsAudit",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/MasterAuditRecord"
+									},
+									"type": "array"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / locations"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/locations/{id}": {
+			"get": {
+				"operationId": "GetLocationsById",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/LocationRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / locations"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			},
+			"put": {
+				"operationId": "UpdateLocations",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/LocationRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / locations"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateLocationInput"
+							}
+						}
+					}
+				}
+			},
+			"delete": {
+				"operationId": "DeleteLocations",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MasterSoftDeleteResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / locations"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/lead-sources": {
+			"get": {
+				"operationId": "ListLeadSources",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/LeadSourceListResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / lead-sources"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "query",
+						"name": "page",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "limit",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "search",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "query",
+						"name": "isActive",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				]
+			},
+			"post": {
+				"operationId": "CreateLeadSources",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/LeadSourceRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / lead-sources"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateLeadSourceInput"
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/masters/lead-sources/{id}/audit": {
+			"get": {
+				"operationId": "GetLeadSourcesAudit",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/MasterAuditRecord"
+									},
+									"type": "array"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / lead-sources"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/lead-sources/{id}": {
+			"get": {
+				"operationId": "GetLeadSourcesById",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/LeadSourceRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / lead-sources"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			},
+			"put": {
+				"operationId": "UpdateLeadSources",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/LeadSourceRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / lead-sources"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateLeadSourceInput"
+							}
+						}
+					}
+				}
+			},
+			"delete": {
+				"operationId": "DeleteLeadSources",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MasterSoftDeleteResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / lead-sources"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/product-categories": {
+			"get": {
+				"operationId": "ListProductCategories",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ProductCategoryListResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / product-categories"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "query",
+						"name": "page",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "limit",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "search",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "query",
+						"name": "isActive",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				]
+			},
+			"post": {
+				"operationId": "CreateProductCategories",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ProductCategoryRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / product-categories"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateProductCategoryInput"
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/masters/product-categories/{id}/audit": {
+			"get": {
+				"operationId": "GetProductCategoriesAudit",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/MasterAuditRecord"
+									},
+									"type": "array"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / product-categories"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/product-categories/{id}": {
+			"get": {
+				"operationId": "GetProductCategoriesById",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ProductCategoryRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / product-categories"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			},
+			"put": {
+				"operationId": "UpdateProductCategories",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ProductCategoryRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / product-categories"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateProductCategoryInput"
+							}
+						}
+					}
+				}
+			},
+			"delete": {
+				"operationId": "DeleteProductCategories",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MasterSoftDeleteResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / product-categories"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/service-types": {
+			"get": {
+				"operationId": "ListServiceTypes",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ServiceTypeListResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / service-types"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "query",
+						"name": "page",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "limit",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "search",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "query",
+						"name": "isActive",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				]
+			},
+			"post": {
+				"operationId": "CreateServiceTypes",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ServiceTypeRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / service-types"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateServiceTypeInput"
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/masters/service-types/{id}/audit": {
+			"get": {
+				"operationId": "GetServiceTypesAudit",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/MasterAuditRecord"
+									},
+									"type": "array"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / service-types"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/service-types/{id}": {
+			"get": {
+				"operationId": "GetServiceTypesById",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ServiceTypeRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / service-types"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			},
+			"put": {
+				"operationId": "UpdateServiceTypes",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ServiceTypeRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / service-types"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateServiceTypeInput"
+							}
+						}
+					}
+				}
+			},
+			"delete": {
+				"operationId": "DeleteServiceTypes",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MasterSoftDeleteResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / service-types"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/taxes": {
+			"get": {
+				"operationId": "ListTaxes",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/TaxListResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / taxes"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "query",
+						"name": "page",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "limit",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "search",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "query",
+						"name": "isActive",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				]
+			},
+			"post": {
+				"operationId": "CreateTaxes",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/TaxRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / taxes"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateTaxInput"
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/masters/taxes/{id}/audit": {
+			"get": {
+				"operationId": "GetTaxesAudit",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/MasterAuditRecord"
+									},
+									"type": "array"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / taxes"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/taxes/{id}": {
+			"get": {
+				"operationId": "GetTaxesById",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/TaxRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / taxes"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			},
+			"put": {
+				"operationId": "UpdateTaxes",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/TaxRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / taxes"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateTaxInput"
+							}
+						}
+					}
+				}
+			},
+			"delete": {
+				"operationId": "DeleteTaxes",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MasterSoftDeleteResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / taxes"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/products": {
+			"get": {
+				"operationId": "ListProducts",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ProductListResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / products"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "query",
+						"name": "page",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "limit",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "search",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "query",
+						"name": "isActive",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				]
+			},
+			"post": {
+				"operationId": "CreateProducts",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ProductRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / products"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateProductInput"
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/masters/products/{id}/audit": {
+			"get": {
+				"operationId": "GetProductsAudit",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/MasterAuditRecord"
+									},
+									"type": "array"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / products"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/products/{id}": {
+			"get": {
+				"operationId": "GetProductsById",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ProductRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / products"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			},
+			"put": {
+				"operationId": "UpdateProducts",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/ProductRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / products"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateProductInput"
+							}
+						}
+					}
+				}
+			},
+			"delete": {
+				"operationId": "DeleteProducts",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MasterSoftDeleteResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / products"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/spare-parts": {
+			"get": {
+				"operationId": "ListSpareParts",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SparePartListResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / spare-parts"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "query",
+						"name": "page",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "limit",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "search",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "query",
+						"name": "isActive",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				]
+			},
+			"post": {
+				"operationId": "CreateSpareParts",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SparePartRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / spare-parts"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateSparePartInput"
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/masters/spare-parts/{id}/audit": {
+			"get": {
+				"operationId": "GetSparePartsAudit",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/MasterAuditRecord"
+									},
+									"type": "array"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / spare-parts"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/spare-parts/{id}": {
+			"get": {
+				"operationId": "GetSparePartsById",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SparePartRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / spare-parts"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			},
+			"put": {
+				"operationId": "UpdateSpareParts",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SparePartRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / spare-parts"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateSparePartInput"
+							}
+						}
+					}
+				}
+			},
+			"delete": {
+				"operationId": "DeleteSpareParts",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MasterSoftDeleteResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / spare-parts"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/amc-plans": {
+			"get": {
+				"operationId": "ListAmcPlans",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/AmcPlanListResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / amc-plans"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "query",
+						"name": "page",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "limit",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "search",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "query",
+						"name": "isActive",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				]
+			},
+			"post": {
+				"operationId": "CreateAmcPlans",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/AmcPlanRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / amc-plans"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateAmcPlanInput"
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/masters/amc-plans/{id}/audit": {
+			"get": {
+				"operationId": "GetAmcPlansAudit",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/MasterAuditRecord"
+									},
+									"type": "array"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / amc-plans"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/amc-plans/{id}": {
+			"get": {
+				"operationId": "GetAmcPlansById",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/AmcPlanRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / amc-plans"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			},
+			"put": {
+				"operationId": "UpdateAmcPlans",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/AmcPlanRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / amc-plans"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateAmcPlanInput"
+							}
+						}
+					}
+				}
+			},
+			"delete": {
+				"operationId": "DeleteAmcPlans",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MasterSoftDeleteResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / amc-plans"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/warranties": {
+			"get": {
+				"operationId": "ListWarranties",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WarrantyListResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / warranties"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "query",
+						"name": "page",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "limit",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "search",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "query",
+						"name": "isActive",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				]
+			},
+			"post": {
+				"operationId": "CreateWarranties",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WarrantyRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / warranties"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateWarrantyInput"
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/masters/warranties/{id}/audit": {
+			"get": {
+				"operationId": "GetWarrantiesAudit",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/MasterAuditRecord"
+									},
+									"type": "array"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / warranties"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/warranties/{id}": {
+			"get": {
+				"operationId": "GetWarrantiesById",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WarrantyRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / warranties"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			},
+			"put": {
+				"operationId": "UpdateWarranties",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WarrantyRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / warranties"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateWarrantyInput"
+							}
+						}
+					}
+				}
+			},
+			"delete": {
+				"operationId": "DeleteWarranties",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MasterSoftDeleteResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / warranties"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/suppliers": {
+			"get": {
+				"operationId": "ListSuppliers",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SupplierListResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / suppliers"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "query",
+						"name": "page",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "limit",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "search",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "query",
+						"name": "isActive",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				]
+			},
+			"post": {
+				"operationId": "CreateSuppliers",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SupplierRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / suppliers"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreateSupplierInput"
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/masters/suppliers/{id}/audit": {
+			"get": {
+				"operationId": "GetSuppliersAudit",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/MasterAuditRecord"
+									},
+									"type": "array"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / suppliers"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/suppliers/{id}": {
+			"get": {
+				"operationId": "GetSuppliersById",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SupplierRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / suppliers"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			},
+			"put": {
+				"operationId": "UpdateSuppliers",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SupplierRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / suppliers"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateSupplierInput"
+							}
+						}
+					}
+				}
+			},
+			"delete": {
+				"operationId": "DeleteSuppliers",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MasterSoftDeleteResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / suppliers"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/payment-modes": {
+			"get": {
+				"operationId": "ListPaymentModes",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PaymentModeListResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / payment-modes"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "query",
+						"name": "page",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "limit",
+						"required": false,
+						"schema": {
+							"format": "double",
+							"type": "number"
+						}
+					},
+					{
+						"in": "query",
+						"name": "search",
+						"required": false,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "query",
+						"name": "isActive",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				]
+			},
+			"post": {
+				"operationId": "CreatePaymentModes",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PaymentModeRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / payment-modes"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/CreatePaymentModeInput"
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/masters/payment-modes/{id}/audit": {
+			"get": {
+				"operationId": "GetPaymentModesAudit",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/MasterAuditRecord"
+									},
+									"type": "array"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / payment-modes"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
+		"/api/masters/payment-modes/{id}": {
+			"get": {
+				"operationId": "GetPaymentModesById",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PaymentModeRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / payment-modes"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			},
+			"put": {
+				"operationId": "UpdatePaymentModes",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/PaymentModeRecord"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / payment-modes"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdatePaymentModeInput"
+							}
+						}
+					}
+				}
+			},
+			"delete": {
+				"operationId": "DeletePaymentModes",
+				"responses": {
+					"200": {
+						"description": "Ok",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MasterSoftDeleteResult"
+								}
+							}
+						}
+					}
+				},
+				"tags": [
+					"Masters / payment-modes"
+				],
+				"security": [
+					{
+						"token": []
+					}
+				],
+				"parameters": [
+					{
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					}
+				]
+			}
+		},
 		"/api/masters/{resource}": {
 			"get": {
 				"operationId": "List",
@@ -804,14 +6286,14 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/MasterListResult"
+									"$ref": "#/components/schemas/SimpleMasterListResult"
 								}
 							}
 						}
 					}
 				},
 				"tags": [
-					"Masters"
+					"Masters (common 13-column)"
 				],
 				"security": [
 					{
@@ -824,7 +6306,7 @@
 						"name": "resource",
 						"required": true,
 						"schema": {
-							"$ref": "#/components/schemas/MasterResourceKey"
+							"$ref": "#/components/schemas/SimpleMasterResourceKey"
 						}
 					},
 					{
@@ -871,14 +6353,14 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/MasterRecord"
+									"$ref": "#/components/schemas/SimpleMasterRecord"
 								}
 							}
 						}
 					}
 				},
 				"tags": [
-					"Masters"
+					"Masters (common 13-column)"
 				],
 				"security": [
 					{
@@ -891,7 +6373,7 @@
 						"name": "resource",
 						"required": true,
 						"schema": {
-							"$ref": "#/components/schemas/MasterResourceKey"
+							"$ref": "#/components/schemas/SimpleMasterResourceKey"
 						}
 					}
 				],
@@ -900,7 +6382,7 @@
 					"content": {
 						"application/json": {
 							"schema": {
-								"$ref": "#/components/schemas/CreateMasterInput"
+								"$ref": "#/components/schemas/CreateSimpleMasterInput"
 							}
 						}
 					}
@@ -926,7 +6408,7 @@
 					}
 				},
 				"tags": [
-					"Masters"
+					"Masters (common 13-column)"
 				],
 				"security": [
 					{
@@ -939,7 +6421,7 @@
 						"name": "resource",
 						"required": true,
 						"schema": {
-							"$ref": "#/components/schemas/MasterResourceKey"
+							"$ref": "#/components/schemas/SimpleMasterResourceKey"
 						}
 					},
 					{
@@ -962,14 +6444,14 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/MasterRecord"
+									"$ref": "#/components/schemas/SimpleMasterRecord"
 								}
 							}
 						}
 					}
 				},
 				"tags": [
-					"Masters"
+					"Masters (common 13-column)"
 				],
 				"security": [
 					{
@@ -982,7 +6464,7 @@
 						"name": "resource",
 						"required": true,
 						"schema": {
-							"$ref": "#/components/schemas/MasterResourceKey"
+							"$ref": "#/components/schemas/SimpleMasterResourceKey"
 						}
 					},
 					{
@@ -1003,14 +6485,14 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"$ref": "#/components/schemas/MasterRecord"
+									"$ref": "#/components/schemas/SimpleMasterRecord"
 								}
 							}
 						}
 					}
 				},
 				"tags": [
-					"Masters"
+					"Masters (common 13-column)"
 				],
 				"security": [
 					{
@@ -1023,7 +6505,7 @@
 						"name": "resource",
 						"required": true,
 						"schema": {
-							"$ref": "#/components/schemas/MasterResourceKey"
+							"$ref": "#/components/schemas/SimpleMasterResourceKey"
 						}
 					},
 					{
@@ -1040,7 +6522,7 @@
 					"content": {
 						"application/json": {
 							"schema": {
-								"$ref": "#/components/schemas/UpdateMasterInput"
+								"$ref": "#/components/schemas/UpdateSimpleMasterInput"
 							}
 						}
 					}
@@ -1069,7 +6551,7 @@
 					}
 				},
 				"tags": [
-					"Masters"
+					"Masters (common 13-column)"
 				],
 				"security": [
 					{
@@ -1082,7 +6564,7 @@
 						"name": "resource",
 						"required": true,
 						"schema": {
-							"$ref": "#/components/schemas/MasterResourceKey"
+							"$ref": "#/components/schemas/SimpleMasterResourceKey"
 						}
 					},
 					{

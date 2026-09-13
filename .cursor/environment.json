@@ -1,0 +1,17 @@
+{
+  "name": "Service 360 API",
+  "install": "bash .cursor/scripts/cloud-agent-install.sh",
+  "start": "bash .cursor/scripts/cloud-agent-start.sh",
+  "terminals": [
+    {
+      "name": "api-dev",
+      "command": "npm run dev"
+    }
+  ],
+  "ports": [
+    {
+      "name": "API",
+      "port": 8000
+    }
+  ]
+}

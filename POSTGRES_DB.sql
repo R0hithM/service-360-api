@@ -191,7 +191,6 @@ CREATE TABLE IF NOT EXISTS locations (
     main_areas      TEXT[],
     display_order   INTEGER      NOT NULL DEFAULT 0,
     color           VARCHAR(20),
-    icon            VARCHAR(50),
     is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date    BIGINT       NOT NULL,
@@ -225,7 +224,6 @@ CREATE TABLE IF NOT EXISTS colors (
     description     TEXT,
     display_order   INTEGER      NOT NULL DEFAULT 0,
     color           VARCHAR(20),
-    icon            VARCHAR(50),
     is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date    BIGINT       NOT NULL,
@@ -259,7 +257,6 @@ CREATE TABLE IF NOT EXISTS customer_categories (
     description          TEXT,
     display_order        INTEGER      NOT NULL DEFAULT 0,
     color                VARCHAR(20),
-    icon                 VARCHAR(50),
     is_default           BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active            BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date         BIGINT       NOT NULL,
@@ -294,7 +291,6 @@ CREATE TABLE IF NOT EXISTS customer_types (
     description      TEXT,
     display_order    INTEGER      NOT NULL DEFAULT 0,
     color            VARCHAR(20),
-    icon             VARCHAR(50),
     is_default       BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active        BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date     BIGINT       NOT NULL,
@@ -328,7 +324,6 @@ CREATE TABLE IF NOT EXISTS customer_tags (
     description      TEXT,
     display_order    INTEGER      NOT NULL DEFAULT 0,
     color            VARCHAR(20),
-    icon             VARCHAR(50),
     is_default       BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active        BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date     BIGINT       NOT NULL,
@@ -364,7 +359,6 @@ CREATE TABLE IF NOT EXISTS lead_sources (
     reference_phone  VARCHAR(20),
     display_order    INTEGER      NOT NULL DEFAULT 0,
     color            VARCHAR(20),
-    icon             VARCHAR(50),
     is_default       BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active        BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date     BIGINT       NOT NULL,
@@ -399,7 +393,6 @@ CREATE TABLE IF NOT EXISTS lead_statuses (
     description      TEXT,
     display_order    INTEGER      NOT NULL DEFAULT 0,
     color            VARCHAR(20),
-    icon             VARCHAR(50),
     is_default       BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active        BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date     BIGINT       NOT NULL,
@@ -433,7 +426,6 @@ CREATE TABLE IF NOT EXISTS follow_up_types (
     description        TEXT,
     display_order       INTEGER      NOT NULL DEFAULT 0,
     color              VARCHAR(20),
-    icon               VARCHAR(50),
     is_default         BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active          BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date       BIGINT       NOT NULL,
@@ -467,7 +459,6 @@ CREATE TABLE IF NOT EXISTS follow_up_results (
     description          TEXT,
     display_order        INTEGER      NOT NULL DEFAULT 0,
     color                VARCHAR(20),
-    icon                 VARCHAR(50),
     is_default           BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active            BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date         BIGINT       NOT NULL,
@@ -502,7 +493,6 @@ CREATE TABLE IF NOT EXISTS priorities (
     description      TEXT,
     display_order    INTEGER      NOT NULL DEFAULT 0,
     color            VARCHAR(20),
-    icon             VARCHAR(50),
     is_default       BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active        BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date     BIGINT       NOT NULL,
@@ -536,7 +526,6 @@ CREATE TABLE IF NOT EXISTS lost_reasons (
     description      TEXT,
     display_order    INTEGER      NOT NULL DEFAULT 0,
     color            VARCHAR(20),
-    icon             VARCHAR(50),
     is_default       BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active        BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date     BIGINT       NOT NULL,
@@ -570,7 +559,6 @@ CREATE TABLE IF NOT EXISTS brands (
     description     TEXT,
     display_order   INTEGER      NOT NULL DEFAULT 0,
     color           VARCHAR(20),
-    icon            VARCHAR(50),
     is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date    BIGINT       NOT NULL,
@@ -605,7 +593,6 @@ CREATE TABLE IF NOT EXISTS units (
     description     TEXT,
     display_order   INTEGER      NOT NULL DEFAULT 0,
     color           VARCHAR(20),
-    icon            VARCHAR(50),
     is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
     is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
     created_date    BIGINT       NOT NULL,
@@ -626,6 +613,710 @@ CREATE INDEX IF NOT EXISTS idx_units_organization_id ON units (organization_id);
 CREATE INDEX IF NOT EXISTS idx_units_is_active        ON units (is_active);
 DROP TRIGGER IF EXISTS trg_units_ts ON units;
 CREATE TRIGGER trg_units_ts BEFORE INSERT OR UPDATE ON units
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- product_categories
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS product_categories (
+    product_category_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    hsn                  VARCHAR(15),
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CONSTRAINT fk_product_categories_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_product_categories_org_id   UNIQUE (organization_id, product_category_id),
+    CONSTRAINT uq_product_categories_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_product_categories_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_product_categories_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_product_categories_organization_id ON product_categories (organization_id);
+CREATE INDEX IF NOT EXISTS idx_product_categories_is_active        ON product_categories (is_active);
+DROP TRIGGER IF EXISTS trg_product_categories_ts ON product_categories;
+CREATE TRIGGER trg_product_categories_ts BEFORE INSERT OR UPDATE ON product_categories
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- taxes
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS taxes (
+    tax_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    rate             NUMERIC(5,2) NOT NULL DEFAULT 0,
+    cgst             NUMERIC(5,2) NOT NULL DEFAULT 0,
+    sgst             NUMERIC(5,2) NOT NULL DEFAULT 0,
+    igst             NUMERIC(5,2) NOT NULL DEFAULT 0,
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CHECK (rate   >= 0),
+    CHECK (cgst   >= 0),
+    CHECK (sgst   >= 0),
+    CHECK (igst   >= 0),
+    CONSTRAINT fk_taxes_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_taxes_org_id   UNIQUE (organization_id, tax_id),
+    CONSTRAINT uq_taxes_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_taxes_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_taxes_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_taxes_organization_id ON taxes (organization_id);
+CREATE INDEX IF NOT EXISTS idx_taxes_is_active        ON taxes (is_active);
+DROP TRIGGER IF EXISTS trg_taxes_ts ON taxes;
+CREATE TRIGGER trg_taxes_ts BEFORE INSERT OR UPDATE ON taxes
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- warranty_types
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS warranty_types (
+    warranty_type_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CONSTRAINT fk_warranty_types_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_warranty_types_org_id   UNIQUE (organization_id, warranty_type_id),
+    CONSTRAINT uq_warranty_types_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_warranty_types_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_warranty_types_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_warranty_types_organization_id ON warranty_types (organization_id);
+CREATE INDEX IF NOT EXISTS idx_warranty_types_is_active        ON warranty_types (is_active);
+DROP TRIGGER IF EXISTS trg_warranty_types_ts ON warranty_types;
+CREATE TRIGGER trg_warranty_types_ts BEFORE INSERT OR UPDATE ON warranty_types
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+
+-- ---------------------------------------------------------------------------
+-- products
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS products (
+    product_id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id      UUID NOT NULL,
+    code                 VARCHAR(50)  NOT NULL,
+    name                 VARCHAR(255) NOT NULL,
+    description          TEXT,
+    sku                  VARCHAR(100) NOT NULL,
+    brand_id             UUID,
+    category_id          UUID,
+    color_id             UUID,
+    mrp                  NUMERIC(12,2) NOT NULL DEFAULT 0,
+    sell_price           NUMERIC(12,2) NOT NULL DEFAULT 0,
+    cost                 NUMERIC(12,2) NOT NULL DEFAULT 0,
+    tax_id               UUID,
+    hsn                  VARCHAR(15),
+    unit_id              UUID NOT NULL,
+    stock                INTEGER      NOT NULL DEFAULT 0,
+    reorder_level        INTEGER      NOT NULL DEFAULT 0,
+    negative_stock_allowed BOOLEAN      NOT NULL DEFAULT FALSE,
+    specs                JSONB,
+    warranty_months      INTEGER,
+    warranty_type_id     UUID,
+    barcode_option       VARCHAR(10)  NOT NULL DEFAULT 'auto',
+    barcode              VARCHAR(50),
+    referral_reward_type VARCHAR(20),
+    referral_reward_value NUMERIC(12,2),
+    is_active            BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date         BIGINT       NOT NULL,
+    updated_date         BIGINT       NOT NULL,
+    created_by           UUID,
+    updated_by           UUID,
+    CHECK (mrp        >= 0),
+    CHECK (sell_price  >= 0),
+    CHECK (cost        >= 0),
+    CHECK (stock       >= 0),
+    CHECK (reorder_level >= 0),
+    CHECK (barcode_option IN ('auto','manual')),
+    CHECK (referral_reward_type IS NULL OR referral_reward_type IN ('Fixed Amount','Percentage')),
+    CONSTRAINT fk_products_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_products_brand FOREIGN KEY (organization_id, brand_id)
+        REFERENCES brands (organization_id, brand_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_products_category FOREIGN KEY (organization_id, category_id)
+        REFERENCES product_categories (organization_id, product_category_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_products_color FOREIGN KEY (organization_id, color_id)
+        REFERENCES colors (organization_id, color_id) ON DELETE SET NULL,
+    CONSTRAINT fk_products_tax FOREIGN KEY (organization_id, tax_id)
+        REFERENCES taxes (organization_id, tax_id) ON DELETE SET NULL,
+    CONSTRAINT fk_products_unit FOREIGN KEY (organization_id, unit_id)
+        REFERENCES units (organization_id, unit_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_products_warranty_type FOREIGN KEY (organization_id, warranty_type_id)
+        REFERENCES warranty_types (organization_id, warranty_type_id) ON DELETE SET NULL,
+    CONSTRAINT uq_products_org_id   UNIQUE (organization_id, product_id),
+    CONSTRAINT uq_products_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_products_org_sku  UNIQUE (organization_id, sku),
+    CONSTRAINT fk_products_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_products_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_products_organization_id ON products (organization_id);
+CREATE INDEX IF NOT EXISTS idx_products_is_active        ON products (is_active);
+CREATE INDEX IF NOT EXISTS idx_products_brand            ON products (organization_id, brand_id);
+CREATE INDEX IF NOT EXISTS idx_products_category         ON products (organization_id, category_id);
+DROP TRIGGER IF EXISTS trg_products_ts ON products;
+CREATE TRIGGER trg_products_ts BEFORE INSERT OR UPDATE ON products
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- spare_parts
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS spare_parts (
+    spare_part_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id   UUID NOT NULL,
+    code              VARCHAR(50)  NOT NULL,
+    name              VARCHAR(255) NOT NULL,
+    description       TEXT,
+    sku               VARCHAR(100) NOT NULL,
+    brand_id             UUID,
+    color_id             UUID,
+    mrp               NUMERIC(12,2) NOT NULL DEFAULT 0,
+    sell_price        NUMERIC(12,2) NOT NULL DEFAULT 0,
+    cost              NUMERIC(12,2) NOT NULL DEFAULT 0,
+    stock             INTEGER      NOT NULL DEFAULT 0,
+    reorder_level     INTEGER      NOT NULL DEFAULT 0,
+    negative_stock_allowed BOOLEAN      NOT NULL DEFAULT FALSE,
+    unit_id           UUID NOT NULL,
+    tax_id            UUID,
+    hsn               VARCHAR(15),
+    barcode_option    VARCHAR(10)  NOT NULL DEFAULT 'auto',
+    barcode           VARCHAR(50),
+    specs             JSONB,
+    renewal_months    INTEGER,
+    renewal_type      VARCHAR(20),
+    is_active         BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date      BIGINT       NOT NULL,
+    updated_date      BIGINT       NOT NULL,
+    created_by        UUID,
+    updated_by        UUID,
+    CHECK (mrp >= 0),
+    CHECK (sell_price >= 0),
+    CHECK (cost >= 0),
+    CHECK (stock >= 0),
+    CHECK (barcode_option IN ('auto','manual')),
+    CHECK (renewal_type IS NULL OR renewal_type IN ('Time-based','Usage-based','None')),
+    CONSTRAINT fk_spare_parts_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_spare_parts_brand FOREIGN KEY (organization_id, brand_id)
+        REFERENCES brands (organization_id, brand_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_spare_parts_unit FOREIGN KEY (organization_id, unit_id)
+        REFERENCES units (organization_id, unit_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_spare_parts_color FOREIGN KEY (organization_id, color_id)
+        REFERENCES colors (organization_id, color_id) ON DELETE SET NULL,
+    CONSTRAINT fk_spare_parts_tax FOREIGN KEY (organization_id, tax_id)
+        REFERENCES taxes (organization_id, tax_id) ON DELETE SET NULL,
+    CONSTRAINT uq_spare_parts_org_id   UNIQUE (organization_id, spare_part_id),
+    CONSTRAINT uq_spare_parts_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_spare_parts_org_sku  UNIQUE (organization_id, sku),
+    CONSTRAINT fk_spare_parts_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_spare_parts_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_spare_parts_organization_id ON spare_parts (organization_id);
+CREATE INDEX IF NOT EXISTS idx_spare_parts_is_active        ON spare_parts (is_active);
+CREATE INDEX IF NOT EXISTS idx_spare_parts_reorder_level   ON spare_parts (reorder_level);
+DROP TRIGGER IF EXISTS trg_spare_parts_ts ON spare_parts;
+CREATE TRIGGER trg_spare_parts_ts BEFORE INSERT OR UPDATE ON spare_parts
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- service_types
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS service_types (
+    service_type_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    price            NUMERIC(12,2) NOT NULL DEFAULT 0,
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CHECK (price >= 0),
+    CONSTRAINT fk_service_types_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_service_types_org_id   UNIQUE (organization_id, service_type_id),
+    CONSTRAINT uq_service_types_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_service_types_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_service_types_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_service_types_organization_id ON service_types (organization_id);
+CREATE INDEX IF NOT EXISTS idx_service_types_is_active        ON service_types (is_active);
+DROP TRIGGER IF EXISTS trg_service_types_ts ON service_types;
+CREATE TRIGGER trg_service_types_ts BEFORE INSERT OR UPDATE ON service_types
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- complaint_types
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS complaint_types (
+    complaint_type_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CONSTRAINT fk_complaint_types_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_complaint_types_org_id   UNIQUE (organization_id, complaint_type_id),
+    CONSTRAINT uq_complaint_types_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_complaint_types_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_complaint_types_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_complaint_types_organization_id ON complaint_types (organization_id);
+CREATE INDEX IF NOT EXISTS idx_complaint_types_is_active        ON complaint_types (is_active);
+DROP TRIGGER IF EXISTS trg_complaint_types_ts ON complaint_types;
+CREATE TRIGGER trg_complaint_types_ts BEFORE INSERT OR UPDATE ON complaint_types
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- service_statuses
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS service_statuses (
+    service_status_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CONSTRAINT fk_service_statuses_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_service_statuses_org_id   UNIQUE (organization_id, service_status_id),
+    CONSTRAINT uq_service_statuses_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_service_statuses_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_service_statuses_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_service_statuses_organization_id ON service_statuses (organization_id);
+CREATE INDEX IF NOT EXISTS idx_service_statuses_is_active        ON service_statuses (is_active);
+DROP TRIGGER IF EXISTS trg_service_statuses_ts ON service_statuses;
+CREATE TRIGGER trg_service_statuses_ts BEFORE INSERT OR UPDATE ON service_statuses
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- skills
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS skills (
+    skill_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CONSTRAINT fk_skills_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_skills_org_id   UNIQUE (organization_id, skill_id),
+    CONSTRAINT uq_skills_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_skills_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_skills_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_skills_organization_id ON skills (organization_id);
+CREATE INDEX IF NOT EXISTS idx_skills_is_active        ON skills (is_active);
+DROP TRIGGER IF EXISTS trg_skills_ts ON skills;
+CREATE TRIGGER trg_skills_ts BEFORE INSERT OR UPDATE ON skills
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- visit_types
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS visit_types (
+    visit_type_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CONSTRAINT fk_visit_types_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_visit_types_org_id   UNIQUE (organization_id, visit_type_id),
+    CONSTRAINT uq_visit_types_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_visit_types_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_visit_types_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_visit_types_organization_id ON visit_types (organization_id);
+CREATE INDEX IF NOT EXISTS idx_visit_types_is_active        ON visit_types (is_active);
+DROP TRIGGER IF EXISTS trg_visit_types_ts ON visit_types;
+CREATE TRIGGER trg_visit_types_ts BEFORE INSERT OR UPDATE ON visit_types
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- stock_adjustment_reasons
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS stock_adjustment_reasons (
+    stock_adjustment_reason_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CONSTRAINT fk_stock_adjustment_reasons_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_stock_adjustment_reasons_org_id   UNIQUE (organization_id, stock_adjustment_reason_id),
+    CONSTRAINT uq_stock_adjustment_reasons_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_stock_adjustment_reasons_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_stock_adjustment_reasons_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_stock_adjustment_reasons_organization_id ON stock_adjustment_reasons (organization_id);
+CREATE INDEX IF NOT EXISTS idx_stock_adjustment_reasons_is_active        ON stock_adjustment_reasons (is_active);
+DROP TRIGGER IF EXISTS trg_stock_adjustment_reasons_ts ON stock_adjustment_reasons;
+CREATE TRIGGER trg_stock_adjustment_reasons_ts BEFORE INSERT OR UPDATE ON stock_adjustment_reasons
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- quotation_statuses
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS quotation_statuses (
+    quotation_status_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CONSTRAINT fk_quotation_statuses_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_quotation_statuses_org_id   UNIQUE (organization_id, quotation_status_id),
+    CONSTRAINT uq_quotation_statuses_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_quotation_statuses_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_quotation_statuses_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_quotation_statuses_organization_id ON quotation_statuses (organization_id);
+CREATE INDEX IF NOT EXISTS idx_quotation_statuses_is_active        ON quotation_statuses (is_active);
+DROP TRIGGER IF EXISTS trg_quotation_statuses_ts ON quotation_statuses;
+CREATE TRIGGER trg_quotation_statuses_ts BEFORE INSERT OR UPDATE ON quotation_statuses
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- sales_statuses
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS sales_statuses (
+    sales_status_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CONSTRAINT fk_sales_statuses_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_sales_statuses_org_id   UNIQUE (organization_id, sales_status_id),
+    CONSTRAINT uq_sales_statuses_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_sales_statuses_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_sales_statuses_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sales_statuses_organization_id ON sales_statuses (organization_id);
+CREATE INDEX IF NOT EXISTS idx_sales_statuses_is_active        ON sales_statuses (is_active);
+DROP TRIGGER IF EXISTS trg_sales_statuses_ts ON sales_statuses;
+CREATE TRIGGER trg_sales_statuses_ts BEFORE INSERT OR UPDATE ON sales_statuses
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- expense_categories
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS expense_categories (
+    expense_category_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CONSTRAINT fk_expense_categories_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_expense_categories_org_id   UNIQUE (organization_id, expense_category_id),
+    CONSTRAINT uq_expense_categories_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_expense_categories_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_expense_categories_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_expense_categories_organization_id ON expense_categories (organization_id);
+CREATE INDEX IF NOT EXISTS idx_expense_categories_is_active        ON expense_categories (is_active);
+DROP TRIGGER IF EXISTS trg_expense_categories_ts ON expense_categories;
+CREATE TRIGGER trg_expense_categories_ts BEFORE INSERT OR UPDATE ON expense_categories
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- amc_plans
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS amc_plans (
+    amc_plan_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    visits               INTEGER      NOT NULL DEFAULT 0,
+    price                NUMERIC(12,2) NOT NULL DEFAULT 0,
+    coverage             VARCHAR(50),
+    validity_months      INTEGER      NOT NULL DEFAULT 12,
+    include_under_warranty BOOLEAN     NOT NULL DEFAULT TRUE,
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CHECK (visits >= 0),
+    CHECK (price >= 0),
+    CHECK (validity_months > 0),
+    CHECK (coverage IS NULL OR coverage IN ('Spare Parts','Labor','Both')),
+    CONSTRAINT fk_amc_plans_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_amc_plans_org_id   UNIQUE (organization_id, amc_plan_id),
+    CONSTRAINT uq_amc_plans_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_amc_plans_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_amc_plans_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_amc_plans_organization_id ON amc_plans (organization_id);
+CREATE INDEX IF NOT EXISTS idx_amc_plans_is_active        ON amc_plans (is_active);
+DROP TRIGGER IF EXISTS trg_amc_plans_ts ON amc_plans;
+CREATE TRIGGER trg_amc_plans_ts BEFORE INSERT OR UPDATE ON amc_plans
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- warranties
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS warranties (
+    warranty_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    duration         VARCHAR(30),
+    coverage         VARCHAR(50),
+    visits           INTEGER,
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CHECK (visits IS NULL OR visits >= 0),
+    CONSTRAINT fk_warranties_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_warranties_org_id   UNIQUE (organization_id, warranty_id),
+    CONSTRAINT uq_warranties_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_warranties_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_warranties_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_warranties_organization_id ON warranties (organization_id);
+CREATE INDEX IF NOT EXISTS idx_warranties_is_active        ON warranties (is_active);
+DROP TRIGGER IF EXISTS trg_warranties_ts ON warranties;
+CREATE TRIGGER trg_warranties_ts BEFORE INSERT OR UPDATE ON warranties
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- suppliers
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS suppliers (
+    supplier_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    contact_person  VARCHAR(150),
+    phone           VARCHAR(20),
+    email           VARCHAR(255),
+    address         TEXT,
+    gstin           VARCHAR(15),
+    supplier_type   VARCHAR(50),
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CONSTRAINT fk_suppliers_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_suppliers_org_id   UNIQUE (organization_id, supplier_id),
+    CONSTRAINT uq_suppliers_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_suppliers_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_suppliers_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_suppliers_organization_id ON suppliers (organization_id);
+CREATE INDEX IF NOT EXISTS idx_suppliers_is_active        ON suppliers (is_active);
+DROP TRIGGER IF EXISTS trg_suppliers_ts ON suppliers;
+CREATE TRIGGER trg_suppliers_ts BEFORE INSERT OR UPDATE ON suppliers
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- payment_modes
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS payment_modes (
+    payment_mode_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    payment_type        VARCHAR(20)  NOT NULL,
+    currency            VARCHAR(10)  NOT NULL DEFAULT 'INR',
+    upi_id              VARCHAR(100),
+    bank_name           VARCHAR(150),
+    account_no          VARCHAR(50),
+    ifsc                VARCHAR(20),
+    gateway             VARCHAR(50),
+    charge              NUMERIC(5,2) NOT NULL DEFAULT 0,
+    ledger_account      VARCHAR(100),
+    instant_settlement  BOOLEAN      NOT NULL DEFAULT FALSE,
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CHECK (charge >= 0),
+    CHECK (payment_type IN ('Cash','UPI','Bank','Card')),
+    CONSTRAINT fk_payment_modes_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_payment_modes_org_id   UNIQUE (organization_id, payment_mode_id),
+    CONSTRAINT uq_payment_modes_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_payment_modes_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_payment_modes_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_payment_modes_organization_id ON payment_modes (organization_id);
+CREATE INDEX IF NOT EXISTS idx_payment_modes_is_active        ON payment_modes (is_active);
+DROP TRIGGER IF EXISTS trg_payment_modes_ts ON payment_modes;
+CREATE TRIGGER trg_payment_modes_ts BEFORE INSERT OR UPDATE ON payment_modes
     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
 -- ---------------------------------------------------------------------------
@@ -652,11 +1343,14 @@ CREATE INDEX IF NOT EXISTS idx_master_audit_log_performed_date    ON master_audi
 -- ===========================================================================
 -- Stored Procedure: seed default master rows for a newly-created organization.
 --
--- Inserts the 13 "ready" master tables that are OWNED by POSTGRES_DB.sql and
--- have seed data defined in masters_schema.sql:
+-- Inserts default rows for implemented master tables owned by POSTGRES_DB.sql:
 --   colors, brands, units, locations, customer_categories, customer_types,
 --   customer_tags, lead_sources, lead_statuses, follow_up_types,
---   follow_up_results, priorities, lost_reasons.
+--   follow_up_results, priorities, lost_reasons, product_categories, taxes,
+--   warranty_types, service_types, complaint_types, service_statuses, skills,
+--   visit_types, stock_adjustment_reasons, quotation_statuses, sales_statuses,
+--   expense_categories, amc_plans, warranties, suppliers, payment_modes,
+--   products, spare_parts.
 --
 -- Called from the auth register flow (AuthRepository.registerOrganizationAdmin)
 -- right after the organization row is created, inside the same transaction so
@@ -787,7 +1481,7 @@ BEGIN
         (p_organization_id,'PRI004','Critical','P0 — immediate','#EF4444',40,FALSE,TRUE,v_now,v_now)
     ON CONFLICT (organization_id, code) DO NOTHING;
 
-    -- lost_reasons (no color/icon/is_default in seed)
+    -- lost_reasons (no color/is_default in seed)
     INSERT INTO lost_reasons (organization_id, code, name, description, display_order, is_active, created_date, updated_date)
     VALUES
         (p_organization_id,'LSR001','Price','Too expensive',10,TRUE,v_now,v_now),
@@ -795,6 +1489,239 @@ BEGIN
         (p_organization_id,'LSR003','Timing','Not the right time',30,TRUE,v_now,v_now),
         (p_organization_id,'LSR004','No Budget','Budget constraints',40,TRUE,v_now,v_now),
         (p_organization_id,'LSR005','No Need','Requirement dropped',50,TRUE,v_now,v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- product_categories
+    INSERT INTO product_categories (organization_id, code, name, description, hsn, color, display_order, is_default, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'PCT001','Water Purifier','RO / UV / UF','8421','#3B82F6',10,TRUE,TRUE,v_now,v_now),
+        (p_organization_id,'PCT002','Solar','Panels & inverters','8541','#F59E0B',20,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'PCT003','HVAC','AC & ventilation','8415','#10B981',30,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'PCT004','CCTV','Cameras & DVR/NVR','8525','#8B5CF6',40,FALSE,TRUE,v_now,v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- taxes
+    INSERT INTO taxes (organization_id, code, name, description, rate, cgst, sgst, igst, display_order, color, is_default, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'TAX001','GST 0%','Exempt',0,0,0,0,10,'#94A3B8',FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'TAX002','GST 5%','Reduced slab',5,2.5,2.5,5,20,'#10B981',FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'TAX003','GST 12%','Standard reduced',12,6,6,12,30,'#F59E0B',FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'TAX004','GST 18%','Standard',18,9,9,18,40,'#3B82F6',TRUE,TRUE,v_now,v_now),
+        (p_organization_id,'TAX005','GST 28%','Luxury slab',28,14,14,28,50,'#EF4444',FALSE,TRUE,v_now,v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- warranty_types
+    INSERT INTO warranty_types (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'WTY001','Manufacturer','OEM covered','#3B82F6',10,TRUE,TRUE,v_now,v_now),
+        (p_organization_id,'WTY002','Extended','Paid add-on','#10B981',20,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'WTY003','Comprehensive','Parts + labor','#8B5CF6',30,FALSE,TRUE,v_now,v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- products
+    INSERT INTO products (organization_id, code, name, description, sku, brand_id, category_id, color_id, mrp, sell_price, cost, tax_id, hsn, unit_id, warranty_months, stock, reorder_level, specs, barcode_option, barcode, referral_reward_type, referral_reward_value, is_active, created_date, updated_date)
+    SELECT p_organization_id, 'PRD001', 'AquaPure X7', 'RO+UV 8L purifier', 'AP-X7-8L',
+        b.brand_id, c.product_category_id, col.color_id, 22500, 18500, 12200, t.tax_id, '8421', u.unit_id, 12, 42, 10,
+        '[["Capacity","8 L"],["Purification","RO+UV+UF"],["Power","60 W"]]'::jsonb, 'auto', 'BC098371928371', 'Fixed Amount', 500, TRUE, v_now, v_now
+    FROM brands b, product_categories c, colors col, taxes t, units u
+    WHERE b.organization_id=p_organization_id AND b.code='BRD001'
+      AND c.organization_id=p_organization_id AND c.code='PCT001'
+      AND col.organization_id=p_organization_id AND col.code='CLR001'
+      AND t.organization_id=p_organization_id AND t.code='TAX004'
+      AND u.organization_id=p_organization_id AND u.code='unit001'
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    INSERT INTO products (organization_id, code, name, description, sku, brand_id, category_id, color_id, mrp, sell_price, cost, tax_id, hsn, unit_id, warranty_months, stock, reorder_level, specs, barcode_option, barcode, referral_reward_type, referral_reward_value, is_active, created_date, updated_date)
+    SELECT p_organization_id, 'PRD002', 'SolarMax 3kW', '3 kW rooftop kit', 'SM-3K',
+        b.brand_id, c.product_category_id, col.color_id, 218000, 189000, 142000, t.tax_id, '8541', u.unit_id, 60, 8, 3,
+        '[["Peak","3 kW"],["Panels","8 × 375W"],["Inverter","Grid-tie"]]'::jsonb, 'auto', 'BC082739281729', 'Percentage', 5, TRUE, v_now, v_now
+    FROM brands b, product_categories c, colors col, taxes t, units u
+    WHERE b.organization_id=p_organization_id AND b.code='BRD001'
+      AND c.organization_id=p_organization_id AND c.code='PCT002'
+      AND col.organization_id=p_organization_id AND col.code='CLR003'
+      AND t.organization_id=p_organization_id AND t.code='TAX003'
+      AND u.organization_id=p_organization_id AND u.code='unit006'
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    INSERT INTO products (organization_id, code, name, description, sku, brand_id, category_id, color_id, mrp, sell_price, cost, tax_id, hsn, unit_id, warranty_months, stock, reorder_level, specs, barcode_option, barcode, referral_reward_type, referral_reward_value, is_active, created_date, updated_date)
+    SELECT p_organization_id, 'PRD003', 'ChillPro 1.5T Inverter', '1.5-ton inverter split AC', 'CP-1.5T-INV',
+        b.brand_id, c.product_category_id, col.color_id, 52000, 44900, 33200, t.tax_id, '8415', u.unit_id, 12, 24, 6,
+        '[["Tonnage","1.5 T"],["Star","5★"],["Refrigerant","R32"]]'::jsonb, 'auto', 'BC091283749817', 'Fixed Amount', 1200, TRUE, v_now, v_now
+    FROM brands b, product_categories c, colors col, taxes t, units u
+    WHERE b.organization_id=p_organization_id AND b.code='BRD004'
+      AND c.organization_id=p_organization_id AND c.code='PCT003'
+      AND col.organization_id=p_organization_id AND col.code='CLR004'
+      AND t.organization_id=p_organization_id AND t.code='TAX005'
+      AND u.organization_id=p_organization_id AND u.code='unit001'
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    INSERT INTO products (organization_id, code, name, description, sku, brand_id, category_id, color_id, mrp, sell_price, cost, tax_id, hsn, unit_id, warranty_months, stock, reorder_level, specs, barcode_option, barcode, referral_reward_type, referral_reward_value, is_active, created_date, updated_date)
+    SELECT p_organization_id, 'PRD004', 'SecureCam Dome 4MP', '4MP indoor dome', 'SCD-4MP',
+        b.brand_id, c.product_category_id, col.color_id, 5600, 4200, 2600, t.tax_id, '8525', u.unit_id, 24, 156, 30,
+        '[["Resolution","4 MP"],["Lens","2.8 mm"],["IR","30 m"]]'::jsonb, 'auto', 'BC072635481928', 'Percentage', 10, TRUE, v_now, v_now
+    FROM brands b, product_categories c, colors col, taxes t, units u
+    WHERE b.organization_id=p_organization_id AND b.code='BRD005'
+      AND c.organization_id=p_organization_id AND c.code='PCT004'
+      AND col.organization_id=p_organization_id AND col.code='CLR005'
+      AND t.organization_id=p_organization_id AND t.code='TAX004'
+      AND u.organization_id=p_organization_id AND u.code='unit001'
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- spare_parts
+    INSERT INTO spare_parts (organization_id, code, name, description, sku, brand_id, mrp, sell_price, cost, stock, reorder_level, unit_id, tax_id, hsn, barcode_option, barcode, is_active, created_date, updated_date)
+    SELECT p_organization_id,'SPR001','RO Membrane 75GPD','Water — replaceable','SPR-ROM-75',
+        b.brand_id,850,850,520,320,40,u.unit_id,t.tax_id,'8421','auto','BC019283746528',TRUE,v_now,v_now
+    FROM brands b, taxes t, units u
+    WHERE b.organization_id=p_organization_id AND b.code='BRD001'
+      AND t.organization_id=p_organization_id AND t.code='TAX004'
+      AND u.organization_id=p_organization_id AND u.code='unit001'
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    INSERT INTO spare_parts (organization_id, code, name, description, sku, brand_id, mrp, sell_price, cost, stock, reorder_level, unit_id, tax_id, hsn, barcode_option, barcode, is_active, created_date, updated_date)
+    SELECT p_organization_id,'SPR002','Sediment Filter','Pre-filter','SPR-SED',
+        b.brand_id,220,220,140,480,50,u.unit_id,t.tax_id,'8421','auto','BC028374619283',TRUE,v_now,v_now
+    FROM brands b, taxes t, units u
+    WHERE b.organization_id=p_organization_id AND b.code='BRD001'
+      AND t.organization_id=p_organization_id AND t.code='TAX004'
+      AND u.organization_id=p_organization_id AND u.code='unit001'
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    INSERT INTO spare_parts (organization_id, code, name, description, sku, brand_id, mrp, sell_price, cost, stock, reorder_level, unit_id, tax_id, hsn, barcode_option, barcode, is_active, created_date, updated_date)
+    SELECT p_organization_id,'SPR003','Compressor 1.5T','HVAC critical spare','SPR-CMP-15T',
+        b.brand_id,14500,14500,9800,18,5,u.unit_id,t.tax_id,'8415','auto','BC039485726192',TRUE,v_now,v_now
+    FROM brands b, taxes t, units u
+    WHERE b.organization_id=p_organization_id AND b.code='BRD004'
+      AND t.organization_id=p_organization_id AND t.code='TAX005'
+      AND u.organization_id=p_organization_id AND u.code='unit001'
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    INSERT INTO spare_parts (organization_id, code, name, description, sku, brand_id, mrp, sell_price, cost, stock, reorder_level, unit_id, tax_id, hsn, barcode_option, barcode, is_active, created_date, updated_date)
+    SELECT p_organization_id,'SPR004','Battery 12V 7Ah','CCTV backup','SPR-BAT-12V',
+        b.brand_id,1200,1200,780,92,20,u.unit_id,t.tax_id,'8507','auto','BC048572619283',TRUE,v_now,v_now
+    FROM brands b, taxes t, units u
+    WHERE b.organization_id=p_organization_id AND b.code='BRD005'
+      AND t.organization_id=p_organization_id AND t.code='TAX004'
+      AND u.organization_id=p_organization_id AND u.code='unit001'
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- service_types
+    INSERT INTO service_types (organization_id, code, name, description, price, color, display_order, is_default, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'SVT001','Installation','New unit installation',800,'#3B82F6',10,TRUE,TRUE,v_now,v_now),
+        (p_organization_id,'SVT002','Preventive Maintenance','Scheduled visit',400,'#10B981',20,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'SVT003','Breakdown','Reactive repair',600,'#EF4444',30,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'SVT004','AMC Visit','Under contract',0,'#F59E0B',40,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'SVT005','Warranty','Under warranty',0,'#8B5CF6',50,FALSE,TRUE,v_now,v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- complaint_types
+    INSERT INTO complaint_types (organization_id, code, name, description, display_order, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'CPT001','No Water Flow','RO / plumbing',10,TRUE,v_now,v_now),
+        (p_organization_id,'CPT002','Leakage','Any product',20,TRUE,v_now,v_now),
+        (p_organization_id,'CPT003','Not Cooling','HVAC / refrigeration',30,TRUE,v_now,v_now),
+        (p_organization_id,'CPT004','Camera Offline','CCTV',40,TRUE,v_now,v_now),
+        (p_organization_id,'CPT005','Noise','Motor / compressor',50,TRUE,v_now,v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- service_statuses
+    INSERT INTO service_statuses (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'SST001','Open','Newly created','#3B82F6',10,TRUE,TRUE,v_now,v_now),
+        (p_organization_id,'SST002','Assigned','Technician assigned','#8B5CF6',20,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'SST003','In Progress','Work started','#F59E0B',30,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'SST004','On Hold','Awaiting parts','#EAB308',40,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'SST005','Resolved','Marked resolved','#10B981',50,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'SST006','Closed','Customer signed off','#22C55E',60,FALSE,TRUE,v_now,v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- skills
+    INSERT INTO skills (organization_id, code, name, description, display_order, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'SKL001','RO Certified','Water purifier trained',10,TRUE,v_now,v_now),
+        (p_organization_id,'SKL002','HVAC L2','Split & VRF',20,TRUE,v_now,v_now),
+        (p_organization_id,'SKL003','Solar Installer','Rooftop kits',30,TRUE,v_now,v_now),
+        (p_organization_id,'SKL004','CCTV Networking','IP + NVR config',40,TRUE,v_now,v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- visit_types
+    INSERT INTO visit_types (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'VST001','On-site','Technician visits','#3B82F6',10,TRUE,TRUE,v_now,v_now),
+        (p_organization_id,'VST002','Remote','Phone/video support','#10B981',20,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'VST003','Pickup','Unit collected','#F59E0B',30,FALSE,TRUE,v_now,v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- amc_plans
+    INSERT INTO amc_plans (organization_id, code, name, description, visits, price, coverage, validity_months, color, display_order, is_default, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'AMC001','Silver — 2 Visits/yr','Labor only',2,2400,'Labor',12,'#94A3B8',10,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'AMC002','Gold — 4 Visits/yr','Labor + minor parts',4,4800,'Both',12,'#F59E0B',20,TRUE,TRUE,v_now,v_now),
+        (p_organization_id,'AMC003','Platinum — 6 Visits/yr','Labor + all parts',6,8400,'Both',12,'#8B5CF6',30,FALSE,TRUE,v_now,v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- warranties
+    INSERT INTO warranties (organization_id, code, name, description, duration, coverage, visits, color, display_order, is_default, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'WRT001','1 Year Standard','Manufacturer default','1 year','parts plus labor',4,'#3B82F6',10,TRUE,TRUE,v_now,v_now),
+        (p_organization_id,'WRT002','2 Year Extended','Paid extended cover','2 years','parts plus labor',6,'#10B981',20,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'WRT003','3 Year Comprehensive','Parts + labor','3 years','parts plus labor',8,'#F59E0B',30,FALSE,TRUE,v_now,v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- suppliers
+    INSERT INTO suppliers (organization_id, code, name, description, contact_person, phone, email, address, gstin, supplier_type, color, display_order, is_default, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'SPL001','A-1 Purifier Spares','OEM spare parts manufacturer','Ramesh Sharma','9876543210','sales@a1purifiers.com','Peenya Industrial Area, Bengaluru','29AAAAA1111A1Z1','Manufacturer','#3B82F6',10,TRUE,TRUE,v_now,v_now),
+        (p_organization_id,'SPL002','Supreme Solar Systems','Solar water heaters & panels supplier','Anil K.','9900112233','info@supremesolar.in','Electronic City, Bengaluru','29BBBBB2222B2Z2','Distributor','#F59E0B',20,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'SPL003','Daikin India Pvt Ltd','AC Units & compressors','Vikram Malhotra','9811223344','support@daikinindia.com','Gurugram, Haryana','06CCCCC3333C3Z3','Manufacturer','#10B981',30,FALSE,TRUE,v_now,v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- stock_adjustment_reasons
+    INSERT INTO stock_adjustment_reasons (organization_id, code, name, description, display_order, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'SAR001','Damaged','Physical damage',10,TRUE,v_now,v_now),
+        (p_organization_id,'SAR002','Lost','Missing units',20,TRUE,v_now,v_now),
+        (p_organization_id,'SAR003','Return to Vendor','RMA',30,TRUE,v_now,v_now),
+        (p_organization_id,'SAR004','Cycle Count','Audit correction',40,TRUE,v_now,v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- quotation_statuses
+    INSERT INTO quotation_statuses (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'QST001','Draft','In preparation','#64748B',10,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'QST002','Sent','Shared with customer','#3B82F6',20,TRUE,TRUE,v_now,v_now),
+        (p_organization_id,'QST003','Accepted','Won','#10B981',30,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'QST004','Rejected','Lost','#EF4444',40,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'QST005','Expired','Validity lapsed','#F59E0B',50,FALSE,TRUE,v_now,v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- sales_statuses
+    INSERT INTO sales_statuses (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'SLS001','Confirmed','PO received','#3B82F6',10,TRUE,TRUE,v_now,v_now),
+        (p_organization_id,'SLS002','Dispatched','Shipped','#F59E0B',20,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'SLS003','Delivered','Received by customer','#10B981',30,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'SLS004','Cancelled','Order cancelled','#EF4444',40,FALSE,TRUE,v_now,v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- payment_modes
+    INSERT INTO payment_modes (organization_id, code, name, description, payment_type, currency, gateway, charge, ledger_account, instant_settlement, color, display_order, is_default, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'PMD001','Cash','Physical cash','Cash','INR','—',0,'Cash Drawer',TRUE,'#10B981',10,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'PMD002','UPI','PhonePe/GPay/Paytm','UPI','INR','Razorpay UPI',0,'HDFC 4421',TRUE,'#8B5CF6',20,TRUE,TRUE,v_now,v_now),
+        (p_organization_id,'PMD003','Card','Credit / debit','Card','INR','Razorpay',1.8,'HDFC 4421',TRUE,'#3B82F6',30,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'PMD004','Bank Transfer','NEFT / RTGS / IMPS','Bank','INR','Direct Bank',0,'ICICI 8817',FALSE,'#F59E0B',40,FALSE,TRUE,v_now,v_now),
+        (p_organization_id,'PMD005','Cheque','Bank cheque','Bank','INR','—',0,'HDFC 4421',FALSE,'#64748B',50,FALSE,TRUE,v_now,v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- expense_categories
+    INSERT INTO expense_categories (organization_id, code, name, description, display_order, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'EXC001','Fuel','Vehicle fuel',10,TRUE,v_now,v_now),
+        (p_organization_id,'EXC002','Travel','Field travel',20,TRUE,v_now,v_now),
+        (p_organization_id,'EXC003','Salaries','Payroll',30,TRUE,v_now,v_now),
+        (p_organization_id,'EXC004','Rent','Office & warehouse',40,TRUE,v_now,v_now),
+        (p_organization_id,'EXC005','Utilities','Power, internet',50,TRUE,v_now,v_now)
     ON CONFLICT (organization_id, code) DO NOTHING;
 END;
 $$;

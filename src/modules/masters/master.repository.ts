@@ -10,6 +10,8 @@ export interface MasterListFilter {
   limit: number;
   search?: string;
   isActive?: boolean;
+  orderByDisplayOrder?: boolean;
+  searchSku?: boolean;
 }
 
 export interface MasterAuditWrite {
@@ -48,12 +50,22 @@ export class MasterRepository {
       qb.andWhere('e.isActive = :isActive', { isActive: filter.isActive });
     }
     if (filter.search) {
-      qb.andWhere('(e.name ILIKE :search OR e.code ILIKE :search)', {
-        search: `%${filter.search}%`,
-      });
+      if (filter.searchSku) {
+        qb.andWhere('(e.name ILIKE :search OR e.code ILIKE :search OR e.sku ILIKE :search)', {
+          search: `%${filter.search}%`,
+        });
+      } else {
+        qb.andWhere('(e.name ILIKE :search OR e.code ILIKE :search)', {
+          search: `%${filter.search}%`,
+        });
+      }
     }
 
-    qb.orderBy('e.displayOrder', 'ASC').addOrderBy('e.name', 'ASC');
+    if (filter.orderByDisplayOrder === false) {
+      qb.orderBy('e.name', 'ASC').addOrderBy('e.code', 'ASC');
+    } else {
+      qb.orderBy('e.displayOrder', 'ASC').addOrderBy('e.name', 'ASC');
+    }
 
     const totalElements = await qb.getCount();
     const data = await qb
