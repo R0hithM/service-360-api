@@ -5,6 +5,7 @@ import { MasterBase } from './master-base';
 @Entity({ name: 'taxes' })
 @Index('uq_taxes_org_id', ['organizationId', 'taxId'], { unique: true })
 @Index('uq_taxes_org_code', ['organizationId', 'code'], { unique: true })
+@Index('uq_taxes_org_name', ['organizationId', 'name'], { unique: true })
 @Index('idx_taxes_organization_id', ['organizationId'])
 @Index('idx_taxes_is_active', ['isActive'])
 export class Tax extends MasterBase {

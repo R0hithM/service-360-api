@@ -4,6 +4,7 @@ import { MasterBase } from './master-base';
 @Entity({ name: 'warranties' })
 @Index('uq_warranties_org_id', ['organizationId', 'warrantyId'], { unique: true })
 @Index('uq_warranties_org_code', ['organizationId', 'code'], { unique: true })
+@Index('uq_warranties_org_name', ['organizationId', 'name'], { unique: true })
 @Index('idx_warranties_organization_id', ['organizationId'])
 @Index('idx_warranties_is_active', ['isActive'])
 export class Warranty extends MasterBase {
