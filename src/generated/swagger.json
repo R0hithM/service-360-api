@@ -318,10 +318,6 @@
 			},
 			"CreateLocationInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters).\nOptional — when omitted or blank the API assigns the next `{prefix}001` code."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -365,9 +361,6 @@
 			},
 			"UpdateLocationInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -526,10 +519,6 @@
 			},
 			"CreateLeadSourceInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters).\nOptional — when omitted or blank the API assigns the next `{prefix}001` code."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -574,9 +563,6 @@
 			},
 			"UpdateLeadSourceInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -719,10 +705,6 @@
 			},
 			"CreateProductCategoryInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters).\nOptional — when omitted or blank the API assigns the next `{prefix}001` code."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -763,9 +745,6 @@
 			},
 			"UpdateProductCategoryInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -904,10 +883,6 @@
 			},
 			"CreateServiceTypeInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters).\nOptional — when omitted or blank the API assigns the next `{prefix}001` code."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -948,9 +923,6 @@
 			},
 			"UpdateServiceTypeInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -1104,10 +1076,6 @@
 			},
 			"CreateTaxInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters).\nOptional — when omitted or blank the API assigns the next `{prefix}001` code."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -1160,9 +1128,6 @@
 			},
 			"UpdateTaxInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -1411,9 +1376,6 @@
 			},
 			"CreateProductInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -1509,7 +1471,6 @@
 					}
 				},
 				"required": [
-					"code",
 					"name",
 					"sku",
 					"unitId"
@@ -1519,9 +1480,6 @@
 			},
 			"UpdateProductInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -1804,9 +1762,6 @@
 			},
 			"CreateSparePartInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -1889,7 +1844,6 @@
 					}
 				},
 				"required": [
-					"code",
 					"name",
 					"sku",
 					"unitId"
@@ -1899,9 +1853,6 @@
 			},
 			"UpdateSparePartInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -2126,10 +2077,6 @@
 			},
 			"CreateAmcPlanInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters).\nOptional — when omitted or blank the API assigns the next `{prefix}001` code."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -2189,9 +2136,6 @@
 			},
 			"UpdateAmcPlanInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -2360,10 +2304,6 @@
 			},
 			"CreateWarrantyInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters).\nOptional — when omitted or blank the API assigns the next `{prefix}001` code."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -2413,9 +2353,6 @@
 			},
 			"UpdateWarrantyInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -2602,10 +2539,6 @@
 			},
 			"CreateSupplierInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters).\nOptional — when omitted or blank the API assigns the next `{prefix}001` code."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -2670,9 +2603,6 @@
 			},
 			"UpdateSupplierInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -2886,10 +2816,6 @@
 			},
 			"CreatePaymentModeInput": {
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters).\nOptional — when omitted or blank the API assigns the next `{prefix}001` code."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -2964,9 +2890,6 @@
 			},
 			"UpdatePaymentModeInput": {
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},
@@ -3217,10 +3140,6 @@
 			"CreateSimpleMasterInput": {
 				"description": "Request body for creating a 13-column lookup master.",
 				"properties": {
-					"code": {
-						"type": "string",
-						"description": "Unique code within the organization (1–50 characters).\nOptional — when omitted or blank the API assigns the next `{prefix}001` code."
-					},
 					"name": {
 						"type": "string",
 						"description": "Display name (1–255 characters)."
@@ -3258,9 +3177,6 @@
 			"UpdateSimpleMasterInput": {
 				"description": "Request body for updating a 13-column lookup master (all fields optional).",
 				"properties": {
-					"code": {
-						"type": "string"
-					},
 					"name": {
 						"type": "string"
 					},

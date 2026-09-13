@@ -136,7 +136,6 @@ export interface ProductRecord {
 }
 
 export interface CreateProductInput {
-  code: string;
   name: string;
   description?: string | null;
   isActive?: boolean;
@@ -163,7 +162,6 @@ export interface CreateProductInput {
 }
 
 export interface UpdateProductInput {
-  code?: string;
   name?: string;
   description?: string | null;
   isActive?: boolean;
@@ -220,7 +218,6 @@ export interface SparePartRecord {
 }
 
 export interface CreateSparePartInput {
-  code: string;
   name: string;
   description?: string | null;
   isActive?: boolean;
@@ -244,7 +241,6 @@ export interface CreateSparePartInput {
 }
 
 export interface UpdateSparePartInput {
-  code?: string;
   name?: string;
   description?: string | null;
   isActive?: boolean;

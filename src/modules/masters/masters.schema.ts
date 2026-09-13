@@ -24,11 +24,6 @@ export type SupplierType =
 
 /** Request body for creating a 13-column lookup master. */
 export interface CreateSimpleMasterInput {
-  /**
-   * Unique code within the organization (1–50 characters).
-   * Optional — when omitted or blank the API assigns the next `{prefix}001` code.
-   */
-  code?: string;
   /** Display name (1–255 characters). */
   name: string;
   /** Optional description. */
@@ -45,7 +40,6 @@ export interface CreateSimpleMasterInput {
 
 /** Request body for updating a 13-column lookup master (all fields optional). */
 export interface UpdateSimpleMasterInput {
-  code?: string;
   name?: string;
   description?: string | null;
   displayOrder?: number;
@@ -385,7 +379,6 @@ function normalizeMasterCreateBody(value: unknown): unknown {
 }
 
 const genericCreateShape = {
-  code: z.string().min(1, 'Code is required').max(50).optional(),
   name: z.string().min(1, 'Name is required').max(255),
   description: z.string().nullable().optional(),
   displayOrder: z.coerce.number().int().min(0).optional(),
@@ -395,7 +388,6 @@ const genericCreateShape = {
 };
 
 const genericUpdateShape = {
-  code: z.string().min(1).max(50).optional(),
   name: z.string().min(1).max(255).optional(),
   description: z.string().nullable().optional(),
   displayOrder: z.number().int().min(0).optional(),
@@ -405,14 +397,12 @@ const genericUpdateShape = {
 };
 
 const productLikeCreateBase = {
-  code: z.string().min(1, 'Code is required').max(50).optional(),
   name: z.string().min(1, 'Name is required').max(255),
   description: z.string().nullable().optional(),
   isActive: z.boolean().optional(),
 };
 
 const productLikeUpdateBase = {
-  code: z.string().min(1).max(50).optional(),
   name: z.string().min(1).max(255).optional(),
   description: z.string().nullable().optional(),
   isActive: z.boolean().optional(),

@@ -5,6 +5,7 @@ import { LeadSource } from '../models/entities/lead-source';
 import { Location } from '../models/entities/location';
 import { MasterAuditLog } from '../models/entities/master-audit-log';
 import { Organization } from '../models/entities/organization';
+import { OrganizationCodeSequence } from '../models/entities/organization-code-sequence';
 import { PaymentMode } from '../models/entities/payment-mode';
 import { Permission } from '../models/entities/permission';
 import { Product } from '../models/entities/product';
@@ -50,6 +51,7 @@ export const dbConfig = new DataSource({
   database: env.DATABASE_NAME,
   entities: [
     Organization,
+    OrganizationCodeSequence,
     Permission,
     Role,
     RolePermission,

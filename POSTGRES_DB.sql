@@ -180,6 +180,64 @@ ON CONFLICT (code) DO NOTHING;
 -- ===========================================================================
 
 -- ---------------------------------------------------------------------------
+-- organization_code_sequences
+-- Per-tenant last-used numeric suffix for generated master codes
+-- (e.g. locations → LOC001, colors → CLR001). Unique per (org, master_table)
+-- so the same code can exist in another organization.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS organization_code_sequences (
+    organization_code_sequence_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    master_table    VARCHAR(50)  NOT NULL,
+    code_prefix     VARCHAR(10)  NOT NULL,
+    last_number     INTEGER      NOT NULL DEFAULT 0,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    CHECK (last_number >= 0),
+    CONSTRAINT fk_organization_code_sequences_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_organization_code_sequences_org_table UNIQUE (organization_id, master_table)
+);
+CREATE INDEX IF NOT EXISTS idx_organization_code_sequences_organization_id
+    ON organization_code_sequences (organization_id);
+DROP TRIGGER IF EXISTS trg_organization_code_sequences_ts ON organization_code_sequences;
+CREATE TRIGGER trg_organization_code_sequences_ts BEFORE INSERT OR UPDATE ON organization_code_sequences
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- Reads the highest numeric suffix already stored on a master table for this
+-- org+prefix and upserts organization_code_sequences.last_number to match.
+CREATE OR REPLACE FUNCTION fn_upsert_org_code_sequence(
+    p_organization_id UUID,
+    p_master_table TEXT,
+    p_code_prefix TEXT
+) RETURNS VOID AS $$
+DECLARE
+    v_max INTEGER;
+    v_now BIGINT := EXTRACT(EPOCH FROM NOW())::BIGINT;
+BEGIN
+    EXECUTE format(
+        'SELECT COALESCE(MAX(CAST(SUBSTRING(code FROM %s) AS INTEGER)), 0)
+         FROM %I
+         WHERE organization_id = $1 AND code ~ $2',
+        length(p_code_prefix) + 1,
+        p_master_table
+    )
+    INTO v_max
+    USING p_organization_id, '^' || p_code_prefix || '[0-9]+$';
+
+    INSERT INTO organization_code_sequences (
+        organization_id, master_table, code_prefix, last_number, created_date, updated_date
+    ) VALUES (
+        p_organization_id, p_master_table, p_code_prefix, v_max, v_now, v_now
+    )
+    ON CONFLICT (organization_id, master_table) DO UPDATE
+        SET last_number = GREATEST(organization_code_sequences.last_number, EXCLUDED.last_number),
+            code_prefix = EXCLUDED.code_prefix,
+            updated_date = EXCLUDED.updated_date;
+END;
+$$ LANGUAGE plpgsql;
+
+-- ---------------------------------------------------------------------------
 -- locations  (Zone & Main Area Master; main_areas is a TEXT array)
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS locations (
@@ -1723,6 +1781,79 @@ BEGIN
         (p_organization_id,'EXC004','Rent','Office & warehouse',40,TRUE,v_now,v_now),
         (p_organization_id,'EXC005','Utilities','Power, internet',50,TRUE,v_now,v_now)
     ON CONFLICT (organization_id, code) DO NOTHING;
+
+    -- Align generated-code sequences with seeded rows (next color is CLR006, etc).
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'locations', 'LOC');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'colors', 'CLR');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'customer_categories', 'CCT');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'customer_types', 'CTP');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'customer_tags', 'TAG');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'lead_sources', 'SRC');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'lead_statuses', 'LST');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'follow_up_types', 'FUT');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'follow_up_results', 'FUR');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'priorities', 'PRI');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'lost_reasons', 'LSR');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'brands', 'BRD');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'units', 'UNT');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'product_categories', 'PCT');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'warranty_types', 'WTY');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'service_types', 'SVT');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'complaint_types', 'CPT');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'service_statuses', 'SST');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'skills', 'SKL');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'visit_types', 'VST');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'stock_adjustment_reasons', 'SAR');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'quotation_statuses', 'QST');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'sales_statuses', 'SLS');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'expense_categories', 'EXC');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'taxes', 'TAX');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'products', 'PRD');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'spare_parts', 'SPR');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'amc_plans', 'AMC');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'warranties', 'WRT');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'suppliers', 'SPL');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'payment_modes', 'PMD');
 END;
 $$;
+
+-- Backfill sequences for organizations that already exist when this script is re-run.
+DO $$
+DECLARE
+    r RECORD;
+BEGIN
+    FOR r IN SELECT organization_id FROM organizations LOOP
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'locations', 'LOC');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'colors', 'CLR');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'customer_categories', 'CCT');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'customer_types', 'CTP');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'customer_tags', 'TAG');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'lead_sources', 'SRC');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'lead_statuses', 'LST');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'follow_up_types', 'FUT');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'follow_up_results', 'FUR');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'priorities', 'PRI');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'lost_reasons', 'LSR');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'brands', 'BRD');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'units', 'UNT');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'product_categories', 'PCT');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'warranty_types', 'WTY');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'service_types', 'SVT');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'complaint_types', 'CPT');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'service_statuses', 'SST');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'skills', 'SKL');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'visit_types', 'VST');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'stock_adjustment_reasons', 'SAR');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'quotation_statuses', 'QST');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'sales_statuses', 'SLS');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'expense_categories', 'EXC');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'taxes', 'TAX');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'products', 'PRD');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'spare_parts', 'SPR');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'amc_plans', 'AMC');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'warranties', 'WRT');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'suppliers', 'SPL');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'payment_modes', 'PMD');
+    END LOOP;
+END $$;
 
