@@ -57,13 +57,13 @@ import {
  * 13-column lookup schema. Request/response types in Swagger match each table.
  */
 @Route('api/masters')
+@Tags('Masters (individual)')
 @Security('token')
 @Service()
 export class SpecializedMastersController {
   constructor(private readonly masterService: MasterService) {}
 
   @Get('locations')
-  @Tags('Masters / locations')
   public async listLocations(
     @Query() page?: number,
     @Query() limit?: number,
@@ -80,7 +80,6 @@ export class SpecializedMastersController {
   }
 
   @Get('locations/{id}/audit')
-  @Tags('Masters / locations')
   public async getLocationsAudit(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -89,7 +88,6 @@ export class SpecializedMastersController {
   }
 
   @Get('locations/{id}')
-  @Tags('Masters / locations')
   public async getLocationsById(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -98,7 +96,6 @@ export class SpecializedMastersController {
   }
 
   @Post('locations')
-  @Tags('Masters / locations')
   public async createLocations(
     @Body() body: CreateLocationInput,
     @Hidden() @Query() organizationId = '',
@@ -108,7 +105,6 @@ export class SpecializedMastersController {
   }
 
   @Put('locations/{id}')
-  @Tags('Masters / locations')
   public async updateLocations(
     @Path() id: string,
     @Body() body: UpdateLocationInput,
@@ -119,7 +115,6 @@ export class SpecializedMastersController {
   }
 
   @Delete('locations/{id}')
-  @Tags('Masters / locations')
   public async deleteLocations(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -130,7 +125,6 @@ export class SpecializedMastersController {
   }
 
   @Get('lead-sources')
-  @Tags('Masters / lead-sources')
   public async listLeadSources(
     @Query() page?: number,
     @Query() limit?: number,
@@ -147,7 +141,6 @@ export class SpecializedMastersController {
   }
 
   @Get('lead-sources/{id}/audit')
-  @Tags('Masters / lead-sources')
   public async getLeadSourcesAudit(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -156,7 +149,6 @@ export class SpecializedMastersController {
   }
 
   @Get('lead-sources/{id}')
-  @Tags('Masters / lead-sources')
   public async getLeadSourcesById(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -165,7 +157,6 @@ export class SpecializedMastersController {
   }
 
   @Post('lead-sources')
-  @Tags('Masters / lead-sources')
   public async createLeadSources(
     @Body() body: CreateLeadSourceInput,
     @Hidden() @Query() organizationId = '',
@@ -175,7 +166,6 @@ export class SpecializedMastersController {
   }
 
   @Put('lead-sources/{id}')
-  @Tags('Masters / lead-sources')
   public async updateLeadSources(
     @Path() id: string,
     @Body() body: UpdateLeadSourceInput,
@@ -186,7 +176,6 @@ export class SpecializedMastersController {
   }
 
   @Delete('lead-sources/{id}')
-  @Tags('Masters / lead-sources')
   public async deleteLeadSources(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -197,7 +186,6 @@ export class SpecializedMastersController {
   }
 
   @Get('product-categories')
-  @Tags('Masters / product-categories')
   public async listProductCategories(
     @Query() page?: number,
     @Query() limit?: number,
@@ -214,7 +202,6 @@ export class SpecializedMastersController {
   }
 
   @Get('product-categories/{id}/audit')
-  @Tags('Masters / product-categories')
   public async getProductCategoriesAudit(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -223,7 +210,6 @@ export class SpecializedMastersController {
   }
 
   @Get('product-categories/{id}')
-  @Tags('Masters / product-categories')
   public async getProductCategoriesById(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -232,7 +218,6 @@ export class SpecializedMastersController {
   }
 
   @Post('product-categories')
-  @Tags('Masters / product-categories')
   public async createProductCategories(
     @Body() body: CreateProductCategoryInput,
     @Hidden() @Query() organizationId = '',
@@ -242,7 +227,6 @@ export class SpecializedMastersController {
   }
 
   @Put('product-categories/{id}')
-  @Tags('Masters / product-categories')
   public async updateProductCategories(
     @Path() id: string,
     @Body() body: UpdateProductCategoryInput,
@@ -253,7 +237,6 @@ export class SpecializedMastersController {
   }
 
   @Delete('product-categories/{id}')
-  @Tags('Masters / product-categories')
   public async deleteProductCategories(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -264,7 +247,6 @@ export class SpecializedMastersController {
   }
 
   @Get('service-types')
-  @Tags('Masters / service-types')
   public async listServiceTypes(
     @Query() page?: number,
     @Query() limit?: number,
@@ -281,7 +263,6 @@ export class SpecializedMastersController {
   }
 
   @Get('service-types/{id}/audit')
-  @Tags('Masters / service-types')
   public async getServiceTypesAudit(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -290,7 +271,6 @@ export class SpecializedMastersController {
   }
 
   @Get('service-types/{id}')
-  @Tags('Masters / service-types')
   public async getServiceTypesById(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -299,7 +279,6 @@ export class SpecializedMastersController {
   }
 
   @Post('service-types')
-  @Tags('Masters / service-types')
   public async createServiceTypes(
     @Body() body: CreateServiceTypeInput,
     @Hidden() @Query() organizationId = '',
@@ -309,7 +288,6 @@ export class SpecializedMastersController {
   }
 
   @Put('service-types/{id}')
-  @Tags('Masters / service-types')
   public async updateServiceTypes(
     @Path() id: string,
     @Body() body: UpdateServiceTypeInput,
@@ -320,7 +298,6 @@ export class SpecializedMastersController {
   }
 
   @Delete('service-types/{id}')
-  @Tags('Masters / service-types')
   public async deleteServiceTypes(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -331,7 +308,6 @@ export class SpecializedMastersController {
   }
 
   @Get('taxes')
-  @Tags('Masters / taxes')
   public async listTaxes(
     @Query() page?: number,
     @Query() limit?: number,
@@ -348,7 +324,6 @@ export class SpecializedMastersController {
   }
 
   @Get('taxes/{id}/audit')
-  @Tags('Masters / taxes')
   public async getTaxesAudit(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -357,7 +332,6 @@ export class SpecializedMastersController {
   }
 
   @Get('taxes/{id}')
-  @Tags('Masters / taxes')
   public async getTaxesById(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -366,7 +340,6 @@ export class SpecializedMastersController {
   }
 
   @Post('taxes')
-  @Tags('Masters / taxes')
   public async createTaxes(
     @Body() body: CreateTaxInput,
     @Hidden() @Query() organizationId = '',
@@ -376,7 +349,6 @@ export class SpecializedMastersController {
   }
 
   @Put('taxes/{id}')
-  @Tags('Masters / taxes')
   public async updateTaxes(
     @Path() id: string,
     @Body() body: UpdateTaxInput,
@@ -387,7 +359,6 @@ export class SpecializedMastersController {
   }
 
   @Delete('taxes/{id}')
-  @Tags('Masters / taxes')
   public async deleteTaxes(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -398,7 +369,6 @@ export class SpecializedMastersController {
   }
 
   @Get('products')
-  @Tags('Masters / products')
   public async listProducts(
     @Query() page?: number,
     @Query() limit?: number,
@@ -415,7 +385,6 @@ export class SpecializedMastersController {
   }
 
   @Get('products/{id}/audit')
-  @Tags('Masters / products')
   public async getProductsAudit(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -424,7 +393,6 @@ export class SpecializedMastersController {
   }
 
   @Get('products/{id}')
-  @Tags('Masters / products')
   public async getProductsById(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -433,7 +401,6 @@ export class SpecializedMastersController {
   }
 
   @Post('products')
-  @Tags('Masters / products')
   public async createProducts(
     @Body() body: CreateProductInput,
     @Hidden() @Query() organizationId = '',
@@ -443,7 +410,6 @@ export class SpecializedMastersController {
   }
 
   @Put('products/{id}')
-  @Tags('Masters / products')
   public async updateProducts(
     @Path() id: string,
     @Body() body: UpdateProductInput,
@@ -454,7 +420,6 @@ export class SpecializedMastersController {
   }
 
   @Delete('products/{id}')
-  @Tags('Masters / products')
   public async deleteProducts(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -465,7 +430,6 @@ export class SpecializedMastersController {
   }
 
   @Get('spare-parts')
-  @Tags('Masters / spare-parts')
   public async listSpareParts(
     @Query() page?: number,
     @Query() limit?: number,
@@ -482,7 +446,6 @@ export class SpecializedMastersController {
   }
 
   @Get('spare-parts/{id}/audit')
-  @Tags('Masters / spare-parts')
   public async getSparePartsAudit(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -491,7 +454,6 @@ export class SpecializedMastersController {
   }
 
   @Get('spare-parts/{id}')
-  @Tags('Masters / spare-parts')
   public async getSparePartsById(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -500,7 +462,6 @@ export class SpecializedMastersController {
   }
 
   @Post('spare-parts')
-  @Tags('Masters / spare-parts')
   public async createSpareParts(
     @Body() body: CreateSparePartInput,
     @Hidden() @Query() organizationId = '',
@@ -510,7 +471,6 @@ export class SpecializedMastersController {
   }
 
   @Put('spare-parts/{id}')
-  @Tags('Masters / spare-parts')
   public async updateSpareParts(
     @Path() id: string,
     @Body() body: UpdateSparePartInput,
@@ -521,7 +481,6 @@ export class SpecializedMastersController {
   }
 
   @Delete('spare-parts/{id}')
-  @Tags('Masters / spare-parts')
   public async deleteSpareParts(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -532,7 +491,6 @@ export class SpecializedMastersController {
   }
 
   @Get('amc-plans')
-  @Tags('Masters / amc-plans')
   public async listAmcPlans(
     @Query() page?: number,
     @Query() limit?: number,
@@ -549,7 +507,6 @@ export class SpecializedMastersController {
   }
 
   @Get('amc-plans/{id}/audit')
-  @Tags('Masters / amc-plans')
   public async getAmcPlansAudit(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -558,7 +515,6 @@ export class SpecializedMastersController {
   }
 
   @Get('amc-plans/{id}')
-  @Tags('Masters / amc-plans')
   public async getAmcPlansById(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -567,7 +523,6 @@ export class SpecializedMastersController {
   }
 
   @Post('amc-plans')
-  @Tags('Masters / amc-plans')
   public async createAmcPlans(
     @Body() body: CreateAmcPlanInput,
     @Hidden() @Query() organizationId = '',
@@ -577,7 +532,6 @@ export class SpecializedMastersController {
   }
 
   @Put('amc-plans/{id}')
-  @Tags('Masters / amc-plans')
   public async updateAmcPlans(
     @Path() id: string,
     @Body() body: UpdateAmcPlanInput,
@@ -588,7 +542,6 @@ export class SpecializedMastersController {
   }
 
   @Delete('amc-plans/{id}')
-  @Tags('Masters / amc-plans')
   public async deleteAmcPlans(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -599,7 +552,6 @@ export class SpecializedMastersController {
   }
 
   @Get('warranties')
-  @Tags('Masters / warranties')
   public async listWarranties(
     @Query() page?: number,
     @Query() limit?: number,
@@ -616,7 +568,6 @@ export class SpecializedMastersController {
   }
 
   @Get('warranties/{id}/audit')
-  @Tags('Masters / warranties')
   public async getWarrantiesAudit(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -625,7 +576,6 @@ export class SpecializedMastersController {
   }
 
   @Get('warranties/{id}')
-  @Tags('Masters / warranties')
   public async getWarrantiesById(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -634,7 +584,6 @@ export class SpecializedMastersController {
   }
 
   @Post('warranties')
-  @Tags('Masters / warranties')
   public async createWarranties(
     @Body() body: CreateWarrantyInput,
     @Hidden() @Query() organizationId = '',
@@ -644,7 +593,6 @@ export class SpecializedMastersController {
   }
 
   @Put('warranties/{id}')
-  @Tags('Masters / warranties')
   public async updateWarranties(
     @Path() id: string,
     @Body() body: UpdateWarrantyInput,
@@ -655,7 +603,6 @@ export class SpecializedMastersController {
   }
 
   @Delete('warranties/{id}')
-  @Tags('Masters / warranties')
   public async deleteWarranties(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -666,7 +613,6 @@ export class SpecializedMastersController {
   }
 
   @Get('suppliers')
-  @Tags('Masters / suppliers')
   public async listSuppliers(
     @Query() page?: number,
     @Query() limit?: number,
@@ -683,7 +629,6 @@ export class SpecializedMastersController {
   }
 
   @Get('suppliers/{id}/audit')
-  @Tags('Masters / suppliers')
   public async getSuppliersAudit(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -692,7 +637,6 @@ export class SpecializedMastersController {
   }
 
   @Get('suppliers/{id}')
-  @Tags('Masters / suppliers')
   public async getSuppliersById(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -701,7 +645,6 @@ export class SpecializedMastersController {
   }
 
   @Post('suppliers')
-  @Tags('Masters / suppliers')
   public async createSuppliers(
     @Body() body: CreateSupplierInput,
     @Hidden() @Query() organizationId = '',
@@ -711,7 +654,6 @@ export class SpecializedMastersController {
   }
 
   @Put('suppliers/{id}')
-  @Tags('Masters / suppliers')
   public async updateSuppliers(
     @Path() id: string,
     @Body() body: UpdateSupplierInput,
@@ -722,7 +664,6 @@ export class SpecializedMastersController {
   }
 
   @Delete('suppliers/{id}')
-  @Tags('Masters / suppliers')
   public async deleteSuppliers(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -733,7 +674,6 @@ export class SpecializedMastersController {
   }
 
   @Get('payment-modes')
-  @Tags('Masters / payment-modes')
   public async listPaymentModes(
     @Query() page?: number,
     @Query() limit?: number,
@@ -750,7 +690,6 @@ export class SpecializedMastersController {
   }
 
   @Get('payment-modes/{id}/audit')
-  @Tags('Masters / payment-modes')
   public async getPaymentModesAudit(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -759,7 +698,6 @@ export class SpecializedMastersController {
   }
 
   @Get('payment-modes/{id}')
-  @Tags('Masters / payment-modes')
   public async getPaymentModesById(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
@@ -768,7 +706,6 @@ export class SpecializedMastersController {
   }
 
   @Post('payment-modes')
-  @Tags('Masters / payment-modes')
   public async createPaymentModes(
     @Body() body: CreatePaymentModeInput,
     @Hidden() @Query() organizationId = '',
@@ -778,7 +715,6 @@ export class SpecializedMastersController {
   }
 
   @Put('payment-modes/{id}')
-  @Tags('Masters / payment-modes')
   public async updatePaymentModes(
     @Path() id: string,
     @Body() body: UpdatePaymentModeInput,
@@ -789,7 +725,6 @@ export class SpecializedMastersController {
   }
 
   @Delete('payment-modes/{id}')
-  @Tags('Masters / payment-modes')
   public async deletePaymentModes(
     @Path() id: string,
     @Hidden() @Query() organizationId = '',

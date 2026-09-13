@@ -12,7 +12,7 @@ import {
 } from './masters.schema';
 
 @Route('api/masters')
-@Tags('Masters (common 13-column)')
+@Tags('Masters (common)')
 @Security('token')
 @Service()
 export class MastersController {
