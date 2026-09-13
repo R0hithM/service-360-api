@@ -653,7 +653,7 @@ export const updatePaymentModeSchema: z.ZodType<UpdateMasterInput> = z
     ledgerAccount: z.string().max(100).nullable().optional(),
     instantSettlement: z.boolean().optional(),
   })
-  .strict();
+  .strict() as z.ZodType<UpdateMasterInput>;
 
 export interface MasterRouteSchemas {
   create: z.ZodTypeAny;
