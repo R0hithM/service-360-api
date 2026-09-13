@@ -2,17 +2,17 @@ import { Body, Delete, Get, Hidden, Path, Post, Put, Query, Route, Security, Tag
 import { Service } from 'typedi';
 import { PAGINATION } from '../../config/constants';
 import { MasterService } from './master.service';
-import { MasterResourceKey } from './masters.config';
+import { SimpleMasterResourceKey } from './masters.config';
 import {
-  CreateMasterInput,
+  CreateSimpleMasterInput,
   MasterAuditRecord,
-  MasterListResult,
-  MasterRecord,
-  UpdateMasterInput,
+  SimpleMasterListResult,
+  SimpleMasterRecord,
+  UpdateSimpleMasterInput,
 } from './masters.schema';
 
 @Route('api/masters')
-@Tags('Masters')
+@Tags('Masters (common)')
 @Security('token')
 @Service()
 export class MastersController {
@@ -20,24 +20,24 @@ export class MastersController {
 
   @Get('{resource}')
   public async list(
-    @Path() resource: MasterResourceKey,
+    @Path() resource: SimpleMasterResourceKey,
     @Query() page?: number,
     @Query() limit?: number,
     @Query() search?: string,
     @Query() isActive?: boolean,
     @Hidden() @Query() organizationId = '',
-  ): Promise<MasterListResult> {
+  ): Promise<SimpleMasterListResult> {
     return this.masterService.list(resource, organizationId, {
       page: page ?? PAGINATION.DEFAULT_PAGE,
       limit: limit ?? PAGINATION.DEFAULT_LIMIT,
       search,
       isActive,
-    });
+    }) as Promise<SimpleMasterListResult>;
   }
 
   @Get('{resource}/{id}/audit')
   public async getAudit(
-    @Path() resource: MasterResourceKey,
+    @Path() resource: SimpleMasterResourceKey,
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
   ): Promise<MasterAuditRecord[]> {
@@ -46,37 +46,37 @@ export class MastersController {
 
   @Get('{resource}/{id}')
   public async getById(
-    @Path() resource: MasterResourceKey,
+    @Path() resource: SimpleMasterResourceKey,
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
-  ): Promise<MasterRecord> {
-    return this.masterService.getById(resource, organizationId, id);
+  ): Promise<SimpleMasterRecord> {
+    return this.masterService.getById(resource, organizationId, id) as Promise<SimpleMasterRecord>;
   }
 
   @Post('{resource}')
   public async create(
-    @Path() resource: MasterResourceKey,
-    @Body() body: CreateMasterInput,
+    @Path() resource: SimpleMasterResourceKey,
+    @Body() body: CreateSimpleMasterInput,
     @Hidden() @Query() organizationId = '',
     @Hidden() @Query() userId = '',
-  ): Promise<MasterRecord> {
-    return this.masterService.create(resource, organizationId, userId, body);
+  ): Promise<SimpleMasterRecord> {
+    return this.masterService.create(resource, organizationId, userId, body) as Promise<SimpleMasterRecord>;
   }
 
   @Put('{resource}/{id}')
   public async update(
-    @Path() resource: MasterResourceKey,
+    @Path() resource: SimpleMasterResourceKey,
     @Path() id: string,
-    @Body() body: UpdateMasterInput,
+    @Body() body: UpdateSimpleMasterInput,
     @Hidden() @Query() organizationId = '',
     @Hidden() @Query() userId = '',
-  ): Promise<MasterRecord> {
-    return this.masterService.update(resource, organizationId, userId, id, body);
+  ): Promise<SimpleMasterRecord> {
+    return this.masterService.update(resource, organizationId, userId, id, body) as Promise<SimpleMasterRecord>;
   }
 
   @Delete('{resource}/{id}')
   public async softDelete(
-    @Path() resource: MasterResourceKey,
+    @Path() resource: SimpleMasterResourceKey,
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
     @Hidden() @Query() userId = '',

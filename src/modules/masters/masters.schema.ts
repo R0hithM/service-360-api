@@ -4,18 +4,26 @@ import { MasterResourceKey } from './masters.config';
 
 /** Query string for listing / paginating master rows. */
 export interface ListMastersQuery {
-  /** Page number (1-based). */
   page: number;
-  /** Number of records returned per page. */
   limit: number;
-  /** Optional free-text search on code or name. */
   search?: string;
-  /** Optional active-flag filter. */
   isActive?: boolean;
 }
 
-/** Request body for creating a master row. Extra fields apply to specific resources. */
-export interface CreateMasterInput {
+export type BarcodeOption = 'auto' | 'manual';
+export type ReferralRewardType = 'Fixed Amount' | 'Percentage';
+export type AmcCoverage = 'Spare Parts' | 'Labor' | 'Both';
+export type PaymentType = 'Cash' | 'UPI' | 'Bank' | 'Card';
+export type RenewalType = 'Time-based' | 'Usage-based' | 'None';
+export type SupplierType =
+  | 'Manufacturer'
+  | 'Distributor'
+  | 'Wholesaler'
+  | 'Importer'
+  | 'Sub-contractor';
+
+/** Request body for creating a 13-column lookup master. */
+export interface CreateSimpleMasterInput {
   /** Unique code within the organization (1–50 characters). */
   code: string;
   /** Display name (1–255 characters). */
@@ -30,16 +38,10 @@ export interface CreateMasterInput {
   isDefault?: boolean;
   /** Whether this row is active. */
   isActive?: boolean;
-  /** Location main areas (locations only). */
-  mainAreas?: string[] | null;
-  /** Lead source reference person (lead-sources only). */
-  referencePerson?: string | null;
-  /** Lead source reference phone (lead-sources only). */
-  referencePhone?: string | null;
 }
 
-/** Request body for updating a master row (all fields optional). */
-export interface UpdateMasterInput {
+/** Request body for updating a 13-column lookup master (all fields optional). */
+export interface UpdateSimpleMasterInput {
   code?: string;
   name?: string;
   description?: string | null;
@@ -47,19 +49,128 @@ export interface UpdateMasterInput {
   color?: string | null;
   isDefault?: boolean;
   isActive?: boolean;
+}
+
+/**
+ * Internal create payload used by the service/mapper. Swagger uses
+ * CreateSimpleMasterInput for common tables and dedicated DTOs for extras.
+ */
+export interface CreateMasterInput extends CreateSimpleMasterInput {
   mainAreas?: string[] | null;
   referencePerson?: string | null;
   referencePhone?: string | null;
+  hsn?: string | null;
+  price?: number;
+  rate?: number;
+  cgst?: number;
+  sgst?: number;
+  igst?: number;
+  sku?: string;
+  brandId?: string | null;
+  categoryId?: string | null;
+  colorId?: string | null;
+  mrp?: number;
+  sellPrice?: number;
+  cost?: number;
+  taxId?: string | null;
+  unitId?: string;
+  stock?: number;
+  reorderLevel?: number;
+  negativeStockAllowed?: boolean;
+  specs?: unknown[] | null;
+  warrantyMonths?: number | null;
+  warrantyTypeId?: string | null;
+  barcodeOption?: BarcodeOption;
+  barcode?: string | null;
+  referralRewardType?: ReferralRewardType | null;
+  referralRewardValue?: number | null;
+  renewalMonths?: number | null;
+  renewalType?: RenewalType | null;
+  visits?: number | null;
+  coverage?: string | null;
+  validityMonths?: number;
+  includeUnderWarranty?: boolean;
+  duration?: string | null;
+  contactPerson?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  gstin?: string | null;
+  supplierType?: string | null;
+  paymentType?: PaymentType;
+  currency?: string;
+  upiId?: string | null;
+  bankName?: string | null;
+  accountNo?: string | null;
+  ifsc?: string | null;
+  gateway?: string | null;
+  charge?: number;
+  ledgerAccount?: string | null;
+  instantSettlement?: boolean;
+}
+
+/** Internal update payload used by the service/mapper. */
+export interface UpdateMasterInput extends UpdateSimpleMasterInput {
+  mainAreas?: string[] | null;
+  referencePerson?: string | null;
+  referencePhone?: string | null;
+  hsn?: string | null;
+  price?: number;
+  rate?: number;
+  cgst?: number;
+  sgst?: number;
+  igst?: number;
+  sku?: string;
+  brandId?: string | null;
+  categoryId?: string | null;
+  colorId?: string | null;
+  mrp?: number;
+  sellPrice?: number;
+  cost?: number;
+  taxId?: string | null;
+  unitId?: string;
+  stock?: number;
+  reorderLevel?: number;
+  negativeStockAllowed?: boolean;
+  specs?: unknown[] | null;
+  warrantyMonths?: number | null;
+  warrantyTypeId?: string | null;
+  barcodeOption?: BarcodeOption;
+  barcode?: string | null;
+  referralRewardType?: ReferralRewardType | null;
+  referralRewardValue?: number | null;
+  renewalMonths?: number | null;
+  renewalType?: RenewalType | null;
+  visits?: number | null;
+  coverage?: string | null;
+  validityMonths?: number;
+  includeUnderWarranty?: boolean;
+  duration?: string | null;
+  contactPerson?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  gstin?: string | null;
+  supplierType?: string | null;
+  paymentType?: PaymentType;
+  currency?: string;
+  upiId?: string | null;
+  bankName?: string | null;
+  accountNo?: string | null;
+  ifsc?: string | null;
+  gateway?: string | null;
+  charge?: number;
+  ledgerAccount?: string | null;
+  instantSettlement?: boolean;
 }
 
 /** Path params for a single master row. */
 export interface MasterIdParams {
-  /** Row UUID. */
   id: string;
 }
 
-/** Tenant-scoped master row returned by CRUD endpoints. */
-export interface MasterRecord {
+/** Tenant-scoped 13-column lookup row returned by the common master API. */
+export interface SimpleMasterRecord {
   organizationId: string;
   code: string;
   name: string;
@@ -72,12 +183,10 @@ export interface MasterRecord {
   updatedDate: number;
   createdBy: string | null;
   updatedBy: string | null;
-  locationId?: string;
   colorId?: string;
   customerCategoryId?: string;
   customerTypeId?: string;
   customerTagId?: string;
-  leadSourceId?: string;
   leadStatusId?: string;
   followUpTypeId?: string;
   followUpResultId?: string;
@@ -85,12 +194,120 @@ export interface MasterRecord {
   lostReasonId?: string;
   brandId?: string;
   unitId?: string;
+  warrantyTypeId?: string;
+  complaintTypeId?: string;
+  serviceStatusId?: string;
+  skillId?: string;
+  visitTypeId?: string;
+  stockAdjustmentReasonId?: string;
+  quotationStatusId?: string;
+  salesStatusId?: string;
+  expenseCategoryId?: string;
+}
+
+/** Internal wide record used by the service layer. */
+export interface MasterRecord {
+  organizationId: string;
+  code: string;
+  name: string;
+  description: string | null;
+  isActive: boolean;
+  createdDate: number;
+  updatedDate: number;
+  createdBy: string | null;
+  updatedBy: string | null;
+  displayOrder?: number;
+  color?: string | null;
+  isDefault?: boolean;
+  locationId?: string;
+  leadSourceId?: string;
+  productCategoryId?: string;
+  serviceTypeId?: string;
+  taxId?: string | null;
+  productId?: string;
+  sparePartId?: string;
+  amcPlanId?: string;
+  warrantyId?: string;
+  supplierId?: string;
+  paymentModeId?: string;
   mainAreas?: string[] | null;
   referencePerson?: string | null;
   referencePhone?: string | null;
+  hsn?: string | null;
+  price?: number;
+  rate?: number;
+  cgst?: number;
+  sgst?: number;
+  igst?: number;
+  sku?: string;
+  categoryId?: string | null;
+  colorId?: string | null;
+  customerCategoryId?: string;
+  customerTypeId?: string;
+  customerTagId?: string;
+  leadStatusId?: string;
+  followUpTypeId?: string;
+  followUpResultId?: string;
+  priorityId?: string;
+  lostReasonId?: string;
+  brandId?: string | null;
+  unitId?: string;
+  warrantyTypeId?: string | null;
+  complaintTypeId?: string;
+  serviceStatusId?: string;
+  skillId?: string;
+  visitTypeId?: string;
+  stockAdjustmentReasonId?: string;
+  quotationStatusId?: string;
+  salesStatusId?: string;
+  expenseCategoryId?: string;
+  mrp?: number;
+  sellPrice?: number;
+  cost?: number;
+  stock?: number;
+  reorderLevel?: number;
+  negativeStockAllowed?: boolean;
+  specs?: unknown[] | null;
+  warrantyMonths?: number | null;
+  barcodeOption?: BarcodeOption;
+  barcode?: string | null;
+  referralRewardType?: ReferralRewardType | null;
+  referralRewardValue?: number | null;
+  renewalMonths?: number | null;
+  renewalType?: RenewalType | null;
+  visits?: number | null;
+  coverage?: string | null;
+  validityMonths?: number;
+  includeUnderWarranty?: boolean;
+  duration?: string | null;
+  contactPerson?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  address?: string | null;
+  gstin?: string | null;
+  supplierType?: string | null;
+  paymentType?: PaymentType;
+  currency?: string;
+  upiId?: string | null;
+  bankName?: string | null;
+  accountNo?: string | null;
+  ifsc?: string | null;
+  gateway?: string | null;
+  charge?: number;
+  ledgerAccount?: string | null;
+  instantSettlement?: boolean;
 }
 
-/** Paginated master list. */
+/** Paginated 13-column master list. */
+export interface SimpleMasterListResult {
+  totalPages: number;
+  totalElements: number;
+  pageOffset: number;
+  pageSize: number;
+  data: SimpleMasterRecord[];
+}
+
+/** Paginated master list (service layer). */
 export interface MasterListResult {
   totalPages: number;
   totalElements: number;
@@ -135,6 +352,8 @@ export const masterIdParamsSchema: z.ZodType<MasterIdParams> = z.object({
   id: z.string().uuid('A valid id is required'),
 });
 
+const optionalUuid = z.string().uuid().nullable().optional();
+
 const genericCreateShape = {
   code: z.string().min(1, 'Code is required').max(50),
   name: z.string().min(1, 'Name is required').max(255),
@@ -155,15 +374,27 @@ const genericUpdateShape = {
   isActive: z.boolean().optional(),
 };
 
-export const createMasterSchema: z.ZodType<CreateMasterInput> = z.object(genericCreateShape);
+const productLikeCreateBase = {
+  code: z.string().min(1, 'Code is required').max(50),
+  name: z.string().min(1, 'Name is required').max(255),
+  description: z.string().nullable().optional(),
+  isActive: z.boolean().optional(),
+};
 
-export const updateMasterSchema: z.ZodType<UpdateMasterInput> = z.object(genericUpdateShape);
+const productLikeUpdateBase = {
+  code: z.string().min(1).max(50).optional(),
+  name: z.string().min(1).max(255).optional(),
+  description: z.string().nullable().optional(),
+  isActive: z.boolean().optional(),
+};
+
+export const createMasterSchema: z.ZodType<CreateSimpleMasterInput> = z.object(genericCreateShape);
+export const updateMasterSchema: z.ZodType<UpdateSimpleMasterInput> = z.object(genericUpdateShape);
 
 export const createLocationSchema: z.ZodType<CreateMasterInput> = z.object({
   ...genericCreateShape,
   mainAreas: z.array(z.string()).nullable().optional(),
 });
-
 export const updateLocationSchema: z.ZodType<UpdateMasterInput> = z.object({
   ...genericUpdateShape,
   mainAreas: z.array(z.string()).nullable().optional(),
@@ -174,26 +405,251 @@ export const createLeadSourceSchema: z.ZodType<CreateMasterInput> = z.object({
   referencePerson: z.string().max(150).nullable().optional(),
   referencePhone: z.string().max(20).nullable().optional(),
 });
-
 export const updateLeadSourceSchema: z.ZodType<UpdateMasterInput> = z.object({
   ...genericUpdateShape,
   referencePerson: z.string().max(150).nullable().optional(),
   referencePhone: z.string().max(20).nullable().optional(),
 });
 
+export const createProductCategorySchema: z.ZodType<CreateMasterInput> = z.object({
+  ...genericCreateShape,
+  hsn: z.string().max(15).nullable().optional(),
+});
+export const updateProductCategorySchema: z.ZodType<UpdateMasterInput> = z.object({
+  ...genericUpdateShape,
+  hsn: z.string().max(15).nullable().optional(),
+});
+
+export const createServiceTypeSchema: z.ZodType<CreateMasterInput> = z.object({
+  ...genericCreateShape,
+  price: z.number().min(0).optional(),
+});
+export const updateServiceTypeSchema: z.ZodType<UpdateMasterInput> = z.object({
+  ...genericUpdateShape,
+  price: z.number().min(0).optional(),
+});
+
+export const createTaxSchema: z.ZodType<CreateMasterInput> = z.object({
+  ...genericCreateShape,
+  rate: z.number().min(0).optional(),
+  cgst: z.number().min(0).optional(),
+  sgst: z.number().min(0).optional(),
+  igst: z.number().min(0).optional(),
+});
+export const updateTaxSchema: z.ZodType<UpdateMasterInput> = z.object({
+  ...genericUpdateShape,
+  rate: z.number().min(0).optional(),
+  cgst: z.number().min(0).optional(),
+  sgst: z.number().min(0).optional(),
+  igst: z.number().min(0).optional(),
+});
+
+const productFields = {
+  sku: z.string().min(1, 'SKU is required').max(100),
+  brandId: optionalUuid,
+  categoryId: optionalUuid,
+  colorId: optionalUuid,
+  mrp: z.number().min(0).optional(),
+  sellPrice: z.number().min(0).optional(),
+  cost: z.number().min(0).optional(),
+  taxId: optionalUuid,
+  hsn: z.string().max(15).nullable().optional(),
+  unitId: z.string().uuid('A valid unitId is required'),
+  stock: z.number().int().min(0).optional(),
+  reorderLevel: z.number().int().min(0).optional(),
+  negativeStockAllowed: z.boolean().optional(),
+  specs: z.array(z.unknown()).nullable().optional(),
+  warrantyMonths: z.number().int().min(0).nullable().optional(),
+  warrantyTypeId: optionalUuid,
+  barcodeOption: z.enum(['auto', 'manual']).optional(),
+  barcode: z.string().max(50).nullable().optional(),
+  referralRewardType: z.enum(['Fixed Amount', 'Percentage']).nullable().optional(),
+  referralRewardValue: z.number().min(0).nullable().optional(),
+};
+
+export const createProductSchema: z.ZodType<CreateMasterInput> = z.object({
+  ...productLikeCreateBase,
+  ...productFields,
+});
+export const updateProductSchema: z.ZodType<UpdateMasterInput> = z.object({
+  ...productLikeUpdateBase,
+  sku: z.string().min(1).max(100).optional(),
+  brandId: optionalUuid,
+  categoryId: optionalUuid,
+  colorId: optionalUuid,
+  mrp: z.number().min(0).optional(),
+  sellPrice: z.number().min(0).optional(),
+  cost: z.number().min(0).optional(),
+  taxId: optionalUuid,
+  hsn: z.string().max(15).nullable().optional(),
+  unitId: z.string().uuid().optional(),
+  stock: z.number().int().min(0).optional(),
+  reorderLevel: z.number().int().min(0).optional(),
+  negativeStockAllowed: z.boolean().optional(),
+  specs: z.array(z.unknown()).nullable().optional(),
+  warrantyMonths: z.number().int().min(0).nullable().optional(),
+  warrantyTypeId: optionalUuid,
+  barcodeOption: z.enum(['auto', 'manual']).optional(),
+  barcode: z.string().max(50).nullable().optional(),
+  referralRewardType: z.enum(['Fixed Amount', 'Percentage']).nullable().optional(),
+  referralRewardValue: z.number().min(0).nullable().optional(),
+});
+
+export const createSparePartSchema: z.ZodType<CreateMasterInput> = z.object({
+  ...productLikeCreateBase,
+  sku: z.string().min(1, 'SKU is required').max(100),
+  brandId: optionalUuid,
+  colorId: optionalUuid,
+  mrp: z.number().min(0).optional(),
+  sellPrice: z.number().min(0).optional(),
+  cost: z.number().min(0).optional(),
+  stock: z.number().int().min(0).optional(),
+  reorderLevel: z.number().int().min(0).optional(),
+  negativeStockAllowed: z.boolean().optional(),
+  unitId: z.string().uuid('A valid unitId is required'),
+  taxId: optionalUuid,
+  hsn: z.string().max(15).nullable().optional(),
+  barcodeOption: z.enum(['auto', 'manual']).optional(),
+  barcode: z.string().max(50).nullable().optional(),
+  specs: z.array(z.unknown()).nullable().optional(),
+  renewalMonths: z.number().int().min(0).nullable().optional(),
+  renewalType: z.enum(['Time-based', 'Usage-based', 'None']).nullable().optional(),
+});
+export const updateSparePartSchema: z.ZodType<UpdateMasterInput> = z.object({
+  ...productLikeUpdateBase,
+  sku: z.string().min(1).max(100).optional(),
+  brandId: optionalUuid,
+  colorId: optionalUuid,
+  mrp: z.number().min(0).optional(),
+  sellPrice: z.number().min(0).optional(),
+  cost: z.number().min(0).optional(),
+  stock: z.number().int().min(0).optional(),
+  reorderLevel: z.number().int().min(0).optional(),
+  negativeStockAllowed: z.boolean().optional(),
+  unitId: z.string().uuid().optional(),
+  taxId: optionalUuid,
+  hsn: z.string().max(15).nullable().optional(),
+  barcodeOption: z.enum(['auto', 'manual']).optional(),
+  barcode: z.string().max(50).nullable().optional(),
+  specs: z.array(z.unknown()).nullable().optional(),
+  renewalMonths: z.number().int().min(0).nullable().optional(),
+  renewalType: z.enum(['Time-based', 'Usage-based', 'None']).nullable().optional(),
+});
+
+export const createAmcPlanSchema: z.ZodType<CreateMasterInput> = z.object({
+  ...genericCreateShape,
+  visits: z.number().int().min(0).optional(),
+  price: z.number().min(0).optional(),
+  coverage: z.enum(['Spare Parts', 'Labor', 'Both']).nullable().optional(),
+  validityMonths: z.number().int().min(1).optional(),
+  includeUnderWarranty: z.boolean().optional(),
+});
+export const updateAmcPlanSchema: z.ZodType<UpdateMasterInput> = z.object({
+  ...genericUpdateShape,
+  visits: z.number().int().min(0).optional(),
+  price: z.number().min(0).optional(),
+  coverage: z.enum(['Spare Parts', 'Labor', 'Both']).nullable().optional(),
+  validityMonths: z.number().int().min(1).optional(),
+  includeUnderWarranty: z.boolean().optional(),
+});
+
+export const createWarrantySchema: z.ZodType<CreateMasterInput> = z.object({
+  ...genericCreateShape,
+  duration: z.string().max(30).nullable().optional(),
+  coverage: z.string().max(50).nullable().optional(),
+  visits: z.number().int().min(0).nullable().optional(),
+});
+export const updateWarrantySchema: z.ZodType<UpdateMasterInput> = z.object({
+  ...genericUpdateShape,
+  duration: z.string().max(30).nullable().optional(),
+  coverage: z.string().max(50).nullable().optional(),
+  visits: z.number().int().min(0).nullable().optional(),
+});
+
+export const createSupplierSchema: z.ZodType<CreateMasterInput> = z.object({
+  ...genericCreateShape,
+  contactPerson: z.string().max(150).nullable().optional(),
+  phone: z.string().max(20).nullable().optional(),
+  email: z.union([z.string().email().max(255), z.null()]).optional(),
+  address: z.string().nullable().optional(),
+  gstin: z.string().max(15).nullable().optional(),
+  supplierType: z
+    .enum(['Manufacturer', 'Distributor', 'Wholesaler', 'Importer', 'Sub-contractor'])
+    .nullable()
+    .optional(),
+});
+export const updateSupplierSchema: z.ZodType<UpdateMasterInput> = z.object({
+  ...genericUpdateShape,
+  contactPerson: z.string().max(150).nullable().optional(),
+  phone: z.string().max(20).nullable().optional(),
+  email: z.union([z.string().email().max(255), z.null()]).optional(),
+  address: z.string().nullable().optional(),
+  gstin: z.string().max(15).nullable().optional(),
+  supplierType: z
+    .enum(['Manufacturer', 'Distributor', 'Wholesaler', 'Importer', 'Sub-contractor'])
+    .nullable()
+    .optional(),
+});
+
+export const createPaymentModeSchema: z.ZodType<CreateMasterInput> = z.object({
+  ...genericCreateShape,
+  paymentType: z.enum(['Cash', 'UPI', 'Bank', 'Card']),
+  currency: z.string().max(10).optional(),
+  upiId: z.string().max(100).nullable().optional(),
+  bankName: z.string().max(150).nullable().optional(),
+  accountNo: z.string().max(50).nullable().optional(),
+  ifsc: z.string().max(20).nullable().optional(),
+  gateway: z.string().max(50).nullable().optional(),
+  charge: z.number().min(0).optional(),
+  ledgerAccount: z.string().max(100).nullable().optional(),
+  instantSettlement: z.boolean().optional(),
+});
+export const updatePaymentModeSchema: z.ZodType<UpdateMasterInput> = z.object({
+  ...genericUpdateShape,
+  paymentType: z.enum(['Cash', 'UPI', 'Bank', 'Card']).optional(),
+  currency: z.string().max(10).optional(),
+  upiId: z.string().max(100).nullable().optional(),
+  bankName: z.string().max(150).nullable().optional(),
+  accountNo: z.string().max(50).nullable().optional(),
+  ifsc: z.string().max(20).nullable().optional(),
+  gateway: z.string().max(50).nullable().optional(),
+  charge: z.number().min(0).optional(),
+  ledgerAccount: z.string().max(100).nullable().optional(),
+  instantSettlement: z.boolean().optional(),
+});
+
 export interface MasterRouteSchemas {
-  create: z.ZodType<CreateMasterInput>;
-  update: z.ZodType<UpdateMasterInput>;
+  create: z.ZodTypeAny;
+  update: z.ZodTypeAny;
 }
 
 export function schemasForResource(resource: MasterResourceKey): MasterRouteSchemas {
-  if (resource === 'locations') {
-    return { create: createLocationSchema, update: updateLocationSchema };
+  switch (resource) {
+    case 'locations':
+      return { create: createLocationSchema, update: updateLocationSchema };
+    case 'lead-sources':
+      return { create: createLeadSourceSchema, update: updateLeadSourceSchema };
+    case 'product-categories':
+      return { create: createProductCategorySchema, update: updateProductCategorySchema };
+    case 'service-types':
+      return { create: createServiceTypeSchema, update: updateServiceTypeSchema };
+    case 'taxes':
+      return { create: createTaxSchema, update: updateTaxSchema };
+    case 'products':
+      return { create: createProductSchema, update: updateProductSchema };
+    case 'spare-parts':
+      return { create: createSparePartSchema, update: updateSparePartSchema };
+    case 'amc-plans':
+      return { create: createAmcPlanSchema, update: updateAmcPlanSchema };
+    case 'warranties':
+      return { create: createWarrantySchema, update: updateWarrantySchema };
+    case 'suppliers':
+      return { create: createSupplierSchema, update: updateSupplierSchema };
+    case 'payment-modes':
+      return { create: createPaymentModeSchema, update: updatePaymentModeSchema };
+    default:
+      return { create: createMasterSchema, update: updateMasterSchema };
   }
-  if (resource === 'lead-sources') {
-    return { create: createLeadSourceSchema, update: updateLeadSourceSchema };
-  }
-  return { create: createMasterSchema, update: updateMasterSchema };
 }
 
 export const mastersSchemas = {
