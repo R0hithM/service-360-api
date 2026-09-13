@@ -4,6 +4,7 @@ import { MasterBase } from './master-base';
 @Entity({ name: 'lead_sources' })
 @Index('uq_lead_sources_org_id', ['organizationId', 'leadSourceId'], { unique: true })
 @Index('uq_lead_sources_org_code', ['organizationId', 'code'], { unique: true })
+@Index('uq_lead_sources_org_name', ['organizationId', 'name'], { unique: true })
 @Index('idx_lead_sources_organization_id', ['organizationId'])
 @Index('idx_lead_sources_is_active', ['isActive'])
 export class LeadSource extends MasterBase {

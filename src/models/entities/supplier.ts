@@ -4,6 +4,7 @@ import { MasterBase } from './master-base';
 @Entity({ name: 'suppliers' })
 @Index('uq_suppliers_org_id', ['organizationId', 'supplierId'], { unique: true })
 @Index('uq_suppliers_org_code', ['organizationId', 'code'], { unique: true })
+@Index('uq_suppliers_org_name', ['organizationId', 'name'], { unique: true })
 @Index('idx_suppliers_organization_id', ['organizationId'])
 @Index('idx_suppliers_is_active', ['isActive'])
 export class Supplier extends MasterBase {

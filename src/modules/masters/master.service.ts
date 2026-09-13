@@ -259,6 +259,9 @@ export class MasterService {
   }
 
   private rethrowUniqueConflict(type: string, error: unknown): never {
+    if (isUniqueConflict(error, '_org_name')) {
+      throw new ApiError(type, 'Name already exists for this organization');
+    }
     if (isUniqueConflict(error, '_org_sku')) {
       throw new ApiError(type, 'SKU already exists for this organization');
     }

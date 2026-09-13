@@ -5,6 +5,7 @@ import { MasterBase } from './master-base';
 @Entity({ name: 'payment_modes' })
 @Index('uq_payment_modes_org_id', ['organizationId', 'paymentModeId'], { unique: true })
 @Index('uq_payment_modes_org_code', ['organizationId', 'code'], { unique: true })
+@Index('uq_payment_modes_org_name', ['organizationId', 'name'], { unique: true })
 @Index('idx_payment_modes_organization_id', ['organizationId'])
 @Index('idx_payment_modes_is_active', ['isActive'])
 export class PaymentMode extends MasterBase {

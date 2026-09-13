@@ -260,6 +260,7 @@ CREATE TABLE IF NOT EXISTS locations (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_locations_org_id   UNIQUE (organization_id, location_id),
     CONSTRAINT uq_locations_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_locations_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_locations_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_locations_updated_by FOREIGN KEY (updated_by)
@@ -293,6 +294,7 @@ CREATE TABLE IF NOT EXISTS colors (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_colors_org_id   UNIQUE (organization_id, color_id),
     CONSTRAINT uq_colors_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_colors_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_colors_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_colors_updated_by FOREIGN KEY (updated_by)
@@ -326,6 +328,7 @@ CREATE TABLE IF NOT EXISTS customer_categories (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_customer_categories_org_id   UNIQUE (organization_id, customer_category_id),
     CONSTRAINT uq_customer_categories_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_customer_categories_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_customer_categories_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_customer_categories_updated_by FOREIGN KEY (updated_by)
@@ -360,6 +363,7 @@ CREATE TABLE IF NOT EXISTS customer_types (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_customer_types_org_id   UNIQUE (organization_id, customer_type_id),
     CONSTRAINT uq_customer_types_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_customer_types_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_customer_types_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_customer_types_updated_by FOREIGN KEY (updated_by)
@@ -393,6 +397,7 @@ CREATE TABLE IF NOT EXISTS customer_tags (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_customer_tags_org_id   UNIQUE (organization_id, customer_tag_id),
     CONSTRAINT uq_customer_tags_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_customer_tags_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_customer_tags_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_customer_tags_updated_by FOREIGN KEY (updated_by)
@@ -428,6 +433,7 @@ CREATE TABLE IF NOT EXISTS lead_sources (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_lead_sources_org_id   UNIQUE (organization_id, lead_source_id),
     CONSTRAINT uq_lead_sources_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_lead_sources_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_lead_sources_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_lead_sources_updated_by FOREIGN KEY (updated_by)
@@ -462,6 +468,7 @@ CREATE TABLE IF NOT EXISTS lead_statuses (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_lead_statuses_org_id   UNIQUE (organization_id, lead_status_id),
     CONSTRAINT uq_lead_statuses_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_lead_statuses_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_lead_statuses_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_lead_statuses_updated_by FOREIGN KEY (updated_by)
@@ -495,6 +502,7 @@ CREATE TABLE IF NOT EXISTS follow_up_types (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_follow_up_types_org_id   UNIQUE (organization_id, follow_up_type_id),
     CONSTRAINT uq_follow_up_types_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_follow_up_types_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_follow_up_types_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_follow_up_types_updated_by FOREIGN KEY (updated_by)
@@ -528,6 +536,7 @@ CREATE TABLE IF NOT EXISTS follow_up_results (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_follow_up_results_org_id   UNIQUE (organization_id, follow_up_result_id),
     CONSTRAINT uq_follow_up_results_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_follow_up_results_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_follow_up_results_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_follow_up_results_updated_by FOREIGN KEY (updated_by)
@@ -562,6 +571,7 @@ CREATE TABLE IF NOT EXISTS priorities (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_priorities_org_id   UNIQUE (organization_id, priority_id),
     CONSTRAINT uq_priorities_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_priorities_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_priorities_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_priorities_updated_by FOREIGN KEY (updated_by)
@@ -595,6 +605,7 @@ CREATE TABLE IF NOT EXISTS lost_reasons (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_lost_reasons_org_id   UNIQUE (organization_id, lost_reason_id),
     CONSTRAINT uq_lost_reasons_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_lost_reasons_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_lost_reasons_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_lost_reasons_updated_by FOREIGN KEY (updated_by)
@@ -628,6 +639,7 @@ CREATE TABLE IF NOT EXISTS brands (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_brands_org_id   UNIQUE (organization_id, brand_id),
     CONSTRAINT uq_brands_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_brands_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_brands_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_brands_updated_by FOREIGN KEY (updated_by)
@@ -662,6 +674,7 @@ CREATE TABLE IF NOT EXISTS units (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_units_org_id   UNIQUE (organization_id, unit_id),
     CONSTRAINT uq_units_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_units_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_units_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_units_updated_by FOREIGN KEY (updated_by)
@@ -696,6 +709,7 @@ CREATE TABLE IF NOT EXISTS product_categories (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_product_categories_org_id   UNIQUE (organization_id, product_category_id),
     CONSTRAINT uq_product_categories_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_product_categories_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_product_categories_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_product_categories_updated_by FOREIGN KEY (updated_by)
@@ -737,6 +751,7 @@ CREATE TABLE IF NOT EXISTS taxes (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_taxes_org_id   UNIQUE (organization_id, tax_id),
     CONSTRAINT uq_taxes_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_taxes_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_taxes_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_taxes_updated_by FOREIGN KEY (updated_by)
@@ -770,6 +785,7 @@ CREATE TABLE IF NOT EXISTS warranty_types (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_warranty_types_org_id   UNIQUE (organization_id, warranty_type_id),
     CONSTRAINT uq_warranty_types_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_warranty_types_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_warranty_types_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_warranty_types_updated_by FOREIGN KEY (updated_by)
@@ -840,6 +856,7 @@ CREATE TABLE IF NOT EXISTS products (
     CONSTRAINT uq_products_org_id   UNIQUE (organization_id, product_id),
     CONSTRAINT uq_products_org_code UNIQUE (organization_id, code),
     CONSTRAINT uq_products_org_sku  UNIQUE (organization_id, sku),
+    CONSTRAINT uq_products_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_products_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_products_updated_by FOREIGN KEY (updated_by)
@@ -903,6 +920,7 @@ CREATE TABLE IF NOT EXISTS spare_parts (
     CONSTRAINT uq_spare_parts_org_id   UNIQUE (organization_id, spare_part_id),
     CONSTRAINT uq_spare_parts_org_code UNIQUE (organization_id, code),
     CONSTRAINT uq_spare_parts_org_sku  UNIQUE (organization_id, sku),
+    CONSTRAINT uq_spare_parts_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_spare_parts_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_spare_parts_updated_by FOREIGN KEY (updated_by)
@@ -939,6 +957,7 @@ CREATE TABLE IF NOT EXISTS service_types (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_service_types_org_id   UNIQUE (organization_id, service_type_id),
     CONSTRAINT uq_service_types_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_service_types_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_service_types_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_service_types_updated_by FOREIGN KEY (updated_by)
@@ -972,6 +991,7 @@ CREATE TABLE IF NOT EXISTS complaint_types (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_complaint_types_org_id   UNIQUE (organization_id, complaint_type_id),
     CONSTRAINT uq_complaint_types_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_complaint_types_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_complaint_types_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_complaint_types_updated_by FOREIGN KEY (updated_by)
@@ -1005,6 +1025,7 @@ CREATE TABLE IF NOT EXISTS service_statuses (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_service_statuses_org_id   UNIQUE (organization_id, service_status_id),
     CONSTRAINT uq_service_statuses_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_service_statuses_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_service_statuses_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_service_statuses_updated_by FOREIGN KEY (updated_by)
@@ -1038,6 +1059,7 @@ CREATE TABLE IF NOT EXISTS skills (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_skills_org_id   UNIQUE (organization_id, skill_id),
     CONSTRAINT uq_skills_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_skills_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_skills_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_skills_updated_by FOREIGN KEY (updated_by)
@@ -1071,6 +1093,7 @@ CREATE TABLE IF NOT EXISTS visit_types (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_visit_types_org_id   UNIQUE (organization_id, visit_type_id),
     CONSTRAINT uq_visit_types_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_visit_types_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_visit_types_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_visit_types_updated_by FOREIGN KEY (updated_by)
@@ -1104,6 +1127,7 @@ CREATE TABLE IF NOT EXISTS stock_adjustment_reasons (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_stock_adjustment_reasons_org_id   UNIQUE (organization_id, stock_adjustment_reason_id),
     CONSTRAINT uq_stock_adjustment_reasons_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_stock_adjustment_reasons_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_stock_adjustment_reasons_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_stock_adjustment_reasons_updated_by FOREIGN KEY (updated_by)
@@ -1137,6 +1161,7 @@ CREATE TABLE IF NOT EXISTS quotation_statuses (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_quotation_statuses_org_id   UNIQUE (organization_id, quotation_status_id),
     CONSTRAINT uq_quotation_statuses_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_quotation_statuses_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_quotation_statuses_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_quotation_statuses_updated_by FOREIGN KEY (updated_by)
@@ -1170,6 +1195,7 @@ CREATE TABLE IF NOT EXISTS sales_statuses (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_sales_statuses_org_id   UNIQUE (organization_id, sales_status_id),
     CONSTRAINT uq_sales_statuses_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_sales_statuses_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_sales_statuses_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_sales_statuses_updated_by FOREIGN KEY (updated_by)
@@ -1203,6 +1229,7 @@ CREATE TABLE IF NOT EXISTS expense_categories (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_expense_categories_org_id   UNIQUE (organization_id, expense_category_id),
     CONSTRAINT uq_expense_categories_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_expense_categories_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_expense_categories_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_expense_categories_updated_by FOREIGN KEY (updated_by)
@@ -1245,6 +1272,7 @@ CREATE TABLE IF NOT EXISTS amc_plans (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_amc_plans_org_id   UNIQUE (organization_id, amc_plan_id),
     CONSTRAINT uq_amc_plans_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_amc_plans_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_amc_plans_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_amc_plans_updated_by FOREIGN KEY (updated_by)
@@ -1282,6 +1310,7 @@ CREATE TABLE IF NOT EXISTS warranties (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_warranties_org_id   UNIQUE (organization_id, warranty_id),
     CONSTRAINT uq_warranties_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_warranties_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_warranties_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_warranties_updated_by FOREIGN KEY (updated_by)
@@ -1321,6 +1350,7 @@ CREATE TABLE IF NOT EXISTS suppliers (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_suppliers_org_id   UNIQUE (organization_id, supplier_id),
     CONSTRAINT uq_suppliers_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_suppliers_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_suppliers_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_suppliers_updated_by FOREIGN KEY (updated_by)
@@ -1366,6 +1396,7 @@ CREATE TABLE IF NOT EXISTS payment_modes (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_payment_modes_org_id   UNIQUE (organization_id, payment_mode_id),
     CONSTRAINT uq_payment_modes_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_payment_modes_org_name UNIQUE (organization_id, name),
     CONSTRAINT fk_payment_modes_created_by FOREIGN KEY (created_by)
         REFERENCES users (user_id) ON DELETE SET NULL,
     CONSTRAINT fk_payment_modes_updated_by FOREIGN KEY (updated_by)
