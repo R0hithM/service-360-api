@@ -129,42 +129,6 @@ DROP TRIGGER IF EXISTS trg_users_ts ON users;
 CREATE TRIGGER trg_users_ts BEFORE INSERT OR UPDATE ON users
     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
--- ---------------------------------------------------------------------------
--- Migration: consolidate first_name + last_name into a single full_name column.
--- Guarded so it is safe on both fresh installs (CREATE TABLE above already
--- uses full_name) and existing databases that still have the old columns.
--- ---------------------------------------------------------------------------
-DO $$
-BEGIN
-    -- Add full_name if it does not exist yet.
-    IF NOT EXISTS (
-        SELECT 1 FROM information_schema.columns
-        WHERE table_name = 'users' AND column_name = 'full_name'
-    ) THEN
-        ALTER TABLE users ADD COLUMN full_name VARCHAR(200);
-    END IF;
-
-    -- Backfill from legacy first_name/last_name when those columns still exist.
-    IF EXISTS (
-        SELECT 1 FROM information_schema.columns
-        WHERE table_name = 'users' AND column_name = 'first_name'
-    ) THEN
-        UPDATE users
-        SET full_name = CONCAT(
-            NULLIF(first_name, ''),
-            CASE WHEN NULLIF(first_name, '') IS NOT NULL AND NULLIF(last_name, '') IS NOT NULL THEN ' ' ELSE '' END,
-            NULLIF(last_name, '')
-        )
-        WHERE full_name IS NULL;
-    END IF;
-
-    -- Ensure NOT NULL once populated.
-    ALTER TABLE users ALTER COLUMN full_name SET NOT NULL;
-
-    -- Drop legacy columns if present.
-    ALTER TABLE users DROP COLUMN IF EXISTS first_name;
-    ALTER TABLE users DROP COLUMN IF EXISTS last_name;
-END $$;
 
 -- roles.created_by/updated_by -> users (added after users exists; guarded for re-runs)
 ALTER TABLE roles
