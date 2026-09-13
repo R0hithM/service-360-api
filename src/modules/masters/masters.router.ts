@@ -4,11 +4,19 @@ import { JwtPayload } from '../../middlewares/auth';
 import { adminMiddleware } from '../../middlewares/admin';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
-import { MasterService } from './master.service';
-import { MASTER_RESOURCE_KEYS, MasterResourceKey } from './masters.config';
+import { MastersController } from './masters.controller';
+import { SpecializedMastersController } from './specialized-masters.controller';
+import {
+  MASTER_RESOURCE_KEYS,
+  MasterResourceKey,
+  SimpleMasterResourceKey,
+  SpecializedMasterResourceKey,
+  isSpecializedMaster,
+} from './masters.config';
 import { ListMastersQuery, mastersSchemas, schemasForResource } from './masters.schema';
 
-const masterService = Container.get(MasterService);
+const mastersController = Container.get(MastersController);
+const specializedMastersController = Container.get(SpecializedMastersController);
 const mastersRouter = Router();
 
 function currentUser(res: Response): JwtPayload {
@@ -23,7 +31,23 @@ function mountResource(resource: MasterResourceKey): Router {
     try {
       const { organizationId } = currentUser(res);
       const query = req.query as unknown as ListMastersQuery;
-      const result = await masterService.list(resource, organizationId, query);
+      const result = isSpecializedMaster(resource)
+        ? await specializedMastersController.listByResource(
+            resource as SpecializedMasterResourceKey,
+            query.page,
+            query.limit,
+            query.search,
+            query.isActive,
+            organizationId,
+          )
+        : await mastersController.list(
+            resource as SimpleMasterResourceKey,
+            query.page,
+            query.limit,
+            query.search,
+            query.isActive,
+            organizationId,
+          );
       res.json(result);
     } catch (error: unknown) {
       if (error instanceof ApiError) {
@@ -40,14 +64,26 @@ function mountResource(resource: MasterResourceKey): Router {
     async (req, res, next) => {
       try {
         const { organizationId } = currentUser(res);
-        const result = await masterService.getAudit(resource, organizationId, req.params.id);
+        const result = isSpecializedMaster(resource)
+          ? await specializedMastersController.getAuditByResource(
+              resource as SpecializedMasterResourceKey,
+              req.params.id,
+              organizationId,
+            )
+          : await mastersController.getAudit(
+              resource as SimpleMasterResourceKey,
+              req.params.id,
+              organizationId,
+            );
         res.json(result);
       } catch (error: unknown) {
         if (error instanceof ApiError) {
           next(error);
           return;
         }
-        next(new ApiError('Masters.getAudit', error instanceof Error ? error.message : String(error)));
+        next(
+          new ApiError('Masters.getAudit', error instanceof Error ? error.message : String(error)),
+        );
       }
     },
   );
@@ -58,7 +94,17 @@ function mountResource(resource: MasterResourceKey): Router {
     async (req, res, next) => {
       try {
         const { organizationId } = currentUser(res);
-        const result = await masterService.getById(resource, organizationId, req.params.id);
+        const result = isSpecializedMaster(resource)
+          ? await specializedMastersController.getByIdByResource(
+              resource as SpecializedMasterResourceKey,
+              req.params.id,
+              organizationId,
+            )
+          : await mastersController.getById(
+              resource as SimpleMasterResourceKey,
+              req.params.id,
+              organizationId,
+            );
         res.json(result);
       } catch (error: unknown) {
         if (error instanceof ApiError) {
@@ -77,7 +123,19 @@ function mountResource(resource: MasterResourceKey): Router {
     async (req, res, next) => {
       try {
         const { organizationId, userId } = currentUser(res);
-        const result = await masterService.create(resource, organizationId, userId, req.body);
+        const result = isSpecializedMaster(resource)
+          ? await specializedMastersController.createByResource(
+              resource as SpecializedMasterResourceKey,
+              req.body,
+              organizationId,
+              userId,
+            )
+          : await mastersController.create(
+              resource as SimpleMasterResourceKey,
+              req.body,
+              organizationId,
+              userId,
+            );
         res.status(201).json(result);
       } catch (error: unknown) {
         if (error instanceof ApiError) {
@@ -96,13 +154,21 @@ function mountResource(resource: MasterResourceKey): Router {
     async (req, res, next) => {
       try {
         const { organizationId, userId } = currentUser(res);
-        const result = await masterService.update(
-          resource,
-          organizationId,
-          userId,
-          req.params.id,
-          req.body,
-        );
+        const result = isSpecializedMaster(resource)
+          ? await specializedMastersController.updateByResource(
+              resource as SpecializedMasterResourceKey,
+              req.params.id,
+              req.body,
+              organizationId,
+              userId,
+            )
+          : await mastersController.update(
+              resource as SimpleMasterResourceKey,
+              req.params.id,
+              req.body,
+              organizationId,
+              userId,
+            );
         res.json(result);
       } catch (error: unknown) {
         if (error instanceof ApiError) {
@@ -121,13 +187,20 @@ function mountResource(resource: MasterResourceKey): Router {
     async (req, res, next) => {
       try {
         const { organizationId, userId } = currentUser(res);
-        const result = await masterService.softDelete(
-          resource,
-          organizationId,
-          userId,
-          req.params.id,
-        );
-        res.json({ success: result });
+        const result = isSpecializedMaster(resource)
+          ? await specializedMastersController.deleteByResource(
+              resource as SpecializedMasterResourceKey,
+              req.params.id,
+              organizationId,
+              userId,
+            )
+          : await mastersController.softDelete(
+              resource as SimpleMasterResourceKey,
+              req.params.id,
+              organizationId,
+              userId,
+            );
+        res.json(result);
       } catch (error: unknown) {
         if (error instanceof ApiError) {
           next(error);

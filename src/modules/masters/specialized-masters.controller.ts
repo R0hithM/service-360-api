@@ -2,7 +2,8 @@ import { Body, Delete, Get, Hidden, Path, Post, Put, Query, Route, Security, Tag
 import { Service } from 'typedi';
 import { PAGINATION } from '../../config/constants';
 import { MasterService } from './master.service';
-import { MasterAuditRecord } from './masters.schema';
+import { SpecializedMasterResourceKey } from './masters.config';
+import { CreateMasterInput, MasterAuditRecord, UpdateMasterInput } from './masters.schema';
 import {
   AmcPlanListResult,
   AmcPlanRecord,
@@ -796,5 +797,199 @@ export class SpecializedMastersController {
   ): Promise<MasterSoftDeleteResult> {
     const success = await this.masterService.softDelete('payment-modes', organizationId, userId, id);
     return { success };
+  }
+
+  /** Express router entry — dispatches to the typed resource methods above. */
+  public listByResource(
+    resource: SpecializedMasterResourceKey,
+    page?: number,
+    limit?: number,
+    search?: string,
+    isActive?: boolean,
+    organizationId = '',
+  ) {
+    switch (resource) {
+      case 'locations':
+        return this.listLocations(page, limit, search, isActive, organizationId);
+      case 'lead-sources':
+        return this.listLeadSources(page, limit, search, isActive, organizationId);
+      case 'product-categories':
+        return this.listProductCategories(page, limit, search, isActive, organizationId);
+      case 'service-types':
+        return this.listServiceTypes(page, limit, search, isActive, organizationId);
+      case 'taxes':
+        return this.listTaxes(page, limit, search, isActive, organizationId);
+      case 'products':
+        return this.listProducts(page, limit, search, isActive, organizationId);
+      case 'spare-parts':
+        return this.listSpareParts(page, limit, search, isActive, organizationId);
+      case 'amc-plans':
+        return this.listAmcPlans(page, limit, search, isActive, organizationId);
+      case 'warranties':
+        return this.listWarranties(page, limit, search, isActive, organizationId);
+      case 'suppliers':
+        return this.listSuppliers(page, limit, search, isActive, organizationId);
+      case 'payment-modes':
+        return this.listPaymentModes(page, limit, search, isActive, organizationId);
+    }
+  }
+
+  public getByIdByResource(
+    resource: SpecializedMasterResourceKey,
+    id: string,
+    organizationId = '',
+  ) {
+    switch (resource) {
+      case 'locations':
+        return this.getLocationsById(id, organizationId);
+      case 'lead-sources':
+        return this.getLeadSourcesById(id, organizationId);
+      case 'product-categories':
+        return this.getProductCategoriesById(id, organizationId);
+      case 'service-types':
+        return this.getServiceTypesById(id, organizationId);
+      case 'taxes':
+        return this.getTaxesById(id, organizationId);
+      case 'products':
+        return this.getProductsById(id, organizationId);
+      case 'spare-parts':
+        return this.getSparePartsById(id, organizationId);
+      case 'amc-plans':
+        return this.getAmcPlansById(id, organizationId);
+      case 'warranties':
+        return this.getWarrantiesById(id, organizationId);
+      case 'suppliers':
+        return this.getSuppliersById(id, organizationId);
+      case 'payment-modes':
+        return this.getPaymentModesById(id, organizationId);
+    }
+  }
+
+  public getAuditByResource(
+    resource: SpecializedMasterResourceKey,
+    id: string,
+    organizationId = '',
+  ): Promise<MasterAuditRecord[]> {
+    switch (resource) {
+      case 'locations':
+        return this.getLocationsAudit(id, organizationId);
+      case 'lead-sources':
+        return this.getLeadSourcesAudit(id, organizationId);
+      case 'product-categories':
+        return this.getProductCategoriesAudit(id, organizationId);
+      case 'service-types':
+        return this.getServiceTypesAudit(id, organizationId);
+      case 'taxes':
+        return this.getTaxesAudit(id, organizationId);
+      case 'products':
+        return this.getProductsAudit(id, organizationId);
+      case 'spare-parts':
+        return this.getSparePartsAudit(id, organizationId);
+      case 'amc-plans':
+        return this.getAmcPlansAudit(id, organizationId);
+      case 'warranties':
+        return this.getWarrantiesAudit(id, organizationId);
+      case 'suppliers':
+        return this.getSuppliersAudit(id, organizationId);
+      case 'payment-modes':
+        return this.getPaymentModesAudit(id, organizationId);
+    }
+  }
+
+  public createByResource(
+    resource: SpecializedMasterResourceKey,
+    body: CreateMasterInput,
+    organizationId = '',
+    userId = '',
+  ) {
+    switch (resource) {
+      case 'locations':
+        return this.createLocations(body as CreateLocationInput, organizationId, userId);
+      case 'lead-sources':
+        return this.createLeadSources(body as CreateLeadSourceInput, organizationId, userId);
+      case 'product-categories':
+        return this.createProductCategories(body as CreateProductCategoryInput, organizationId, userId);
+      case 'service-types':
+        return this.createServiceTypes(body as CreateServiceTypeInput, organizationId, userId);
+      case 'taxes':
+        return this.createTaxes(body as CreateTaxInput, organizationId, userId);
+      case 'products':
+        return this.createProducts(body as CreateProductInput, organizationId, userId);
+      case 'spare-parts':
+        return this.createSpareParts(body as CreateSparePartInput, organizationId, userId);
+      case 'amc-plans':
+        return this.createAmcPlans(body as CreateAmcPlanInput, organizationId, userId);
+      case 'warranties':
+        return this.createWarranties(body as CreateWarrantyInput, organizationId, userId);
+      case 'suppliers':
+        return this.createSuppliers(body as CreateSupplierInput, organizationId, userId);
+      case 'payment-modes':
+        return this.createPaymentModes(body as CreatePaymentModeInput, organizationId, userId);
+    }
+  }
+
+  public updateByResource(
+    resource: SpecializedMasterResourceKey,
+    id: string,
+    body: UpdateMasterInput,
+    organizationId = '',
+    userId = '',
+  ) {
+    switch (resource) {
+      case 'locations':
+        return this.updateLocations(id, body as UpdateLocationInput, organizationId, userId);
+      case 'lead-sources':
+        return this.updateLeadSources(id, body as UpdateLeadSourceInput, organizationId, userId);
+      case 'product-categories':
+        return this.updateProductCategories(id, body as UpdateProductCategoryInput, organizationId, userId);
+      case 'service-types':
+        return this.updateServiceTypes(id, body as UpdateServiceTypeInput, organizationId, userId);
+      case 'taxes':
+        return this.updateTaxes(id, body as UpdateTaxInput, organizationId, userId);
+      case 'products':
+        return this.updateProducts(id, body as UpdateProductInput, organizationId, userId);
+      case 'spare-parts':
+        return this.updateSpareParts(id, body as UpdateSparePartInput, organizationId, userId);
+      case 'amc-plans':
+        return this.updateAmcPlans(id, body as UpdateAmcPlanInput, organizationId, userId);
+      case 'warranties':
+        return this.updateWarranties(id, body as UpdateWarrantyInput, organizationId, userId);
+      case 'suppliers':
+        return this.updateSuppliers(id, body as UpdateSupplierInput, organizationId, userId);
+      case 'payment-modes':
+        return this.updatePaymentModes(id, body as UpdatePaymentModeInput, organizationId, userId);
+    }
+  }
+
+  public async deleteByResource(
+    resource: SpecializedMasterResourceKey,
+    id: string,
+    organizationId = '',
+    userId = '',
+  ): Promise<MasterSoftDeleteResult> {
+    switch (resource) {
+      case 'locations':
+        return this.deleteLocations(id, organizationId, userId);
+      case 'lead-sources':
+        return this.deleteLeadSources(id, organizationId, userId);
+      case 'product-categories':
+        return this.deleteProductCategories(id, organizationId, userId);
+      case 'service-types':
+        return this.deleteServiceTypes(id, organizationId, userId);
+      case 'taxes':
+        return this.deleteTaxes(id, organizationId, userId);
+      case 'products':
+        return this.deleteProducts(id, organizationId, userId);
+      case 'spare-parts':
+        return this.deleteSpareParts(id, organizationId, userId);
+      case 'amc-plans':
+        return this.deleteAmcPlans(id, organizationId, userId);
+      case 'warranties':
+        return this.deleteWarranties(id, organizationId, userId);
+      case 'suppliers':
+        return this.deleteSuppliers(id, organizationId, userId);
+      case 'payment-modes':
+        return this.deletePaymentModes(id, organizationId, userId);
+    }
   }
 }
