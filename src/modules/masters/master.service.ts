@@ -8,7 +8,6 @@ import { MasterRepository } from './master.repository';
 import {
   MASTER_CONFIGS,
   MasterEntity,
-  MasterResourceConfig,
   MasterResourceKey,
 } from './masters.config';
 import { AUDIT_FIELDS, buildUpdatePatch } from './masters.mapper';
@@ -16,6 +15,7 @@ import {
   CreateMasterInput,
   ListMastersQuery,
   MasterAuditRecord,
+  MasterCounts,
   MasterListResult,
   MasterRecord,
   UpdateMasterInput,
@@ -27,6 +27,10 @@ function isUniqueConflict(error: unknown, fragment: string): boolean {
   }
   const driverError = error.driverError as { code?: string; constraint?: string };
   return driverError.code === '23505' && Boolean(driverError.constraint?.includes(fragment));
+}
+
+function isForeignKeyViolation(error: unknown): boolean {
+  return error instanceof QueryFailedError && (error.driverError as { code?: string }).code === '23503';
 }
 
 function valuesEqual(left: unknown, right: unknown): boolean {
@@ -91,6 +95,16 @@ export class MasterService {
     };
   }
 
+  async counts(resource: MasterResourceKey, organizationId: string): Promise<MasterCounts> {
+    const config = MASTER_CONFIGS[resource];
+    const result = await this.masterRepository.counts(
+      config.entity,
+      organizationId,
+      config.hasIsDefault,
+    );
+    return { total: result.total, active: result.active, inactive: result.inactive, default: result.defaultCount };
+  }
+
   async getById(
     resource: MasterResourceKey,
     organizationId: string,
@@ -114,7 +128,22 @@ export class MasterService {
     if (!row) {
       throw new ApiError('Masters.getAudit', 'Master record not found');
     }
-    return this.masterAuditRepository.listByRecord(organizationId, config.tableName, id);
+    const auditRows = await this.masterAuditRepository.listByRecord(
+      organizationId,
+      config.tableName,
+      id,
+    );
+    return auditRows.map((a) => ({
+      auditId: a.auditId,
+      organizationId: a.organizationId,
+      masterTable: a.masterTable,
+      recordId: a.recordId,
+      action: a.action,
+      fieldChanges: a.fieldChanges,
+      performedBy: a.performedBy,
+      performedByName: a.performedByFullName ?? null,
+      performedDate: a.performedDate,
+    }));
   }
 
   async create(
@@ -125,7 +154,6 @@ export class MasterService {
   ): Promise<MasterRecord> {
     const config = MASTER_CONFIGS[resource];
     const now = unixSeconds();
-    await this.assertForeignKeys(config, organizationId, input);
     try {
       const saved = await this.masterRepository.createWithAudit(
         config,
@@ -158,7 +186,6 @@ export class MasterService {
       throw new ApiError('Masters.update', 'Master record not found');
     }
 
-    await this.assertForeignKeys(config, organizationId, input);
     const patch = buildUpdatePatch(config, userId, input);
     const after = { ...existing, ...patch };
     const fieldChanges = diffMasterFields(existing, after);
@@ -238,45 +265,9 @@ export class MasterService {
     if (isUniqueConflict(error, '_org_code')) {
       throw new ApiError(type, 'Code already exists for this organization');
     }
+    if (isForeignKeyViolation(error)) {
+      throw new ApiError(type, 'Referenced record not found in this organization');
+    }
     throw error;
-  }
-
-  private async assertForeignKeys(
-    config: MasterResourceConfig,
-    organizationId: string,
-    input: CreateMasterInput | UpdateMasterInput,
-  ): Promise<void> {
-    const checks: { resource: MasterResourceKey; id: string | null | undefined; label: string }[] =
-      [];
-    if (config.extraKind === 'product' || config.extraKind === 'spare-part') {
-      checks.push({ resource: 'brands', id: input.brandId, label: 'Brand' });
-      checks.push({ resource: 'colors', id: input.colorId, label: 'Color' });
-      checks.push({ resource: 'taxes', id: input.taxId, label: 'Tax' });
-      checks.push({ resource: 'units', id: input.unitId, label: 'Unit' });
-    }
-    if (config.extraKind === 'product') {
-      checks.push({ resource: 'product-categories', id: input.categoryId, label: 'Product category' });
-      checks.push({
-        resource: 'warranty-types',
-        id: input.warrantyTypeId,
-        label: 'Warranty type',
-      });
-    }
-
-    for (const check of checks) {
-      if (!check.id) {
-        continue;
-      }
-      const target = MASTER_CONFIGS[check.resource];
-      const row = await this.masterRepository.findById(
-        target.entity,
-        target.pk,
-        organizationId,
-        check.id,
-      );
-      if (!row) {
-        throw new ApiError('Masters.foreignKey', `${check.label} not found in this organization`);
-      }
-    }
   }
 }

@@ -79,28 +79,50 @@ export class MasterRepository {
     return { data, totalElements };
   }
 
-  async nextCode(
+  /**
+   * Returns aggregate counts for a master resource scoped to the given
+   * organization. When the table has no `is_default` column the `default`
+   * count is reported as 0.
+   */
+  async counts(
     entity: EntityTarget<MasterEntity>,
     organizationId: string,
-    prefix: string,
-  ): Promise<string> {
-    const records = await dbConfig
+    hasIsDefault: boolean,
+  ): Promise<{ total: number; active: number; inactive: number; defaultCount: number }> {
+    const qb = dbConfig
       .getRepository(entity)
       .createQueryBuilder('e')
-      .select('e.code', 'code')
-      .where('e.organizationId = :organizationId', { organizationId })
-      .getRawMany<Record<string, string>>();
+      .select('COUNT(*)', 'total')
+      .addSelect(
+        `SUM(CASE WHEN e.isActive = TRUE THEN 1 ELSE 0 END)`,
+        'active',
+      )
+      .addSelect(
+        `SUM(CASE WHEN e.isActive = FALSE THEN 1 ELSE 0 END)`,
+        'inactive',
+      )
+      .where('e.organizationId = :organizationId', { organizationId });
 
-    const pattern = new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\d+)$`, 'i');
-    let maxSerial = 0;
-    for (const record of records) {
-      const code = record.code ?? record.e_code ?? Object.values(record)[0];
-      const match = String(code ?? '').match(pattern);
-      if (match) {
-        maxSerial = Math.max(maxSerial, Number.parseInt(match[1], 10));
-      }
+    if (hasIsDefault) {
+      qb.addSelect(
+        `SUM(CASE WHEN e.isDefault = TRUE THEN 1 ELSE 0 END)`,
+        'defaultCount',
+      );
     }
-    return `${prefix}${String(maxSerial + 1).padStart(3, '0')}`;
+
+    const raw = (await qb.getRawOne()) as {
+      total: string;
+      active: string | null;
+      inactive: string | null;
+      defaultCount?: string | null;
+    };
+
+    return {
+      total: Number(raw.total) || 0,
+      active: Number(raw.active) || 0,
+      inactive: Number(raw.inactive) || 0,
+      defaultCount: hasIsDefault ? Number(raw.defaultCount) || 0 : 0,
+    };
   }
 
   createWithAudit(

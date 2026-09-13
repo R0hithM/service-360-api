@@ -20,7 +20,6 @@ export default class ErrorsMiddlewar {
           }
         });
       }
-      // TODO: Return errors in proper format for ZodError 
       if (err instanceof ZodError) {
         return res.status(400).json({
           success: false,
@@ -31,7 +30,7 @@ export default class ErrorsMiddlewar {
                 const path = issue.path.filter((part) => part !== undefined && `${part}`.length > 0).join('.');
                 return path ? `${path}: ${issue.message}` : issue.message;
               })
-              .join(', '),
+              .join(', ')
           }
         });
       }

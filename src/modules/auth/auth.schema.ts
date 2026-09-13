@@ -2,10 +2,8 @@ import { z } from 'zod';
 
 /** Request body for creating an organization and its first admin user. */
 export interface RegisterInput {
-  /** First name (1–100 characters). */
-  firstName: string;
-  /** Last name (1–100 characters). */
-  lastName: string;
+  /** Full name (1–200 characters). */
+  fullName: string;
   /** A valid email address (globally unique). */
   email: string;
   /** Password (8–128 characters). */
@@ -27,8 +25,7 @@ export interface LoginInput {
 /** Public user fields returned from auth endpoints (never includes password). */
 export interface AuthUser {
   userId: string;
-  firstName: string;
-  lastName: string;
+  fullName: string;
   email: string;
   organizationId: string;
   roleId: string;
@@ -41,8 +38,7 @@ export interface AuthResponse {
 }
 
 export const registerSchema: z.ZodType<RegisterInput> = z.object({
-  firstName: z.string().min(1, 'First name is required').max(100),
-  lastName: z.string().min(1, 'Last name is required').max(100),
+  fullName: z.string().min(1, 'Full name is required').max(200),
   email: z.string().email('A valid email is required'),
   password: z.string().min(8, 'Password must be at least 8 characters').max(128),
   organizationName: z.string().min(1, 'Organization name is required').max(255),

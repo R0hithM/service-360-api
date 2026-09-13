@@ -28,20 +28,16 @@ export interface ListUsersQuery {
 
 /** Request body for creating a user. */
 export interface CreateUserInput {
-  /** First name (1–100 characters). */
-  firstName: string;
-  /** Last name (1–100 characters). */
-  lastName: string;
+  /** Full name (1–200 characters). */
+  fullName: string;
   /** A valid email address. */
   email: string;
 }
 
 /** Request body for updating a user (all fields optional). */
 export interface UpdateUserInput {
-  /** First name (1–100 characters). */
-  firstName?: string;
-  /** Last name (1–100 characters). */
-  lastName?: string;
+  /** Full name (1–200 characters). */
+  fullName?: string;
   /** A valid email address. */
   email?: string;
   /** Whether the user account is active. */
@@ -60,14 +56,12 @@ export const listUsersQuerySchema = z.object({
 });
 
 export const createUserSchema: z.ZodType<CreateUserInput> = z.object({
-  firstName: z.string().min(1, 'First name is required').max(100),
-  lastName: z.string().min(1, 'Last name is required').max(100),
+  fullName: z.string().min(1, 'Full name is required').max(200),
   email: z.string().email('A valid email is required'),
 });
 
 export const updateUserSchema: z.ZodType<UpdateUserInput> = z.object({
-  firstName: z.string().min(1).max(100).optional(),
-  lastName: z.string().min(1).max(100).optional(),
+  fullName: z.string().min(1).max(200).optional(),
   email: z.string().email().optional(),
   isActive: z.boolean().optional(),
 });

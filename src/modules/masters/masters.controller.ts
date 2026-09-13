@@ -6,6 +6,7 @@ import { SimpleMasterResourceKey } from './masters.config';
 import {
   CreateSimpleMasterInput,
   MasterAuditRecord,
+  MasterCounts,
   SimpleMasterListResult,
   SimpleMasterRecord,
   UpdateSimpleMasterInput,
@@ -33,6 +34,14 @@ export class MastersController {
       search,
       isActive,
     }) as Promise<SimpleMasterListResult>;
+  }
+
+  @Get('{resource}/counts')
+  public async counts(
+    @Path() resource: SimpleMasterResourceKey,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterCounts> {
+    return this.masterService.counts(resource, organizationId);
   }
 
   @Get('{resource}/{id}/audit')
