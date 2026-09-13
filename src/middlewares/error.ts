@@ -26,7 +26,12 @@ export default class ErrorsMiddlewar {
           success: false,
           errors: {
             type: "validation",
-            message: err.errors.map(e => e.message).join(", "),
+            message: err.errors
+              .map((issue) => {
+                const path = issue.path.filter((part) => part !== undefined && `${part}`.length > 0).join('.');
+                return path ? `${path}: ${issue.message}` : issue.message;
+              })
+              .join(', '),
           }
         });
       }

@@ -76,17 +76,47 @@ export class MasterRepository {
     return { data, totalElements };
   }
 
+  async nextCode(
+    entity: EntityTarget<MasterEntity>,
+    organizationId: string,
+    prefix: string,
+  ): Promise<string> {
+    const records = await dbConfig
+      .getRepository(entity)
+      .createQueryBuilder('e')
+      .select('e.code', 'code')
+      .where('e.organizationId = :organizationId', { organizationId })
+      .getRawMany<Record<string, string>>();
+
+    const pattern = new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\d+)$`, 'i');
+    let maxSerial = 0;
+    for (const record of records) {
+      const code = record.code ?? record.e_code ?? Object.values(record)[0];
+      const match = String(code ?? '').match(pattern);
+      if (match) {
+        maxSerial = Math.max(maxSerial, Number.parseInt(match[1], 10));
+      }
+    }
+    return `${prefix}${String(maxSerial + 1).padStart(3, '0')}`;
+  }
+
   createWithAudit(
     entity: EntityTarget<MasterEntity>,
-    row: Partial<MasterEntity>,
+    payload: Partial<MasterEntity>,
     audit: Omit<MasterAuditWrite, 'recordId'>,
     pk: string,
   ): Promise<MasterEntity> {
     return dbConfig.transaction(async (manager) => {
-      const saved = await manager.getRepository(entity).save(row as MasterEntity);
+      const repository = manager.getRepository(entity);
+      const created = repository.create(payload as MasterEntity);
+      const saved = await repository.save(created);
+      const recordId = saved[pk];
+      if (recordId === undefined || recordId === null || String(recordId).length === 0) {
+        throw new Error('Persisted master record is missing its primary key');
+      }
       await manager.getRepository(MasterAuditLog).save({
         ...audit,
-        recordId: String(saved[pk]),
+        recordId: String(recordId),
       });
       return saved;
     });
