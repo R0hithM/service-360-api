@@ -3,63 +3,8 @@ import { OrganizationCodeSequence } from '../../models/entities/organization-cod
 import { unixSeconds } from '../../utils/unix-time';
 import { MasterResourceConfig } from './masters.config';
 
-const MASTER_TABLE_NAMES = new Set([
-  'locations',
-  'colors',
-  'customer_categories',
-  'customer_types',
-  'customer_tags',
-  'lead_sources',
-  'lead_statuses',
-  'follow_up_types',
-  'follow_up_results',
-  'priorities',
-  'lost_reasons',
-  'brands',
-  'units',
-  'product_categories',
-  'warranty_types',
-  'service_types',
-  'complaint_types',
-  'service_statuses',
-  'skills',
-  'visit_types',
-  'stock_adjustment_reasons',
-  'quotation_statuses',
-  'sales_statuses',
-  'expense_categories',
-  'taxes',
-  'products',
-  'spare_parts',
-  'amc_plans',
-  'warranties',
-  'suppliers',
-  'payment_modes',
-]);
-
 export function formatMasterCode(prefix: string, sequence: number): string {
   return `${prefix}${String(sequence).padStart(3, '0')}`;
-}
-
-async function maxExistingCodeNumber(
-  manager: EntityManager,
-  tableName: string,
-  organizationId: string,
-  prefix: string,
-): Promise<number> {
-  if (!MASTER_TABLE_NAMES.has(tableName)) {
-    throw new Error(`Unsupported master table for code generation: ${tableName}`);
-  }
-
-  const rows = (await manager.query(
-    `SELECT COALESCE(MAX(CAST(SUBSTRING(code FROM $2::int) AS INTEGER)), 0) AS max
-     FROM ${tableName}
-     WHERE organization_id = $1
-       AND code ~ ('^' || $3 || '[0-9]+$')`,
-    [organizationId, prefix.length + 1, prefix],
-  )) as Array<{ max: string | number }>;
-
-  return Number(rows[0]?.max ?? 0);
 }
 
 /**
@@ -96,13 +41,7 @@ export async function allocateNextMasterCode(
     .andWhere('s.masterTable = :masterTable', { masterTable: config.tableName })
     .getOneOrFail();
 
-  const existingMax = await maxExistingCodeNumber(
-    manager,
-    config.tableName,
-    organizationId,
-    config.codePrefix,
-  );
-  const nextNumber = Math.max(seq.lastNumber, existingMax) + 1;
+  const nextNumber = seq.lastNumber + 1;
   seq.lastNumber = nextNumber;
   seq.codePrefix = config.codePrefix;
   seq.updatedDate = now;
