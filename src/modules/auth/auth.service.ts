@@ -31,8 +31,7 @@ export class AuthService {
 
     try {
       const user = await this.authRepository.registerOrganizationAdmin({
-        firstName: input.firstName,
-        lastName: input.lastName,
+        fullName: input.fullName,
         email,
         passwordHash,
         organizationName: input.organizationName,
@@ -73,8 +72,7 @@ export class AuthService {
   private toAuthResponse(user: User): AuthResponse {
     const publicUser: AuthUser = {
       userId: user.userId,
-      firstName: user.firstName,
-      lastName: user.lastName,
+      fullName: user.fullName,
       email: user.email,
       organizationId: user.organizationId,
       roleId: user.roleId,

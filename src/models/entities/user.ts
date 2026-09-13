@@ -18,11 +18,8 @@ export class User {
   @Column({ type: 'uuid', name: 'role_id' })
   roleId!: string;
 
-  @Column({ type: 'varchar', length: 100, name: 'first_name' })
-  firstName!: string;
-
-  @Column({ type: 'varchar', length: 100, name: 'last_name' })
-  lastName!: string;
+  @Column({ type: 'varchar', length: 200, name: 'full_name' })
+  fullName!: string;
 
   @Index('idx_users_email', { unique: true })
   @Column({ type: 'varchar', length: 255, unique: true })

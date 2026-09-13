@@ -330,6 +330,8 @@ export interface MasterAuditRecord {
   action: 'INSERT' | 'UPDATE' | 'DELETE';
   fieldChanges: Record<string, { old: unknown; new: unknown }> | null;
   performedBy: string | null;
+  /** Display name ("First Last") of the user who performed the action, or null when unknown/deleted. */
+  performedByName: string | null;
   performedDate: number;
 }
 

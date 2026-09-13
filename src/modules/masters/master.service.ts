@@ -128,7 +128,22 @@ export class MasterService {
     if (!row) {
       throw new ApiError('Masters.getAudit', 'Master record not found');
     }
-    return this.masterAuditRepository.listByRecord(organizationId, config.tableName, id);
+    const auditRows = await this.masterAuditRepository.listByRecord(
+      organizationId,
+      config.tableName,
+      id,
+    );
+    return auditRows.map((a) => ({
+      auditId: a.auditId,
+      organizationId: a.organizationId,
+      masterTable: a.masterTable,
+      recordId: a.recordId,
+      action: a.action,
+      fieldChanges: a.fieldChanges,
+      performedBy: a.performedBy,
+      performedByName: a.performedByFullName ?? null,
+      performedDate: a.performedDate,
+    }));
   }
 
   async create(

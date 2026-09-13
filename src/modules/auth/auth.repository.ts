@@ -50,8 +50,7 @@ export class AuthRepository {
    * in a single transaction.
    */
   async registerOrganizationAdmin(input: {
-    firstName: string;
-    lastName: string;
+    fullName: string;
     email: string;
     passwordHash: string;
     organizationName: string;
@@ -103,8 +102,7 @@ export class AuthRepository {
         const user = manager.create(User, {
           organizationId: organization.organizationId,
           roleId: role.roleId,
-          firstName: input.firstName,
-          lastName: input.lastName,
+          fullName: input.fullName,
           email: input.email,
           mobileNumber: input.mobileNumber,
           passwordHash: input.passwordHash,
