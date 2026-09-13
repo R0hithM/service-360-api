@@ -34,14 +34,12 @@ import { Supplier } from '../../models/entities/supplier';
 import { Tax } from '../../models/entities/tax';
 import { Warranty } from '../../models/entities/warranty';
 
-/** Shared-schema masters served by the generic CRUD payload. */
+/** Lookup tables with the shared 13-column schema (common CRUD payload). */
 export const SIMPLE_MASTER_RESOURCE_KEYS = [
-  'locations',
   'colors',
   'customer-categories',
   'customer-types',
   'customer-tags',
-  'lead-sources',
   'lead-statuses',
   'follow-up-types',
   'follow-up-results',
@@ -49,9 +47,7 @@ export const SIMPLE_MASTER_RESOURCE_KEYS = [
   'lost-reasons',
   'brands',
   'units',
-  'product-categories',
   'warranty-types',
-  'service-types',
   'complaint-types',
   'service-statuses',
   'skills',
@@ -62,8 +58,12 @@ export const SIMPLE_MASTER_RESOURCE_KEYS = [
   'expense-categories',
 ] as const;
 
-/** Masters with distinct payloads / validation, mounted on the same router. */
+/** Any master with extra columns gets its own typed API (Swagger payload/response). */
 export const SPECIALIZED_MASTER_RESOURCE_KEYS = [
+  'locations',
+  'lead-sources',
+  'product-categories',
+  'service-types',
   'taxes',
   'products',
   'spare-parts',

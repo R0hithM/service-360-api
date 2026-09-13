@@ -4,11 +4,11 @@ import { JwtPayload } from '../../middlewares/auth';
 import { adminMiddleware } from '../../middlewares/admin';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
-import { MastersController } from './masters.controller';
+import { MasterService } from './master.service';
 import { MASTER_RESOURCE_KEYS, MasterResourceKey } from './masters.config';
 import { ListMastersQuery, mastersSchemas, schemasForResource } from './masters.schema';
 
-const mastersController = Container.get(MastersController);
+const masterService = Container.get(MasterService);
 const mastersRouter = Router();
 
 function currentUser(res: Response): JwtPayload {
@@ -23,14 +23,7 @@ function mountResource(resource: MasterResourceKey): Router {
     try {
       const { organizationId } = currentUser(res);
       const query = req.query as unknown as ListMastersQuery;
-      const result = await mastersController.list(
-        resource,
-        query.page,
-        query.limit,
-        query.search,
-        query.isActive,
-        organizationId,
-      );
+      const result = await masterService.list(resource, organizationId, query);
       res.json(result);
     } catch (error: unknown) {
       if (error instanceof ApiError) {
@@ -47,7 +40,7 @@ function mountResource(resource: MasterResourceKey): Router {
     async (req, res, next) => {
       try {
         const { organizationId } = currentUser(res);
-        const result = await mastersController.getAudit(resource, req.params.id, organizationId);
+        const result = await masterService.getAudit(resource, organizationId, req.params.id);
         res.json(result);
       } catch (error: unknown) {
         if (error instanceof ApiError) {
@@ -65,7 +58,7 @@ function mountResource(resource: MasterResourceKey): Router {
     async (req, res, next) => {
       try {
         const { organizationId } = currentUser(res);
-        const result = await mastersController.getById(resource, req.params.id, organizationId);
+        const result = await masterService.getById(resource, organizationId, req.params.id);
         res.json(result);
       } catch (error: unknown) {
         if (error instanceof ApiError) {
@@ -84,7 +77,7 @@ function mountResource(resource: MasterResourceKey): Router {
     async (req, res, next) => {
       try {
         const { organizationId, userId } = currentUser(res);
-        const result = await mastersController.create(resource, req.body, organizationId, userId);
+        const result = await masterService.create(resource, organizationId, userId, req.body);
         res.status(201).json(result);
       } catch (error: unknown) {
         if (error instanceof ApiError) {
@@ -103,12 +96,12 @@ function mountResource(resource: MasterResourceKey): Router {
     async (req, res, next) => {
       try {
         const { organizationId, userId } = currentUser(res);
-        const result = await mastersController.update(
+        const result = await masterService.update(
           resource,
-          req.params.id,
-          req.body,
           organizationId,
           userId,
+          req.params.id,
+          req.body,
         );
         res.json(result);
       } catch (error: unknown) {
@@ -128,13 +121,13 @@ function mountResource(resource: MasterResourceKey): Router {
     async (req, res, next) => {
       try {
         const { organizationId, userId } = currentUser(res);
-        const result = await mastersController.softDelete(
+        const result = await masterService.softDelete(
           resource,
-          req.params.id,
           organizationId,
           userId,
+          req.params.id,
         );
-        res.json(result);
+        res.json({ success: result });
       } catch (error: unknown) {
         if (error instanceof ApiError) {
           next(error);

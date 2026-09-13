@@ -22,15 +22,40 @@ export type SupplierType =
   | 'Importer'
   | 'Sub-contractor';
 
-/** Request body for creating a master row. Extra fields apply to specific resources. */
-export interface CreateMasterInput {
+/** Request body for creating a 13-column lookup master. */
+export interface CreateSimpleMasterInput {
+  /** Unique code within the organization (1–50 characters). */
   code: string;
+  /** Display name (1–255 characters). */
   name: string;
+  /** Optional description. */
+  description?: string | null;
+  /** Sort order (>= 0). */
+  displayOrder?: number;
+  /** Optional hex or token color. */
+  color?: string | null;
+  /** Whether this row is the default choice. */
+  isDefault?: boolean;
+  /** Whether this row is active. */
+  isActive?: boolean;
+}
+
+/** Request body for updating a 13-column lookup master (all fields optional). */
+export interface UpdateSimpleMasterInput {
+  code?: string;
+  name?: string;
   description?: string | null;
   displayOrder?: number;
   color?: string | null;
   isDefault?: boolean;
   isActive?: boolean;
+}
+
+/**
+ * Internal create payload used by the service/mapper. Swagger uses
+ * CreateSimpleMasterInput for common tables and dedicated DTOs for extras.
+ */
+export interface CreateMasterInput extends CreateSimpleMasterInput {
   mainAreas?: string[] | null;
   referencePerson?: string | null;
   referencePhone?: string | null;
@@ -84,15 +109,8 @@ export interface CreateMasterInput {
   instantSettlement?: boolean;
 }
 
-/** Request body for updating a master row (all fields optional). */
-export interface UpdateMasterInput {
-  code?: string;
-  name?: string;
-  description?: string | null;
-  displayOrder?: number;
-  color?: string | null;
-  isDefault?: boolean;
-  isActive?: boolean;
+/** Internal update payload used by the service/mapper. */
+export interface UpdateMasterInput extends UpdateSimpleMasterInput {
   mainAreas?: string[] | null;
   referencePerson?: string | null;
   referencePhone?: string | null;
@@ -151,7 +169,43 @@ export interface MasterIdParams {
   id: string;
 }
 
-/** Tenant-scoped master row returned by CRUD endpoints. */
+/** Tenant-scoped 13-column lookup row returned by the common master API. */
+export interface SimpleMasterRecord {
+  organizationId: string;
+  code: string;
+  name: string;
+  description: string | null;
+  displayOrder: number;
+  color: string | null;
+  isDefault: boolean;
+  isActive: boolean;
+  createdDate: number;
+  updatedDate: number;
+  createdBy: string | null;
+  updatedBy: string | null;
+  colorId?: string;
+  customerCategoryId?: string;
+  customerTypeId?: string;
+  customerTagId?: string;
+  leadStatusId?: string;
+  followUpTypeId?: string;
+  followUpResultId?: string;
+  priorityId?: string;
+  lostReasonId?: string;
+  brandId?: string;
+  unitId?: string;
+  warrantyTypeId?: string;
+  complaintTypeId?: string;
+  serviceStatusId?: string;
+  skillId?: string;
+  visitTypeId?: string;
+  stockAdjustmentReasonId?: string;
+  quotationStatusId?: string;
+  salesStatusId?: string;
+  expenseCategoryId?: string;
+}
+
+/** Internal wide record used by the service layer. */
 export interface MasterRecord {
   organizationId: string;
   code: string;
@@ -166,29 +220,9 @@ export interface MasterRecord {
   color?: string | null;
   isDefault?: boolean;
   locationId?: string;
-  colorId?: string;
-  customerCategoryId?: string;
-  customerTypeId?: string;
-  customerTagId?: string;
   leadSourceId?: string;
-  leadStatusId?: string;
-  followUpTypeId?: string;
-  followUpResultId?: string;
-  priorityId?: string;
-  lostReasonId?: string;
-  brandId?: string | null;
-  unitId?: string;
   productCategoryId?: string;
-  warrantyTypeId?: string | null;
   serviceTypeId?: string;
-  complaintTypeId?: string;
-  serviceStatusId?: string;
-  skillId?: string;
-  visitTypeId?: string;
-  stockAdjustmentReasonId?: string;
-  quotationStatusId?: string;
-  salesStatusId?: string;
-  expenseCategoryId?: string;
   taxId?: string | null;
   productId?: string;
   sparePartId?: string;
@@ -207,6 +241,26 @@ export interface MasterRecord {
   igst?: number;
   sku?: string;
   categoryId?: string | null;
+  colorId?: string | null;
+  customerCategoryId?: string;
+  customerTypeId?: string;
+  customerTagId?: string;
+  leadStatusId?: string;
+  followUpTypeId?: string;
+  followUpResultId?: string;
+  priorityId?: string;
+  lostReasonId?: string;
+  brandId?: string | null;
+  unitId?: string;
+  warrantyTypeId?: string | null;
+  complaintTypeId?: string;
+  serviceStatusId?: string;
+  skillId?: string;
+  visitTypeId?: string;
+  stockAdjustmentReasonId?: string;
+  quotationStatusId?: string;
+  salesStatusId?: string;
+  expenseCategoryId?: string;
   mrp?: number;
   sellPrice?: number;
   cost?: number;
@@ -244,7 +298,16 @@ export interface MasterRecord {
   instantSettlement?: boolean;
 }
 
-/** Paginated master list. */
+/** Paginated 13-column master list. */
+export interface SimpleMasterListResult {
+  totalPages: number;
+  totalElements: number;
+  pageOffset: number;
+  pageSize: number;
+  data: SimpleMasterRecord[];
+}
+
+/** Paginated master list (service layer). */
 export interface MasterListResult {
   totalPages: number;
   totalElements: number;
@@ -325,8 +388,8 @@ const productLikeUpdateBase = {
   isActive: z.boolean().optional(),
 };
 
-export const createMasterSchema: z.ZodType<CreateMasterInput> = z.object(genericCreateShape);
-export const updateMasterSchema: z.ZodType<UpdateMasterInput> = z.object(genericUpdateShape);
+export const createMasterSchema: z.ZodType<CreateSimpleMasterInput> = z.object(genericCreateShape);
+export const updateMasterSchema: z.ZodType<UpdateSimpleMasterInput> = z.object(genericUpdateShape);
 
 export const createLocationSchema: z.ZodType<CreateMasterInput> = z.object({
   ...genericCreateShape,
@@ -556,8 +619,8 @@ export const updatePaymentModeSchema: z.ZodType<UpdateMasterInput> = z.object({
 });
 
 export interface MasterRouteSchemas {
-  create: z.ZodType<CreateMasterInput>;
-  update: z.ZodType<UpdateMasterInput>;
+  create: z.ZodTypeAny;
+  update: z.ZodTypeAny;
 }
 
 export function schemasForResource(resource: MasterResourceKey): MasterRouteSchemas {
