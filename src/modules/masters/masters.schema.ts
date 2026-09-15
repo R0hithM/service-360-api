@@ -309,6 +309,36 @@ export interface MasterListResult {
   data: MasterRecord[];
 }
 
+/**
+ * Minimal, unpaginated row used to populate UI dropdowns. Only active records
+ * are ever returned by the `/options` endpoints, so `isActive` and `color` are
+ * intentionally omitted to keep the payload small. `isDefault` and
+ * `displayOrder` are included only when the underlying table has those columns.
+ */
+export interface MasterOption {
+  id: string;
+  code: string;
+  name: string;
+  isDefault?: boolean;
+  displayOrder?: number;
+}
+
+/** Sort options accepted by the `/options` endpoints. */
+export type MasterOptionOrderBy = 'displayOrder' | 'name' | 'createdDate';
+
+/**
+ * Single master-table row count returned by the aggregate
+ * `GET /api/masters/counts` endpoint. `count` is the total number of rows for
+ * the caller's organization with no active/inactive or other filters.
+ */
+export interface MasterTableCount {
+  /** API resource key (e.g. 'brands', 'product-categories'). */
+  resource: string;
+  /** Physical database table name (e.g. 'brands', 'product_categories'). */
+  tableName: string;
+  count: number;
+}
+
 /** Aggregate counts for a single master resource within an organization. */
 export interface MasterCounts {
   /** Total number of rows for the organization. */
@@ -353,6 +383,17 @@ export const listMastersQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(PAGINATION.MAX_LIMIT).default(PAGINATION.DEFAULT_LIMIT),
   search: z.string().optional(),
   isActive: optionalBooleanQuery,
+});
+
+/**
+ * Query string for the lightweight `/options` endpoints. Returns only active
+ * rows (server-enforced), so there is no `isActive` filter here. `orderBy`
+ * defaults to `displayOrder` (falling back to `name` for tables that lack a
+ * display_order column) and can be overridden to `name` or `createdDate`.
+ */
+export const masterOptionsQuerySchema = z.object({
+  search: z.string().optional(),
+  orderBy: z.enum(['displayOrder', 'name', 'createdDate']).optional(),
 });
 
 export const masterIdParamsSchema: z.ZodType<MasterIdParams> = z.object({
@@ -707,5 +748,6 @@ export const mastersSchemas = {
   create: createMasterSchema,
   update: updateMasterSchema,
   list: listMastersQuerySchema,
+  options: masterOptionsQuerySchema,
   idParams: masterIdParamsSchema,
 } as const;

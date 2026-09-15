@@ -3,7 +3,7 @@ import { Service } from 'typedi';
 import { PAGINATION } from '../../config/constants';
 import { MasterService } from './master.service';
 import { SpecializedMasterResourceKey } from './masters.config';
-import { CreateMasterInput, MasterAuditRecord, MasterCounts, UpdateMasterInput } from './masters.schema';
+import { CreateMasterInput, MasterAuditRecord, MasterCounts, MasterOption, MasterOptionOrderBy, UpdateMasterInput } from './masters.schema';
 import {
   AmcPlanListResult,
   AmcPlanRecord,
@@ -811,6 +811,109 @@ export class SpecializedMastersController {
     return this.masterService.counts('payment-modes', organizationId);
   }
 
+  // -------------------------------------------------------------------------
+  // Lightweight dropdown `/options` endpoints (active rows only, minimal data)
+  // -------------------------------------------------------------------------
+
+  @Get('locations/options')
+  public async optionsLocations(
+    @Query() search?: string,
+    @Query() orderBy?: MasterOptionOrderBy,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterOption[]> {
+    return this.masterService.listOptions('locations', organizationId, search, orderBy);
+  }
+
+  @Get('lead-sources/options')
+  public async optionsLeadSources(
+    @Query() search?: string,
+    @Query() orderBy?: MasterOptionOrderBy,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterOption[]> {
+    return this.masterService.listOptions('lead-sources', organizationId, search, orderBy);
+  }
+
+  @Get('product-categories/options')
+  public async optionsProductCategories(
+    @Query() search?: string,
+    @Query() orderBy?: MasterOptionOrderBy,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterOption[]> {
+    return this.masterService.listOptions('product-categories', organizationId, search, orderBy);
+  }
+
+  @Get('service-types/options')
+  public async optionsServiceTypes(
+    @Query() search?: string,
+    @Query() orderBy?: MasterOptionOrderBy,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterOption[]> {
+    return this.masterService.listOptions('service-types', organizationId, search, orderBy);
+  }
+
+  @Get('taxes/options')
+  public async optionsTaxes(
+    @Query() search?: string,
+    @Query() orderBy?: MasterOptionOrderBy,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterOption[]> {
+    return this.masterService.listOptions('taxes', organizationId, search, orderBy);
+  }
+
+  @Get('products/options')
+  public async optionsProducts(
+    @Query() search?: string,
+    @Query() orderBy?: MasterOptionOrderBy,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterOption[]> {
+    return this.masterService.listOptions('products', organizationId, search, orderBy);
+  }
+
+  @Get('spare-parts/options')
+  public async optionsSpareParts(
+    @Query() search?: string,
+    @Query() orderBy?: MasterOptionOrderBy,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterOption[]> {
+    return this.masterService.listOptions('spare-parts', organizationId, search, orderBy);
+  }
+
+  @Get('amc-plans/options')
+  public async optionsAmcPlans(
+    @Query() search?: string,
+    @Query() orderBy?: MasterOptionOrderBy,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterOption[]> {
+    return this.masterService.listOptions('amc-plans', organizationId, search, orderBy);
+  }
+
+  @Get('warranties/options')
+  public async optionsWarranties(
+    @Query() search?: string,
+    @Query() orderBy?: MasterOptionOrderBy,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterOption[]> {
+    return this.masterService.listOptions('warranties', organizationId, search, orderBy);
+  }
+
+  @Get('suppliers/options')
+  public async optionsSuppliers(
+    @Query() search?: string,
+    @Query() orderBy?: MasterOptionOrderBy,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterOption[]> {
+    return this.masterService.listOptions('suppliers', organizationId, search, orderBy);
+  }
+
+  @Get('payment-modes/options')
+  public async optionsPaymentModes(
+    @Query() search?: string,
+    @Query() orderBy?: MasterOptionOrderBy,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterOption[]> {
+    return this.masterService.listOptions('payment-modes', organizationId, search, orderBy);
+  }
+
   /** Express router entry — dispatches to the typed resource methods above. */
   public countsByResource(
     resource: SpecializedMasterResourceKey,
@@ -873,6 +976,39 @@ export class SpecializedMastersController {
         return this.listSuppliers(page, limit, search, isActive, organizationId);
       case 'payment-modes':
         return this.listPaymentModes(page, limit, search, isActive, organizationId);
+    }
+  }
+
+  /** Express router entry — dispatches `/options` to the typed methods above. */
+  public optionsByResource(
+    resource: SpecializedMasterResourceKey,
+    search?: string,
+    orderBy?: MasterOptionOrderBy,
+    organizationId = '',
+  ): Promise<MasterOption[]> {
+    switch (resource) {
+      case 'locations':
+        return this.optionsLocations(search, orderBy, organizationId);
+      case 'lead-sources':
+        return this.optionsLeadSources(search, orderBy, organizationId);
+      case 'product-categories':
+        return this.optionsProductCategories(search, orderBy, organizationId);
+      case 'service-types':
+        return this.optionsServiceTypes(search, orderBy, organizationId);
+      case 'taxes':
+        return this.optionsTaxes(search, orderBy, organizationId);
+      case 'products':
+        return this.optionsProducts(search, orderBy, organizationId);
+      case 'spare-parts':
+        return this.optionsSpareParts(search, orderBy, organizationId);
+      case 'amc-plans':
+        return this.optionsAmcPlans(search, orderBy, organizationId);
+      case 'warranties':
+        return this.optionsWarranties(search, orderBy, organizationId);
+      case 'suppliers':
+        return this.optionsSuppliers(search, orderBy, organizationId);
+      case 'payment-modes':
+        return this.optionsPaymentModes(search, orderBy, organizationId);
     }
   }
 

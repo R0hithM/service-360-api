@@ -1888,3 +1888,58 @@ BEGIN
     END LOOP;
 END $$;
 
+
+-- ===========================================================================
+-- Function: per-master-table row counts for a single organization.
+--
+-- Returns one row per master table with (resource, table_name, count) where
+-- `resource` is the API resource key used by the masters module, `table_name`
+-- is the physical Postgres table, and `count` is the total number of rows for
+-- the given organization with NO active/inactive or other filters — just the
+-- organization_id filter. Used by GET /api/masters/counts so the UI can fetch
+-- every master table's count in a single round-trip.
+--
+-- Implemented as a FUNCTION (not a PROCEDURE) because Postgres procedures
+-- cannot return a row set to a simple CALL; this is callable via
+-- `SELECT * FROM fn_get_organization_master_counts($1)` from TypeORM.
+-- ===========================================================================
+CREATE OR REPLACE FUNCTION fn_get_organization_master_counts(p_organization_id UUID)
+RETURNS TABLE(resource TEXT, table_name TEXT, count BIGINT)
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+    RETURN QUERY
+        SELECT 'colors'::TEXT,                     'colors'::TEXT,                     COUNT(*)::BIGINT FROM colors                     WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'customer-categories',    'customer_categories',              COUNT(*) FROM customer_categories              WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'customer-types',         'customer_types',                   COUNT(*) FROM customer_types                   WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'customer-tags',          'customer_tags',                    COUNT(*) FROM customer_tags                    WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'lead-statuses',          'lead_statuses',                    COUNT(*) FROM lead_statuses                    WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'follow-up-types',        'follow_up_types',                  COUNT(*) FROM follow_up_types                  WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'follow-up-results',      'follow_up_results',                COUNT(*) FROM follow_up_results                WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'priorities',             'priorities',                       COUNT(*) FROM priorities                       WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'lost-reasons',           'lost_reasons',                     COUNT(*) FROM lost_reasons                     WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'brands',                 'brands',                           COUNT(*) FROM brands                           WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'units',                  'units',                            COUNT(*) FROM units                            WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'warranty-types',         'warranty_types',                   COUNT(*) FROM warranty_types                   WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'complaint-types',        'complaint_types',                  COUNT(*) FROM complaint_types                  WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'service-statuses',       'service_statuses',                 COUNT(*) FROM service_statuses                 WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'skills',                 'skills',                           COUNT(*) FROM skills                           WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'visit-types',            'visit_types',                      COUNT(*) FROM visit_types                      WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'stock-adjustment-reasons','stock_adjustment_reasons',        COUNT(*) FROM stock_adjustment_reasons        WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'quotation-statuses',     'quotation_statuses',               COUNT(*) FROM quotation_statuses               WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'sales-statuses',         'sales_statuses',                   COUNT(*) FROM sales_statuses                   WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'expense-categories',     'expense_categories',               COUNT(*) FROM expense_categories               WHERE organization_id = p_organization_id;
+    RETURN QUERY
+        SELECT 'locations'::TEXT,                  'locations'::TEXT,                  COUNT(*)::BIGINT FROM locations                  WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'lead-sources',           'lead_sources',                     COUNT(*) FROM lead_sources                     WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'product-categories',     'product_categories',               COUNT(*) FROM product_categories               WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'service-types',          'service_types',                    COUNT(*) FROM service_types                    WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'taxes',                  'taxes',                            COUNT(*) FROM taxes                            WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'products',               'products',                         COUNT(*) FROM products                         WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'spare-parts',            'spare_parts',                      COUNT(*) FROM spare_parts                      WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'amc-plans',              'amc_plans',                        COUNT(*) FROM amc_plans                        WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'warranties',             'warranties',                       COUNT(*) FROM warranties                       WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'suppliers',              'suppliers',                        COUNT(*) FROM suppliers                        WHERE organization_id = p_organization_id
+        UNION ALL SELECT 'payment-modes',          'payment_modes',                    COUNT(*) FROM payment_modes                    WHERE organization_id = p_organization_id;
+END;
+$$;
+

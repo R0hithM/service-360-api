@@ -13,7 +13,7 @@ import {
   SpecializedMasterResourceKey,
   isSpecializedMaster,
 } from './masters.config';
-import { ListMastersQuery, mastersSchemas, schemasForResource } from './masters.schema';
+import { ListMastersQuery, MasterOptionOrderBy, mastersSchemas, schemasForResource } from './masters.schema';
 
 const mastersController = Container.get(MastersController);
 const specializedMastersController = Container.get(SpecializedMastersController);
@@ -22,6 +22,23 @@ const mastersRouter = Router();
 function currentUser(res: Response): JwtPayload {
   return res.locals.user as JwtPayload;
 }
+
+// Aggregate row counts for every master table in the caller's organization.
+// Mounted before the per-resource loop so it is registered as a top-level
+// route (no resource is named "counts").
+mastersRouter.get('/counts', async (_req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const result = await mastersController.allCounts(organizationId);
+    res.json(result);
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(new ApiError('Masters.allCounts', error instanceof Error ? error.message : String(error)));
+  }
+});
 
 function mountResource(resource: MasterResourceKey): Router {
   const resourceRouter = Router({ mergeParams: true });
@@ -77,6 +94,36 @@ function mountResource(resource: MasterResourceKey): Router {
         return;
       }
       next(new ApiError('Masters.counts', error instanceof Error ? error.message : String(error)));
+    }
+  });
+
+  // Lightweight dropdown options — active rows only, minimal payload.
+  // Mounted before `/:id` so the literal `options` path is not captured by the
+  // id param.
+  resourceRouter.get('/options', validate({ query: mastersSchemas.options }), async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const query = req.query as unknown as { search?: string; orderBy?: MasterOptionOrderBy };
+      const result = isSpecializedMaster(resource)
+        ? await specializedMastersController.optionsByResource(
+            resource as SpecializedMasterResourceKey,
+            query.search,
+            query.orderBy,
+            organizationId,
+          )
+        : await mastersController.options(
+            resource as SimpleMasterResourceKey,
+            query.search,
+            query.orderBy,
+            organizationId,
+          );
+      res.json(result);
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(new ApiError('Masters.options', error instanceof Error ? error.message : String(error)));
     }
   });
 
