@@ -20,6 +20,7 @@ import {
   MasterOption,
   MasterOptionOrderBy,
   MasterRecord,
+  MasterTableCount,
   UpdateMasterInput,
 } from './masters.schema';
 
@@ -114,6 +115,14 @@ export class MasterService {
       search,
       orderBy,
     });
+  }
+
+  /**
+   * Returns the total row count for every master table scoped to the caller's
+   * organization in a single round-trip. No active/inactive or other filters.
+   */
+  async allCounts(organizationId: string): Promise<MasterTableCount[]> {
+    return this.masterRepository.allCounts(organizationId);
   }
 
   async counts(resource: MasterResourceKey, organizationId: string): Promise<MasterCounts> {

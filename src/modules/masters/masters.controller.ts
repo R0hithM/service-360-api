@@ -9,6 +9,7 @@ import {
   MasterCounts,
   MasterOption,
   MasterOptionOrderBy,
+  MasterTableCount,
   SimpleMasterListResult,
   SimpleMasterRecord,
   UpdateSimpleMasterInput,
@@ -20,6 +21,17 @@ import {
 @Service()
 export class MastersController {
   constructor(private readonly masterService: MasterService) {}
+
+  /**
+   * Aggregate row counts for every master table in the caller's organization.
+   * Returns one entry per table with no active/inactive or other filters.
+   */
+  @Get('counts')
+  public async allCounts(
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterTableCount[]> {
+    return this.masterService.allCounts(organizationId);
+  }
 
   @Get('{resource}')
   public async list(

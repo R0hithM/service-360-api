@@ -6,7 +6,7 @@ import { OrganizationCodeSequence } from '../../models/entities/organization-cod
 import { unixSeconds } from '../../utils/unix-time';
 import { MasterEntity, MasterResourceConfig } from './masters.config';
 import { AUDIT_FIELDS, buildCreateRow } from './masters.mapper';
-import { CreateMasterInput, MasterOption, MasterOptionOrderBy } from './masters.schema';
+import { CreateMasterInput, MasterOption, MasterOptionOrderBy, MasterTableCount } from './masters.schema';
 
 export interface MasterListFilter {
   organizationId: string;
@@ -188,6 +188,24 @@ export class MasterRepository {
       inactive: Number(raw.inactive) || 0,
       defaultCount: hasIsDefault ? Number(raw.defaultCount) || 0 : 0,
     };
+  }
+
+  /**
+   * Returns the total row count for every master table scoped to the given
+   * organization in a single round-trip, via the
+   * `fn_get_organization_master_counts` Postgres function. No active/inactive
+   * or other filters are applied — only the organization_id filter.
+   */
+  async allCounts(organizationId: string): Promise<MasterTableCount[]> {
+    const rows = (await dbConfig.query(
+      'SELECT resource, table_name AS "tableName", count FROM fn_get_organization_master_counts($1)',
+      [organizationId],
+    )) as Array<{ resource: string; tableName: string; count: string }>;
+    return rows.map((row) => ({
+      resource: row.resource,
+      tableName: row.tableName,
+      count: Number(row.count) || 0,
+    }));
   }
 
   createWithAudit(

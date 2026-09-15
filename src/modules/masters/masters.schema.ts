@@ -326,6 +326,19 @@ export interface MasterOption {
 /** Sort options accepted by the `/options` endpoints. */
 export type MasterOptionOrderBy = 'displayOrder' | 'name' | 'createdDate';
 
+/**
+ * Single master-table row count returned by the aggregate
+ * `GET /api/masters/counts` endpoint. `count` is the total number of rows for
+ * the caller's organization with no active/inactive or other filters.
+ */
+export interface MasterTableCount {
+  /** API resource key (e.g. 'brands', 'product-categories'). */
+  resource: string;
+  /** Physical database table name (e.g. 'brands', 'product_categories'). */
+  tableName: string;
+  count: number;
+}
+
 /** Aggregate counts for a single master resource within an organization. */
 export interface MasterCounts {
   /** Total number of rows for the organization. */

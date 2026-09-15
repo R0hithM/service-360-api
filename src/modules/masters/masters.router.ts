@@ -23,6 +23,23 @@ function currentUser(res: Response): JwtPayload {
   return res.locals.user as JwtPayload;
 }
 
+// Aggregate row counts for every master table in the caller's organization.
+// Mounted before the per-resource loop so it is registered as a top-level
+// route (no resource is named "counts").
+mastersRouter.get('/counts', async (_req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const result = await mastersController.allCounts(organizationId);
+    res.json(result);
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(new ApiError('Masters.allCounts', error instanceof Error ? error.message : String(error)));
+  }
+});
+
 function mountResource(resource: MasterResourceKey): Router {
   const resourceRouter = Router({ mergeParams: true });
   const bodySchemas = schemasForResource(resource);
