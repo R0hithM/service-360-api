@@ -17,6 +17,8 @@ import {
   MasterAuditRecord,
   MasterCounts,
   MasterListResult,
+  MasterOption,
+  MasterOptionOrderBy,
   MasterRecord,
   UpdateMasterInput,
 } from './masters.schema';
@@ -93,6 +95,25 @@ export class MasterService {
       pageSize: query.limit,
       data: data.map(toRecord),
     };
+  }
+
+  /**
+   * Returns a lightweight, unpaginated list of active rows for populating UI
+   * dropdowns. Only `id`, `code`, `name`, `isDefault` (when applicable) and
+   * `displayOrder` (when applicable) are returned.
+   */
+  async listOptions(
+    resource: MasterResourceKey,
+    organizationId: string,
+    search?: string,
+    orderBy?: MasterOptionOrderBy,
+  ): Promise<MasterOption[]> {
+    const config = MASTER_CONFIGS[resource];
+    return this.masterRepository.listOptions(config.entity, config, {
+      organizationId,
+      search,
+      orderBy,
+    });
   }
 
   async counts(resource: MasterResourceKey, organizationId: string): Promise<MasterCounts> {

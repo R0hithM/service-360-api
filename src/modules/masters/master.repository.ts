@@ -6,7 +6,7 @@ import { OrganizationCodeSequence } from '../../models/entities/organization-cod
 import { unixSeconds } from '../../utils/unix-time';
 import { MasterEntity, MasterResourceConfig } from './masters.config';
 import { AUDIT_FIELDS, buildCreateRow } from './masters.mapper';
-import { CreateMasterInput } from './masters.schema';
+import { CreateMasterInput, MasterOption, MasterOptionOrderBy } from './masters.schema';
 
 export interface MasterListFilter {
   organizationId: string;
@@ -16,6 +16,13 @@ export interface MasterListFilter {
   isActive?: boolean;
   orderByDisplayOrder?: boolean;
   searchSku?: boolean;
+}
+
+/** Filter for the lightweight dropdown `/options` query. */
+export interface MasterOptionsFilter {
+  organizationId: string;
+  search?: string;
+  orderBy?: MasterOptionOrderBy;
 }
 
 export interface MasterAuditWrite {
@@ -78,6 +85,63 @@ export class MasterRepository {
       .getMany();
 
     return { data, totalElements };
+  }
+
+  /**
+   * Lightweight, unpaginated query that returns only the columns needed to
+   * populate a UI dropdown. Always scoped to active rows for the given
+   * organization. Maps to a minimal {@link MasterOption} payload, so the
+   * response stays small even when a table has hundreds of rows.
+   */
+  async listOptions(
+    entity: EntityTarget<MasterEntity>,
+    config: MasterResourceConfig,
+    filter: MasterOptionsFilter,
+  ): Promise<MasterOption[]> {
+    const qb = dbConfig
+      .getRepository(entity)
+      .createQueryBuilder('e')
+      .where('e.organizationId = :organizationId', { organizationId: filter.organizationId })
+      .andWhere('e.isActive = :isActive', { isActive: true });
+
+    if (filter.search) {
+      if (config.searchSku) {
+        qb.andWhere('(e.name ILIKE :search OR e.code ILIKE :search OR e.sku ILIKE :search)', {
+          search: `%${filter.search}%`,
+        });
+      } else {
+        qb.andWhere('(e.name ILIKE :search OR e.code ILIKE :search)', {
+          search: `%${filter.search}%`,
+        });
+      }
+    }
+
+    const orderBy = filter.orderBy ?? 'displayOrder';
+    if (orderBy === 'name') {
+      qb.orderBy('e.name', 'ASC').addOrderBy('e.code', 'ASC');
+    } else if (orderBy === 'createdDate') {
+      qb.orderBy('e.createdDate', 'DESC');
+    } else if (config.hasDisplayOrder) {
+      qb.orderBy('e.displayOrder', 'ASC').addOrderBy('e.name', 'ASC');
+    } else {
+      qb.orderBy('e.name', 'ASC').addOrderBy('e.code', 'ASC');
+    }
+
+    const rows = await qb.getMany();
+    return rows.map((row) => {
+      const option: MasterOption = {
+        id: String(row[config.pk]),
+        code: row.code,
+        name: row.name,
+      };
+      if (config.hasIsDefault) {
+        option.isDefault = row.isDefault;
+      }
+      if (config.hasDisplayOrder) {
+        option.displayOrder = row.displayOrder;
+      }
+      return option;
+    });
   }
 
   /**

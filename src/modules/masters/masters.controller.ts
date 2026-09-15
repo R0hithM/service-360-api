@@ -7,6 +7,8 @@ import {
   CreateSimpleMasterInput,
   MasterAuditRecord,
   MasterCounts,
+  MasterOption,
+  MasterOptionOrderBy,
   SimpleMasterListResult,
   SimpleMasterRecord,
   UpdateSimpleMasterInput,
@@ -42,6 +44,20 @@ export class MastersController {
     @Hidden() @Query() organizationId = '',
   ): Promise<MasterCounts> {
     return this.masterService.counts(resource, organizationId);
+  }
+
+  /**
+   * Lightweight, unpaginated dropdown options for a master resource. Returns
+   * only active rows with the minimal fields needed to populate a select.
+   */
+  @Get('{resource}/options')
+  public async options(
+    @Path() resource: SimpleMasterResourceKey,
+    @Query() search?: string,
+    @Query() orderBy?: MasterOptionOrderBy,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<MasterOption[]> {
+    return this.masterService.listOptions(resource, organizationId, search, orderBy);
   }
 
   @Get('{resource}/{id}/audit')
