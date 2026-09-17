@@ -35,6 +35,7 @@ import {
   SparePartRecord,
   TaxRef,
   UnitRef,
+  WarrantyRef,
   WarrantyTypeRef,
 } from './specialized-masters.dto';
 
@@ -108,11 +109,11 @@ function toSparePartRecord(
 }
 
 /**
- * Builds a {@link ProductRecord} from a raw `Product` row plus the six resolved
+ * Builds a {@link ProductRecord} from a raw `Product` row plus the seven resolved
  * reference maps produced by {@link MasterRepository.findProductRelations}.
- * Nullable foreign keys (brand/category/color/tax/warrantyType) yield `null`
- * when the FK is null or the target row was deleted; `unit` is always set
- * because `unit_id` is NOT NULL.
+ * Nullable foreign keys (brand/category/color/tax/warrantyType/warranty) yield
+ * `null` when the FK is null or the target row was deleted; `unit` is always
+ * set because `unit_id` is NOT NULL.
  */
 function toProductRecord(
   row: Product,
@@ -123,6 +124,7 @@ function toProductRecord(
     unitsById: Map<string, UnitRef>;
     taxesById: Map<string, TaxRef>;
     warrantyTypesById: Map<string, WarrantyTypeRef>;
+    warrantiesById: Map<string, WarrantyRef>;
   },
 ): ProductRecord {
   const record = row as unknown as ProductRecord;
@@ -137,6 +139,7 @@ function toProductRecord(
   record.warrantyType = row.warrantyTypeId
     ? (refs.warrantyTypesById.get(row.warrantyTypeId) ?? null)
     : null;
+  record.warranty = row.warrantyId ? (refs.warrantiesById.get(row.warrantyId) ?? null) : null;
   return record;
 }
 

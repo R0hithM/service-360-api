@@ -33,6 +33,7 @@ export const AUDIT_FIELDS: { prop: keyof MasterEntity | string; col: string }[] 
   { prop: 'specs', col: 'specs' },
   { prop: 'warrantyMonths', col: 'warranty_months' },
   { prop: 'warrantyTypeId', col: 'warranty_type_id' },
+  { prop: 'warrantyId', col: 'warranty_id' },
   { prop: 'barcodeOption', col: 'barcode_option' },
   { prop: 'barcode', col: 'barcode' },
   { prop: 'referralRewardType', col: 'referral_reward_type' },
@@ -104,6 +105,7 @@ function applyCreateExtras(
       row.specs = input.specs ?? null;
       row.warrantyMonths = input.warrantyMonths ?? null;
       row.warrantyTypeId = input.warrantyTypeId ?? null;
+      row.warrantyId = input.warrantyId ?? null;
       row.barcodeOption = input.barcodeOption ?? 'auto';
       row.barcode = input.barcode ?? null;
       row.referralRewardType = input.referralRewardType ?? null;
@@ -213,6 +215,7 @@ function applyUpdateExtras(
       setIfDefined(patch, 'specs', input.specs);
       setIfDefined(patch, 'warrantyMonths', input.warrantyMonths);
       setIfDefined(patch, 'warrantyTypeId', input.warrantyTypeId);
+      setIfDefined(patch, 'warrantyId', input.warrantyId);
       setIfDefined(patch, 'barcodeOption', input.barcodeOption);
       setIfDefined(patch, 'barcode', input.barcode);
       setIfDefined(patch, 'referralRewardType', input.referralRewardType);

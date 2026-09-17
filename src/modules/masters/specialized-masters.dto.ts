@@ -124,6 +124,7 @@ export interface ProductRecord {
   specs: unknown[] | null;
   warrantyMonths: number | null;
   warrantyTypeId: string | null;
+  warrantyId: string | null;
   barcodeOption: BarcodeOption;
   barcode: string | null;
   referralRewardType: ReferralRewardType | null;
@@ -140,6 +141,8 @@ export interface ProductRecord {
   tax: TaxRef | null;
   /** Resolved warranty-type details (null when `warrantyTypeId` is null or warranty type was deleted). */
   warrantyType: WarrantyTypeRef | null;
+  /** Resolved warranty details (null when `warrantyId` is null or warranty was deleted). */
+  warranty: WarrantyRef | null;
   isActive: boolean;
   createdDate: number;
   updatedDate: number;
@@ -167,6 +170,7 @@ export interface CreateProductInput {
   specs?: unknown[] | null;
   warrantyMonths?: number | null;
   warrantyTypeId?: string | null;
+  warrantyId?: string | null;
   barcodeOption?: BarcodeOption;
   barcode?: string | null;
   referralRewardType?: ReferralRewardType | null;
@@ -193,6 +197,7 @@ export interface UpdateProductInput {
   specs?: unknown[] | null;
   warrantyMonths?: number | null;
   warrantyTypeId?: string | null;
+  warrantyId?: string | null;
   barcodeOption?: BarcodeOption;
   barcode?: string | null;
   referralRewardType?: ReferralRewardType | null;
@@ -267,6 +272,20 @@ export interface WarrantyTypeRef {
   id: string;
   code: string;
   name: string;
+}
+
+/**
+ * Minimal warranty reference embedded on a product record. `duration`,
+ * `coverage` and `visits` are included so the UI can show the warranty
+ * terms without an extra `/warranties/{id}` call.
+ */
+export interface WarrantyRef {
+  id: string;
+  code: string;
+  name: string;
+  duration: string | null;
+  coverage: string | null;
+  visits: number | null;
 }
 
 export interface SparePartRecord {

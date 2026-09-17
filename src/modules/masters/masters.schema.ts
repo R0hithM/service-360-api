@@ -73,6 +73,7 @@ export interface CreateMasterInput extends CreateSimpleMasterInput {
   specs?: unknown[] | null;
   warrantyMonths?: number | null;
   warrantyTypeId?: string | null;
+  warrantyId?: string | null;
   barcodeOption?: BarcodeOption;
   barcode?: string | null;
   referralRewardType?: ReferralRewardType | null;
@@ -128,6 +129,7 @@ export interface UpdateMasterInput extends UpdateSimpleMasterInput {
   specs?: unknown[] | null;
   warrantyMonths?: number | null;
   warrantyTypeId?: string | null;
+  warrantyId?: string | null;
   barcodeOption?: BarcodeOption;
   barcode?: string | null;
   referralRewardType?: ReferralRewardType | null;
@@ -220,7 +222,7 @@ export interface MasterRecord {
   productId?: string;
   sparePartId?: string;
   amcPlanId?: string;
-  warrantyId?: string;
+  warrantyId?: string | null;
   supplierId?: string;
   paymentModeId?: string;
   mainAreas?: string[] | null;
@@ -529,6 +531,7 @@ const productFields = {
   specs: z.array(z.unknown()).nullable().optional(),
   warrantyMonths: z.number().int().min(0).nullable().optional(),
   warrantyTypeId: optionalUuid,
+  warrantyId: optionalUuid,
   barcodeOption: z.enum(['auto', 'manual']).optional(),
   barcode: z.string().max(50).nullable().optional(),
   referralRewardType: z.enum(['Fixed Amount', 'Percentage']).nullable().optional(),
@@ -560,6 +563,7 @@ export const updateProductSchema: z.ZodType<UpdateMasterInput> = z
     specs: z.array(z.unknown()).nullable().optional(),
     warrantyMonths: z.number().int().min(0).nullable().optional(),
     warrantyTypeId: optionalUuid,
+    warrantyId: optionalUuid,
     barcodeOption: z.enum(['auto', 'manual']).optional(),
     barcode: z.string().max(50).nullable().optional(),
     referralRewardType: z.enum(['Fixed Amount', 'Percentage']).nullable().optional(),

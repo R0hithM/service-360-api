@@ -7,6 +7,7 @@ import { Product } from '../../models/entities/product';
 import { Brand, Color, ProductCategory, Unit, WarrantyType } from '../../models/entities/simple-masters';
 import { SparePart } from '../../models/entities/spare-part';
 import { Tax } from '../../models/entities/tax';
+import { Warranty } from '../../models/entities/warranty';
 import { unixSeconds } from '../../utils/unix-time';
 import { MasterEntity, MasterResourceConfig } from './masters.config';
 import { AUDIT_FIELDS, buildCreateRow } from './masters.mapper';
@@ -17,6 +18,7 @@ import {
   ProductCategoryRef,
   TaxRef,
   UnitRef,
+  WarrantyRef,
   WarrantyTypeRef,
 } from './specialized-masters.dto';
 
@@ -218,6 +220,7 @@ export class MasterRepository {
     unitsById: Map<string, UnitRef>;
     taxesById: Map<string, TaxRef>;
     warrantyTypesById: Map<string, WarrantyTypeRef>;
+    warrantiesById: Map<string, WarrantyRef>;
   }> {
     const brandIds = new Set<string>();
     const categoryIds = new Set<string>();
@@ -225,6 +228,7 @@ export class MasterRepository {
     const unitIds = new Set<string>();
     const taxIds = new Set<string>();
     const warrantyTypeIds = new Set<string>();
+    const warrantyIds = new Set<string>();
     for (const p of products) {
       if (p.brandId) brandIds.add(p.brandId);
       if (p.categoryId) categoryIds.add(p.categoryId);
@@ -232,17 +236,34 @@ export class MasterRepository {
       if (p.unitId) unitIds.add(p.unitId);
       if (p.taxId) taxIds.add(p.taxId);
       if (p.warrantyTypeId) warrantyTypeIds.add(p.warrantyTypeId);
+      if (p.warrantyId) warrantyIds.add(p.warrantyId);
     }
-    const [brandsById, categoriesById, colorsById, unitsById, taxesById, warrantyTypesById] =
-      await Promise.all([
-        this.findBrandRefs(organizationId, brandIds),
-        this.findProductCategoryRefs(organizationId, categoryIds),
-        this.findColorRefs(organizationId, colorIds),
-        this.findUnitRefs(organizationId, unitIds),
-        this.findTaxRefs(organizationId, taxIds),
-        this.findWarrantyTypeRefs(organizationId, warrantyTypeIds),
-      ]);
-    return { brandsById, categoriesById, colorsById, unitsById, taxesById, warrantyTypesById };
+    const [
+      brandsById,
+      categoriesById,
+      colorsById,
+      unitsById,
+      taxesById,
+      warrantyTypesById,
+      warrantiesById,
+    ] = await Promise.all([
+      this.findBrandRefs(organizationId, brandIds),
+      this.findProductCategoryRefs(organizationId, categoryIds),
+      this.findColorRefs(organizationId, colorIds),
+      this.findUnitRefs(organizationId, unitIds),
+      this.findTaxRefs(organizationId, taxIds),
+      this.findWarrantyTypeRefs(organizationId, warrantyTypeIds),
+      this.findWarrantyRefs(organizationId, warrantyIds),
+    ]);
+    return {
+      brandsById,
+      categoriesById,
+      colorsById,
+      unitsById,
+      taxesById,
+      warrantyTypesById,
+      warrantiesById,
+    };
   }
 
   /** Shared helper: minimal brand refs by id (empty map when no ids). */
@@ -356,6 +377,37 @@ export class MasterRepository {
     });
     for (const w of rows) {
       map.set(w.warrantyTypeId, { id: w.warrantyTypeId, code: w.code, name: w.name });
+    }
+    return map;
+  }
+
+  /** Product helper: minimal warranty refs by id, including duration/coverage/visits (empty map when no ids). */
+  private async findWarrantyRefs(
+    organizationId: string,
+    ids: Set<string>,
+  ): Promise<Map<string, WarrantyRef>> {
+    const map = new Map<string, WarrantyRef>();
+    if (!ids.size) return map;
+    const rows = await dbConfig.getRepository(Warranty).find({
+      where: { organizationId, warrantyId: In([...ids]) },
+      select: {
+        warrantyId: true,
+        code: true,
+        name: true,
+        duration: true,
+        coverage: true,
+        visits: true,
+      },
+    });
+    for (const w of rows) {
+      map.set(w.warrantyId, {
+        id: w.warrantyId,
+        code: w.code,
+        name: w.name,
+        duration: w.duration,
+        coverage: w.coverage,
+        visits: w.visits,
+      });
     }
     return map;
   }
