@@ -823,6 +823,7 @@ CREATE TABLE IF NOT EXISTS products (
     specs                JSONB,
     warranty_months      INTEGER,
     warranty_type_id     UUID,
+    warranty_id          UUID,
     barcode_option       VARCHAR(10)  NOT NULL DEFAULT 'auto',
     barcode              VARCHAR(50),
     referral_reward_type VARCHAR(20),
@@ -853,6 +854,8 @@ CREATE TABLE IF NOT EXISTS products (
         REFERENCES units (organization_id, unit_id) ON DELETE RESTRICT,
     CONSTRAINT fk_products_warranty_type FOREIGN KEY (organization_id, warranty_type_id)
         REFERENCES warranty_types (organization_id, warranty_type_id) ON DELETE SET NULL,
+    CONSTRAINT fk_products_warranty FOREIGN KEY (organization_id, warranty_id)
+        REFERENCES warranties (organization_id, warranty_id) ON DELETE SET NULL,
     CONSTRAINT uq_products_org_id   UNIQUE (organization_id, product_id),
     CONSTRAINT uq_products_org_code UNIQUE (organization_id, code),
     CONSTRAINT uq_products_org_sku  UNIQUE (organization_id, sku),
@@ -866,6 +869,7 @@ CREATE INDEX IF NOT EXISTS idx_products_organization_id ON products (organizatio
 CREATE INDEX IF NOT EXISTS idx_products_is_active        ON products (is_active);
 CREATE INDEX IF NOT EXISTS idx_products_brand            ON products (organization_id, brand_id);
 CREATE INDEX IF NOT EXISTS idx_products_category         ON products (organization_id, category_id);
+CREATE INDEX IF NOT EXISTS idx_products_warranty         ON products (organization_id, warranty_id);
 DROP TRIGGER IF EXISTS trg_products_ts ON products;
 CREATE TRIGGER trg_products_ts BEFORE INSERT OR UPDATE ON products
     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();

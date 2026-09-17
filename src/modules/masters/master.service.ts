@@ -2,6 +2,8 @@ import { Service } from 'typedi';
 import { QueryFailedError } from 'typeorm';
 import { ApiError } from '../../models/api-error';
 import { MasterFieldChanges } from '../../models/entities/master-audit-log';
+import { Product } from '../../models/entities/product';
+import { SparePart } from '../../models/entities/spare-part';
 import { unixSeconds } from '../../utils/unix-time';
 import { MasterAuditRepository } from './master-audit.repository';
 import { MasterRepository } from './master.repository';
@@ -23,6 +25,19 @@ import {
   MasterTableCount,
   UpdateMasterInput,
 } from './masters.schema';
+import {
+  BrandRef,
+  ColorRef,
+  ProductCategoryRef,
+  ProductListResult,
+  ProductRecord,
+  SparePartListResult,
+  SparePartRecord,
+  TaxRef,
+  UnitRef,
+  WarrantyRef,
+  WarrantyTypeRef,
+} from './specialized-masters.dto';
 
 function isUniqueConflict(error: unknown, fragment: string): boolean {
   if (!(error instanceof QueryFailedError)) {
@@ -66,6 +81,68 @@ function toRecord(row: MasterEntity): MasterRecord {
   return row as MasterRecord;
 }
 
+/**
+ * Builds a {@link SparePartRecord} from a raw `SparePart` row plus the four
+ * resolved reference maps produced by
+ * {@link MasterRepository.findSparePartRelations}. Foreign keys that are null
+ * (or whose target row no longer exists) yield `null` for the corresponding
+ * ref; `unit` is always set because `unit_id` is NOT NULL.
+ */
+function toSparePartRecord(
+  row: SparePart,
+  refs: {
+    brandsById: Map<string, BrandRef>;
+    colorsById: Map<string, ColorRef>;
+    unitsById: Map<string, UnitRef>;
+    taxesById: Map<string, TaxRef>;
+  },
+): SparePartRecord {
+  const record = row as unknown as SparePartRecord;
+  record.brand = row.brandId ? (refs.brandsById.get(row.brandId) ?? null) : null;
+  record.color = row.colorId ? (refs.colorsById.get(row.colorId) ?? null) : null;
+  // `unit_id` is NOT NULL on spare_parts, so a unit should always resolve.
+  // Guard with a fallback to keep the response shape non-null for `unit`.
+  const unitRef = row.unitId ? refs.unitsById.get(row.unitId) : undefined;
+  record.unit = unitRef ?? ({ id: row.unitId, code: '', name: '' } as UnitRef);
+  record.tax = row.taxId ? (refs.taxesById.get(row.taxId) ?? null) : null;
+  return record;
+}
+
+/**
+ * Builds a {@link ProductRecord} from a raw `Product` row plus the seven resolved
+ * reference maps produced by {@link MasterRepository.findProductRelations}.
+ * Nullable foreign keys (brand/category/color/tax/warrantyType/warranty) yield
+ * `null` when the FK is null or the target row was deleted; `unit` is always
+ * set because `unit_id` is NOT NULL.
+ */
+function toProductRecord(
+  row: Product,
+  refs: {
+    brandsById: Map<string, BrandRef>;
+    categoriesById: Map<string, ProductCategoryRef>;
+    colorsById: Map<string, ColorRef>;
+    unitsById: Map<string, UnitRef>;
+    taxesById: Map<string, TaxRef>;
+    warrantyTypesById: Map<string, WarrantyTypeRef>;
+    warrantiesById: Map<string, WarrantyRef>;
+  },
+): ProductRecord {
+  const record = row as unknown as ProductRecord;
+  record.brand = row.brandId ? (refs.brandsById.get(row.brandId) ?? null) : null;
+  record.category = row.categoryId ? (refs.categoriesById.get(row.categoryId) ?? null) : null;
+  record.color = row.colorId ? (refs.colorsById.get(row.colorId) ?? null) : null;
+  // `unit_id` is NOT NULL on products, so a unit should always resolve.
+  // Guard with a fallback to keep the response shape non-null for `unit`.
+  const unitRef = row.unitId ? refs.unitsById.get(row.unitId) : undefined;
+  record.unit = unitRef ?? ({ id: row.unitId, code: '', name: '' } as UnitRef);
+  record.tax = row.taxId ? (refs.taxesById.get(row.taxId) ?? null) : null;
+  record.warrantyType = row.warrantyTypeId
+    ? (refs.warrantyTypesById.get(row.warrantyTypeId) ?? null)
+    : null;
+  record.warranty = row.warrantyId ? (refs.warrantiesById.get(row.warrantyId) ?? null) : null;
+  return record;
+}
+
 @Service()
 export class MasterService {
   constructor(
@@ -97,6 +174,122 @@ export class MasterService {
       data: data.map(toRecord),
     };
   }
+
+  /**
+   * Paginated spare-parts list with the brand/color/unit/tax references
+   * resolved inline so the UI can render each row without extra `/options`
+   * calls. The spare-parts page is fetched first, then the distinct foreign-key
+   * ids on that page are batch-resolved against the four lookup tables in
+   * parallel (one query each), keeping the per-request cost bounded by the
+   * page size.
+   */
+  async listSpareParts(
+    organizationId: string,
+    query: ListMastersQuery,
+  ): Promise<SparePartListResult> {
+    const config = MASTER_CONFIGS['spare-parts'];
+    const { data, totalElements } = await this.masterRepository.list(config.entity, {
+      organizationId,
+      page: query.page,
+      limit: query.limit,
+      search: query.search,
+      isActive: query.isActive,
+      orderByDisplayOrder: config.hasDisplayOrder,
+      searchSku: config.searchSku,
+    });
+    const spareParts = data as SparePart[];
+    const refs = await this.masterRepository.findSparePartRelations(organizationId, spareParts);
+    const totalPages = totalElements === 0 ? 0 : Math.ceil(totalElements / query.limit);
+    return {
+      totalPages,
+      totalElements,
+      pageOffset: query.page,
+      pageSize: query.limit,
+      data: spareParts.map((row) => toSparePartRecord(row, refs)),
+    };
+  }
+
+  /**
+   * Single spare-part record by id, with the brand/color/unit/tax references
+   * resolved inline (same shape as {@link listSpareParts}) so the detail view
+   * and the list view stay consistent.
+   */
+  async getSparePartById(
+    organizationId: string,
+    id: string,
+  ): Promise<SparePartRecord> {
+    const config = MASTER_CONFIGS['spare-parts'];
+    const row = (await this.masterRepository.findById(
+      config.entity,
+      config.pk,
+      organizationId,
+      id,
+    )) as SparePart | null;
+    if (!row) {
+      throw new ApiError('Masters.getById', 'Master record not found');
+    }
+    const refs = await this.masterRepository.findSparePartRelations(organizationId, [row]);
+    return toSparePartRecord(row, refs);
+  }
+
+  /**
+   * Paginated products list with the brand/category/color/unit/tax/warranty-type
+   * references resolved inline so the UI can render each row without extra
+   * `/options` calls. The products page is fetched first, then the distinct
+   * foreign-key ids on that page are batch-resolved against the six lookup
+   * tables in parallel (one query each), keeping the per-request cost bounded
+   * by the page size.
+   */
+  async listProducts(
+    organizationId: string,
+    query: ListMastersQuery,
+  ): Promise<ProductListResult> {
+    const config = MASTER_CONFIGS['products'];
+    const { data, totalElements } = await this.masterRepository.list(config.entity, {
+      organizationId,
+      page: query.page,
+      limit: query.limit,
+      search: query.search,
+      isActive: query.isActive,
+      orderByDisplayOrder: config.hasDisplayOrder,
+      searchSku: config.searchSku,
+    });
+    const products = data as Product[];
+    const refs = await this.masterRepository.findProductRelations(organizationId, products);
+    const totalPages = totalElements === 0 ? 0 : Math.ceil(totalElements / query.limit);
+    return {
+      totalPages,
+      totalElements,
+      pageOffset: query.page,
+      pageSize: query.limit,
+      data: products.map((row) => toProductRecord(row, refs)),
+    };
+  }
+
+  /**
+   * Single product record by id, with the brand/category/color/unit/tax/
+   * warranty-type references resolved inline (same shape as
+   * {@link listProducts}) so the detail view and the list view stay consistent.
+   */
+  async getProductById(
+    organizationId: string,
+    id: string,
+  ): Promise<ProductRecord> {
+    const config = MASTER_CONFIGS['products'];
+    const row = (await this.masterRepository.findById(
+      config.entity,
+      config.pk,
+      organizationId,
+      id,
+    )) as Product | null;
+    if (!row) {
+      throw new ApiError('Masters.getById', 'Master record not found');
+    }
+    const refs = await this.masterRepository.findProductRelations(organizationId, [row]);
+    return toProductRecord(row, refs);
+  }
+
+
 
   /**
    * Returns a lightweight, unpaginated list of active rows for populating UI

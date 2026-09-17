@@ -82,6 +82,9 @@ export class Product extends TenantMaster {
   @Column({ type: 'uuid', name: 'warranty_type_id', nullable: true })
   warrantyTypeId!: string | null;
 
+  @Column({ type: 'uuid', name: 'warranty_id', nullable: true })
+  warrantyId!: string | null;
+
   @Column({ type: 'varchar', length: 10, name: 'barcode_option', default: 'auto' })
   barcodeOption!: 'auto' | 'manual';
 

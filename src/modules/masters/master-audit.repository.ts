@@ -17,6 +17,16 @@ export class MasterAuditRepository {
     const rows = await dbConfig
       .getRepository(MasterAuditLog)
       .createQueryBuilder('a')
+      .select([
+        'a.audit_id AS audit_id',
+        'a.organization_id AS organization_id',
+        'a.master_table AS master_table',
+        'a.record_id AS record_id',
+        'a.action AS action',
+        'a.field_changes AS field_changes',
+        'a.performed_by AS performed_by',
+        'a.performed_date AS performed_date',
+      ])
       .leftJoin('users', 'u', 'u.user_id = a.performed_by')
       .addSelect('u.full_name AS performed_by_full_name')
       .where('a.organization_id = :organizationId', { organizationId })
