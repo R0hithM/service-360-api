@@ -128,6 +128,18 @@ export interface ProductRecord {
   barcode: string | null;
   referralRewardType: ReferralRewardType | null;
   referralRewardValue: number | null;
+  /** Resolved brand details (null when `brandId` is null or brand was deleted). */
+  brand: BrandRef | null;
+  /** Resolved product-category details (null when `categoryId` is null or category was deleted). */
+  category: ProductCategoryRef | null;
+  /** Resolved color details (null when `colorId` is null or color was deleted). */
+  color: ColorRef | null;
+  /** Resolved unit details (always present; `unitId` is NOT NULL). */
+  unit: UnitRef;
+  /** Resolved tax details (null when `taxId` is null or tax was deleted). */
+  tax: TaxRef | null;
+  /** Resolved warranty-type details (null when `warrantyTypeId` is null or warranty type was deleted). */
+  warrantyType: WarrantyTypeRef | null;
   isActive: boolean;
   createdDate: number;
   updatedDate: number;
@@ -187,6 +199,76 @@ export interface UpdateProductInput {
   referralRewardValue?: number | null;
 }
 
+/**
+ * Minimal brand reference embedded on product/spare-part records so the UI can
+ * render the brand without an extra `/brands/options` round-trip. Only the
+ * display fields are included — not the full brand master row. Shared across
+ * `products` and `spare_parts`.
+ */
+export interface BrandRef {
+  id: string;
+  code: string;
+  name: string;
+}
+
+/**
+ * Minimal color reference embedded on product/spare-part records. `color` is
+ * the hex value (e.g. `#FFFFFF`) so the UI can render a swatch. Shared across
+ * `products` and `spare_parts`.
+ */
+export interface ColorRef {
+  id: string;
+  code: string;
+  name: string;
+  color: string | null;
+}
+
+/**
+ * Minimal unit reference embedded on product/spare-part records. `unit_id` is
+ * NOT NULL on both `products` and `spare_parts`, so this is always populated
+ * for a valid row. Shared across `products` and `spare_parts`.
+ */
+export interface UnitRef {
+  id: string;
+  code: string;
+  name: string;
+}
+
+/**
+ * Minimal tax reference embedded on product/spare-part records. The GST split
+ * (`cgst`/`sgst`/`igst`) is included so the UI can show the tax breakdown.
+ * Shared across `products` and `spare_parts`.
+ */
+export interface TaxRef {
+  id: string;
+  code: string;
+  name: string;
+  rate: number;
+  cgst: number;
+  sgst: number;
+  igst: number;
+}
+
+/**
+ * Minimal product-category reference embedded on a product record. `hsn` is
+ * included so the UI can show the HSN/SAC code without an extra call.
+ */
+export interface ProductCategoryRef {
+  id: string;
+  code: string;
+  name: string;
+  hsn: string | null;
+}
+
+/**
+ * Minimal warranty-type reference embedded on a product record.
+ */
+export interface WarrantyTypeRef {
+  id: string;
+  code: string;
+  name: string;
+}
+
 export interface SparePartRecord {
   sparePartId: string;
   organizationId: string;
@@ -210,6 +292,14 @@ export interface SparePartRecord {
   specs: unknown[] | null;
   renewalMonths: number | null;
   renewalType: RenewalType | null;
+  /** Resolved brand details (null when `brandId` is null or brand was deleted). */
+  brand: BrandRef | null;
+  /** Resolved color details (null when `colorId` is null or color was deleted). */
+  color: ColorRef | null;
+  /** Resolved unit details (always present; `unitId` is NOT NULL). */
+  unit: UnitRef;
+  /** Resolved tax details (null when `taxId` is null or tax was deleted). */
+  tax: TaxRef | null;
   isActive: boolean;
   createdDate: number;
   updatedDate: number;

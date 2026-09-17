@@ -1,12 +1,24 @@
 import { Service } from 'typedi';
-import { EntityManager, EntityTarget, FindOptionsWhere } from 'typeorm';
+import { EntityManager, EntityTarget, FindOptionsWhere, In } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { MasterAuditLog, MasterFieldChanges } from '../../models/entities/master-audit-log';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
+import { Product } from '../../models/entities/product';
+import { Brand, Color, ProductCategory, Unit, WarrantyType } from '../../models/entities/simple-masters';
+import { SparePart } from '../../models/entities/spare-part';
+import { Tax } from '../../models/entities/tax';
 import { unixSeconds } from '../../utils/unix-time';
 import { MasterEntity, MasterResourceConfig } from './masters.config';
 import { AUDIT_FIELDS, buildCreateRow } from './masters.mapper';
 import { CreateMasterInput, MasterOption, MasterOptionOrderBy, MasterTableCount } from './masters.schema';
+import {
+  BrandRef,
+  ColorRef,
+  ProductCategoryRef,
+  TaxRef,
+  UnitRef,
+  WarrantyTypeRef,
+} from './specialized-masters.dto';
 
 export interface MasterListFilter {
   organizationId: string;
@@ -143,6 +155,212 @@ export class MasterRepository {
       return option;
     });
   }
+
+  /**
+   * Resolves the lightweight brand/color/unit/tax references for a page of
+   * `spare_parts` rows. Each lookup table is queried once, scoped to the
+   * organization and filtered to the distinct foreign-key ids present on the
+   * page, so the cost is bounded by the page size. Returns four maps keyed by
+   * the row's primary-key id.
+   *
+   * Rows whose foreign key is null (brand/color/tax are nullable) simply won't
+   * have an entry in the corresponding map; the caller treats a missing entry
+   * as `null`. `unit_id` is NOT NULL, so every spare-part id is expected to be
+   * present in `unitsById` for a consistent database state.
+   */
+  async findSparePartRelations(
+    organizationId: string,
+    spareParts: SparePart[],
+  ): Promise<{
+    brandsById: Map<string, BrandRef>;
+    colorsById: Map<string, ColorRef>;
+    unitsById: Map<string, UnitRef>;
+    taxesById: Map<string, TaxRef>;
+  }> {
+    const brandIds = new Set<string>();
+    const colorIds = new Set<string>();
+    const unitIds = new Set<string>();
+    const taxIds = new Set<string>();
+    for (const sp of spareParts) {
+      if (sp.brandId) brandIds.add(sp.brandId);
+      if (sp.colorId) colorIds.add(sp.colorId);
+      if (sp.unitId) unitIds.add(sp.unitId);
+      if (sp.taxId) taxIds.add(sp.taxId);
+    }
+    const [brandsById, colorsById, unitsById, taxesById] = await Promise.all([
+      this.findBrandRefs(organizationId, brandIds),
+      this.findColorRefs(organizationId, colorIds),
+      this.findUnitRefs(organizationId, unitIds),
+      this.findTaxRefs(organizationId, taxIds),
+    ]);
+    return { brandsById, colorsById, unitsById, taxesById };
+  }
+
+  /**
+   * Resolves the lightweight brand/category/color/unit/tax/warranty-type
+   * references for a page of `products` rows. Each lookup table is queried
+   * once, scoped to the organization and filtered to the distinct foreign-key
+   * ids present on the page, so the cost is bounded by the page size. Returns
+   * six maps keyed by the row's primary-key id.
+   *
+   * Rows whose foreign key is null (brand/category/color/tax/warrantyType are
+   * nullable) simply won't have an entry in the corresponding map; the caller
+   * treats a missing entry as `null`. `unit_id` is NOT NULL, so every product
+   * id is expected to be present in `unitsById` for a consistent state.
+   */
+  async findProductRelations(
+    organizationId: string,
+    products: Product[],
+  ): Promise<{
+    brandsById: Map<string, BrandRef>;
+    categoriesById: Map<string, ProductCategoryRef>;
+    colorsById: Map<string, ColorRef>;
+    unitsById: Map<string, UnitRef>;
+    taxesById: Map<string, TaxRef>;
+    warrantyTypesById: Map<string, WarrantyTypeRef>;
+  }> {
+    const brandIds = new Set<string>();
+    const categoryIds = new Set<string>();
+    const colorIds = new Set<string>();
+    const unitIds = new Set<string>();
+    const taxIds = new Set<string>();
+    const warrantyTypeIds = new Set<string>();
+    for (const p of products) {
+      if (p.brandId) brandIds.add(p.brandId);
+      if (p.categoryId) categoryIds.add(p.categoryId);
+      if (p.colorId) colorIds.add(p.colorId);
+      if (p.unitId) unitIds.add(p.unitId);
+      if (p.taxId) taxIds.add(p.taxId);
+      if (p.warrantyTypeId) warrantyTypeIds.add(p.warrantyTypeId);
+    }
+    const [brandsById, categoriesById, colorsById, unitsById, taxesById, warrantyTypesById] =
+      await Promise.all([
+        this.findBrandRefs(organizationId, brandIds),
+        this.findProductCategoryRefs(organizationId, categoryIds),
+        this.findColorRefs(organizationId, colorIds),
+        this.findUnitRefs(organizationId, unitIds),
+        this.findTaxRefs(organizationId, taxIds),
+        this.findWarrantyTypeRefs(organizationId, warrantyTypeIds),
+      ]);
+    return { brandsById, categoriesById, colorsById, unitsById, taxesById, warrantyTypesById };
+  }
+
+  /** Shared helper: minimal brand refs by id (empty map when no ids). */
+  private async findBrandRefs(
+    organizationId: string,
+    ids: Set<string>,
+  ): Promise<Map<string, BrandRef>> {
+    const map = new Map<string, BrandRef>();
+    if (!ids.size) return map;
+    const rows = await dbConfig.getRepository(Brand).find({
+      where: { organizationId, brandId: In([...ids]) },
+      select: { brandId: true, code: true, name: true },
+    });
+    for (const b of rows) {
+      map.set(b.brandId, { id: b.brandId, code: b.code, name: b.name });
+    }
+    return map;
+  }
+
+  /** Shared helper: minimal color refs by id, including hex (empty map when no ids). */
+  private async findColorRefs(
+    organizationId: string,
+    ids: Set<string>,
+  ): Promise<Map<string, ColorRef>> {
+    const map = new Map<string, ColorRef>();
+    if (!ids.size) return map;
+    const rows = await dbConfig.getRepository(Color).find({
+      where: { organizationId, colorId: In([...ids]) },
+      select: { colorId: true, code: true, name: true, color: true },
+    });
+    for (const c of rows) {
+      map.set(c.colorId, { id: c.colorId, code: c.code, name: c.name, color: c.color });
+    }
+    return map;
+  }
+
+  /** Shared helper: minimal unit refs by id (empty map when no ids). */
+  private async findUnitRefs(
+    organizationId: string,
+    ids: Set<string>,
+  ): Promise<Map<string, UnitRef>> {
+    const map = new Map<string, UnitRef>();
+    if (!ids.size) return map;
+    const rows = await dbConfig.getRepository(Unit).find({
+      where: { organizationId, unitId: In([...ids]) },
+      select: { unitId: true, code: true, name: true },
+    });
+    for (const u of rows) {
+      map.set(u.unitId, { id: u.unitId, code: u.code, name: u.name });
+    }
+    return map;
+  }
+
+  /** Shared helper: minimal tax refs by id, including GST split (empty map when no ids). */
+  private async findTaxRefs(
+    organizationId: string,
+    ids: Set<string>,
+  ): Promise<Map<string, TaxRef>> {
+    const map = new Map<string, TaxRef>();
+    if (!ids.size) return map;
+    const rows = await dbConfig.getRepository(Tax).find({
+      where: { organizationId, taxId: In([...ids]) },
+      select: { taxId: true, code: true, name: true, rate: true, cgst: true, sgst: true, igst: true },
+    });
+    for (const t of rows) {
+      map.set(t.taxId, {
+        id: t.taxId,
+        code: t.code,
+        name: t.name,
+        rate: t.rate,
+        cgst: t.cgst,
+        sgst: t.sgst,
+        igst: t.igst,
+      });
+    }
+    return map;
+  }
+
+  /** Product helper: minimal product-category refs by id, including HSN (empty map when no ids). */
+  private async findProductCategoryRefs(
+    organizationId: string,
+    ids: Set<string>,
+  ): Promise<Map<string, ProductCategoryRef>> {
+    const map = new Map<string, ProductCategoryRef>();
+    if (!ids.size) return map;
+    const rows = await dbConfig.getRepository(ProductCategory).find({
+      where: { organizationId, productCategoryId: In([...ids]) },
+      select: { productCategoryId: true, code: true, name: true, hsn: true },
+    });
+    for (const c of rows) {
+      map.set(c.productCategoryId, {
+        id: c.productCategoryId,
+        code: c.code,
+        name: c.name,
+        hsn: c.hsn,
+      });
+    }
+    return map;
+  }
+
+  /** Product helper: minimal warranty-type refs by id (empty map when no ids). */
+  private async findWarrantyTypeRefs(
+    organizationId: string,
+    ids: Set<string>,
+  ): Promise<Map<string, WarrantyTypeRef>> {
+    const map = new Map<string, WarrantyTypeRef>();
+    if (!ids.size) return map;
+    const rows = await dbConfig.getRepository(WarrantyType).find({
+      where: { organizationId, warrantyTypeId: In([...ids]) },
+      select: { warrantyTypeId: true, code: true, name: true },
+    });
+    for (const w of rows) {
+      map.set(w.warrantyTypeId, { id: w.warrantyTypeId, code: w.code, name: w.name });
+    }
+    return map;
+  }
+
+
 
   /**
    * Returns aggregate counts for a master resource scoped to the given

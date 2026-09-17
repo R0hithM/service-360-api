@@ -376,7 +376,7 @@ export class SpecializedMastersController {
     @Query() isActive?: boolean,
     @Hidden() @Query() organizationId = '',
   ): Promise<ProductListResult> {
-    return this.masterService.list('products', organizationId, {
+    return this.masterService.listProducts(organizationId, {
       page: page ?? PAGINATION.DEFAULT_PAGE,
       limit: limit ?? PAGINATION.DEFAULT_LIMIT,
       search,
@@ -397,7 +397,7 @@ export class SpecializedMastersController {
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
   ): Promise<ProductRecord> {
-    return this.masterService.getById('products', organizationId, id) as Promise<ProductRecord>;
+    return this.masterService.getProductById(organizationId, id) as Promise<ProductRecord>;
   }
 
   @Post('products')
@@ -437,7 +437,7 @@ export class SpecializedMastersController {
     @Query() isActive?: boolean,
     @Hidden() @Query() organizationId = '',
   ): Promise<SparePartListResult> {
-    return this.masterService.list('spare-parts', organizationId, {
+    return this.masterService.listSpareParts(organizationId, {
       page: page ?? PAGINATION.DEFAULT_PAGE,
       limit: limit ?? PAGINATION.DEFAULT_LIMIT,
       search,
@@ -458,7 +458,7 @@ export class SpecializedMastersController {
     @Path() id: string,
     @Hidden() @Query() organizationId = '',
   ): Promise<SparePartRecord> {
-    return this.masterService.getById('spare-parts', organizationId, id) as Promise<SparePartRecord>;
+    return this.masterService.getSparePartById(organizationId, id) as Promise<SparePartRecord>;
   }
 
   @Post('spare-parts')
