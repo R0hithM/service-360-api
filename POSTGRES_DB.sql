@@ -1454,7 +1454,7 @@ CREATE INDEX IF NOT EXISTS idx_master_audit_log_performed_date    ON master_audi
 CREATE TABLE IF NOT EXISTS leads (
     lead_id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id         UUID         NOT NULL,
-    lead_code               VARCHAR(50)  NOT NULL,
+    code                    VARCHAR(50)  NOT NULL,
     customer_name           VARCHAR(255) NOT NULL,
     phone                   VARCHAR(20)  NOT NULL,
     email                   VARCHAR(255),
@@ -1483,7 +1483,7 @@ CREATE TABLE IF NOT EXISTS leads (
     CHECK (origin IN ('manual','public_form','csv','referral','quotation')),
     CONSTRAINT fk_leads_organization FOREIGN KEY (organization_id) REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_leads_org_id   UNIQUE (organization_id, lead_id),
-    CONSTRAINT uq_leads_org_code UNIQUE (organization_id, lead_code),
+    CONSTRAINT uq_leads_org_code UNIQUE (organization_id, code),
     CONSTRAINT fk_leads_lead_source FOREIGN KEY (organization_id, lead_source_id) REFERENCES lead_sources (organization_id, lead_source_id) ON DELETE RESTRICT,
     CONSTRAINT fk_leads_lead_status FOREIGN KEY (organization_id, lead_status_id) REFERENCES lead_statuses (organization_id, lead_status_id) ON DELETE RESTRICT,
     CONSTRAINT fk_leads_lost_reason FOREIGN KEY (organization_id, lost_reason_id) REFERENCES lost_reasons (organization_id, lost_reason_id) ON DELETE RESTRICT,
@@ -1496,8 +1496,8 @@ CREATE TABLE IF NOT EXISTS leads (
 -- catalog_mrp is the sum of lead_products.line_mrp, maintained by the
 -- application on product add/remove/quantity change. estimated_value is the
 -- negotiated deal value and defaults to catalog_mrp on create when omitted.
--- lead_code is the human-readable id shown in the UI (unique per
--- organization). referrer_name/phone are stored on the lead (required when
+-- code is the human-readable id shown in the UI (LD00001 style, allocated
+-- from organization_code_sequences exactly like the masters). referrer_name/phone are stored on the lead (required when
 -- the source is a reference person), not on the source master. List views
 -- hide rows where is_deleted is TRUE.
 CREATE INDEX IF NOT EXISTS idx_leads_organization_id ON leads (organization_id);
