@@ -1,7 +1,12 @@
 import { DataSource } from 'typeorm';
 import { env } from './env';
 import { AmcPlan } from '../models/entities/amc-plan';
+import { Lead } from '../models/entities/lead';
+import { LeadFollowup } from '../models/entities/lead-followup';
+import { LeadLog } from '../models/entities/lead-log';
+import { LeadProduct } from '../models/entities/lead-product';
 import { LeadSource } from '../models/entities/lead-source';
+import { LeadValueAdjustment } from '../models/entities/lead-value-adjustment';
 import { Location } from '../models/entities/location';
 import { MasterAuditLog } from '../models/entities/master-audit-log';
 import { Organization } from '../models/entities/organization';
@@ -89,6 +94,11 @@ export const dbConfig = new DataSource({
     Supplier,
     PaymentMode,
     MasterAuditLog,
+    Lead,
+    LeadProduct,
+    LeadFollowup,
+    LeadLog,
+    LeadValueAdjustment,
   ],
   logging: false,
 });

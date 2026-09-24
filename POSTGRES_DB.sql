@@ -1,5 +1,8 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
+-- pg_trgm backs the leads.customer_name similarity search index below.
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
 -- =============================================================================
 -- Service360 - Core Schema (Multi-Tenant)
 -- File:        POSTGRES_DB.sql
@@ -1433,6 +1436,214 @@ CREATE TABLE IF NOT EXISTS master_audit_log (
 CREATE INDEX IF NOT EXISTS idx_master_audit_log_organization_id ON master_audit_log (organization_id);
 CREATE INDEX IF NOT EXISTS idx_master_audit_log_table_record     ON master_audit_log (master_table, record_id);
 CREATE INDEX IF NOT EXISTS idx_master_audit_log_performed_date    ON master_audit_log (performed_date);
+
+-- ===========================================================================
+-- Lead CRM: transactional lead tables. One lead per inquiry, plus product
+-- interest lines, follow-up schedule history, timeline logs, and deal-value
+-- negotiation history. Master tables live above; all timestamps are unix
+-- epoch seconds stored as BIGINT and maintained by fn_set_master_timestamps.
+-- ===========================================================================
+
+-- ---------------------------------------------------------------------------
+-- leads  (one row per inquiry; next_follow_up_at is denormalized from the open
+-- Scheduled row in lead_followups for list filters and the missed-follow-ups
+-- KPI; converted_customer_id has no FK yet because a customers table is not
+-- part of this schema - the application stores the UUID and the FK can be
+-- added once the customers module lands)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS leads (
+    lead_id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id         UUID         NOT NULL,
+    code                    VARCHAR(50)  NOT NULL,
+    customer_name           VARCHAR(255) NOT NULL,
+    phone                   VARCHAR(20)  NOT NULL,
+    email                   VARCHAR(255),
+    address                 TEXT         NOT NULL,
+    lead_source_id          UUID         NOT NULL,
+    referrer_name           VARCHAR(255),
+    referrer_phone          VARCHAR(20),
+    lead_status_id          UUID         NOT NULL,
+    lost_reason_id          UUID,
+    assigned_to             UUID,
+    priority_id             UUID,
+    catalog_mrp             NUMERIC(12,2) NOT NULL DEFAULT 0,
+    estimated_value         NUMERIC(12,2) NOT NULL DEFAULT 0,
+    initial_note            TEXT,
+    next_follow_up_at       BIGINT,
+    converted_customer_id  UUID,
+    converted_at            BIGINT,
+    origin                  VARCHAR(20)  NOT NULL DEFAULT 'manual',
+    is_deleted              BOOLEAN      NOT NULL DEFAULT FALSE,
+    created_date            BIGINT       NOT NULL,
+    updated_date            BIGINT,
+    created_by              UUID,
+    updated_by              UUID,
+    CHECK (catalog_mrp     >= 0),
+    CHECK (estimated_value >= 0),
+    CHECK (origin IN ('manual','public_form','csv','referral','quotation')),
+    CONSTRAINT fk_leads_organization FOREIGN KEY (organization_id) REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_leads_org_id   UNIQUE (organization_id, lead_id),
+    CONSTRAINT uq_leads_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_leads_lead_source FOREIGN KEY (organization_id, lead_source_id) REFERENCES lead_sources (organization_id, lead_source_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_leads_lead_status FOREIGN KEY (organization_id, lead_status_id) REFERENCES lead_statuses (organization_id, lead_status_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_leads_lost_reason FOREIGN KEY (organization_id, lost_reason_id) REFERENCES lost_reasons (organization_id, lost_reason_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_leads_priority FOREIGN KEY (organization_id, priority_id) REFERENCES priorities (organization_id, priority_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_leads_assigned_to FOREIGN KEY (assigned_to) REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_leads_created_by FOREIGN KEY (created_by) REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_leads_updated_by FOREIGN KEY (updated_by) REFERENCES users (user_id) ON DELETE SET NULL
+);
+
+-- catalog_mrp is the sum of lead_products.line_mrp, maintained by the
+-- application on product add/remove/quantity change. estimated_value is the
+-- negotiated deal value and defaults to catalog_mrp on create when omitted.
+-- code is the human-readable id shown in the UI (LD00001 style, allocated
+-- from organization_code_sequences exactly like the masters). referrer_name/phone are stored on the lead (required when
+-- the source is a reference person), not on the source master. List views
+-- hide rows where is_deleted is TRUE.
+CREATE INDEX IF NOT EXISTS idx_leads_organization_id ON leads (organization_id);
+CREATE INDEX IF NOT EXISTS idx_leads_org_created ON leads (organization_id, created_date DESC) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_leads_org_status ON leads (organization_id, lead_status_id) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_leads_org_source ON leads (organization_id, lead_source_id) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_leads_org_assigned ON leads (organization_id, assigned_to) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_leads_next_follow_up ON leads (organization_id, next_follow_up_at) WHERE is_deleted = FALSE AND next_follow_up_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_leads_org_phone ON leads (organization_id, phone) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_leads_customer_name_trgm ON leads USING gin (customer_name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_leads_converted_customer ON leads (converted_customer_id) WHERE converted_customer_id IS NOT NULL;
+DROP TRIGGER IF EXISTS trg_leads_ts ON leads;
+CREATE TRIGGER trg_leads_ts BEFORE INSERT OR UPDATE ON leads
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- lead_products  (product interest lines; unit_mrp is a snapshot of the
+-- catalog price because products.mrp may change after the line is added)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS lead_products (
+    lead_product_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID          NOT NULL,
+    lead_id         UUID          NOT NULL,
+    product_id      UUID          NOT NULL,
+    quantity        INTEGER       NOT NULL DEFAULT 1,
+    unit_mrp        NUMERIC(12,2) NOT NULL,
+    line_mrp        NUMERIC(12,2) GENERATED ALWAYS AS (quantity * unit_mrp) STORED,
+    created_date    BIGINT        NOT NULL,
+    updated_date    BIGINT,
+    CHECK (quantity >= 1),
+    CHECK (unit_mrp  >= 0),
+    CONSTRAINT fk_lead_products_organization FOREIGN KEY (organization_id) REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_lead_products_lead FOREIGN KEY (organization_id, lead_id) REFERENCES leads (organization_id, lead_id) ON DELETE CASCADE,
+    CONSTRAINT fk_lead_products_product FOREIGN KEY (organization_id, product_id) REFERENCES products (organization_id, product_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_lead_products_lead_product UNIQUE (lead_id, product_id)
+);
+CREATE INDEX IF NOT EXISTS idx_lead_products_organization_id ON lead_products (organization_id);
+CREATE INDEX IF NOT EXISTS idx_lead_products_lead    ON lead_products (organization_id, lead_id);
+CREATE INDEX IF NOT EXISTS idx_lead_products_product ON lead_products (organization_id, product_id);
+DROP TRIGGER IF EXISTS trg_lead_products_ts ON lead_products;
+CREATE TRIGGER trg_lead_products_ts BEFORE INSERT OR UPDATE ON lead_products
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- lead_followups  (schedule history; at most one Scheduled row should be open
+-- per lead, and that row is mirrored onto leads.next_follow_up_at)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS lead_followups (
+    lead_followup_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id      UUID         NOT NULL,
+    lead_id              UUID         NOT NULL,
+    follow_up_type_id    UUID,
+    scheduled_at         BIGINT       NOT NULL,
+    status               VARCHAR(20)  NOT NULL DEFAULT 'Scheduled',
+    call_happened        BOOLEAN,
+    follow_up_result_id  UUID,
+    outcome_notes        TEXT,
+    completed_at         BIGINT,
+    created_by           UUID,
+    created_date         BIGINT       NOT NULL,
+    updated_date         BIGINT       NOT NULL,
+    CHECK (status IN ('Scheduled','Completed','Missed','Cancelled')),
+    CONSTRAINT fk_lead_followups_organization FOREIGN KEY (organization_id) REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_lead_followups_lead FOREIGN KEY (organization_id, lead_id) REFERENCES leads (organization_id, lead_id) ON DELETE CASCADE,
+    CONSTRAINT fk_lead_followups_follow_up_type FOREIGN KEY (organization_id, follow_up_type_id) REFERENCES follow_up_types (organization_id, follow_up_type_id) ON DELETE SET NULL,
+    CONSTRAINT fk_lead_followups_follow_up_result FOREIGN KEY (organization_id, follow_up_result_id) REFERENCES follow_up_results (organization_id, follow_up_result_id) ON DELETE SET NULL,
+    CONSTRAINT fk_lead_followups_created_by FOREIGN KEY (created_by) REFERENCES users (user_id) ON DELETE SET NULL
+);
+-- The outcome logger maps to Completed with an optional lead status change;
+-- next_follow_up_at is cleared on the lead when the open follow-up is
+-- completed, missed, or cancelled.
+CREATE INDEX IF NOT EXISTS idx_lead_followups_organization_id ON lead_followups (organization_id);
+CREATE INDEX IF NOT EXISTS idx_lead_followups_lead_scheduled ON lead_followups (lead_id, scheduled_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_lead_followups_one_open ON lead_followups (lead_id) WHERE status = 'Scheduled';
+DROP TRIGGER IF EXISTS trg_lead_followups_ts ON lead_followups;
+CREATE TRIGGER trg_lead_followups_ts BEFORE INSERT OR UPDATE ON lead_followups FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- lead_logs  (visible timeline on lead detail: system, note, call, plus
+-- structured event types; metadata holds previous/new values)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS lead_logs (
+    lead_log_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID         NOT NULL,
+    lead_id         UUID         NOT NULL,
+    log_type        VARCHAR(30)  NOT NULL,
+    message         TEXT         NOT NULL,
+    metadata        JSONB,
+    performed_by    UUID,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    CHECK (log_type IN ('system','note','call','status_change','product_change','deal_value_change','quotation','follow_up','conversion')),
+    CONSTRAINT fk_lead_logs_organization FOREIGN KEY (organization_id) REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_lead_logs_lead FOREIGN KEY (organization_id, lead_id) REFERENCES leads (organization_id, lead_id) ON DELETE CASCADE,
+    CONSTRAINT fk_lead_logs_performed_by FOREIGN KEY (performed_by) REFERENCES users (user_id) ON DELETE SET NULL
+);
+-- metadata example: { "previousStatusId", "newStatusId", "productId",
+-- "quotationId", "dealValueBefore", "dealValueAfter" }
+CREATE INDEX IF NOT EXISTS idx_lead_logs_organization_id ON lead_logs (organization_id);
+CREATE INDEX IF NOT EXISTS idx_lead_logs_lead_created
+    ON lead_logs (lead_id, created_date DESC);
+CREATE INDEX IF NOT EXISTS idx_lead_logs_type
+    ON lead_logs (lead_id, log_type);
+CREATE INDEX IF NOT EXISTS idx_lead_logs_metadata
+    ON lead_logs USING gin (metadata);
+DROP TRIGGER IF EXISTS trg_lead_logs_ts ON lead_logs;
+CREATE TRIGGER trg_lead_logs_ts BEFORE INSERT OR UPDATE ON lead_logs
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- lead_value_adjustments  (deal-value negotiator history; reason tags include
+-- Customer Budget Request, Competitive Match, Festival Offer, Bulk / Quantity
+-- Discount, Other)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS lead_value_adjustments (
+    lead_value_adjustment_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id          UUID          NOT NULL,
+    lead_id                  UUID          NOT NULL,
+    catalog_mrp              NUMERIC(12,2) NOT NULL,
+    previous_value           NUMERIC(12,2) NOT NULL,
+    new_value                NUMERIC(12,2) NOT NULL,
+    discount_percent         NUMERIC(6,2)  NOT NULL DEFAULT 0,
+    reason                   VARCHAR(128),
+    note                     TEXT,
+    created_by               UUID,
+    created_date             BIGINT        NOT NULL,
+    updated_date             BIGINT        NOT NULL,
+    CHECK (catalog_mrp      >= 0),
+    CHECK (previous_value   >= 0),
+    CHECK (new_value        >= 0),
+    CHECK (discount_percent >= 0),
+    CONSTRAINT fk_lead_value_adjustments_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_lead_value_adjustments_lead FOREIGN KEY (organization_id, lead_id)
+        REFERENCES leads (organization_id, lead_id) ON DELETE CASCADE,
+    CONSTRAINT fk_lead_value_adjustments_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lead_value_adjustments_organization_id
+    ON lead_value_adjustments (organization_id);
+CREATE INDEX IF NOT EXISTS idx_lead_value_adjustments_lead
+    ON lead_value_adjustments (lead_id, created_date DESC);
+DROP TRIGGER IF EXISTS trg_lead_value_adjustments_ts ON lead_value_adjustments;
+CREATE TRIGGER trg_lead_value_adjustments_ts BEFORE INSERT OR UPDATE ON lead_value_adjustments
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
 -- ===========================================================================
 -- Stored Procedure: seed default master rows for a newly-created organization.
 --
