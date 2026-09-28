@@ -23,6 +23,10 @@ export interface ListLeadsQuery {
   statusId?: string;
   sourceId?: string;
   productId?: string;
+  /** Filter by assigned user (matches idx_leads_org_assigned). */
+  assignedTo?: string;
+  /** Filter by priority. */
+  priorityId?: string;
   /** Inclusive lower bound for next follow-up (unix seconds). */
   followUpFrom?: number;
   /** Exclusive upper bound for next follow-up (unix seconds). */
@@ -76,6 +80,76 @@ export interface UpdateLeadInput {
   referrerPhone?: string | null;
   initialNote?: string | null;
   estimatedValue?: number;
+  /** Assign/reassign the lead to an organization user (null unassigns). */
+  assignedTo?: string | null;
+  /** Set/clear the lead priority (null clears it). */
+  priorityId?: string | null;
+}
+
+/** Request body for adding a product-interest line to a lead. */
+export interface AddLeadProductInput {
+  productId: string;
+  quantity: number;
+}
+
+/** Request body for changing a product-line quantity. */
+export interface UpdateLeadProductInput {
+  quantity: number;
+}
+
+/** Request body for scheduling a follow-up on a lead. */
+export interface ScheduleFollowUpInput {
+  /** Unix seconds; also mirrors onto leads.next_follow_up_at. */
+  scheduledAt: number;
+  followUpTypeId?: string | null;
+}
+
+/** Request body for rescheduling the open Scheduled follow-up. */
+export interface RescheduleFollowUpInput {
+  scheduledAt: number;
+}
+
+/**
+ * Request body for logging the outcome of the open Scheduled follow-up.
+ * Completes the row, clears leads.next_follow_up_at and optionally moves the
+ * lead to a new status.
+ */
+export interface FollowUpOutcomeInput {
+  callHappened?: boolean;
+  followUpResultId?: string | null;
+  outcomeNotes?: string | null;
+  /** Optional lead status change recorded together with the outcome. */
+  newStatusId?: string | null;
+  /** Required when newStatusId resolves to a "Lost" status. */
+  lostReasonId?: string | null;
+}
+
+/** Request body for changing the lead status. */
+export interface ChangeLeadStatusInput {
+  statusId: string;
+  /** Required when the target status is a "Lost" status. */
+  lostReasonId?: string | null;
+}
+
+/** Request body for converting a lead (marks Won + records conversion). */
+export interface ConvertLeadInput {
+  /** Optional customer id once the customers module lands. */
+  convertedCustomerId?: string | null;
+  /** Optional status (typically Won) to move the lead to. */
+  statusId?: string | null;
+}
+
+/** Request body for adding a note to the lead timeline. */
+export interface AddLeadNoteInput {
+  note: string;
+}
+
+/** Request body for negotiating the deal value with a reason. */
+export interface CreateValueAdjustmentInput {
+  newValue: number;
+  /** e.g. Customer Budget Request, Competitive Match, Festival Offer, Bulk / Quantity Discount, Other. */
+  reason?: string | null;
+  note?: string | null;
 }
 
 export interface LeadSourceRef {
@@ -216,6 +290,8 @@ export const listLeadsQuerySchema = z.object({
   statusId: z.string().uuid().optional(),
   sourceId: z.string().uuid().optional(),
   productId: z.string().uuid().optional(),
+  assignedTo: z.string().uuid().optional(),
+  priorityId: z.string().uuid().optional(),
   followUpFrom: z.coerce.number().int().optional(),
   followUpTo: z.coerce.number().int().optional(),
   followUpPreset: z.enum(['today', 'yesterday', 'last_7', 'missed']).optional(),
@@ -262,10 +338,72 @@ export const updateLeadSchema: z.ZodType<UpdateLeadInput> = z.object({
   referrerPhone: z.string().max(20).nullable().optional(),
   initialNote: z.string().nullable().optional(),
   estimatedValue: z.number().min(0).optional(),
+  assignedTo: z.string().uuid().nullable().optional(),
+  priorityId: z.string().uuid().nullable().optional(),
+});
+
+export const addLeadProductSchema: z.ZodType<AddLeadProductInput> = z.object({
+  productId: z.string().uuid('A valid product id is required'),
+  quantity: z.number().int().min(1, 'Quantity must be at least 1'),
+});
+
+export const updateLeadProductSchema: z.ZodType<UpdateLeadProductInput> = z.object({
+  quantity: z.number().int().min(1, 'Quantity must be at least 1'),
+});
+
+export const scheduleFollowUpSchema: z.ZodType<ScheduleFollowUpInput> = z.object({
+  scheduledAt: z.number().int().min(0, 'scheduledAt is required (unix seconds)'),
+  followUpTypeId: z.string().uuid().nullable().optional(),
+});
+
+export const rescheduleFollowUpSchema: z.ZodType<RescheduleFollowUpInput> = z.object({
+  scheduledAt: z.number().int().min(0, 'scheduledAt is required (unix seconds)'),
+});
+
+export const followUpOutcomeSchema: z.ZodType<FollowUpOutcomeInput> = z.object({
+  callHappened: z.boolean().optional(),
+  followUpResultId: z.string().uuid().nullable().optional(),
+  outcomeNotes: z.string().nullable().optional(),
+  newStatusId: z.string().uuid().nullable().optional(),
+  lostReasonId: z.string().uuid().nullable().optional(),
+});
+
+export const changeLeadStatusSchema: z.ZodType<ChangeLeadStatusInput> = z.object({
+  statusId: z.string().uuid('A valid lead status id is required'),
+  lostReasonId: z.string().uuid().nullable().optional(),
+});
+
+export const convertLeadSchema: z.ZodType<ConvertLeadInput> = z.object({
+  convertedCustomerId: z.string().uuid().nullable().optional(),
+  statusId: z.string().uuid().nullable().optional(),
+});
+
+export const addLeadNoteSchema: z.ZodType<AddLeadNoteInput> = z.object({
+  note: z.string().min(1, 'Note text is required'),
+});
+
+export const createValueAdjustmentSchema: z.ZodType<CreateValueAdjustmentInput> = z.object({
+  newValue: z.number().min(0, 'New value must be at least 0'),
+  reason: z.string().max(128).nullable().optional(),
+  note: z.string().nullable().optional(),
 });
 
 export const leadIdParamsSchema = z.object({
   id: z.string().uuid('A valid lead id is required'),
+});
+
+export const leadProductParamsSchema = z.object({
+  id: z.string().uuid('A valid lead id is required'),
+  lineId: z.string().uuid('A valid lead product line id is required'),
+});
+
+export const followUpParamsSchema = z.object({
+  id: z.string().uuid('A valid lead id is required'),
+  followUpId: z.string().uuid('A valid follow-up id is required'),
+});
+
+export const leadCodeParamsSchema = z.object({
+  code: z.string().min(1, 'A lead code is required').max(50),
 });
 
 /** Convenience barrel of all schemas used by the validation middleware. */
@@ -274,4 +412,16 @@ export const leadsSchemas = {
   create: createLeadSchema,
   update: updateLeadSchema,
   idParams: leadIdParamsSchema,
+  addProduct: addLeadProductSchema,
+  updateProduct: updateLeadProductSchema,
+  productParams: leadProductParamsSchema,
+  scheduleFollowUp: scheduleFollowUpSchema,
+  rescheduleFollowUp: rescheduleFollowUpSchema,
+  followUpOutcome: followUpOutcomeSchema,
+  followUpParams: followUpParamsSchema,
+  changeStatus: changeLeadStatusSchema,
+  convert: convertLeadSchema,
+  addNote: addLeadNoteSchema,
+  valueAdjustment: createValueAdjustmentSchema,
+  codeParams: leadCodeParamsSchema,
 } as const;

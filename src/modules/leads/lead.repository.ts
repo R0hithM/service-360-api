@@ -9,7 +9,7 @@ import { LeadSource } from '../../models/entities/lead-source';
 import { LeadValueAdjustment } from '../../models/entities/lead-value-adjustment';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { Product } from '../../models/entities/product';
-import { FollowUpResult, FollowUpType, LeadStatus } from '../../models/entities/simple-masters';
+import { FollowUpResult, FollowUpType, LeadStatus, LostReason, Priority } from '../../models/entities/simple-masters';
 import { User } from '../../models/entities/user';
 import { unixSeconds } from '../../utils/unix-time';
 import { LeadListFilter, LeadSourceRef, LeadStatusRef } from './leads.schema';
@@ -81,6 +81,17 @@ export interface ValueAdjustmentRow {
   previousValue: number;
   newValue: number;
   discountPercent: number;
+  /** Optional negotiation reason tag (Customer Budget Request, Competitive Match, ...). */
+  reason?: string | null;
+  /** Optional free-text note stored with the adjustment. */
+  note?: string | null;
+}
+
+/** Timeline log row written inside a transaction. */
+export interface LeadLogRow {
+  logType: string;
+  message: string;
+  metadata: Record<string, unknown> | null;
 }
 
 @Service()
@@ -106,14 +117,14 @@ export class LeadRepository {
           OR l.code ILIKE :search
           OR EXISTS (
             SELECT 1 FROM lead_sources s
-            WHERE s.organization_id = l.organizationId
-              AND s.lead_source_id = l.leadSourceId
+            WHERE s.organization_id = l.organization_id
+              AND s.lead_source_id = l.lead_source_id
               AND s.name ILIKE :search
           )
           OR EXISTS (
             SELECT 1 FROM lead_products lp
             JOIN products p ON p.product_id = lp.product_id
-            WHERE lp.lead_id = l.leadId AND p.name ILIKE :search
+            WHERE lp.lead_id = l.lead_id AND p.name ILIKE :search
           )
         )`,
         { search: `%${filter.search}%` },
@@ -130,10 +141,16 @@ export class LeadRepository {
       qb.andWhere(
         `EXISTS (
           SELECT 1 FROM lead_products lpx
-          WHERE lpx.lead_id = l.leadId AND lpx.product_id = :productId
+          WHERE lpx.lead_id = l.lead_id AND lpx.product_id = :productId
         )`,
         { productId: filter.productId },
       );
+    }
+    if (filter.assignedTo) {
+      qb.andWhere('l.assignedTo = :assignedTo', { assignedTo: filter.assignedTo });
+    }
+    if (filter.priorityId) {
+      qb.andWhere('l.priorityId = :priorityId', { priorityId: filter.priorityId });
     }
 
     if (filter.followUpPreset === 'missed') {
@@ -245,6 +262,71 @@ export class LeadRepository {
 
   async findUser(organizationId: string, userId: string): Promise<User | null> {
     return dbConfig.getRepository(User).findOne({ where: { organizationId, userId } });
+  }
+
+  async findByCode(organizationId: string, code: string): Promise<Lead | null> {
+    return dbConfig.getRepository(Lead).findOne({ where: { organizationId, code } });
+  }
+
+  async findPriority(organizationId: string, priorityId: string): Promise<Priority | null> {
+    return dbConfig.getRepository(Priority).findOne({ where: { organizationId, priorityId } });
+  }
+
+  async findLostReason(organizationId: string, lostReasonId: string): Promise<LostReason | null> {
+    return dbConfig.getRepository(LostReason).findOne({ where: { organizationId, lostReasonId } });
+  }
+
+  async findFollowUpType(
+    organizationId: string,
+    followUpTypeId: string,
+  ): Promise<FollowUpType | null> {
+    return dbConfig
+      .getRepository(FollowUpType)
+      .findOne({ where: { organizationId, followUpTypeId } });
+  }
+
+  async findFollowUpResult(
+    organizationId: string,
+    followUpResultId: string,
+  ): Promise<FollowUpResult | null> {
+    return dbConfig
+      .getRepository(FollowUpResult)
+      .findOne({ where: { organizationId, followUpResultId } });
+  }
+
+  /** One product-interest line of a lead (tenant + lead scoped). */
+  async findLeadProduct(
+    organizationId: string,
+    leadId: string,
+    leadProductId: string,
+  ): Promise<LeadProduct | null> {
+    return dbConfig
+      .getRepository(LeadProduct)
+      .findOne({ where: { organizationId, leadId, leadProductId } });
+  }
+
+  async findLeadProducts(organizationId: string, leadId: string): Promise<LeadProduct[]> {
+    return dbConfig
+      .getRepository(LeadProduct)
+      .find({ where: { organizationId, leadId }, order: { createdDate: 'ASC' } });
+  }
+
+  /** One follow-up row of a lead (tenant + lead scoped). */
+  async findFollowUp(
+    organizationId: string,
+    leadId: string,
+    leadFollowupId: string,
+  ): Promise<LeadFollowup | null> {
+    return dbConfig
+      .getRepository(LeadFollowup)
+      .findOne({ where: { organizationId, leadId, leadFollowupId } });
+  }
+
+  /** The single open 'Scheduled' row (mirrored onto leads.next_follow_up_at). */
+  async findOpenFollowUp(organizationId: string, leadId: string): Promise<LeadFollowup | null> {
+    return dbConfig
+      .getRepository(LeadFollowup)
+      .findOne({ where: { organizationId, leadId, status: 'Scheduled' } });
   }
 
   // ------------------------------------------------- refs + detail child data
@@ -566,6 +648,8 @@ export class LeadRepository {
           previousValue: valueAdjustment.previousValue,
           newValue: valueAdjustment.newValue,
           discountPercent: valueAdjustment.discountPercent,
+          reason: valueAdjustment.reason ?? null,
+          note: valueAdjustment.note ?? null,
           createdBy: userId,
           createdDate: now,
           updatedDate: now,
@@ -612,6 +696,441 @@ export class LeadRepository {
         performedBy: userId,
         createdDate: now,
         updatedDate: now,
+      });
+    });
+  }
+
+  // ------------------------------------------------ transactional helpers
+
+  /** Inserts one timeline log row inside the caller's transaction. */
+  private async insertLog(
+    manager: EntityManager,
+    organizationId: string,
+    leadId: string,
+    userId: string,
+    now: number,
+    log: LeadLogRow,
+  ): Promise<void> {
+    await manager.getRepository(LeadLog).save(
+      manager.getRepository(LeadLog).create({
+        organizationId,
+        leadId,
+        logType: log.logType,
+        message: log.message,
+        metadata: log.metadata,
+        performedBy: userId,
+        createdDate: now,
+        updatedDate: now,
+      }),
+    );
+  }
+
+  /** Recomputes leads.catalog_mrp as the SUM of lead_products.line_mrp. */
+  private async recalcCatalogMrp(
+    manager: EntityManager,
+    organizationId: string,
+    leadId: string,
+  ): Promise<number> {
+    const raw = (await manager
+      .getRepository(LeadProduct)
+      .createQueryBuilder('lp')
+      .select('COALESCE(SUM(lp.lineMrp), 0)', 'total')
+      .where('lp.organizationId = :organizationId', { organizationId })
+      .andWhere('lp.leadId = :leadId', { leadId })
+      .getRawOne()) as { total: string | number } | undefined;
+    return Number(raw?.total ?? 0);
+  }
+
+  // ------------------------------------------------- product-line writes
+
+  /** Adds a product-interest line, recalculates catalog_mrp and logs. */
+  async addProductLine(
+    organizationId: string,
+    userId: string,
+    now: number,
+    lead: Lead,
+    product: Product,
+    quantity: number,
+  ): Promise<void> {
+    await dbConfig.transaction(async (manager) => {
+      await manager.getRepository(LeadProduct).insert({
+        organizationId,
+        leadId: lead.leadId,
+        productId: product.productId,
+        quantity,
+        unitMrp: product.mrp,
+        createdDate: now,
+        updatedDate: now,
+      });
+
+      const catalogMrp = await this.recalcCatalogMrp(manager, organizationId, lead.leadId);
+      await manager
+        .getRepository(Lead)
+        .update({ organizationId, leadId: lead.leadId }, { catalogMrp, updatedBy: userId });
+
+      await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
+        logType: 'product_change',
+        message: `Product ${product.name} added to lead ${lead.code} (x${quantity})`,
+        metadata: { productId: product.productId, quantity, catalogMrp },
+      });
+    });
+  }
+
+  /** Changes a line quantity, recalculates catalog_mrp and logs. */
+  async updateProductLine(
+    organizationId: string,
+    userId: string,
+    now: number,
+    lead: Lead,
+    line: LeadProduct,
+    productName: string,
+    quantity: number,
+  ): Promise<void> {
+    await dbConfig.transaction(async (manager) => {
+      await manager
+        .getRepository(LeadProduct)
+        .update({ organizationId, leadProductId: line.leadProductId }, { quantity, updatedDate: now });
+
+      const catalogMrp = await this.recalcCatalogMrp(manager, organizationId, lead.leadId);
+      await manager
+        .getRepository(Lead)
+        .update({ organizationId, leadId: lead.leadId }, { catalogMrp, updatedBy: userId });
+
+      await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
+        logType: 'product_change',
+        message: `Quantity for ${productName} changed from ${line.quantity} to ${quantity} on lead ${lead.code}`,
+        metadata: {
+          productId: line.productId,
+          quantityBefore: line.quantity,
+          quantityAfter: quantity,
+          catalogMrp,
+        },
+      });
+    });
+  }
+
+  /** Removes a line, recalculates catalog_mrp and logs. */
+  async removeProductLine(
+    organizationId: string,
+    userId: string,
+    now: number,
+    lead: Lead,
+    line: LeadProduct,
+    productName: string,
+  ): Promise<void> {
+    await dbConfig.transaction(async (manager) => {
+      await manager
+        .getRepository(LeadProduct)
+        .delete({ organizationId, leadProductId: line.leadProductId });
+
+      const catalogMrp = await this.recalcCatalogMrp(manager, organizationId, lead.leadId);
+      await manager
+        .getRepository(Lead)
+        .update({ organizationId, leadId: lead.leadId }, { catalogMrp, updatedBy: userId });
+
+      await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
+        logType: 'product_change',
+        message: `Product ${productName} removed from lead ${lead.code}`,
+        metadata: { productId: line.productId, catalogMrp },
+      });
+    });
+  }
+
+  // ---------------------------------------------------- follow-up writes
+
+  /**
+   * Schedules a follow-up: inserts a 'Scheduled' row (uq_lead_followups_one_open
+   * guarantees a single open row) and mirrors scheduledAt onto
+   * leads.next_follow_up_at.
+   */
+  async scheduleFollowUp(
+    organizationId: string,
+    userId: string,
+    now: number,
+    lead: Lead,
+    scheduledAt: number,
+    followUpTypeId: string | null,
+  ): Promise<void> {
+    await dbConfig.transaction(async (manager) => {
+      await manager.getRepository(LeadFollowup).insert({
+        organizationId,
+        leadId: lead.leadId,
+        followUpTypeId,
+        scheduledAt,
+        status: 'Scheduled',
+        createdBy: userId,
+        createdDate: now,
+        updatedDate: now,
+      });
+
+      await manager
+        .getRepository(Lead)
+        .update({ organizationId, leadId: lead.leadId }, { nextFollowUpAt: scheduledAt, updatedBy: userId });
+
+      await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
+        logType: 'follow_up',
+        message: `Follow-up scheduled for lead ${lead.code}`,
+        metadata: { scheduledAt, followUpTypeId },
+      });
+    });
+  }
+
+  /** Reschedules the open follow-up and re-mirrors leads.next_follow_up_at. */
+  async rescheduleFollowUp(
+    organizationId: string,
+    userId: string,
+    now: number,
+    lead: Lead,
+    followUp: LeadFollowup,
+    scheduledAt: number,
+  ): Promise<void> {
+    await dbConfig.transaction(async (manager) => {
+      await manager.getRepository(LeadFollowup).update(
+        { organizationId, leadFollowupId: followUp.leadFollowupId },
+        { scheduledAt, updatedDate: now },
+      );
+
+      await manager
+        .getRepository(Lead)
+        .update({ organizationId, leadId: lead.leadId }, { nextFollowUpAt: scheduledAt, updatedBy: userId });
+
+      await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
+        logType: 'follow_up',
+        message: `Follow-up on lead ${lead.code} rescheduled`,
+        metadata: {
+          followUpId: followUp.leadFollowupId,
+          scheduledBefore: followUp.scheduledAt,
+          scheduledAt,
+        },
+      });
+    });
+  }
+
+  /**
+   * Completes the open follow-up, clears leads.next_follow_up_at and optionally
+   * applies a lead status change (with its lost_reason when moving to Lost).
+   */
+  async completeFollowUp(
+    organizationId: string,
+    userId: string,
+    now: number,
+    lead: Lead,
+    followUp: LeadFollowup,
+    fields: {
+      callHappened: boolean | null;
+      followUpResultId: string | null;
+      outcomeNotes: string | null;
+      lostReasonId: string | null;
+    },
+    newStatusId: string | null,
+  ): Promise<void> {
+    await dbConfig.transaction(async (manager) => {
+      await manager.getRepository(LeadFollowup).update(
+        { organizationId, leadFollowupId: followUp.leadFollowupId },
+        {
+          status: 'Completed',
+          callHappened: fields.callHappened,
+          followUpResultId: fields.followUpResultId,
+          outcomeNotes: fields.outcomeNotes,
+          completedAt: now,
+          updatedDate: now,
+        },
+      );
+
+      const leadPatch: Partial<Lead> = { nextFollowUpAt: null, updatedBy: userId };
+      if (newStatusId) {
+        leadPatch.leadStatusId = newStatusId;
+        leadPatch.lostReasonId = fields.lostReasonId;
+      }
+      await manager.getRepository(Lead).update({ organizationId, leadId: lead.leadId }, leadPatch);
+
+      await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
+        logType: 'follow_up',
+        message: `Follow-up completed on lead ${lead.code}`,
+        metadata: {
+          followUpId: followUp.leadFollowupId,
+          callHappened: fields.callHappened,
+          followUpResultId: fields.followUpResultId,
+          completedAt: now,
+        },
+      });
+
+      if (newStatusId) {
+        await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
+          logType: 'status_change',
+          message: `Lead ${lead.code} status updated after follow-up`,
+          metadata: {
+            previousStatusId: lead.leadStatusId,
+            newStatusId,
+            lostReasonId: fields.lostReasonId,
+          },
+        });
+      }
+    });
+  }
+
+  /** Cancels or misses the open follow-up and clears leads.next_follow_up_at. */
+  async closeFollowUp(
+    organizationId: string,
+    userId: string,
+    now: number,
+    lead: Lead,
+    followUp: LeadFollowup,
+    status: 'Cancelled' | 'Missed',
+  ): Promise<void> {
+    await dbConfig.transaction(async (manager) => {
+      await manager.getRepository(LeadFollowup).update(
+        { organizationId, leadFollowupId: followUp.leadFollowupId },
+        { status, updatedDate: now },
+      );
+
+      await manager
+        .getRepository(Lead)
+        .update({ organizationId, leadId: lead.leadId }, { nextFollowUpAt: null, updatedBy: userId });
+
+      await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
+        logType: 'follow_up',
+        message: `Follow-up on lead ${lead.code} marked ${status.toLowerCase()}`,
+        metadata: { followUpId: followUp.leadFollowupId, status, scheduledAt: followUp.scheduledAt },
+      });
+    });
+  }
+
+  // -------------------------------------------- status / conversion writes
+
+  /** Applies a status change (with lost_reason when moving to a Lost status). */
+  async changeStatus(
+    organizationId: string,
+    userId: string,
+    now: number,
+    lead: Lead,
+    newStatusId: string,
+    lostReasonId: string | null,
+  ): Promise<void> {
+    await dbConfig.transaction(async (manager) => {
+      await manager.getRepository(Lead).update(
+        { organizationId, leadId: lead.leadId },
+        { leadStatusId: newStatusId, lostReasonId, updatedBy: userId },
+      );
+
+      await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
+        logType: 'status_change',
+        message: `Lead ${lead.code} status changed`,
+        metadata: {
+          previousStatusId: lead.leadStatusId,
+          newStatusId,
+          lostReasonId,
+        },
+      });
+    });
+  }
+
+  /** Records the conversion (converted_at, optional customer id / Won status). */
+  async convertLead(
+    organizationId: string,
+    userId: string,
+    now: number,
+    lead: Lead,
+    convertedCustomerId: string | null,
+    statusId: string | null,
+  ): Promise<void> {
+    await dbConfig.transaction(async (manager) => {
+      const patch: Partial<Lead> = { convertedAt: now, updatedBy: userId };
+      if (convertedCustomerId) {
+        patch.convertedCustomerId = convertedCustomerId;
+      }
+      if (statusId) {
+        patch.leadStatusId = statusId;
+      }
+      await manager.getRepository(Lead).update({ organizationId, leadId: lead.leadId }, patch);
+
+      await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
+        logType: 'conversion',
+        message: `Lead ${lead.code} converted${convertedCustomerId ? ' to customer' : ''}`,
+        metadata: {
+          convertedCustomerId: convertedCustomerId ?? null,
+          statusId: statusId ?? null,
+          convertedAt: now,
+        },
+      });
+    });
+  }
+
+  /** Undoes a soft delete. */
+  async restoreLead(
+    organizationId: string,
+    userId: string,
+    now: number,
+    lead: Lead,
+  ): Promise<void> {
+    await dbConfig.transaction(async (manager) => {
+      await manager
+        .getRepository(Lead)
+        .update({ organizationId, leadId: lead.leadId }, { isDeleted: false, updatedBy: userId });
+
+      await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
+        logType: 'system',
+        message: `Lead ${lead.code} restored`,
+        metadata: null,
+      });
+    });
+  }
+
+  // --------------------------------------------------- note + value writes
+
+  /** Adds a 'note' timeline entry. */
+  async addNote(
+    organizationId: string,
+    userId: string,
+    now: number,
+    leadId: string,
+    note: string,
+  ): Promise<void> {
+    await dbConfig.transaction(async (manager) => {
+      await this.insertLog(manager, organizationId, leadId, userId, now, {
+        logType: 'note',
+        message: note,
+        metadata: null,
+      });
+    });
+  }
+
+  /** Writes a value-adjustment row, updates estimated_value and logs. */
+  async adjustValue(
+    organizationId: string,
+    userId: string,
+    now: number,
+    lead: Lead,
+    newValue: number,
+    reason: string | null,
+    note: string | null,
+  ): Promise<void> {
+    await dbConfig.transaction(async (manager) => {
+      const discountPercent =
+        lead.catalogMrp > 0 ? Math.max(0, ((lead.catalogMrp - newValue) / lead.catalogMrp) * 100) : 0;
+
+      await manager.getRepository(LeadValueAdjustment).insert({
+        organizationId,
+        leadId: lead.leadId,
+        catalogMrp: lead.catalogMrp,
+        previousValue: lead.estimatedValue,
+        newValue,
+        discountPercent: Math.round(discountPercent * 100) / 100,
+        reason,
+        note,
+        createdBy: userId,
+        createdDate: now,
+        updatedDate: now,
+      });
+
+      await manager
+        .getRepository(Lead)
+        .update({ organizationId, leadId: lead.leadId }, { estimatedValue: newValue, updatedBy: userId });
+
+      await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
+        logType: 'deal_value_change',
+        message: `Deal value changed from ${lead.estimatedValue} to ${newValue}`,
+        metadata: { dealValueBefore: lead.estimatedValue, dealValueAfter: newValue, reason },
       });
     });
   }

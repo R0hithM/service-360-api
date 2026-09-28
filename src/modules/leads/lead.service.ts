@@ -2,6 +2,7 @@ import { Service } from 'typedi';
 import { ApiError } from '../../models/api-error';
 import { Lead } from '../../models/entities/lead';
 import { LeadFollowup } from '../../models/entities/lead-followup';
+import { LeadStatus } from '../../models/entities/simple-masters';
 import { unixSeconds } from '../../utils/unix-time';
 import {
   CreateLeadRow,
@@ -10,7 +11,13 @@ import {
   ValueAdjustmentRow,
 } from './lead.repository';
 import {
+  AddLeadNoteInput,
+  AddLeadProductInput,
+  ChangeLeadStatusInput,
+  ConvertLeadInput,
+  CreateValueAdjustmentInput,
   CreateLeadInput,
+  FollowUpOutcomeInput,
   LeadDetailDto,
   LeadFollowUpDto,
   LeadListDto,
@@ -19,7 +26,10 @@ import {
   LeadSourceRef,
   LeadStatusRef,
   LeadStats,
+  RescheduleFollowUpInput,
+  ScheduleFollowUpInput,
   UpdateLeadInput,
+  UpdateLeadProductInput,
 } from './leads.schema';
 
 /** Comma-joined "Product A x2, Product B" summary shown in the leads table. */
@@ -295,6 +305,24 @@ export class LeadService {
     if (input.referrerPhone !== undefined) {
       track('referrerPhone', input.referrerPhone ?? null, lead.referrerPhone);
     }
+    if (input.assignedTo !== undefined) {
+      if (input.assignedTo) {
+        const user = await this.leadRepository.findUser(organizationId, input.assignedTo);
+        if (!user) {
+          throw new ApiError('Leads.update', 'Assigned user not found for this organization');
+        }
+      }
+      track('assignedTo', input.assignedTo ?? null, lead.assignedTo);
+    }
+    if (input.priorityId !== undefined) {
+      if (input.priorityId) {
+        const priority = await this.leadRepository.findPriority(organizationId, input.priorityId);
+        if (!priority || !priority.isActive) {
+          throw new ApiError('Leads.update', 'Priority not found for this organization');
+        }
+      }
+      track('priorityId', input.priorityId ?? null, lead.priorityId);
+    }
     if (input.leadSourceId !== undefined) {
       const source = await this.leadRepository.findSource(organizationId, input.leadSourceId);
       if (!source || !source.isActive) {
@@ -369,11 +397,508 @@ export class LeadService {
     if (!lead || lead.isDeleted) {
       throw new ApiError('Leads.softDelete', 'Lead not found');
     }
-    if (lead.convertedCustomerId) {
+    if (lead.convertedCustomerId || lead.convertedAt) {
       throw new ApiError('Leads.softDelete', 'Converted leads cannot be deleted');
     }
     await this.leadRepository.softDelete(organizationId, userId, unixSeconds(), leadId, lead.code);
     return { success: true };
+  }
+
+  // ------------------------------------------------------------ guard helpers
+
+  /** Existing, non-deleted lead or 404. */
+  private async requireLead(
+    scope: string,
+    organizationId: string,
+    leadId: string,
+  ): Promise<Lead> {
+    const lead = await this.leadRepository.findById(organizationId, leadId);
+    if (!lead || lead.isDeleted) {
+      throw new ApiError(scope, 'Lead not found');
+    }
+    return lead;
+  }
+
+  /** Existing lead that may still be modified (not deleted, not converted). */
+  private async requireMutableLead(
+    scope: string,
+    organizationId: string,
+    leadId: string,
+  ): Promise<Lead> {
+    const lead = await this.requireLead(scope, organizationId, leadId);
+    if (lead.convertedAt || lead.convertedCustomerId) {
+      throw new ApiError(scope, 'Converted leads cannot be modified');
+    }
+    return lead;
+  }
+
+  /**
+   * Pragmatic "Lost" detection: the schema has no is_lost flag, so a status
+   * whose name or code contains "lost" (e.g. seeded LST006 "Lost") is treated
+   * as a lost status that requires a lost_reason.
+   */
+  private isLostStatus(status: LeadStatus): boolean {
+    return /lost/i.test(status.name) || /lost/i.test(status.code);
+  }
+
+  /**
+   * Validates a target status (+ optional lost reason) and returns the
+   * (statusId, lostReasonId) pair to persist. Lost statuses require an active
+   * lost_reason; moving away from Lost clears the stored reason.
+   */
+  private async resolveStatusChange(
+    scope: string,
+    organizationId: string,
+    statusId: string,
+    lostReasonId: string | null | undefined,
+  ): Promise<{ statusId: string; lostReasonId: string | null }> {
+    const status = await this.leadRepository.findStatus(organizationId, statusId);
+    if (!status || !status.isActive) {
+      throw new ApiError(scope, 'Lead status not found for this organization');
+    }
+    if (this.isLostStatus(status)) {
+      if (!lostReasonId) {
+        throw new ApiError(scope, 'A lost reason is required for Lost statuses');
+      }
+      const reason = await this.leadRepository.findLostReason(organizationId, lostReasonId);
+      if (!reason || !reason.isActive) {
+        throw new ApiError(scope, 'Lost reason not found for this organization');
+      }
+      return { statusId, lostReasonId };
+    }
+    return { statusId, lostReasonId: null };
+  }
+
+  /** The follow-up must belong to the lead and still be open (Scheduled). */
+  private async requireOpenFollowUp(
+    scope: string,
+    organizationId: string,
+    leadId: string,
+    followUpId: string,
+  ): Promise<LeadFollowup> {
+    const followUp = await this.leadRepository.findFollowUp(organizationId, leadId, followUpId);
+    if (!followUp) {
+      throw new ApiError(scope, 'Follow-up not found on this lead');
+    }
+    if (followUp.status !== 'Scheduled') {
+      throw new ApiError(scope, 'Only the open Scheduled follow-up can be modified');
+    }
+    return followUp;
+  }
+
+  // ------------------------------------------------------------------ lookup
+
+  /** Lookup by the human-readable code (LD00001 style). */
+  async getByCode(code: string, organizationId: string): Promise<LeadDetailDto> {
+    const lead = await this.leadRepository.findByCode(organizationId, code);
+    if (!lead || lead.isDeleted) {
+      throw new ApiError('Leads.getByCode', 'Lead not found');
+    }
+    return this.detail(lead.leadId, organizationId);
+  }
+
+  // ----------------------------------------------------------- product lines
+
+  /** Adds a product-interest line and recalculates catalog_mrp. */
+  async addProduct(
+    leadId: string,
+    input: AddLeadProductInput,
+    organizationId: string,
+    userId: string,
+  ): Promise<LeadDetailDto> {
+    const scope = 'Leads.addProduct';
+    const lead = await this.requireMutableLead(scope, organizationId, leadId);
+
+    const products = await this.leadRepository.findProducts(organizationId, [input.productId]);
+    const product = products[0];
+    if (!product || !product.isActive) {
+      throw new ApiError(scope, 'Product not found for this organization');
+    }
+
+    const lines = await this.leadRepository.findLeadProducts(organizationId, leadId);
+    if (lines.some((line) => line.productId === input.productId)) {
+      throw new ApiError(
+        scope,
+        'Product already present on this lead — update its quantity instead',
+      );
+    }
+
+    await this.leadRepository.addProductLine(
+      organizationId,
+      userId,
+      unixSeconds(),
+      lead,
+      product,
+      input.quantity,
+    );
+    return this.detail(leadId, organizationId);
+  }
+
+  /** Changes a product-line quantity and recalculates catalog_mrp. */
+  async updateProduct(
+    leadId: string,
+    lineId: string,
+    input: UpdateLeadProductInput,
+    organizationId: string,
+    userId: string,
+  ): Promise<LeadDetailDto> {
+    const scope = 'Leads.updateProduct';
+    const lead = await this.requireMutableLead(scope, organizationId, leadId);
+
+    const line = await this.leadRepository.findLeadProduct(organizationId, leadId, lineId);
+    if (!line) {
+      throw new ApiError(scope, 'Product line not found on this lead');
+    }
+    if (line.quantity === input.quantity) {
+      return this.detail(leadId, organizationId);
+    }
+
+    const products = await this.leadRepository.findProducts(organizationId, [line.productId]);
+    await this.leadRepository.updateProductLine(
+      organizationId,
+      userId,
+      unixSeconds(),
+      lead,
+      line,
+      products[0]?.name ?? line.productId,
+      input.quantity,
+    );
+    return this.detail(leadId, organizationId);
+  }
+
+  /** Removes a product-interest line and recalculates catalog_mrp. */
+  async removeProduct(
+    leadId: string,
+    lineId: string,
+    organizationId: string,
+    userId: string,
+  ): Promise<LeadDetailDto> {
+    const scope = 'Leads.removeProduct';
+    const lead = await this.requireMutableLead(scope, organizationId, leadId);
+
+    const line = await this.leadRepository.findLeadProduct(organizationId, leadId, lineId);
+    if (!line) {
+      throw new ApiError(scope, 'Product line not found on this lead');
+    }
+
+    const lines = await this.leadRepository.findLeadProducts(organizationId, leadId);
+    if (lines.length <= 1) {
+      throw new ApiError(scope, 'A lead must keep at least one product line');
+    }
+
+    const products = await this.leadRepository.findProducts(organizationId, [line.productId]);
+    await this.leadRepository.removeProductLine(
+      organizationId,
+      userId,
+      unixSeconds(),
+      lead,
+      line,
+      products[0]?.name ?? line.productId,
+    );
+    return this.detail(leadId, organizationId);
+  }
+
+  // -------------------------------------------------------- follow-up lifecycle
+
+  /**
+   * Schedules a follow-up. Only one open Scheduled row may exist per lead
+   * (uq_lead_followups_one_open); scheduledAt is mirrored onto
+   * leads.next_follow_up_at.
+   */
+  async scheduleFollowUp(
+    leadId: string,
+    input: ScheduleFollowUpInput,
+    organizationId: string,
+    userId: string,
+  ): Promise<LeadDetailDto> {
+    const scope = 'Leads.scheduleFollowUp';
+    const lead = await this.requireMutableLead(scope, organizationId, leadId);
+
+    const open = await this.leadRepository.findOpenFollowUp(organizationId, leadId);
+    if (open) {
+      throw new ApiError(scope, 'A follow-up is already scheduled for this lead');
+    }
+
+    let followUpTypeId: string | null = null;
+    if (input.followUpTypeId) {
+      const type = await this.leadRepository.findFollowUpType(
+        organizationId,
+        input.followUpTypeId,
+      );
+      if (!type || !type.isActive) {
+        throw new ApiError(scope, 'Follow-up type not found for this organization');
+      }
+      followUpTypeId = input.followUpTypeId;
+    }
+
+    await this.leadRepository.scheduleFollowUp(
+      organizationId,
+      userId,
+      unixSeconds(),
+      lead,
+      input.scheduledAt,
+      followUpTypeId,
+    );
+    return this.detail(leadId, organizationId);
+  }
+
+  /** Reschedules the open Scheduled follow-up. */
+  async rescheduleFollowUp(
+    leadId: string,
+    followUpId: string,
+    input: RescheduleFollowUpInput,
+    organizationId: string,
+    userId: string,
+  ): Promise<LeadDetailDto> {
+    const scope = 'Leads.rescheduleFollowUp';
+    const lead = await this.requireMutableLead(scope, organizationId, leadId);
+    const followUp = await this.requireOpenFollowUp(scope, organizationId, leadId, followUpId);
+
+    await this.leadRepository.rescheduleFollowUp(
+      organizationId,
+      userId,
+      unixSeconds(),
+      lead,
+      followUp,
+      input.scheduledAt,
+    );
+    return this.detail(leadId, organizationId);
+  }
+
+  /**
+   * Logs the outcome of the open follow-up: marks it Completed, clears
+   * leads.next_follow_up_at and optionally applies a status change.
+   */
+  async completeFollowUp(
+    leadId: string,
+    followUpId: string,
+    input: FollowUpOutcomeInput,
+    organizationId: string,
+    userId: string,
+  ): Promise<LeadDetailDto> {
+    const scope = 'Leads.completeFollowUp';
+    const lead = await this.requireMutableLead(scope, organizationId, leadId);
+    const followUp = await this.requireOpenFollowUp(scope, organizationId, leadId, followUpId);
+
+    let followUpResultId: string | null = null;
+    if (input.followUpResultId) {
+      const result = await this.leadRepository.findFollowUpResult(
+        organizationId,
+        input.followUpResultId,
+      );
+      if (!result || !result.isActive) {
+        throw new ApiError(scope, 'Follow-up result not found for this organization');
+      }
+      followUpResultId = input.followUpResultId;
+    }
+
+    let newStatusId: string | null = null;
+    let lostReasonId: string | null = null;
+    if (input.newStatusId) {
+      const resolved = await this.resolveStatusChange(
+        scope,
+        organizationId,
+        input.newStatusId,
+        input.lostReasonId,
+      );
+      newStatusId = resolved.statusId;
+      lostReasonId = resolved.lostReasonId;
+    }
+
+    await this.leadRepository.completeFollowUp(
+      organizationId,
+      userId,
+      unixSeconds(),
+      lead,
+      followUp,
+      {
+        callHappened: input.callHappened ?? null,
+        followUpResultId,
+        outcomeNotes: input.outcomeNotes ?? null,
+        lostReasonId,
+      },
+      newStatusId,
+    );
+    return this.detail(leadId, organizationId);
+  }
+
+  /** Cancels the open follow-up and clears leads.next_follow_up_at. */
+  async cancelFollowUp(
+    leadId: string,
+    followUpId: string,
+    organizationId: string,
+    userId: string,
+  ): Promise<LeadDetailDto> {
+    const scope = 'Leads.cancelFollowUp';
+    const lead = await this.requireMutableLead(scope, organizationId, leadId);
+    const followUp = await this.requireOpenFollowUp(scope, organizationId, leadId, followUpId);
+
+    await this.leadRepository.closeFollowUp(
+      organizationId,
+      userId,
+      unixSeconds(),
+      lead,
+      followUp,
+      'Cancelled',
+    );
+    return this.detail(leadId, organizationId);
+  }
+
+  /** Marks the open follow-up as Missed and clears leads.next_follow_up_at. */
+  async missFollowUp(
+    leadId: string,
+    followUpId: string,
+    organizationId: string,
+    userId: string,
+  ): Promise<LeadDetailDto> {
+    const scope = 'Leads.missFollowUp';
+    const lead = await this.requireMutableLead(scope, organizationId, leadId);
+    const followUp = await this.requireOpenFollowUp(scope, organizationId, leadId, followUpId);
+
+    await this.leadRepository.closeFollowUp(
+      organizationId,
+      userId,
+      unixSeconds(),
+      lead,
+      followUp,
+      'Missed',
+    );
+    return this.detail(leadId, organizationId);
+  }
+
+  // ---------------------------------------------------- status + conversion
+
+  /**
+   * Changes the lead status. Lost statuses require an active lost_reason;
+   * leaving a Lost status clears the stored reason.
+   */
+  async changeStatus(
+    leadId: string,
+    input: ChangeLeadStatusInput,
+    organizationId: string,
+    userId: string,
+  ): Promise<LeadDetailDto> {
+    const scope = 'Leads.changeStatus';
+    const lead = await this.requireMutableLead(scope, organizationId, leadId);
+    if (lead.leadStatusId === input.statusId) {
+      return this.detail(leadId, organizationId);
+    }
+
+    const resolved = await this.resolveStatusChange(
+      scope,
+      organizationId,
+      input.statusId,
+      input.lostReasonId,
+    );
+    await this.leadRepository.changeStatus(
+      organizationId,
+      userId,
+      unixSeconds(),
+      lead,
+      resolved.statusId,
+      resolved.lostReasonId,
+    );
+    return this.detail(leadId, organizationId);
+  }
+
+  /**
+   * Marks the lead converted: stamps converted_at, optionally stores the
+   * customer id and moves the lead to a (typically Won) status.
+   */
+  async convert(
+    leadId: string,
+    input: ConvertLeadInput,
+    organizationId: string,
+    userId: string,
+  ): Promise<LeadDetailDto> {
+    const scope = 'Leads.convert';
+    const lead = await this.requireLead(scope, organizationId, leadId);
+    if (lead.convertedAt || lead.convertedCustomerId) {
+      throw new ApiError(scope, 'Lead is already converted');
+    }
+
+    let statusId: string | null = null;
+    if (input.statusId) {
+      const status = await this.leadRepository.findStatus(organizationId, input.statusId);
+      if (!status || !status.isActive) {
+        throw new ApiError(scope, 'Lead status not found for this organization');
+      }
+      statusId = input.statusId;
+    }
+
+    await this.leadRepository.convertLead(
+      organizationId,
+      userId,
+      unixSeconds(),
+      lead,
+      input.convertedCustomerId ?? null,
+      statusId,
+    );
+    return this.detail(leadId, organizationId);
+  }
+
+  /** Undoes a soft delete. */
+  async restore(
+    leadId: string,
+    organizationId: string,
+    userId: string,
+  ): Promise<LeadDetailDto> {
+    const scope = 'Leads.restore';
+    const lead = await this.leadRepository.findById(organizationId, leadId);
+    if (!lead) {
+      throw new ApiError(scope, 'Lead not found');
+    }
+    if (!lead.isDeleted) {
+      throw new ApiError(scope, 'Lead is not deleted');
+    }
+
+    await this.leadRepository.restoreLead(organizationId, userId, unixSeconds(), lead);
+    return this.detail(leadId, organizationId);
+  }
+
+  // ---------------------------------------------------- note + deal value
+
+  /** Adds a note to the visible lead timeline (allowed on converted leads). */
+  async addNote(
+    leadId: string,
+    input: AddLeadNoteInput,
+    organizationId: string,
+    userId: string,
+  ): Promise<LeadDetailDto> {
+    await this.requireLead('Leads.addNote', organizationId, leadId);
+    await this.leadRepository.addNote(
+      organizationId,
+      userId,
+      unixSeconds(),
+      leadId,
+      input.note,
+    );
+    return this.detail(leadId, organizationId);
+  }
+
+  /** Negotiates the deal value: writes an adjustment row with a reason + logs. */
+  async adjustValue(
+    leadId: string,
+    input: CreateValueAdjustmentInput,
+    organizationId: string,
+    userId: string,
+  ): Promise<LeadDetailDto> {
+    const scope = 'Leads.adjustValue';
+    const lead = await this.requireMutableLead(scope, organizationId, leadId);
+    if (input.newValue === lead.estimatedValue) {
+      return this.detail(leadId, organizationId);
+    }
+
+    await this.leadRepository.adjustValue(
+      organizationId,
+      userId,
+      unixSeconds(),
+      lead,
+      input.newValue,
+      input.reason ?? null,
+      input.note ?? null,
+    );
+    return this.detail(leadId, organizationId);
   }
 
   // ------------------------------------------------------------------ mappers
