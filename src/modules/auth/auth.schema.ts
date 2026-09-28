@@ -37,18 +37,22 @@ export interface AuthResponse {
   user: AuthUser;
 }
 
-export const registerSchema: z.ZodType<RegisterInput> = z.object({
-  fullName: z.string().min(1, 'Full name is required').max(200),
-  email: z.string().email('A valid email is required'),
-  password: z.string().min(8, 'Password must be at least 8 characters').max(128),
-  organizationName: z.string().min(1, 'Organization name is required').max(255),
-  mobileNumber: z.string().min(8).max(20).optional(),
-});
+export const registerSchema: z.ZodType<RegisterInput> = z
+  .object({
+    fullName: z.string().min(1, 'Full name is required').max(200),
+    email: z.string().email('A valid email is required'),
+    password: z.string().min(8, 'Password must be at least 8 characters').max(128),
+    organizationName: z.string().min(1, 'Organization name is required').max(255),
+    mobileNumber: z.string().min(8).max(20).optional(),
+  })
+  .strict() as z.ZodType<RegisterInput>;
 
-export const loginSchema: z.ZodType<LoginInput> = z.object({
-  email: z.string().email('A valid email is required'),
-  password: z.string().min(1, 'Password is required'),
-});
+export const loginSchema: z.ZodType<LoginInput> = z
+  .object({
+    email: z.string().email('A valid email is required'),
+    password: z.string().min(1, 'Password is required'),
+  })
+  .strict() as z.ZodType<LoginInput>;
 
 export const authSchemas = {
   register: registerSchema,

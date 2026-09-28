@@ -234,6 +234,37 @@ export interface LeadLogDto {
   createdAt: number;
 }
 
+/** Timeline log types allowed by the lead_logs CHECK constraint. */
+export type LeadLogType =
+  | 'system'
+  | 'note'
+  | 'call'
+  | 'status_change'
+  | 'product_change'
+  | 'deal_value_change'
+  | 'quotation'
+  | 'follow_up'
+  | 'conversion';
+
+/** Query string for the paginated lead timeline (GET /api/leads/:id/logs). */
+export interface ListLeadLogsQuery {
+  /** Page number (1-based). */
+  page: number;
+  /** Number of records returned per page. */
+  limit: number;
+  /** Optional filter by timeline log type. */
+  logType?: LeadLogType;
+}
+
+/** Paginated lead timeline (same envelope as the leads list). */
+export interface LeadLogsResult {
+  totalPages: number;
+  totalElements: number;
+  pageOffset: number;
+  pageSize: number;
+  data: LeadLogDto[];
+}
+
 export interface LeadValueAdjustmentDto {
   id: string;
   catalogMrp: number;
@@ -283,128 +314,183 @@ export interface LeadDetailDto {
 // Zod schemas (runtime validation)
 // ---------------------------------------------------------------------------
 
-export const listLeadsQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).default(PAGINATION.DEFAULT_PAGE),
-  limit: z.coerce.number().int().min(1).max(PAGINATION.MAX_LIMIT).default(PAGINATION.DEFAULT_LIMIT),
-  search: z.string().optional(),
-  statusId: z.string().uuid().optional(),
-  sourceId: z.string().uuid().optional(),
-  productId: z.string().uuid().optional(),
-  assignedTo: z.string().uuid().optional(),
-  priorityId: z.string().uuid().optional(),
-  followUpFrom: z.coerce.number().int().optional(),
-  followUpTo: z.coerce.number().int().optional(),
-  followUpPreset: z.enum(['today', 'yesterday', 'last_7', 'missed']).optional(),
-  excludeConverted: z
-    .enum(['true', 'false'])
-    .optional()
-    .transform((value) => value !== 'false'),
-  sortBy: z
-    .enum(['createdAt', 'nextFollowUpAt', 'estimatedValue', 'customerName', 'code'])
-    .default('createdAt'),
-  sortOrder: z.enum(['asc', 'desc']).default('desc'),
-});
+export const listLeadsQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).default(PAGINATION.DEFAULT_PAGE),
+    limit: z.coerce.number().int().min(1).max(PAGINATION.MAX_LIMIT).default(PAGINATION.DEFAULT_LIMIT),
+    search: z.string().optional(),
+    statusId: z.string().uuid().optional(),
+    sourceId: z.string().uuid().optional(),
+    productId: z.string().uuid().optional(),
+    assignedTo: z.string().uuid().optional(),
+    priorityId: z.string().uuid().optional(),
+    followUpFrom: z.coerce.number().int().optional(),
+    followUpTo: z.coerce.number().int().optional(),
+    followUpPreset: z.enum(['today', 'yesterday', 'last_7', 'missed']).optional(),
+    excludeConverted: z
+      .enum(['true', 'false'])
+      .optional()
+      .transform((value) => value !== 'false'),
+    sortBy: z
+      .enum(['createdAt', 'nextFollowUpAt', 'estimatedValue', 'customerName', 'code'])
+      .default('createdAt'),
+    sortOrder: z.enum(['asc', 'desc']).default('desc'),
+  })
+  .strict();
 
-export const createLeadSchema: z.ZodType<CreateLeadInput> = z.object({
-  customerName: z.string().min(1, 'Customer name is required').max(255),
-  phone: z.string().min(1, 'Phone is required').max(20),
-  email: z.string().email('A valid email is required').max(255).nullable().optional(),
-  address: z.string().min(1, 'Address is required'),
-  leadSourceId: z.string().uuid('A valid lead source is required'),
-  referrerName: z.string().max(255).nullable().optional(),
-  referrerPhone: z.string().max(20).nullable().optional(),
-  leadStatusId: z.string().uuid().optional(),
-  products: z
-    .array(
-      z.object({
-        productId: z.string().uuid('A valid product id is required'),
-        quantity: z.number().int().min(1, 'Quantity must be at least 1'),
-      }),
-    )
-    .min(1, 'At least one product is required'),
-  estimatedValue: z.number().min(0).optional(),
-  nextFollowUpAt: z.number().int().min(0).optional(),
-  initialNote: z.string().nullable().optional(),
-  assignedTo: z.string().uuid().optional(),
-});
+/** Query for GET /api/leads/:id/logs. */
+export const listLeadLogsQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).default(PAGINATION.DEFAULT_PAGE),
+    limit: z.coerce.number().int().min(1).max(PAGINATION.MAX_LIMIT).default(PAGINATION.DEFAULT_LIMIT),
+    logType: z
+      .enum([
+        'system',
+        'note',
+        'call',
+        'status_change',
+        'product_change',
+        'deal_value_change',
+        'quotation',
+        'follow_up',
+        'conversion',
+      ])
+      .optional(),
+  })
+  .strict();
 
-export const updateLeadSchema: z.ZodType<UpdateLeadInput> = z.object({
-  customerName: z.string().min(1).max(255).optional(),
-  phone: z.string().min(1).max(20).optional(),
-  email: z.string().email().max(255).nullable().optional(),
-  address: z.string().min(1).optional(),
-  leadSourceId: z.string().uuid().optional(),
-  referrerName: z.string().max(255).nullable().optional(),
-  referrerPhone: z.string().max(20).nullable().optional(),
-  initialNote: z.string().nullable().optional(),
-  estimatedValue: z.number().min(0).optional(),
-  assignedTo: z.string().uuid().nullable().optional(),
-  priorityId: z.string().uuid().nullable().optional(),
-});
+export const createLeadSchema: z.ZodType<CreateLeadInput> = z
+  .object({
+    customerName: z.string().min(1, 'Customer name is required').max(255),
+    phone: z.string().min(1, 'Phone is required').max(20),
+    email: z.string().email('A valid email is required').max(255).nullable().optional(),
+    address: z.string().min(1, 'Address is required'),
+    leadSourceId: z.string().uuid('A valid lead source is required'),
+    referrerName: z.string().max(255).nullable().optional(),
+    referrerPhone: z.string().max(20).nullable().optional(),
+    leadStatusId: z.string().uuid().optional(),
+    products: z
+      .array(
+        z
+          .object({
+            productId: z.string().uuid('A valid product id is required'),
+            quantity: z.number().int().min(1, 'Quantity must be at least 1'),
+          })
+          .strict(),
+      )
+      .min(1, 'At least one product is required'),
+    estimatedValue: z.number().min(0).optional(),
+    nextFollowUpAt: z.number().int().min(0).optional(),
+    initialNote: z.string().nullable().optional(),
+    assignedTo: z.string().uuid().optional(),
+  })
+  .strict() as z.ZodType<CreateLeadInput>;
 
-export const addLeadProductSchema: z.ZodType<AddLeadProductInput> = z.object({
-  productId: z.string().uuid('A valid product id is required'),
-  quantity: z.number().int().min(1, 'Quantity must be at least 1'),
-});
+export const updateLeadSchema: z.ZodType<UpdateLeadInput> = z
+  .object({
+    customerName: z.string().min(1).max(255).optional(),
+    phone: z.string().min(1).max(20).optional(),
+    email: z.string().email().max(255).nullable().optional(),
+    address: z.string().min(1).optional(),
+    leadSourceId: z.string().uuid().optional(),
+    referrerName: z.string().max(255).nullable().optional(),
+    referrerPhone: z.string().max(20).nullable().optional(),
+    initialNote: z.string().nullable().optional(),
+    estimatedValue: z.number().min(0).optional(),
+    assignedTo: z.string().uuid().nullable().optional(),
+    priorityId: z.string().uuid().nullable().optional(),
+  })
+  .strict() as z.ZodType<UpdateLeadInput>;
 
-export const updateLeadProductSchema: z.ZodType<UpdateLeadProductInput> = z.object({
-  quantity: z.number().int().min(1, 'Quantity must be at least 1'),
-});
+export const addLeadProductSchema: z.ZodType<AddLeadProductInput> = z
+  .object({
+    productId: z.string().uuid('A valid product id is required'),
+    quantity: z.number().int().min(1, 'Quantity must be at least 1'),
+  })
+  .strict() as z.ZodType<AddLeadProductInput>;
 
-export const scheduleFollowUpSchema: z.ZodType<ScheduleFollowUpInput> = z.object({
-  scheduledAt: z.number().int().min(0, 'scheduledAt is required (unix seconds)'),
-  followUpTypeId: z.string().uuid().nullable().optional(),
-});
+export const updateLeadProductSchema: z.ZodType<UpdateLeadProductInput> = z
+  .object({
+    quantity: z.number().int().min(1, 'Quantity must be at least 1'),
+  })
+  .strict() as z.ZodType<UpdateLeadProductInput>;
 
-export const rescheduleFollowUpSchema: z.ZodType<RescheduleFollowUpInput> = z.object({
-  scheduledAt: z.number().int().min(0, 'scheduledAt is required (unix seconds)'),
-});
+export const scheduleFollowUpSchema: z.ZodType<ScheduleFollowUpInput> = z
+  .object({
+    scheduledAt: z.number().int().min(0, 'scheduledAt is required (unix seconds)'),
+    followUpTypeId: z.string().uuid().nullable().optional(),
+  })
+  .strict() as z.ZodType<ScheduleFollowUpInput>;
 
-export const followUpOutcomeSchema: z.ZodType<FollowUpOutcomeInput> = z.object({
-  callHappened: z.boolean().optional(),
-  followUpResultId: z.string().uuid().nullable().optional(),
-  outcomeNotes: z.string().nullable().optional(),
-  newStatusId: z.string().uuid().nullable().optional(),
-  lostReasonId: z.string().uuid().nullable().optional(),
-});
+export const rescheduleFollowUpSchema: z.ZodType<RescheduleFollowUpInput> = z
+  .object({
+    scheduledAt: z.number().int().min(0, 'scheduledAt is required (unix seconds)'),
+  })
+  .strict() as z.ZodType<RescheduleFollowUpInput>;
 
-export const changeLeadStatusSchema: z.ZodType<ChangeLeadStatusInput> = z.object({
-  statusId: z.string().uuid('A valid lead status id is required'),
-  lostReasonId: z.string().uuid().nullable().optional(),
-});
+export const followUpOutcomeSchema: z.ZodType<FollowUpOutcomeInput> = z
+  .object({
+    callHappened: z.boolean().optional(),
+    followUpResultId: z.string().uuid().nullable().optional(),
+    outcomeNotes: z.string().nullable().optional(),
+    newStatusId: z.string().uuid().nullable().optional(),
+    lostReasonId: z.string().uuid().nullable().optional(),
+  })
+  .strict() as z.ZodType<FollowUpOutcomeInput>;
 
-export const convertLeadSchema: z.ZodType<ConvertLeadInput> = z.object({
-  convertedCustomerId: z.string().uuid().nullable().optional(),
-  statusId: z.string().uuid().nullable().optional(),
-});
+export const changeLeadStatusSchema: z.ZodType<ChangeLeadStatusInput> = z
+  .object({
+    statusId: z.string().uuid('A valid lead status id is required'),
+    lostReasonId: z.string().uuid().nullable().optional(),
+  })
+  .strict() as z.ZodType<ChangeLeadStatusInput>;
 
-export const addLeadNoteSchema: z.ZodType<AddLeadNoteInput> = z.object({
-  note: z.string().min(1, 'Note text is required'),
-});
+export const convertLeadSchema: z.ZodType<ConvertLeadInput> = z
+  .object({
+    convertedCustomerId: z.string().uuid().nullable().optional(),
+    statusId: z.string().uuid().nullable().optional(),
+  })
+  .strict() as z.ZodType<ConvertLeadInput>;
 
-export const createValueAdjustmentSchema: z.ZodType<CreateValueAdjustmentInput> = z.object({
-  newValue: z.number().min(0, 'New value must be at least 0'),
-  reason: z.string().max(128).nullable().optional(),
-  note: z.string().nullable().optional(),
-});
+export const addLeadNoteSchema: z.ZodType<AddLeadNoteInput> = z
+  .object({
+    note: z.string().min(1, 'Note text is required'),
+  })
+  .strict() as z.ZodType<AddLeadNoteInput>;
 
-export const leadIdParamsSchema = z.object({
-  id: z.string().uuid('A valid lead id is required'),
-});
+export const createValueAdjustmentSchema: z.ZodType<CreateValueAdjustmentInput> = z
+  .object({
+    newValue: z.number().min(0, 'New value must be at least 0'),
+    reason: z.string().max(128).nullable().optional(),
+    note: z.string().nullable().optional(),
+  })
+  .strict() as z.ZodType<CreateValueAdjustmentInput>;
 
-export const leadProductParamsSchema = z.object({
-  id: z.string().uuid('A valid lead id is required'),
-  lineId: z.string().uuid('A valid lead product line id is required'),
-});
+export const leadIdParamsSchema = z
+  .object({
+    id: z.string().uuid('A valid lead id is required'),
+  })
+  .strict();
 
-export const followUpParamsSchema = z.object({
-  id: z.string().uuid('A valid lead id is required'),
-  followUpId: z.string().uuid('A valid follow-up id is required'),
-});
+export const leadProductParamsSchema = z
+  .object({
+    id: z.string().uuid('A valid lead id is required'),
+    lineId: z.string().uuid('A valid lead product line id is required'),
+  })
+  .strict();
 
-export const leadCodeParamsSchema = z.object({
-  code: z.string().min(1, 'A lead code is required').max(50),
-});
+export const followUpParamsSchema = z
+  .object({
+    id: z.string().uuid('A valid lead id is required'),
+    followUpId: z.string().uuid('A valid follow-up id is required'),
+  })
+  .strict();
+
+export const leadCodeParamsSchema = z
+  .object({
+    code: z.string().min(1, 'A lead code is required').max(50),
+  })
+  .strict();
 
 /** Convenience barrel of all schemas used by the validation middleware. */
 export const leadsSchemas = {
@@ -424,4 +510,5 @@ export const leadsSchemas = {
   addNote: addLeadNoteSchema,
   valueAdjustment: createValueAdjustmentSchema,
   codeParams: leadCodeParamsSchema,
+  listLogs: listLeadLogsQuerySchema,
 } as const;

@@ -380,12 +380,14 @@ const optionalBooleanQuery = z
     return false;
   });
 
-export const listMastersQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).default(PAGINATION.DEFAULT_PAGE),
-  limit: z.coerce.number().int().min(1).max(PAGINATION.MAX_LIMIT).default(PAGINATION.DEFAULT_LIMIT),
-  search: z.string().optional(),
-  isActive: optionalBooleanQuery,
-});
+export const listMastersQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).default(PAGINATION.DEFAULT_PAGE),
+    limit: z.coerce.number().int().min(1).max(PAGINATION.MAX_LIMIT).default(PAGINATION.DEFAULT_LIMIT),
+    search: z.string().optional(),
+    isActive: optionalBooleanQuery,
+  })
+  .strict();
 
 /**
  * Query string for the lightweight `/options` endpoints. Returns only active
@@ -393,14 +395,18 @@ export const listMastersQuerySchema = z.object({
  * defaults to `displayOrder` (falling back to `name` for tables that lack a
  * display_order column) and can be overridden to `name` or `createdDate`.
  */
-export const masterOptionsQuerySchema = z.object({
-  search: z.string().optional(),
-  orderBy: z.enum(['displayOrder', 'name', 'createdDate']).optional(),
-});
+export const masterOptionsQuerySchema = z
+  .object({
+    search: z.string().optional(),
+    orderBy: z.enum(['displayOrder', 'name', 'createdDate']).optional(),
+  })
+  .strict();
 
-export const masterIdParamsSchema: z.ZodType<MasterIdParams> = z.object({
-  id: z.string().uuid('A valid id is required'),
-});
+export const masterIdParamsSchema: z.ZodType<MasterIdParams> = z
+  .object({
+    id: z.string().uuid('A valid id is required'),
+  })
+  .strict() as z.ZodType<MasterIdParams>;
 
 const optionalUuid = z.string().uuid().nullable().optional();
 

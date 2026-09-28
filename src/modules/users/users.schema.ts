@@ -49,22 +49,28 @@ export interface UpdateUserInput {
 // Zod schemas (runtime validation)
 // ---------------------------------------------------------------------------
 
-export const listUsersQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).default(PAGINATION.DEFAULT_PAGE),
-  limit: z.coerce.number().int().min(1).max(PAGINATION.MAX_LIMIT).default(PAGINATION.DEFAULT_LIMIT),
-  search: z.string().optional(),
-});
+export const listUsersQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).default(PAGINATION.DEFAULT_PAGE),
+    limit: z.coerce.number().int().min(1).max(PAGINATION.MAX_LIMIT).default(PAGINATION.DEFAULT_LIMIT),
+    search: z.string().optional(),
+  })
+  .strict();
 
-export const createUserSchema: z.ZodType<CreateUserInput> = z.object({
-  fullName: z.string().min(1, 'Full name is required').max(200),
-  email: z.string().email('A valid email is required'),
-});
+export const createUserSchema: z.ZodType<CreateUserInput> = z
+  .object({
+    fullName: z.string().min(1, 'Full name is required').max(200),
+    email: z.string().email('A valid email is required'),
+  })
+  .strict() as z.ZodType<CreateUserInput>;
 
-export const updateUserSchema: z.ZodType<UpdateUserInput> = z.object({
-  fullName: z.string().min(1).max(200).optional(),
-  email: z.string().email().optional(),
-  isActive: z.boolean().optional(),
-});
+export const updateUserSchema: z.ZodType<UpdateUserInput> = z
+  .object({
+    fullName: z.string().min(1).max(200).optional(),
+    email: z.string().email().optional(),
+    isActive: z.boolean().optional(),
+  })
+  .strict() as z.ZodType<UpdateUserInput>;
 
 /** Convenience barrel of all schemas used by the validation middleware. */
 export const usersSchemas = {
