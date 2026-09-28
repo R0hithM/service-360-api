@@ -4,7 +4,7 @@ import { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { LeadController } from './lead.controller';
-import { ListLeadsQuery, leadsSchemas } from './leads.schema';
+import { ListLeadLogsQuery, ListLeadsQuery, leadsSchemas } from './leads.schema';
 
 const leadController = Container.get(LeadController);
 const leadsRouter = Router();
@@ -142,6 +142,33 @@ leadsRouter.delete('/:id', validate({ params: leadsSchemas.idParams }), async (r
     next(wrapError('Leads.softDelete', error));
   }
 });
+
+// GET /api/leads/:id/logs — paginated lead timeline (optional logType filter).
+leadsRouter.get(
+  '/:id/logs',
+  validate({ params: leadsSchemas.idParams, query: leadsSchemas.listLogs }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const query = req.query as unknown as ListLeadLogsQuery;
+      res.json(
+        await leadController.logs(
+          req.params.id,
+          query.page,
+          query.limit,
+          query.logType,
+          organizationId,
+        ),
+      );
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Leads.logs', error));
+    }
+  },
+);
 
 // POST /api/leads/:id/products — add a product-interest line (recalculates catalog MRP).
 leadsRouter.post(

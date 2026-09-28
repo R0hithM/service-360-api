@@ -13,6 +13,8 @@ import {
   FollowUpPreset,
   LeadDetailDto,
   LeadListResult,
+  LeadLogType,
+  LeadLogsResult,
   LeadSortBy,
   LeadSortOrder,
   LeadStats,
@@ -123,6 +125,26 @@ export class LeadController {
     @Hidden() @Query() organizationId = '',
   ): Promise<LeadDetailDto> {
     return this.leadService.getByCode(code, organizationId);
+  }
+
+  /** Paginated lead timeline with an optional logType filter. */
+  @Get('/{id}/logs')
+  public async logs(
+    @Path() id: string,
+    @Query() page?: number,
+    @Query() limit?: number,
+    @Query() logType?: LeadLogType,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<LeadLogsResult> {
+    return this.leadService.logs(
+      id,
+      {
+        page: page ?? PAGINATION.DEFAULT_PAGE,
+        limit: limit ?? PAGINATION.DEFAULT_LIMIT,
+        logType,
+      },
+      organizationId,
+    );
   }
 
   /** Adds a product-interest line; catalog MRP is recalculated. */

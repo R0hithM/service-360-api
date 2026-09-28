@@ -23,9 +23,11 @@ import {
   LeadListDto,
   LeadListFilter,
   LeadListResult,
+  LeadLogsResult,
   LeadSourceRef,
   LeadStatusRef,
   LeadStats,
+  ListLeadLogsQuery,
   RescheduleFollowUpInput,
   ScheduleFollowUpInput,
   UpdateLeadInput,
@@ -899,6 +901,41 @@ export class LeadService {
       input.note ?? null,
     );
     return this.detail(leadId, organizationId);
+  }
+
+  /**
+   * Paginated lead timeline with an optional logType filter. Lighter than the
+   * detail payload for long-lived leads; viewable on converted leads too.
+   */
+  async logs(
+    leadId: string,
+    query: ListLeadLogsQuery,
+    organizationId: string,
+  ): Promise<LeadLogsResult> {
+    await this.requireLead('Leads.logs', organizationId, leadId);
+
+    const { rows, total } = await this.leadRepository.findLogsPage(
+      organizationId,
+      leadId,
+      query.page,
+      query.limit,
+      query.logType,
+    );
+
+    return {
+      totalPages: total === 0 ? 0 : Math.ceil(total / query.limit),
+      totalElements: total,
+      pageOffset: query.page,
+      pageSize: query.limit,
+      data: rows.map((log) => ({
+        id: log.leadLogId,
+        logType: log.logType,
+        message: log.message,
+        metadata: log.metadata ?? null,
+        performedBy: log.performedBy,
+        createdAt: log.createdDate,
+      })),
+    };
   }
 
   // ------------------------------------------------------------------ mappers

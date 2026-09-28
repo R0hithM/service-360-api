@@ -452,6 +452,39 @@ export class LeadRepository {
     });
   }
 
+  /**
+   * Paginated lead timeline for GET /api/leads/:id/logs with an optional
+   * logType filter. Secondary order by lead_log_id keeps pages stable because
+   * rows written in one transaction share the same created_date.
+   */
+  async findLogsPage(
+    organizationId: string,
+    leadId: string,
+    page: number,
+    limit: number,
+    logType?: string,
+  ): Promise<{ rows: LeadLog[]; total: number }> {
+    const qb = dbConfig
+      .getRepository(LeadLog)
+      .createQueryBuilder('ll')
+      .where('ll.organizationId = :organizationId', { organizationId })
+      .andWhere('ll.leadId = :leadId', { leadId });
+
+    if (logType) {
+      qb.andWhere('ll.logType = :logType', { logType });
+    }
+
+    qb.orderBy('ll.createdDate', 'DESC').addOrderBy('ll.leadLogId', 'DESC');
+
+    const total = await qb.getCount();
+    const rows = await qb
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getMany();
+
+    return { rows, total };
+  }
+
   async findValueAdjustments(
     organizationId: string,
     leadId: string,
