@@ -582,12 +582,7 @@ export class LeadService {
     if (!line) {
       throw new ApiError(scope, 'Product line not found on this lead');
     }
-
-    const lines = await this.leadRepository.findLeadProducts(organizationId, leadId);
-    if (lines.length <= 1) {
-      throw new ApiError(scope, 'A lead must keep at least one product line');
-    }
-
+    
     const products = await this.leadRepository.findProducts(organizationId, [line.productId]);
     await this.leadRepository.removeProductLine(
       organizationId,

@@ -1163,7 +1163,7 @@ export class LeadRepository {
       await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
         logType: 'deal_value_change',
         message: `Deal value changed from ${lead.estimatedValue} to ${newValue}`,
-        metadata: { dealValueBefore: lead.estimatedValue, dealValueAfter: newValue, reason },
+        metadata: { dealValueBefore: lead.estimatedValue, dealValueAfter: newValue, reason, note },
       });
     });
   }
