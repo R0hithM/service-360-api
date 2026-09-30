@@ -1,0 +1,94 @@
+import { Body, Delete, Get, Hidden, Path, Post, Put, Query, Route, Security, Tags } from 'tsoa';
+import { Service } from 'typedi';
+import { PAGINATION } from '../../config/constants';
+import { CustomerService } from './customer.service';
+import {
+  CreateCustomerInput,
+  CustomerDetailDto,
+  CustomerListResult,
+  CustomerSortBy,
+  CustomerSortOrder,
+  CustomerStats,
+  CustomerStatus,
+  UpdateCustomerInput,
+} from './customers.schema';
+
+@Route('api/customers')
+@Tags('Customers')
+@Security('token')
+@Service()
+export class CustomerController {
+  constructor(private readonly customerService: CustomerService) {}
+
+  /**
+   * Paginated, filterable customer list for the caller's organization. Hides
+   * soft-deleted customers.
+   */
+  @Get('/')
+  public async list(
+    @Query() page?: number,
+    @Query() limit?: number,
+    @Query() search?: string,
+    @Query() status?: CustomerStatus,
+    @Query() typeId?: string,
+    @Query() categoryId?: string,
+    @Query() tagId?: string,
+    @Query() zoneId?: string,
+    @Query() sourceId?: string,
+    @Query() sortBy?: CustomerSortBy,
+    @Query() sortOrder?: CustomerSortOrder,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<CustomerListResult> {
+    return this.customerService.list({
+      organizationId,
+      page: page ?? PAGINATION.DEFAULT_PAGE,
+      limit: limit ?? PAGINATION.DEFAULT_LIMIT,
+      search,
+      status,
+      typeId,
+      categoryId,
+      tagId,
+      zoneId,
+      sourceId,
+      sortBy: sortBy ?? 'createdAt',
+      sortOrder: sortOrder ?? 'desc',
+    });
+  }
+
+  /** Aggregate customer KPIs: total, per-status/type counts, spend, recency. */
+  @Get('/stats')
+  public async stats(@Hidden() @Query() organizationId = ''): Promise<CustomerStats> {
+    return this.customerService.stats(organizationId);
+  }
+
+  /** Creates a customer (staff or lead conversion) after validating all refs. */
+  @Post('/')
+  public async create(
+    @Body() body: CreateCustomerInput,
+    @Hidden() @Query() organizationId = '',
+    @Hidden() @Query() userId = '',
+  ): Promise<CustomerDetailDto> {
+    return this.customerService.create(body, organizationId, userId);
+  }
+
+  /** Partial profile edit; validates every changed reference before patching. */
+  @Put('/{id}')
+  public async update(
+    @Path() id: string,
+    @Body() body: UpdateCustomerInput,
+    @Hidden() @Query() organizationId = '',
+    @Hidden() @Query() userId = '',
+  ): Promise<CustomerDetailDto> {
+    return this.customerService.update(id, body, organizationId, userId);
+  }
+
+  /** Soft delete — hides the customer from all list endpoints. */
+  @Delete('/{id}')
+  public async softDelete(
+    @Path() id: string,
+    @Hidden() @Query() organizationId = '',
+    @Hidden() @Query() userId = '',
+  ): Promise<{ success: boolean }> {
+    return this.customerService.softDelete(id, organizationId, userId);
+  }
+}

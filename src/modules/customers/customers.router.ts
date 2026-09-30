@@ -1,0 +1,114 @@
+import { Router, Response } from 'express';
+import { Container } from 'typedi';
+import { JwtPayload } from '../../middlewares/auth';
+import { validate } from '../../middlewares/validation';
+import { ApiError } from '../../models/api-error';
+import { CustomerController } from './customer.controller';
+import { ListCustomersQuery, customersSchemas } from './customers.schema';
+
+const customerController = Container.get(CustomerController);
+const customersRouter = Router();
+
+function currentUser(res: Response): JwtPayload {
+  return res.locals.user as JwtPayload;
+}
+
+function wrapError(scope: string, error: unknown): ApiError {
+  return new ApiError(scope, error instanceof Error ? error.message : String(error));
+}
+
+// GET /api/customers — paginated, filterable list.
+customersRouter.get('/', validate({ query: customersSchemas.list }), async (req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const query = req.query as unknown as ListCustomersQuery;
+    const result = await customerController.list(
+      query.page,
+      query.limit,
+      query.search,
+      query.status,
+      query.typeId,
+      query.categoryId,
+      query.tagId,
+      query.zoneId,
+      query.sourceId,
+      query.sortBy,
+      query.sortOrder,
+      organizationId,
+    );
+    res.json(result);
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(wrapError('Customers.list', error));
+  }
+});
+
+// GET /api/customers/stats — list KPIs.
+customersRouter.get('/stats', async (_req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    res.json(await customerController.stats(organizationId));
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(wrapError('Customers.stats', error));
+  }
+});
+
+// POST /api/customers — create a customer (staff or lead conversion).
+customersRouter.post('/', validate({ body: customersSchemas.create }), async (req, res, next) => {
+  try {
+    const { organizationId, userId } = currentUser(res);
+    const result = await customerController.create(req.body, organizationId, userId);
+    res.status(201).json(result);
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(wrapError('Customers.create', error));
+  }
+});
+
+// PUT /api/customers/:id — update a customer profile.
+customersRouter.put(
+  '/:id',
+  validate({ params: customersSchemas.idParams, body: customersSchemas.update }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      res.json(await customerController.update(req.params.id, req.body, organizationId, userId));
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Customers.update', error));
+    }
+  },
+);
+
+// DELETE /api/customers/:id — soft delete a customer.
+customersRouter.delete(
+  '/:id',
+  validate({ params: customersSchemas.idParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      res.json(await customerController.softDelete(req.params.id, organizationId, userId));
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Customers.softDelete', error));
+    }
+  },
+);
+
+export default customersRouter;

@@ -1,0 +1,353 @@
+import { z } from 'zod';
+import { PAGINATION } from '../../config/constants';
+
+// ---------------------------------------------------------------------------
+// Customers module – tsoa-compatible interfaces (OpenAPI models) + zod schemas
+// (runtime validation). tsoa cannot resolve `z.infer` aliases, so the zod
+// schemas are annotated with `z.ZodType<XxxInput>` to stay in sync.
+// ---------------------------------------------------------------------------
+
+export type CustomerStatus = 'Active' | 'Inactive' | 'Blocked';
+export type CustomerSortBy = 'createdAt' | 'name' | 'code' | 'totalSpent';
+export type CustomerSortOrder = 'asc' | 'desc';
+
+/** Query string for listing customers (shape after zod coercion/defaults). */
+export interface ListCustomersQuery {
+  /** Page number (1-based). */
+  page: number;
+  /** Number of records returned per page. */
+  limit: number;
+  /** Free-text search across name, phone, code, email and contact person. */
+  search?: string;
+  /** Filter by customer status (Active / Inactive / Blocked). */
+  status?: CustomerStatus;
+  /** Filter by customer type. */
+  typeId?: string;
+  /** Filter by customer category. */
+  categoryId?: string;
+  /** Filter by customer tag. */
+  tagId?: string;
+  /** Filter by zone (locations master). */
+  zoneId?: string;
+  /** Filter by customer source (lead_sources master). */
+  sourceId?: string;
+  sortBy: CustomerSortBy;
+  sortOrder: CustomerSortOrder;
+}
+
+/** Tenant-scoped list filter handed to the repository. */
+export type CustomerListFilter = ListCustomersQuery & { organizationId: string };
+
+/**
+ * Request body for creating a customer (staff or lead conversion). Code
+ * (CUS00001 style), totalSpent and productsCount are never accepted - they
+ * are allocated/maintained by the system.
+ */
+export interface CreateCustomerInput {
+  /** Customer name (1–255 characters). */
+  name: string;
+  /** Contact phone (max 20 characters). */
+  phone: string;
+  contactPerson?: string | null;
+  email?: string | null;
+  whatsapp?: string | null;
+  gstin?: string | null;
+  /** Date of birth (unix seconds). */
+  dob?: number | null;
+  /** Memorable occasion label; required when specialDate is set. */
+  specialDay?: string | null;
+  /** Epoch date of the memorable occasion; requires specialDay. */
+  specialDate?: number | null;
+  notes?: string | null;
+  customerTypeId?: string | null;
+  customerCategoryId?: string | null;
+  customerTagId?: string | null;
+  /** Zone (locations master); required when mainArea is set. */
+  zoneId?: string | null;
+  /** One of the selected zone's main_areas. */
+  mainArea?: string | null;
+  /** Reuses the lead_sources master. */
+  customerSourceId?: string | null;
+  houseNumber?: string | null;
+  buildingName?: string | null;
+  landmark?: string | null;
+  addressArea?: string | null;
+  /** 6-digit Indian pincode. */
+  pincode?: string | null;
+  city?: string | null;
+  mapLink?: string | null;
+  address?: string | null;
+  /** Defaults to 'Active' when omitted. */
+  status?: CustomerStatus;
+  /** Converting lead, when the customer came from the CRM. */
+  sourceLeadId?: string | null;
+}
+
+/** Request body for editing a customer (all fields optional; null clears). */
+export interface UpdateCustomerInput {
+  name?: string;
+  phone?: string;
+  contactPerson?: string | null;
+  email?: string | null;
+  whatsapp?: string | null;
+  gstin?: string | null;
+  dob?: number | null;
+  specialDay?: string | null;
+  specialDate?: number | null;
+  notes?: string | null;
+  customerTypeId?: string | null;
+  customerCategoryId?: string | null;
+  customerTagId?: string | null;
+  zoneId?: string | null;
+  mainArea?: string | null;
+  customerSourceId?: string | null;
+  houseNumber?: string | null;
+  buildingName?: string | null;
+  landmark?: string | null;
+  addressArea?: string | null;
+  pincode?: string | null;
+  city?: string | null;
+  mapLink?: string | null;
+  address?: string | null;
+  status?: CustomerStatus;
+}
+
+/** Light reference to a customer master (type / category / tag / source). */
+export interface CustomerMasterRef {
+  id: string;
+  name: string;
+  color: string | null;
+}
+
+/** Zone reference resolved from the locations master. */
+export interface CustomerZoneRef {
+  id: string;
+  name: string;
+}
+
+/** Row returned by GET /api/customers. */
+export interface CustomerListDto {
+  id: string;
+  code: string;
+  name: string;
+  contactPerson: string | null;
+  phone: string;
+  whatsapp: string | null;
+  email: string | null;
+  city: string | null;
+  zoneId: string | null;
+  zoneName: string | null;
+  mainArea: string | null;
+  status: CustomerStatus;
+  totalSpent: number;
+  productsCount: number;
+  createdAt: number;
+}
+
+/** Paginated customer list (same envelope as the leads/masters lists). */
+export interface CustomerListResult {
+  totalPages: number;
+  totalElements: number;
+  pageOffset: number;
+  pageSize: number;
+  data: CustomerListDto[];
+}
+
+/** Full customer profile returned by create/update. */
+export interface CustomerDetailDto {
+  id: string;
+  code: string;
+  name: string;
+  contactPerson: string | null;
+  customerType: CustomerMasterRef | null;
+  customerCategory: CustomerMasterRef | null;
+  customerTag: CustomerMasterRef | null;
+  phone: string;
+  whatsapp: string | null;
+  email: string | null;
+  dob: number | null;
+  specialDay: string | null;
+  specialDate: number | null;
+  notes: string | null;
+  gstin: string | null;
+  zone: CustomerZoneRef | null;
+  mainArea: string | null;
+  customerSource: CustomerMasterRef | null;
+  houseNumber: string | null;
+  buildingName: string | null;
+  landmark: string | null;
+  addressArea: string | null;
+  pincode: string | null;
+  city: string | null;
+  mapLink: string | null;
+  address: string | null;
+  status: CustomerStatus;
+  sourceLeadId: string | null;
+  totalSpent: number;
+  productsCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CustomerStatusCount {
+  status: CustomerStatus;
+  count: number;
+}
+
+export interface CustomerTypeCount {
+  id: string;
+  name: string;
+  count: number;
+}
+
+/** Payload returned by GET /api/customers/stats. */
+export interface CustomerStats {
+  /** Non-deleted customers in the organization. */
+  total: number;
+  byStatus: CustomerStatusCount[];
+  byType: CustomerTypeCount[];
+  /** SUM(customers.total_spent) across non-deleted customers. */
+  totalSpent: number;
+  /** SUM(customers.products_count) across non-deleted customers. */
+  productsSold: number;
+  /** Customers created in the last 30 days. */
+  newThisMonth: number;
+}
+
+// ---------------------------------------------------------------------------
+// Zod schemas (runtime validation used by the validate() middleware)
+// ---------------------------------------------------------------------------
+
+const optionalNullableText = (max?: number) =>
+  max === undefined ? z.string().nullable().optional() : z.string().max(max).nullable().optional();
+
+const optionalNullableEpoch = z.number().int().min(0).nullable().optional();
+
+export const listCustomersQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).default(PAGINATION.DEFAULT_PAGE),
+    limit: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(PAGINATION.MAX_LIMIT)
+      .default(PAGINATION.DEFAULT_LIMIT),
+    search: z.string().min(1).max(255).optional(),
+    status: z.enum(['Active', 'Inactive', 'Blocked']).optional(),
+    typeId: z.string().uuid().optional(),
+    categoryId: z.string().uuid().optional(),
+    tagId: z.string().uuid().optional(),
+    zoneId: z.string().uuid().optional(),
+    sourceId: z.string().uuid().optional(),
+    sortBy: z.enum(['createdAt', 'name', 'code', 'totalSpent']).default('createdAt'),
+    sortOrder: z.enum(['asc', 'desc']).default('desc'),
+  })
+  .strict();
+
+export const createCustomerSchema: z.ZodType<CreateCustomerInput> = z
+  .object({
+    name: z.string().min(1, 'Customer name is required').max(255),
+    phone: z.string().min(1, 'Phone is required').max(20),
+    contactPerson: optionalNullableText(255),
+    email: optionalNullableText(255),
+    whatsapp: z.string().max(20).nullable().optional(),
+    gstin: z.string().max(15).nullable().optional(),
+    dob: optionalNullableEpoch,
+    specialDay: optionalNullableText(255),
+    specialDate: optionalNullableEpoch,
+    notes: optionalNullableText(),
+    customerTypeId: z.string().uuid().nullable().optional(),
+    customerCategoryId: z.string().uuid().nullable().optional(),
+    customerTagId: z.string().uuid().nullable().optional(),
+    zoneId: z.string().uuid().nullable().optional(),
+    mainArea: optionalNullableText(),
+    customerSourceId: z.string().uuid().nullable().optional(),
+    houseNumber: optionalNullableText(),
+    buildingName: optionalNullableText(),
+    landmark: optionalNullableText(),
+    addressArea: optionalNullableText(),
+    pincode: z
+      .string()
+      .regex(/^[0-9]{6}$/, 'Pincode must be exactly 6 digits')
+      .nullable()
+      .optional(),
+    city: optionalNullableText(),
+    mapLink: optionalNullableText(),
+    address: optionalNullableText(),
+    status: z.enum(['Active', 'Inactive', 'Blocked']).optional(),
+    sourceLeadId: z.string().uuid().nullable().optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.specialDate !== undefined && value.specialDate !== null && !value.specialDay) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['specialDay'],
+        message: 'specialDay is required when specialDate is set',
+      });
+    }
+    if (value.mainArea !== undefined && value.mainArea !== null && !value.zoneId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['zoneId'],
+        message: 'zoneId is required when mainArea is set',
+      });
+    }
+  }) as z.ZodType<CreateCustomerInput>;
+
+export const updateCustomerSchema: z.ZodType<UpdateCustomerInput> = z
+  .object({
+    name: z.string().min(1).max(255).optional(),
+    phone: z.string().min(1).max(20).optional(),
+    contactPerson: optionalNullableText(255),
+    email: optionalNullableText(255),
+    whatsapp: z.string().max(20).nullable().optional(),
+    gstin: z.string().max(15).nullable().optional(),
+    dob: optionalNullableEpoch,
+    specialDay: optionalNullableText(255),
+    specialDate: optionalNullableEpoch,
+    notes: optionalNullableText(),
+    customerTypeId: z.string().uuid().nullable().optional(),
+    customerCategoryId: z.string().uuid().nullable().optional(),
+    customerTagId: z.string().uuid().nullable().optional(),
+    zoneId: z.string().uuid().nullable().optional(),
+    mainArea: optionalNullableText(),
+    customerSourceId: z.string().uuid().nullable().optional(),
+    houseNumber: optionalNullableText(),
+    buildingName: optionalNullableText(),
+    landmark: optionalNullableText(),
+    addressArea: optionalNullableText(),
+    pincode: z
+      .string()
+      .regex(/^[0-9]{6}$/, 'Pincode must be exactly 6 digits')
+      .nullable()
+      .optional(),
+    city: optionalNullableText(),
+    mapLink: optionalNullableText(),
+    address: optionalNullableText(),
+    status: z.enum(['Active', 'Inactive', 'Blocked']).optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.specialDate !== undefined && value.specialDate !== null && !value.specialDay) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['specialDay'],
+        message: 'specialDay is required when specialDate is set',
+      });
+    }
+  }) as z.ZodType<UpdateCustomerInput>;
+
+export const customerIdParamsSchema = z
+  .object({
+    id: z.string().uuid('A valid customer id is required'),
+  })
+  .strict();
+
+/** Convenience barrel of all schemas used by the validation middleware. */
+export const customersSchemas = {
+  list: listCustomersQuerySchema,
+  create: createCustomerSchema,
+  update: updateCustomerSchema,
+  idParams: customerIdParamsSchema,
+} as const;

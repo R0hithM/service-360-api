@@ -1447,9 +1447,8 @@ CREATE INDEX IF NOT EXISTS idx_master_audit_log_performed_date    ON master_audi
 -- ---------------------------------------------------------------------------
 -- leads  (one row per inquiry; next_follow_up_at is denormalized from the open
 -- Scheduled row in lead_followups for list filters and the missed-follow-ups
--- KPI; converted_customer_id has no FK yet because a customers table is not
--- part of this schema - the application stores the UUID and the FK can be
--- added once the customers module lands)
+-- KPI; converted_customer_id references customers - the FK
+-- fk_leads_converted_customer is added in the Customers section below)
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS leads (
     lead_id                 UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1470,7 +1469,7 @@ CREATE TABLE IF NOT EXISTS leads (
     estimated_value         NUMERIC(12,2) NOT NULL DEFAULT 0,
     initial_note            TEXT,
     next_follow_up_at       BIGINT,
-    converted_customer_id  UUID,
+    converted_customer_id   UUID,
     converted_at            BIGINT,
     origin                  VARCHAR(20)  NOT NULL DEFAULT 'manual',
     is_deleted              BOOLEAN      NOT NULL DEFAULT FALSE,
@@ -1643,6 +1642,112 @@ CREATE INDEX IF NOT EXISTS idx_lead_value_adjustments_lead
 DROP TRIGGER IF EXISTS trg_lead_value_adjustments_ts ON lead_value_adjustments;
 CREATE TRIGGER trg_lead_value_adjustments_ts BEFORE INSERT OR UPDATE ON lead_value_adjustments
     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ===========================================================================
+-- Customers: converted leads plus directly-created customers. Free-form
+-- columns use TEXT (Postgres stores and queries TEXT and VARCHAR identically;
+-- VARCHAR(n) is reserved for real length rules such as phone/gstin).
+-- customer_code is the human-readable id shown in the UI (CUS00001 style,
+-- allocated from organization_code_sequences exactly like leads.code).
+-- zone_id references locations (Zone master) and main_area holds one of that
+-- zone's main_areas. customer_source_id reuses the lead_sources master.
+-- source_lead_id references the converting lead when the customer came from
+-- the CRM. total_spent / products_count are denormalized roll-ups maintained
+-- by the application on each completed sale. List views hide rows where
+-- is_deleted is TRUE. special_day/special_date store a memorable occasion
+-- (e.g. Anniversary) and its epoch date - both empty or day present.
+-- ===========================================================================
+CREATE TABLE IF NOT EXISTS customers (
+    customer_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id      UUID NOT NULL,
+    code                 VARCHAR(50)   NOT NULL,
+    name                 TEXT          NOT NULL,
+    contact_person       TEXT,
+    customer_type_id     UUID,
+    customer_category_id UUID,
+    customer_tag_id      UUID,
+    phone                VARCHAR(20)   NOT NULL,
+    whatsapp             VARCHAR(20),
+    email                TEXT,
+    dob                  BIGINT,
+    special_day          TEXT,
+    special_date         BIGINT,
+    notes                TEXT,
+    gstin                VARCHAR(15),
+    zone_id              UUID,
+    main_area            TEXT,
+    customer_source_id   UUID,
+    house_number         TEXT,
+    building_name        TEXT,
+    landmark             TEXT,
+    address_area         TEXT,
+    pincode              TEXT,
+    city                 TEXT,
+    map_link             TEXT,
+    address              TEXT,
+    status               TEXT          NOT NULL DEFAULT 'Active',
+    source_lead_id       UUID,
+    total_spent          NUMERIC(12,2) NOT NULL DEFAULT 0,
+    products_count       INTEGER       NOT NULL DEFAULT 0,
+    is_deleted           BOOLEAN       NOT NULL DEFAULT FALSE,
+    created_date         BIGINT        NOT NULL,
+    updated_date         BIGINT        NOT NULL,
+    created_by           UUID,
+    updated_by           UUID,
+    CHECK (total_spent    >= 0),
+    CHECK (products_count >= 0),
+    CHECK (status IN ('Active','Inactive','Blocked')),
+    CONSTRAINT ck_customers_special_day CHECK (
+        (special_day IS NULL AND special_date IS NULL)
+        OR special_day IS NOT NULL
+    ),
+    CONSTRAINT ck_customers_pincode CHECK (
+        pincode IS NULL OR pincode ~ '^[0-9]{6}$'
+    ),
+    CONSTRAINT fk_customers_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_customers_org_id   UNIQUE (organization_id, customer_id),
+    CONSTRAINT uq_customers_org_code UNIQUE (organization_id, customer_code),
+    CONSTRAINT fk_customers_customer_type FOREIGN KEY (organization_id, customer_type_id)
+        REFERENCES customer_types (organization_id, customer_type_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_customers_customer_category FOREIGN KEY (organization_id, customer_category_id)
+        REFERENCES customer_categories (organization_id, customer_category_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_customers_customer_tag FOREIGN KEY (organization_id, customer_tag_id)
+        REFERENCES customer_tags (organization_id, customer_tag_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_customers_zone FOREIGN KEY (organization_id, zone_id)
+        REFERENCES locations (organization_id, location_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_customers_customer_source FOREIGN KEY (organization_id, customer_source_id)
+        REFERENCES lead_sources (organization_id, lead_source_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_customers_source_lead FOREIGN KEY (organization_id, source_lead_id)
+        REFERENCES leads (organization_id, lead_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_customers_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_customers_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+-- RESTRICT on the composite FKs (not SET NULL) because Postgres SET NULL on a
+-- composite FK nulls every referencing column, which would violate the NOT
+-- NULL organization_id; both leads and customers soft-delete via is_deleted.
+CREATE INDEX IF NOT EXISTS idx_customers_organization_id ON customers (organization_id);
+CREATE INDEX IF NOT EXISTS idx_customers_org_created ON customers (organization_id, created_date DESC) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_customers_org_status   ON customers (organization_id, status) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_customers_org_phone    ON customers (organization_id, phone) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_customers_org_zone     ON customers (organization_id, zone_id) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_customers_org_source   ON customers (organization_id, customer_source_id) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_customers_source_lead  ON customers (source_lead_id) WHERE source_lead_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_customers_name_trgm    ON customers USING gin (name gin_trgm_ops);
+DROP TRIGGER IF EXISTS trg_customers_ts ON customers;
+CREATE TRIGGER trg_customers_ts BEFORE INSERT OR UPDATE ON customers
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- Land the deferred leads.converted_customer_id FK now that customers exists
+-- (guarded for re-runs). RESTRICT is deliberate - see the note above.
+ALTER TABLE leads
+    DROP CONSTRAINT IF EXISTS fk_leads_converted_customer;
+ALTER TABLE leads
+    ADD CONSTRAINT fk_leads_converted_customer
+        FOREIGN KEY (organization_id, converted_customer_id)
+        REFERENCES customers (organization_id, customer_id) ON DELETE RESTRICT;
 
 -- ===========================================================================
 -- Stored Procedure: seed default master rows for a newly-created organization.
@@ -2060,6 +2165,7 @@ BEGIN
     PERFORM fn_upsert_org_code_sequence(p_organization_id, 'warranties', 'WRT');
     PERFORM fn_upsert_org_code_sequence(p_organization_id, 'suppliers', 'SPL');
     PERFORM fn_upsert_org_code_sequence(p_organization_id, 'payment_modes', 'PMD');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'customers', 'CUS', 'customer_code');
 END;
 $$;
 
@@ -2100,6 +2206,7 @@ BEGIN
         PERFORM fn_upsert_org_code_sequence(r.organization_id, 'warranties', 'WRT');
         PERFORM fn_upsert_org_code_sequence(r.organization_id, 'suppliers', 'SPL');
         PERFORM fn_upsert_org_code_sequence(r.organization_id, 'payment_modes', 'PMD');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'customers', 'CUS');
     END LOOP;
 END $$;
 
