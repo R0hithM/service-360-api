@@ -1,6 +1,7 @@
 import { DataSource } from 'typeorm';
 import { env } from './env';
 import { AmcPlan } from '../models/entities/amc-plan';
+import { Customer } from '../models/entities/customer';
 import { Lead } from '../models/entities/lead';
 import { LeadFollowup } from '../models/entities/lead-followup';
 import { LeadLog } from '../models/entities/lead-log';
@@ -99,6 +100,7 @@ export const dbConfig = new DataSource({
     LeadFollowup,
     LeadLog,
     LeadValueAdjustment,
+    Customer,
   ],
   logging: false,
 });

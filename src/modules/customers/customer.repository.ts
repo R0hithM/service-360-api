@@ -1,0 +1,355 @@
+import { Service } from 'typedi';
+import { EntityManager, In } from 'typeorm';
+import { dbConfig } from '../../config/db';
+import { Customer } from '../../models/entities/customer';
+import { Lead } from '../../models/entities/lead';
+import { LeadSource } from '../../models/entities/lead-source';
+import { Location } from '../../models/entities/location';
+import { CustomerCategory, CustomerTag, CustomerType } from '../../models/entities/simple-masters';
+import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
+import { CustomerListFilter } from './customers.schema';
+
+/** Customer codes (CUS00001 style) are allocated per organization. */
+const CUSTOMER_CODE_PREFIX = 'CUS';
+const CUSTOMER_TABLE = 'customers';
+const SECONDS_PER_DAY = 86_400;
+
+const SORT_COLUMNS: Record<string, string> = {
+  createdAt: 'c.createdDate',
+  name: 'c.name',
+  code: 'c.code',
+  totalSpent: 'c.totalSpent',
+};
+
+/** Fully-validated create payload handed to create(); nulls normalized. */
+export interface CreateCustomerRow {
+  name: string;
+  phone: string;
+  contactPerson: string | null;
+  email: string | null;
+  whatsapp: string | null;
+  gstin: string | null;
+  dob: number | null;
+  specialDay: string | null;
+  specialDate: number | null;
+  notes: string | null;
+  customerTypeId: string | null;
+  customerCategoryId: string | null;
+  customerTagId: string | null;
+  zoneId: string | null;
+  mainArea: string | null;
+  customerSourceId: string | null;
+  houseNumber: string | null;
+  buildingName: string | null;
+  landmark: string | null;
+  addressArea: string | null;
+  pincode: string | null;
+  city: string | null;
+  mapLink: string | null;
+  address: string | null;
+  status: string;
+  sourceLeadId: string | null;
+}
+
+/** Raw aggregates for GET /api/customers/stats. */
+export interface CustomerStatsRaw {
+  total: number;
+  totalSpent: number;
+  productsSold: number;
+  newThisMonth: number;
+  statusCounts: Map<string, number>;
+  typeCounts: Array<{ id: string; name: string; count: number }>;
+}
+
+@Service()
+export class CustomerRepository {
+  // -------------------------------------------------------------- list + stats
+
+  async list(filter: CustomerListFilter): Promise<{ rows: Customer[]; total: number }> {
+    const qb = dbConfig
+      .getRepository(Customer)
+      .createQueryBuilder('c')
+      .where('c.organizationId = :organizationId', { organizationId: filter.organizationId })
+      .andWhere('c.isDeleted = false');
+
+    if (filter.search) {
+      qb.andWhere(
+        `(
+          c.name ILIKE :search
+          OR c.phone ILIKE :search
+          OR c.code ILIKE :search
+          OR c.email ILIKE :search
+          OR c.contactPerson ILIKE :search
+        )`,
+        { search: `%${filter.search}%` },
+      );
+    }
+
+    if (filter.status) {
+      qb.andWhere('c.status = :status', { status: filter.status });
+    }
+    if (filter.typeId) {
+      qb.andWhere('c.customerTypeId = :typeId', { typeId: filter.typeId });
+    }
+    if (filter.categoryId) {
+      qb.andWhere('c.customerCategoryId = :categoryId', { categoryId: filter.categoryId });
+    }
+    if (filter.tagId) {
+      qb.andWhere('c.customerTagId = :tagId', { tagId: filter.tagId });
+    }
+    if (filter.zoneId) {
+      qb.andWhere('c.zoneId = :zoneId', { zoneId: filter.zoneId });
+    }
+    if (filter.sourceId) {
+      qb.andWhere('c.customerSourceId = :sourceId', { sourceId: filter.sourceId });
+    }
+
+    qb.orderBy(
+      SORT_COLUMNS[filter.sortBy] ?? SORT_COLUMNS.createdAt,
+      filter.sortOrder === 'asc' ? 'ASC' : 'DESC',
+    );
+
+    const total = await qb.getCount();
+    const rows = await qb
+      .skip((filter.page - 1) * filter.limit)
+      .take(filter.limit)
+      .getMany();
+
+    return { rows, total };
+  }
+
+  /** Raw counts for GET /api/customers/stats (excludes soft-deleted rows). */
+  async statsRaw(organizationId: string): Promise<CustomerStatsRaw> {
+    const monthStart =
+      Math.floor(Date.now() / (SECONDS_PER_DAY * 1000)) * SECONDS_PER_DAY - 29 * SECONDS_PER_DAY;
+
+    const totals = (await dbConfig
+      .getRepository(Customer)
+      .createQueryBuilder('c')
+      .select('COUNT(*)', 'total')
+      .addSelect('COALESCE(SUM(c.totalSpent), 0)', 'totalSpent')
+      .addSelect('COALESCE(SUM(c.productsCount), 0)', 'productsSold')
+      .addSelect('COUNT(*) FILTER (WHERE c.createdDate >= :monthStart)', 'newThisMonth')
+      .where('c.organizationId = :organizationId', { organizationId })
+      .andWhere('c.isDeleted = false')
+      .setParameters({ monthStart })
+      .getRawOne()) as Record<string, string | number | null>;
+
+    const statusRows = (await dbConfig
+      .getRepository(Customer)
+      .createQueryBuilder('c')
+      .select('c.status', 'status')
+      .addSelect('COUNT(*)', 'count')
+      .where('c.organizationId = :organizationId', { organizationId })
+      .andWhere('c.isDeleted = false')
+      .groupBy('c.status')
+      .getRawMany()) as Array<Record<string, string | number>>;
+
+    const typeRows = (await dbConfig
+      .getRepository(Customer)
+      .createQueryBuilder('c')
+      .innerJoin(CustomerType, 't', 't.customerTypeId = c.customerTypeId')
+      .select('t.customerTypeId', 'id')
+      .addSelect('t.name', 'name')
+      .addSelect('t.displayOrder', 'displayOrder')
+      .addSelect('COUNT(*)', 'count')
+      .where('c.organizationId = :organizationId', { organizationId })
+      .andWhere('c.isDeleted = false')
+      .groupBy('t.customerTypeId')
+      .addGroupBy('t.name')
+      .addGroupBy('t.displayOrder')
+      .orderBy('t.displayOrder', 'ASC')
+      .getRawMany()) as Array<Record<string, string | number>>;
+
+    const statusCounts = new Map<string, number>();
+    for (const row of statusRows) {
+      statusCounts.set(String(row.status), Number(row.count));
+    }
+
+    return {
+      total: Number(totals?.total ?? 0),
+      totalSpent: Number(totals?.totalSpent ?? 0),
+      productsSold: Number(totals?.productsSold ?? 0),
+      newThisMonth: Number(totals?.newThisMonth ?? 0),
+      statusCounts,
+      typeCounts: typeRows.map((row) => ({
+        id: String(row.id),
+        name: String(row.name),
+        count: Number(row.count),
+      })),
+    };
+  }
+
+  // ------------------------------------------------------------------ lookups
+
+  /** Existing customer row (deleted rows included so callers can decide). */
+  async findById(organizationId: string, customerId: string): Promise<Customer | null> {
+    return dbConfig.getRepository(Customer).findOneBy({ organizationId, customerId });
+  }
+
+  async findType(organizationId: string, customerTypeId: string): Promise<CustomerType | null> {
+    return dbConfig.getRepository(CustomerType).findOneBy({ organizationId, customerTypeId });
+  }
+
+  async findCategory(
+    organizationId: string,
+    customerCategoryId: string,
+  ): Promise<CustomerCategory | null> {
+    return dbConfig
+      .getRepository(CustomerCategory)
+      .findOneBy({ organizationId, customerCategoryId });
+  }
+
+  async findTag(organizationId: string, customerTagId: string): Promise<CustomerTag | null> {
+    return dbConfig.getRepository(CustomerTag).findOneBy({ organizationId, customerTagId });
+  }
+
+  async findZone(organizationId: string, zoneId: string): Promise<Location | null> {
+    return dbConfig.getRepository(Location).findOneBy({ organizationId, locationId: zoneId });
+  }
+
+  /** Zone (locations) rows referenced by a page of customers, for list DTOs. */
+  async findZoneNames(organizationId: string, zoneIds: string[]): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    const unique = [...new Set(zoneIds)];
+    if (unique.length === 0) {
+      return map;
+    }
+    const rows = await dbConfig
+      .getRepository(Location)
+      .find({ where: { organizationId, locationId: In(unique) } });
+    for (const row of rows) {
+      map.set(row.locationId, row.name);
+    }
+    return map;
+  }
+
+  async findSource(organizationId: string, customerSourceId: string): Promise<LeadSource | null> {
+    return dbConfig
+      .getRepository(LeadSource)
+      .findOneBy({ organizationId, leadSourceId: customerSourceId });
+  }
+
+  /** Converting lead referenced by source_lead_id (any state, same tenant). */
+  async findSourceLead(organizationId: string, leadId: string): Promise<Lead | null> {
+    return dbConfig.getRepository(Lead).findOneBy({ organizationId, leadId });
+  }
+
+  // ------------------------------------------------------------------- writes
+
+  /**
+   * Creates the customer in a single transaction. The code (CUS00001 style) is
+   * allocated from organization_code_sequences with a row lock, exactly like
+   * the masters and leads.
+   */
+  async create(
+    organizationId: string,
+    userId: string,
+    now: number,
+    row: CreateCustomerRow,
+  ): Promise<Customer> {
+    return dbConfig.transaction(async (manager) => {
+      const code = await this.allocateNextCustomerCode(manager, organizationId, now);
+
+      return manager.getRepository(Customer).save(
+        manager.getRepository(Customer).create({
+          organizationId,
+          code,
+          name: row.name,
+          phone: row.phone,
+          contactPerson: row.contactPerson,
+          email: row.email,
+          whatsapp: row.whatsapp,
+          gstin: row.gstin,
+          dob: row.dob,
+          specialDay: row.specialDay,
+          specialDate: row.specialDate,
+          notes: row.notes,
+          customerTypeId: row.customerTypeId,
+          customerCategoryId: row.customerCategoryId,
+          customerTagId: row.customerTagId,
+          zoneId: row.zoneId,
+          mainArea: row.mainArea,
+          customerSourceId: row.customerSourceId,
+          houseNumber: row.houseNumber,
+          buildingName: row.buildingName,
+          landmark: row.landmark,
+          addressArea: row.addressArea,
+          pincode: row.pincode,
+          city: row.city,
+          mapLink: row.mapLink,
+          address: row.address,
+          status: row.status,
+          sourceLeadId: row.sourceLeadId,
+          totalSpent: 0,
+          productsCount: 0,
+          isDeleted: false,
+          createdDate: now,
+          updatedDate: now,
+          createdBy: userId,
+          updatedBy: userId,
+        }),
+      );
+    });
+  }
+
+  /** Applies a partial profile patch (updated_date is set by the DB trigger). */
+  async update(
+    organizationId: string,
+    userId: string,
+    customerId: string,
+    patch: Partial<Customer>,
+  ): Promise<void> {
+    await dbConfig
+      .getRepository(Customer)
+      .update({ organizationId, customerId }, { ...patch, updatedBy: userId });
+  }
+
+  /** Soft delete (sets is_deleted so list/detail endpoints hide the row). */
+  async softDelete(organizationId: string, userId: string, customerId: string): Promise<void> {
+    await dbConfig
+      .getRepository(Customer)
+      .update({ organizationId, customerId }, { isDeleted: true, updatedBy: userId });
+  }
+
+  /**
+   * Reserves the next org-scoped customer code inside the caller's transaction
+   * (row lock on organization_code_sequences).
+   */
+  private async allocateNextCustomerCode(
+    manager: EntityManager,
+    organizationId: string,
+    now: number,
+  ): Promise<string> {
+    await manager
+      .createQueryBuilder()
+      .insert()
+      .into(OrganizationCodeSequence)
+      .values({
+        organizationId,
+        masterTable: CUSTOMER_TABLE,
+        codePrefix: CUSTOMER_CODE_PREFIX,
+        lastNumber: 0,
+        createdDate: now,
+        updatedDate: now,
+      })
+      .orIgnore()
+      .execute();
+
+    const seq = await manager
+      .getRepository(OrganizationCodeSequence)
+      .createQueryBuilder('s')
+      .setLock('pessimistic_write')
+      .where('s.organizationId = :organizationId', { organizationId })
+      .andWhere('s.masterTable = :masterTable', { masterTable: CUSTOMER_TABLE })
+      .getOneOrFail();
+
+    const nextNumber = seq.lastNumber + 1;
+    seq.lastNumber = nextNumber;
+    seq.codePrefix = CUSTOMER_CODE_PREFIX;
+    seq.updatedDate = now;
+    await manager.save(seq);
+
+    return `${CUSTOMER_CODE_PREFIX}${String(nextNumber).padStart(5, '0')}`;
+  }
+}

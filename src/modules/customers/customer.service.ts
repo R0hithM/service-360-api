@@ -1,0 +1,386 @@
+import { Service } from 'typedi';
+import { ApiError } from '../../models/api-error';
+import { Customer } from '../../models/entities/customer';
+import { Location } from '../../models/entities/location';
+import { CustomerCategory, CustomerTag, CustomerType } from '../../models/entities/simple-masters';
+import { unixSeconds } from '../../utils/unix-time';
+import { CreateCustomerRow, CustomerRepository } from './customer.repository';
+import {
+  CreateCustomerInput,
+  CustomerDetailDto,
+  CustomerListDto,
+  CustomerListFilter,
+  CustomerListResult,
+  CustomerStats,
+  CustomerStatus,
+  UpdateCustomerInput,
+} from './customers.schema';
+
+const CUSTOMER_STATUSES: CustomerStatus[] = ['Active', 'Inactive', 'Blocked'];
+
+@Service()
+export class CustomerService {
+  constructor(private readonly customerRepository: CustomerRepository) {}
+
+  /** Paginated, filterable customer list for the caller's organization. */
+  async list(filter: CustomerListFilter): Promise<CustomerListResult> {
+    const { rows, total } = await this.customerRepository.list(filter);
+
+    const zoneNames = await this.customerRepository.findZoneNames(
+      filter.organizationId,
+      rows.map((customer) => customer.zoneId).filter((zoneId): zoneId is string => zoneId !== null),
+    );
+
+    return {
+      totalPages: total === 0 ? 0 : Math.ceil(total / filter.limit),
+      totalElements: total,
+      pageOffset: filter.page,
+      pageSize: filter.limit,
+      data: rows.map((customer) => this.toListDto(customer, zoneNames)),
+    };
+  }
+
+  /** Aggregate customer KPIs: total, per-status, per-type, spend and recency. */
+  async stats(organizationId: string): Promise<CustomerStats> {
+    const raw = await this.customerRepository.statsRaw(organizationId);
+    return {
+      total: raw.total,
+      byStatus: CUSTOMER_STATUSES.map((status) => ({
+        status,
+        count: raw.statusCounts.get(status) ?? 0,
+      })),
+      byType: raw.typeCounts,
+      totalSpent: raw.totalSpent,
+      productsSold: raw.productsSold,
+      newThisMonth: raw.newThisMonth,
+    };
+  }
+
+  /** Creates a customer (staff or lead conversion) after validating all refs. */
+  async create(
+    input: CreateCustomerInput,
+    organizationId: string,
+    userId: string,
+  ): Promise<CustomerDetailDto> {
+    const scope = 'Customers.create';
+
+    await this.requireType(scope, organizationId, input.customerTypeId);
+    await this.requireCategory(scope, organizationId, input.customerCategoryId);
+    await this.requireTag(scope, organizationId, input.customerTagId);
+    await this.requireZone(scope, organizationId, input.zoneId, input.mainArea ?? null);
+    await this.requireSource(scope, organizationId, input.customerSourceId);
+
+    if (input.sourceLeadId) {
+      const lead = await this.customerRepository.findSourceLead(organizationId, input.sourceLeadId);
+      if (!lead) {
+        throw new ApiError(scope, 'Source lead not found for this organization');
+      }
+    }
+
+    const customer = await this.customerRepository.create(organizationId, userId, unixSeconds(), {
+      name: input.name,
+      phone: input.phone,
+      contactPerson: input.contactPerson ?? null,
+      email: input.email ?? null,
+      whatsapp: input.whatsapp ?? null,
+      gstin: input.gstin ?? null,
+      dob: input.dob ?? null,
+      specialDay: input.specialDay ?? null,
+      specialDate: input.specialDate ?? null,
+      notes: input.notes ?? null,
+      customerTypeId: input.customerTypeId ?? null,
+      customerCategoryId: input.customerCategoryId ?? null,
+      customerTagId: input.customerTagId ?? null,
+      zoneId: input.zoneId ?? null,
+      mainArea: input.mainArea ?? null,
+      customerSourceId: input.customerSourceId ?? null,
+      houseNumber: input.houseNumber ?? null,
+      buildingName: input.buildingName ?? null,
+      landmark: input.landmark ?? null,
+      addressArea: input.addressArea ?? null,
+      pincode: input.pincode ?? null,
+      city: input.city ?? null,
+      mapLink: input.mapLink ?? null,
+      address: input.address ?? null,
+      status: input.status ?? 'Active',
+      sourceLeadId: input.sourceLeadId ?? null,
+    } satisfies CreateCustomerRow);
+
+    return this.buildDetail(customer, organizationId);
+  }
+
+  /** Partial profile edit; validates every changed reference before patching. */
+  async update(
+    customerId: string,
+    input: UpdateCustomerInput,
+    organizationId: string,
+    userId: string,
+  ): Promise<CustomerDetailDto> {
+    const scope = 'Customers.update';
+    const customer = await this.requireCustomer(scope, organizationId, customerId);
+
+    const patch: Partial<Customer> = {};
+
+    if (input.name !== undefined) patch.name = input.name;
+    if (input.phone !== undefined) patch.phone = input.phone;
+    if (input.contactPerson !== undefined) patch.contactPerson = input.contactPerson ?? null;
+    if (input.email !== undefined) patch.email = input.email ?? null;
+    if (input.whatsapp !== undefined) patch.whatsapp = input.whatsapp ?? null;
+    if (input.gstin !== undefined) patch.gstin = input.gstin ?? null;
+    if (input.dob !== undefined) patch.dob = input.dob ?? null;
+    if (input.notes !== undefined) patch.notes = input.notes ?? null;
+    if (input.houseNumber !== undefined) patch.houseNumber = input.houseNumber ?? null;
+    if (input.buildingName !== undefined) patch.buildingName = input.buildingName ?? null;
+    if (input.landmark !== undefined) patch.landmark = input.landmark ?? null;
+    if (input.addressArea !== undefined) patch.addressArea = input.addressArea ?? null;
+    if (input.pincode !== undefined) patch.pincode = input.pincode ?? null;
+    if (input.city !== undefined) patch.city = input.city ?? null;
+    if (input.mapLink !== undefined) patch.mapLink = input.mapLink ?? null;
+    if (input.address !== undefined) patch.address = input.address ?? null;
+    if (input.status !== undefined) patch.status = input.status;
+
+    // special_day/special_date cross rule against the effective values.
+    if (input.specialDay !== undefined || input.specialDate !== undefined) {
+      const effectiveDay = input.specialDay !== undefined ? input.specialDay : customer.specialDay;
+      const effectiveDate =
+        input.specialDate !== undefined ? input.specialDate : customer.specialDate;
+      if (effectiveDate !== null && !effectiveDay) {
+        throw new ApiError(scope, 'specialDay is required when specialDate is set');
+      }
+      if (input.specialDay !== undefined) patch.specialDay = input.specialDay ?? null;
+      if (input.specialDate !== undefined) patch.specialDate = input.specialDate ?? null;
+    }
+
+    if (input.customerTypeId !== undefined) {
+      await this.requireType(scope, organizationId, input.customerTypeId);
+      patch.customerTypeId = input.customerTypeId ?? null;
+    }
+    if (input.customerCategoryId !== undefined) {
+      await this.requireCategory(scope, organizationId, input.customerCategoryId);
+      patch.customerCategoryId = input.customerCategoryId ?? null;
+    }
+    if (input.customerTagId !== undefined) {
+      await this.requireTag(scope, organizationId, input.customerTagId);
+      patch.customerTagId = input.customerTagId ?? null;
+    }
+    if (input.customerSourceId !== undefined) {
+      await this.requireSource(scope, organizationId, input.customerSourceId);
+      patch.customerSourceId = input.customerSourceId ?? null;
+    }
+
+    // zone/main_area are validated together against the effective pair so a
+    // mainArea-only patch is checked against the customer's current zone.
+    if (input.zoneId !== undefined || input.mainArea !== undefined) {
+      const effectiveZoneId = input.zoneId !== undefined ? input.zoneId : customer.zoneId;
+      const effectiveMainArea = input.mainArea !== undefined ? input.mainArea : customer.mainArea;
+      if (effectiveMainArea && !effectiveZoneId) {
+        throw new ApiError(scope, 'zoneId is required when mainArea is set');
+      }
+      await this.requireZone(scope, organizationId, effectiveZoneId, effectiveMainArea);
+      if (input.zoneId !== undefined) patch.zoneId = input.zoneId ?? null;
+      if (input.mainArea !== undefined) patch.mainArea = input.mainArea ?? null;
+    }
+
+    if (Object.keys(patch).length > 0) {
+      await this.customerRepository.update(organizationId, userId, customerId, patch);
+    }
+
+    const updated = await this.customerRepository.findById(organizationId, customerId);
+    if (!updated) {
+      throw new ApiError(scope, 'Customer not found');
+    }
+    return this.buildDetail(updated, organizationId);
+  }
+
+  /** Soft delete - hides the customer from all list endpoints. */
+  async softDelete(
+    customerId: string,
+    organizationId: string,
+    userId: string,
+  ): Promise<{ success: boolean }> {
+    const scope = 'Customers.softDelete';
+    await this.requireCustomer(scope, organizationId, customerId);
+    await this.customerRepository.softDelete(organizationId, userId, customerId);
+    return { success: true };
+  }
+
+  // ------------------------------------------------------------ guard helpers
+
+  /** Existing, non-deleted customer or 404. */
+  private async requireCustomer(
+    scope: string,
+    organizationId: string,
+    customerId: string,
+  ): Promise<Customer> {
+    const customer = await this.customerRepository.findById(organizationId, customerId);
+    if (!customer || customer.isDeleted) {
+      throw new ApiError(scope, 'Customer not found');
+    }
+    return customer;
+  }
+
+  private async requireType(
+    scope: string,
+    organizationId: string,
+    customerTypeId: string | null | undefined,
+  ): Promise<CustomerType | null> {
+    if (!customerTypeId) {
+      return null;
+    }
+    const type = await this.customerRepository.findType(organizationId, customerTypeId);
+    if (!type || !type.isActive) {
+      throw new ApiError(scope, 'Customer type not found for this organization');
+    }
+    return type;
+  }
+
+  private async requireCategory(
+    scope: string,
+    organizationId: string,
+    customerCategoryId: string | null | undefined,
+  ): Promise<CustomerCategory | null> {
+    if (!customerCategoryId) {
+      return null;
+    }
+    const category = await this.customerRepository.findCategory(organizationId, customerCategoryId);
+    if (!category || !category.isActive) {
+      throw new ApiError(scope, 'Customer category not found for this organization');
+    }
+    return category;
+  }
+
+  private async requireTag(
+    scope: string,
+    organizationId: string,
+    customerTagId: string | null | undefined,
+  ): Promise<CustomerTag | null> {
+    if (!customerTagId) {
+      return null;
+    }
+    const tag = await this.customerRepository.findTag(organizationId, customerTagId);
+    if (!tag || !tag.isActive) {
+      throw new ApiError(scope, 'Customer tag not found for this organization');
+    }
+    return tag;
+  }
+
+  /**
+   * Zone (locations master) existence + mainArea membership. mainArea must be
+   * one of the zone's main_areas when the zone defines any.
+   */
+  private async requireZone(
+    scope: string,
+    organizationId: string,
+    zoneId: string | null | undefined,
+    mainArea: string | null | undefined,
+  ): Promise<Location | null> {
+    if (!zoneId) {
+      return null;
+    }
+    const zone = await this.customerRepository.findZone(organizationId, zoneId);
+    if (!zone || !zone.isActive) {
+      throw new ApiError(scope, 'Zone not found for this organization');
+    }
+    if (mainArea && zone.mainAreas && !zone.mainAreas.includes(mainArea)) {
+      throw new ApiError(scope, `mainArea "${mainArea}" is not part of zone ${zone.name}`);
+    }
+    return zone;
+  }
+
+  private async requireSource(
+    scope: string,
+    organizationId: string,
+    customerSourceId: string | null | undefined,
+  ): Promise<void> {
+    if (!customerSourceId) {
+      return;
+    }
+    const source = await this.customerRepository.findSource(organizationId, customerSourceId);
+    if (!source || !source.isActive) {
+      throw new ApiError(scope, 'Customer source not found for this organization');
+    }
+  }
+
+  // ------------------------------------------------------------------ mappers
+
+  private toListDto(customer: Customer, zoneNames: Map<string, string>): CustomerListDto {
+    return {
+      id: customer.customerId,
+      code: customer.code,
+      name: customer.name,
+      contactPerson: customer.contactPerson,
+      phone: customer.phone,
+      whatsapp: customer.whatsapp,
+      email: customer.email,
+      city: customer.city,
+      zoneId: customer.zoneId,
+      zoneName: customer.zoneId ? (zoneNames.get(customer.zoneId) ?? null) : null,
+      mainArea: customer.mainArea,
+      status: customer.status as CustomerStatus,
+      totalSpent: customer.totalSpent,
+      productsCount: customer.productsCount,
+      createdAt: customer.createdDate,
+    };
+  }
+
+  /** Resolves the master references and maps the full profile. */
+  private async buildDetail(
+    customer: Customer,
+    organizationId: string,
+  ): Promise<CustomerDetailDto> {
+    const [type, category, tag, zone, source] = await Promise.all([
+      customer.customerTypeId
+        ? this.customerRepository.findType(organizationId, customer.customerTypeId)
+        : null,
+      customer.customerCategoryId
+        ? this.customerRepository.findCategory(organizationId, customer.customerCategoryId)
+        : null,
+      customer.customerTagId
+        ? this.customerRepository.findTag(organizationId, customer.customerTagId)
+        : null,
+      customer.zoneId ? this.customerRepository.findZone(organizationId, customer.zoneId) : null,
+      customer.customerSourceId
+        ? this.customerRepository.findSource(organizationId, customer.customerSourceId)
+        : null,
+    ]);
+
+    return {
+      id: customer.customerId,
+      code: customer.code,
+      name: customer.name,
+      contactPerson: customer.contactPerson,
+      customerType: type ? { id: type.customerTypeId, name: type.name, color: type.color } : null,
+      customerCategory: category
+        ? { id: category.customerCategoryId, name: category.name, color: category.color }
+        : null,
+      customerTag: tag ? { id: tag.customerTagId, name: tag.name, color: tag.color } : null,
+      phone: customer.phone,
+      whatsapp: customer.whatsapp,
+      email: customer.email,
+      dob: customer.dob,
+      specialDay: customer.specialDay,
+      specialDate: customer.specialDate,
+      notes: customer.notes,
+      gstin: customer.gstin,
+      zone: zone ? { id: zone.locationId, name: zone.name } : null,
+      mainArea: customer.mainArea,
+      customerSource: source
+        ? { id: source.leadSourceId, name: source.name, color: source.color }
+        : null,
+      houseNumber: customer.houseNumber,
+      buildingName: customer.buildingName,
+      landmark: customer.landmark,
+      addressArea: customer.addressArea,
+      pincode: customer.pincode,
+      city: customer.city,
+      mapLink: customer.mapLink,
+      address: customer.address,
+      status: customer.status as CustomerStatus,
+      sourceLeadId: customer.sourceLeadId,
+      totalSpent: customer.totalSpent,
+      productsCount: customer.productsCount,
+      createdAt: customer.createdDate,
+      updatedAt: customer.updatedDate,
+    };
+  }
+}
