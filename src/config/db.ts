@@ -15,6 +15,8 @@ import { OrganizationCodeSequence } from '../models/entities/organization-code-s
 import { PaymentMode } from '../models/entities/payment-mode';
 import { Permission } from '../models/entities/permission';
 import { Product } from '../models/entities/product';
+import { Quotation } from '../models/entities/quotation';
+import { QuotationItem } from '../models/entities/quotation-item';
 import { Role } from '../models/entities/role';
 import { RolePermission } from '../models/entities/role-permission';
 import {
@@ -101,6 +103,8 @@ export const dbConfig = new DataSource({
     LeadLog,
     LeadValueAdjustment,
     Customer,
+    Quotation,
+    QuotationItem,
   ],
   logging: false,
 });
