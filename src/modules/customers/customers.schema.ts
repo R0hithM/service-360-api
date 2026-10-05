@@ -125,24 +125,12 @@ export interface CustomerZoneRef {
   name: string;
 }
 
-/** Row returned by GET /api/customers. */
-export interface CustomerListDto {
-  id: string;
-  code: string;
-  name: string;
-  contactPerson: string | null;
-  phone: string;
-  whatsapp: string | null;
-  email: string | null;
-  city: string | null;
-  zoneId: string | null;
-  zoneName: string | null;
-  mainArea: string | null;
-  status: CustomerStatus;
-  totalSpent: number;
-  productsCount: number;
-  createdAt: number;
-}
+/**
+ * Row returned by GET /api/customers. The list returns the full profile (same
+ * shape as the detail response) with all master references resolved via typeorm
+ * relations, so nothing is missing from list rows.
+ */
+export interface CustomerListDto extends CustomerDetailDto {}
 
 /** Paginated customer list (same envelope as the leads/masters lists). */
 export interface CustomerListResult {

@@ -1,4 +1,7 @@
-import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
+import { Column, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
+import { LeadSource } from './lead-source';
+import { Location } from './location';
+import { CustomerCategory, CustomerTag, CustomerType } from './simple-masters';
 import { requiredNumericTransformer } from '../../utils/numeric';
 import { unixTimestampTransformer } from '../../utils/unix-time';
 
@@ -40,11 +43,26 @@ export class Customer {
   @Column({ type: 'uuid', name: 'customer_type_id', nullable: true })
   customerTypeId!: string | null;
 
+  /** customer_types master row backing customer_type_id (eager-loaded for DTOs). */
+  @ManyToOne(() => CustomerType, { createForeignKeyConstraints: false })
+  @JoinColumn({ name: 'customer_type_id' })
+  customerType?: CustomerType | null;
+
   @Column({ type: 'uuid', name: 'customer_category_id', nullable: true })
   customerCategoryId!: string | null;
 
+  /** customer_categories master row backing customer_category_id. */
+  @ManyToOne(() => CustomerCategory, { createForeignKeyConstraints: false })
+  @JoinColumn({ name: 'customer_category_id' })
+  customerCategory?: CustomerCategory | null;
+
   @Column({ type: 'uuid', name: 'customer_tag_id', nullable: true })
   customerTagId!: string | null;
+
+  /** customer_tags master row backing customer_tag_id. */
+  @ManyToOne(() => CustomerTag, { createForeignKeyConstraints: false })
+  @JoinColumn({ name: 'customer_tag_id' })
+  customerTag?: CustomerTag | null;
 
   @Column({ type: 'varchar', length: 20 })
   phone!: string;
@@ -78,11 +96,21 @@ export class Customer {
   @Column({ type: 'uuid', name: 'zone_id', nullable: true })
   zoneId!: string | null;
 
+  /** locations (Zone master) row backing zone_id. */
+  @ManyToOne(() => Location, { createForeignKeyConstraints: false })
+  @JoinColumn({ name: 'zone_id' })
+  zone?: Location | null;
+
   @Column({ type: 'text', name: 'main_area', nullable: true })
   mainArea!: string | null;
 
   @Column({ type: 'uuid', name: 'customer_source_id', nullable: true })
   customerSourceId!: string | null;
+
+  /** lead_sources master row backing customer_source_id (reused as customer source). */
+  @ManyToOne(() => LeadSource, { createForeignKeyConstraints: false })
+  @JoinColumn({ name: 'customer_source_id' })
+  customerSource?: LeadSource | null;
 
   @Column({ type: 'text', name: 'house_number', nullable: true })
   houseNumber!: string | null;

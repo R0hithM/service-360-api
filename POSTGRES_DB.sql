@@ -1707,7 +1707,7 @@ CREATE TABLE IF NOT EXISTS customers (
     CONSTRAINT fk_customers_organization FOREIGN KEY (organization_id)
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT uq_customers_org_id   UNIQUE (organization_id, customer_id),
-    CONSTRAINT uq_customers_org_code UNIQUE (organization_id, customer_code),
+    CONSTRAINT uq_customers_org_code UNIQUE (organization_id, code),
     CONSTRAINT fk_customers_customer_type FOREIGN KEY (organization_id, customer_type_id)
         REFERENCES customer_types (organization_id, customer_type_id) ON DELETE RESTRICT,
     CONSTRAINT fk_customers_customer_category FOREIGN KEY (organization_id, customer_category_id)
@@ -2165,7 +2165,7 @@ BEGIN
     PERFORM fn_upsert_org_code_sequence(p_organization_id, 'warranties', 'WRT');
     PERFORM fn_upsert_org_code_sequence(p_organization_id, 'suppliers', 'SPL');
     PERFORM fn_upsert_org_code_sequence(p_organization_id, 'payment_modes', 'PMD');
-    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'customers', 'CUS', 'customer_code');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'customers', 'CUS', 'code');
 END;
 $$;
 

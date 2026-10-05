@@ -1,5 +1,5 @@
 import { Service } from 'typedi';
-import { EntityManager, In } from 'typeorm';
+import { EntityManager, FindOptionsOrder, FindOptionsRelations, FindOptionsWhere } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { Customer } from '../../models/entities/customer';
 import { Lead } from '../../models/entities/lead';
@@ -19,6 +19,23 @@ const SORT_COLUMNS: Record<string, string> = {
   name: 'c.name',
   code: 'c.code',
   totalSpent: 'c.totalSpent',
+};
+
+/** Master relations eager-loaded for every list row / detail response. */
+const CUSTOMER_RELATIONS: FindOptionsRelations<Customer> = {
+  customerType: true,
+  customerCategory: true,
+  customerTag: true,
+  zone: true,
+  customerSource: true,
+};
+
+/** Entity property names accepted by find options order (no alias prefix). */
+const SORT_FIELDS: Record<string, keyof Customer> = {
+  createdAt: 'createdDate',
+  name: 'name',
+  code: 'code',
+  totalSpent: 'totalSpent',
 };
 
 /** Fully-validated create payload handed to create(); nulls normalized. */
@@ -66,14 +83,57 @@ export class CustomerRepository {
   // -------------------------------------------------------------- list + stats
 
   async list(filter: CustomerListFilter): Promise<{ rows: Customer[]; total: number }> {
+    // Free-text search ORs five ILIKE columns, which find options cannot
+    // express - only that path needs the query builder.
+    if (filter.search) {
+      return this.listWithSearch(filter);
+    }
+
+    const where: FindOptionsWhere<Customer> = {
+      organizationId: filter.organizationId,
+      isDeleted: false,
+    };
+    if (filter.status) where.status = filter.status;
+    if (filter.typeId) where.customerTypeId = filter.typeId;
+    if (filter.categoryId) where.customerCategoryId = filter.categoryId;
+    if (filter.tagId) where.customerTagId = filter.tagId;
+    if (filter.zoneId) where.zoneId = filter.zoneId;
+    if (filter.sourceId) where.customerSourceId = filter.sourceId;
+
+    const order: FindOptionsOrder<Customer> = {};
+    order[SORT_FIELDS[filter.sortBy] ?? SORT_FIELDS.createdAt] =
+      filter.sortOrder === 'asc' ? 'ASC' : 'DESC';
+
+    const [rows, total] = await dbConfig.getRepository(Customer).findAndCount({
+      where,
+      relations: CUSTOMER_RELATIONS,
+      order,
+      skip: (filter.page - 1) * filter.limit,
+      take: filter.limit,
+    });
+
+    return { rows, total };
+  }
+
+  /**
+   * Search path (OR of five ILIKE columns) - a genuinely complex query, so it
+   * uses the query builder. The master relations are left-joined so rows come
+   * back as fully resolved as the findAndCount() path.
+   */
+  private async listWithSearch(
+    filter: CustomerListFilter,
+  ): Promise<{ rows: Customer[]; total: number }> {
     const qb = dbConfig
       .getRepository(Customer)
       .createQueryBuilder('c')
+      .leftJoinAndSelect('c.customerType', 'customerType')
+      .leftJoinAndSelect('c.customerCategory', 'customerCategory')
+      .leftJoinAndSelect('c.customerTag', 'customerTag')
+      .leftJoinAndSelect('c.zone', 'zone')
+      .leftJoinAndSelect('c.customerSource', 'customerSource')
       .where('c.organizationId = :organizationId', { organizationId: filter.organizationId })
-      .andWhere('c.isDeleted = false');
-
-    if (filter.search) {
-      qb.andWhere(
+      .andWhere('c.isDeleted = false')
+      .andWhere(
         `(
           c.name ILIKE :search
           OR c.phone ILIKE :search
@@ -83,23 +143,14 @@ export class CustomerRepository {
         )`,
         { search: `%${filter.search}%` },
       );
-    }
 
-    if (filter.status) {
-      qb.andWhere('c.status = :status', { status: filter.status });
-    }
-    if (filter.typeId) {
-      qb.andWhere('c.customerTypeId = :typeId', { typeId: filter.typeId });
-    }
+    if (filter.status) qb.andWhere('c.status = :status', { status: filter.status });
+    if (filter.typeId) qb.andWhere('c.customerTypeId = :typeId', { typeId: filter.typeId });
     if (filter.categoryId) {
       qb.andWhere('c.customerCategoryId = :categoryId', { categoryId: filter.categoryId });
     }
-    if (filter.tagId) {
-      qb.andWhere('c.customerTagId = :tagId', { tagId: filter.tagId });
-    }
-    if (filter.zoneId) {
-      qb.andWhere('c.zoneId = :zoneId', { zoneId: filter.zoneId });
-    }
+    if (filter.tagId) qb.andWhere('c.customerTagId = :tagId', { tagId: filter.tagId });
+    if (filter.zoneId) qb.andWhere('c.zoneId = :zoneId', { zoneId: filter.zoneId });
     if (filter.sourceId) {
       qb.andWhere('c.customerSourceId = :sourceId', { sourceId: filter.sourceId });
     }
@@ -182,9 +233,12 @@ export class CustomerRepository {
 
   // ------------------------------------------------------------------ lookups
 
-  /** Existing customer row (deleted rows included so callers can decide). */
+  /** Existing customer row with master relations loaded (deleted rows included). */
   async findById(organizationId: string, customerId: string): Promise<Customer | null> {
-    return dbConfig.getRepository(Customer).findOneBy({ organizationId, customerId });
+    return dbConfig.getRepository(Customer).findOne({
+      where: { organizationId, customerId },
+      relations: CUSTOMER_RELATIONS,
+    });
   }
 
   async findType(organizationId: string, customerTypeId: string): Promise<CustomerType | null> {
@@ -206,22 +260,6 @@ export class CustomerRepository {
 
   async findZone(organizationId: string, zoneId: string): Promise<Location | null> {
     return dbConfig.getRepository(Location).findOneBy({ organizationId, locationId: zoneId });
-  }
-
-  /** Zone (locations) rows referenced by a page of customers, for list DTOs. */
-  async findZoneNames(organizationId: string, zoneIds: string[]): Promise<Map<string, string>> {
-    const map = new Map<string, string>();
-    const unique = [...new Set(zoneIds)];
-    if (unique.length === 0) {
-      return map;
-    }
-    const rows = await dbConfig
-      .getRepository(Location)
-      .find({ where: { organizationId, locationId: In(unique) } });
-    for (const row of rows) {
-      map.set(row.locationId, row.name);
-    }
-    return map;
   }
 
   async findSource(organizationId: string, customerSourceId: string): Promise<LeadSource | null> {
