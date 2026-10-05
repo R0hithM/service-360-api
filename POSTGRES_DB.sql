@@ -1750,6 +1750,169 @@ ALTER TABLE leads
         REFERENCES customers (organization_id, customer_id) ON DELETE RESTRICT;
 
 -- ===========================================================================
+-- Quotations: sales quotation header plus line items (transactional tables
+-- for /quotations, /quotations/new and /quotations/{id}). Customer name,
+-- phone, and address are snapshotted on the header so a quote can exist
+-- before a customer record does. code is the human-readable id shown in the
+-- UI (QT00001 style, allocated from organization_code_sequences exactly like
+-- leads and customers). Header money columns are denormalized so list views
+-- never sum lines. GST slab rows are NOT stored: quotation_items keeps the
+-- snapshotted gst_rate per line so the UI can group lines by rate; the
+-- CGST/SGST vs IGST split is resolved at read time. quote_date/valid_until are
+-- unix epoch seconds stored as BIGINT. Status is data-driven through the
+-- quotation_statuses master (Draft, Sent, Accepted, Rejected, Expired,
+-- Converted to Sale). List views hide rows where is_deleted is TRUE.
+-- ===========================================================================
+
+-- ---------------------------------------------------------------------------
+-- quotations  (one row per sales quotation; status lives on this row)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS quotations (
+    quotation_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id       UUID          NOT NULL,
+    code                  VARCHAR(50)   NOT NULL,
+    customer_id           UUID,
+    customer_name         VARCHAR(255)  NOT NULL,
+    customer_phone        VARCHAR(20)   NOT NULL,
+    address               TEXT,
+    lead_source_id        UUID          NOT NULL,
+    referrer_name         VARCHAR(255),
+    referrer_phone        VARCHAR(20),
+    lead_id               UUID,
+    quote_date            BIGINT        NOT NULL,
+    valid_until           BIGINT        NOT NULL,
+    gst_option            VARCHAR(10)   NOT NULL DEFAULT 'excluded',
+    extra_discount_type   VARCHAR(10)   NOT NULL DEFAULT 'amount',
+    extra_discount_value  NUMERIC(12,2) NOT NULL DEFAULT 0,
+    gross_mrp             NUMERIC(12,2) NOT NULL DEFAULT 0,
+    item_discount_amount  NUMERIC(12,2) NOT NULL DEFAULT 0,
+    overall_discount_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+    net_taxable_amount    NUMERIC(12,2) NOT NULL DEFAULT 0,
+    tax_amount            NUMERIC(12,2) NOT NULL DEFAULT 0,
+    cgst_amount           NUMERIC(12,2) NOT NULL DEFAULT 0,
+    sgst_amount           NUMERIC(12,2) NOT NULL DEFAULT 0,
+    igst_amount           NUMERIC(12,2) NOT NULL DEFAULT 0,
+    round_off             NUMERIC(12,2) NOT NULL DEFAULT 0,
+    grand_total           NUMERIC(12,2) NOT NULL DEFAULT 0,
+    quotation_status_id   UUID          NOT NULL,
+    is_deleted            BOOLEAN       NOT NULL DEFAULT FALSE,
+    created_date          BIGINT        NOT NULL,
+    updated_date          BIGINT        NOT NULL,
+    created_by            UUID,
+    updated_by            UUID,
+    CHECK (extra_discount_value   >= 0),
+    CHECK (gross_mrp              >= 0),
+    CHECK (item_discount_amount   >= 0),
+    CHECK (overall_discount_amount >= 0),
+    CHECK (net_taxable_amount     >= 0),
+    CHECK (tax_amount             >= 0),
+    CHECK (cgst_amount            >= 0),
+    CHECK (sgst_amount            >= 0),
+    CHECK (igst_amount            >= 0),
+    CHECK (grand_total            >= 0),
+    CHECK (gst_option          IN ('included','excluded')),
+    CHECK (extra_discount_type IN ('percent','amount')),
+    CONSTRAINT fk_quotations_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_quotations_org_id   UNIQUE (organization_id, quotation_id),
+    CONSTRAINT uq_quotations_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_quotations_customer FOREIGN KEY (organization_id, customer_id)
+        REFERENCES customers (organization_id, customer_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_quotations_lead_source FOREIGN KEY (organization_id, lead_source_id)
+        REFERENCES lead_sources (organization_id, lead_source_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_quotations_lead FOREIGN KEY (organization_id, lead_id)
+        REFERENCES leads (organization_id, lead_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_quotations_quotation_status FOREIGN KEY (organization_id, quotation_status_id)
+        REFERENCES quotation_statuses (organization_id, quotation_status_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_quotations_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_quotations_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+-- customer_id optionally links an existing customer; name, phone, and address
+-- are always snapshotted. lead_id is set when the quotation is started from a
+-- lead (the link is also logged via lead_logs.log_type 'quotation').
+-- referrer_name/phone are required by the API when the source is a reference
+-- person. extra_discount_value is the quotation-level discount input (percent
+-- 0-100 or amount) and overall_discount_amount is its rupee value applied to
+-- the pre-discount taxable base. round_off may be negative (grand_total minus
+-- the unrounded net taxable + tax).
+CREATE INDEX IF NOT EXISTS idx_quotations_organization_id ON quotations (organization_id);
+CREATE INDEX IF NOT EXISTS idx_quotations_org_created ON quotations (organization_id, created_date DESC) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_quotations_org_status ON quotations (organization_id, quotation_status_id) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_quotations_org_quote_date ON quotations (organization_id, quote_date DESC) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_quotations_org_phone ON quotations (organization_id, customer_phone) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_quotations_customer ON quotations (customer_id) WHERE customer_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_quotations_lead ON quotations (lead_id) WHERE lead_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_quotations_customer_name_trgm ON quotations USING gin (customer_name gin_trgm_ops);
+DROP TRIGGER IF EXISTS trg_quotations_ts ON quotations;
+CREATE TRIGGER trg_quotations_ts BEFORE INSERT OR UPDATE ON quotations
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- quotation_items  (one row per line; taxable_amount and tax_amount are
+-- BEFORE the quotation-level extra discount so the UI can group lines into
+-- GST slabs; unit discount_amount = max(0, mrp - offer_price), line discount
+-- rupees = quantity * discount_amount)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS quotation_items (
+    quotation_item_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id   UUID          NOT NULL,
+    quotation_id      UUID          NOT NULL,
+    line_no           INTEGER       NOT NULL,
+    product_id        UUID,
+    product_name      VARCHAR(255)  NOT NULL,
+    hsn               VARCHAR(15)   NOT NULL,
+    tax_id            UUID,
+    quantity          INTEGER       NOT NULL DEFAULT 1,
+    mrp               NUMERIC(12,2) NOT NULL DEFAULT 0,
+    discount_type     VARCHAR(10)   NOT NULL DEFAULT 'percent',
+    discount_value    NUMERIC(12,2) NOT NULL DEFAULT 0,
+    offer_price       NUMERIC(12,2) NOT NULL DEFAULT 0,
+    discount_amount   NUMERIC(12,2) NOT NULL DEFAULT 0,
+    discount_percent  NUMERIC(6,2)  NOT NULL DEFAULT 0,
+    gst_rate          NUMERIC(5,2)  NOT NULL DEFAULT 0,
+    taxable_amount    NUMERIC(12,2) NOT NULL DEFAULT 0,
+    tax_amount        NUMERIC(12,2) NOT NULL DEFAULT 0,
+    line_total        NUMERIC(12,2) NOT NULL DEFAULT 0,
+    created_date      BIGINT        NOT NULL,
+    updated_date      BIGINT        NOT NULL,
+    CHECK (line_no          >= 1),
+    CHECK (quantity         >= 1),
+    CHECK (mrp              >= 0),
+    CHECK (discount_value   >= 0),
+    CHECK (offer_price      >= 0),
+    CHECK (discount_amount  >= 0),
+    CHECK (discount_percent >= 0 AND discount_percent <= 100),
+    CHECK (gst_rate         >= 0),
+    CHECK (taxable_amount   >= 0),
+    CHECK (tax_amount       >= 0),
+    CHECK (line_total       >= 0),
+    CHECK (discount_type IN ('percent','amount')),
+    CONSTRAINT fk_quotation_items_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_quotation_items_line UNIQUE (quotation_id, line_no),
+    CONSTRAINT fk_quotation_items_quotation FOREIGN KEY (organization_id, quotation_id)
+        REFERENCES quotations (organization_id, quotation_id) ON DELETE CASCADE,
+    CONSTRAINT fk_quotation_items_product FOREIGN KEY (organization_id, product_id)
+        REFERENCES products (organization_id, product_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_quotation_items_tax FOREIGN KEY (organization_id, tax_id)
+        REFERENCES taxes (organization_id, tax_id) ON DELETE RESTRICT
+);
+-- product_id links the catalog product when picked from masters, NULL for a
+-- name-only prefill; product_name and hsn are snapshots at save time. tax_id
+-- optionally links the taxes master row that supplied gst_rate (the rate is
+-- still snapshotted). RESTRICT on the composite FKs is deliberate - see the
+-- customers note above (Postgres SET NULL on a composite FK would null
+-- organization_id, violating the NOT NULL).
+CREATE INDEX IF NOT EXISTS idx_quotation_items_organization_id ON quotation_items (organization_id);
+CREATE INDEX IF NOT EXISTS idx_quotation_items_quotation ON quotation_items (quotation_id, line_no);
+CREATE INDEX IF NOT EXISTS idx_quotation_items_product ON quotation_items (organization_id, product_id);
+DROP TRIGGER IF EXISTS trg_quotation_items_ts ON quotation_items;
+CREATE TRIGGER trg_quotation_items_ts BEFORE INSERT OR UPDATE ON quotation_items
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ===========================================================================
 -- Stored Procedure: seed default master rows for a newly-created organization.
 --
 -- Inserts default rows for implemented master tables owned by POSTGRES_DB.sql:
@@ -2165,7 +2328,8 @@ BEGIN
     PERFORM fn_upsert_org_code_sequence(p_organization_id, 'warranties', 'WRT');
     PERFORM fn_upsert_org_code_sequence(p_organization_id, 'suppliers', 'SPL');
     PERFORM fn_upsert_org_code_sequence(p_organization_id, 'payment_modes', 'PMD');
-    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'customers', 'CUS', 'code');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'customers', 'CUS');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'quotations', 'QT');
 END;
 $$;
 
@@ -2207,6 +2371,7 @@ BEGIN
         PERFORM fn_upsert_org_code_sequence(r.organization_id, 'suppliers', 'SPL');
         PERFORM fn_upsert_org_code_sequence(r.organization_id, 'payment_modes', 'PMD');
         PERFORM fn_upsert_org_code_sequence(r.organization_id, 'customers', 'CUS');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'quotations', 'QT');
     END LOOP;
 END $$;
 
