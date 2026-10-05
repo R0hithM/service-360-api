@@ -8,7 +8,6 @@ import { CreateCustomerRow, CustomerRepository } from './customer.repository';
 import {
   CreateCustomerInput,
   CustomerDetailDto,
-  CustomerListDto,
   CustomerListFilter,
   CustomerListResult,
   CustomerStats,
@@ -26,17 +25,14 @@ export class CustomerService {
   async list(filter: CustomerListFilter): Promise<CustomerListResult> {
     const { rows, total } = await this.customerRepository.list(filter);
 
-    const zoneNames = await this.customerRepository.findZoneNames(
-      filter.organizationId,
-      rows.map((customer) => customer.zoneId).filter((zoneId): zoneId is string => zoneId !== null),
-    );
-
     return {
       totalPages: total === 0 ? 0 : Math.ceil(total / filter.limit),
       totalElements: total,
       pageOffset: filter.page,
       pageSize: filter.limit,
-      data: rows.map((customer) => this.toListDto(customer, zoneNames)),
+      // Rows come back with all master relations loaded (typeorm `relations`),
+      // so every value is mapped synchronously - no extra lookups per row.
+      data: rows.map((customer) => this.toDetailDto(customer)),
     };
   }
 
@@ -106,7 +102,13 @@ export class CustomerService {
       sourceLeadId: input.sourceLeadId ?? null,
     } satisfies CreateCustomerRow);
 
-    return this.buildDetail(customer, organizationId);
+    // Re-fetch so the master relations (type/category/tag/zone/source) are
+    // loaded alongside the saved row - one query instead of five lookups.
+    const saved = await this.customerRepository.findById(organizationId, customer.customerId);
+    if (!saved) {
+      throw new ApiError(scope, 'Customer not found');
+    }
+    return this.toDetailDto(saved);
   }
 
   /** Partial profile edit; validates every changed reference before patching. */
@@ -189,7 +191,7 @@ export class CustomerService {
     if (!updated) {
       throw new ApiError(scope, 'Customer not found');
     }
-    return this.buildDetail(updated, organizationId);
+    return this.toDetailDto(updated);
   }
 
   /** Soft delete - hides the customer from all list endpoints. */
@@ -303,47 +305,13 @@ export class CustomerService {
 
   // ------------------------------------------------------------------ mappers
 
-  private toListDto(customer: Customer, zoneNames: Map<string, string>): CustomerListDto {
-    return {
-      id: customer.customerId,
-      code: customer.code,
-      name: customer.name,
-      contactPerson: customer.contactPerson,
-      phone: customer.phone,
-      whatsapp: customer.whatsapp,
-      email: customer.email,
-      city: customer.city,
-      zoneId: customer.zoneId,
-      zoneName: customer.zoneId ? (zoneNames.get(customer.zoneId) ?? null) : null,
-      mainArea: customer.mainArea,
-      status: customer.status as CustomerStatus,
-      totalSpent: customer.totalSpent,
-      productsCount: customer.productsCount,
-      createdAt: customer.createdDate,
-    };
-  }
-
-  /** Resolves the master references and maps the full profile. */
-  private async buildDetail(
-    customer: Customer,
-    organizationId: string,
-  ): Promise<CustomerDetailDto> {
-    const [type, category, tag, zone, source] = await Promise.all([
-      customer.customerTypeId
-        ? this.customerRepository.findType(organizationId, customer.customerTypeId)
-        : null,
-      customer.customerCategoryId
-        ? this.customerRepository.findCategory(organizationId, customer.customerCategoryId)
-        : null,
-      customer.customerTagId
-        ? this.customerRepository.findTag(organizationId, customer.customerTagId)
-        : null,
-      customer.zoneId ? this.customerRepository.findZone(organizationId, customer.zoneId) : null,
-      customer.customerSourceId
-        ? this.customerRepository.findSource(organizationId, customer.customerSourceId)
-        : null,
-    ]);
-
+  /**
+   * Maps the full profile. Master references (type/category/tag/zone/source)
+   * are eager-loaded via typeorm relations, so this is a pure mapper with no
+   * extra queries.
+   */
+  private toDetailDto(customer: Customer): CustomerDetailDto {
+    const { customerType: type, customerCategory: category, customerTag: tag } = customer;
     return {
       id: customer.customerId,
       code: customer.code,
@@ -362,10 +330,14 @@ export class CustomerService {
       specialDate: customer.specialDate,
       notes: customer.notes,
       gstin: customer.gstin,
-      zone: zone ? { id: zone.locationId, name: zone.name } : null,
+      zone: customer.zone ? { id: customer.zone.locationId, name: customer.zone.name } : null,
       mainArea: customer.mainArea,
-      customerSource: source
-        ? { id: source.leadSourceId, name: source.name, color: source.color }
+      customerSource: customer.customerSource
+        ? {
+            id: customer.customerSource.leadSourceId,
+            name: customer.customerSource.name,
+            color: customer.customerSource.color,
+          }
         : null,
       houseNumber: customer.houseNumber,
       buildingName: customer.buildingName,
