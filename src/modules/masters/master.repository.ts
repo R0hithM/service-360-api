@@ -154,8 +154,12 @@ export class MasterRepository {
       if (config.hasDisplayOrder) {
         option.displayOrder = row.displayOrder;
       }
+      if (config.hasColor) {
+        option.color = row.color ?? null;
+      }
       return option;
     });
+
   }
 
   /**
