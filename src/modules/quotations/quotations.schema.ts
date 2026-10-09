@@ -225,12 +225,24 @@ export interface QuotationListDto {
   leadSource: QuotationSourceRef;
   quoteDate: number;
   validUntil: number;
+  gstOption: GstOption;
+  extraDiscountType: DiscountType;
+  extraDiscountValue: number;
+  grossMrp: number;
+  itemDiscountAmount: number;
+  overallDiscountAmount: number;
   netTaxableAmount: number;
+  taxAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  igstAmount: number;
+  roundOff: number;
   grandTotal: number;
   status: QuotationStatusRef;
   itemsCount: number;
   createdAt: number;
 }
+
 
 /** Paginated quotation list (same envelope as the leads/customers lists). */
 export interface QuotationListResult {

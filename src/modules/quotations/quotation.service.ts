@@ -15,6 +15,7 @@ import {
   ChangeQuotationStatusInput,
   CreateQuotationInput,
   DiscountType,
+  GstOption,
   QuotationDetailDto,
   QuotationItemDto,
   QuotationItemInput,
@@ -278,7 +279,13 @@ export class QuotationService {
     return this.loadDetail(quotationId, organizationId);
   }
 
+  /** Fetch a single quotation by ID including line items and resolved relations. */
+  async getById(quotationId: string, organizationId: string): Promise<QuotationDetailDto> {
+    return this.loadDetail(quotationId, organizationId);
+  }
+
   // --------------------------------------------------------------- validators
+
 
   /** Loads the quotation (status relation included) and rejects missing/deleted rows. */
   private async requireQuotation(
@@ -462,7 +469,18 @@ export class QuotationService {
         : { id: quotation.leadSourceId, name: '', color: null },
       quoteDate: quotation.quoteDate,
       validUntil: quotation.validUntil,
+      gstOption: quotation.gstOption as GstOption,
+      extraDiscountType: quotation.extraDiscountType as DiscountType,
+      extraDiscountValue: quotation.extraDiscountValue,
+      grossMrp: quotation.grossMrp,
+      itemDiscountAmount: quotation.itemDiscountAmount,
+      overallDiscountAmount: quotation.overallDiscountAmount,
       netTaxableAmount: quotation.netTaxableAmount,
+      taxAmount: quotation.taxAmount,
+      cgstAmount: quotation.cgstAmount,
+      sgstAmount: quotation.sgstAmount,
+      igstAmount: quotation.igstAmount,
+      roundOff: quotation.roundOff,
       grandTotal: quotation.grandTotal,
       status: quotation.quotationStatus
         ? this.toStatusRef(quotation.quotationStatus)
@@ -471,4 +489,5 @@ export class QuotationService {
       createdAt: quotation.createdDate,
     };
   }
+
 }

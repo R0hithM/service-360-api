@@ -61,6 +61,16 @@ export class QuotationController {
     return this.quotationService.stats(organizationId);
   }
 
+  /** Fetch a single quotation by ID including all line items. */
+  @Get('/{id}')
+  public async getById(
+    @Path() id: string,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<QuotationDetailDto> {
+    return this.quotationService.getById(id, organizationId);
+  }
+
+
   /** Creates a quotation (header + item lines) after validating all refs. */
   @Post('/')
   public async create(

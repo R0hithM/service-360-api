@@ -60,6 +60,25 @@ quotationsRouter.get('/stats', async (_req, res, next) => {
   }
 });
 
+// GET /api/quotations/:id — fetch single quotation with item lines.
+quotationsRouter.get(
+  '/:id',
+  validate({ params: quotationsSchemas.idParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      res.json(await quotationController.getById(req.params.id, organizationId));
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Quotations.getById', error));
+    }
+  },
+);
+
+
 // POST /api/quotations — create a quotation (header + item lines).
 quotationsRouter.post('/', validate({ body: quotationsSchemas.create }), async (req, res, next) => {
   try {
