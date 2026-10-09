@@ -1,7 +1,7 @@
 import { randomBytes } from 'crypto';
 import { Service } from 'typedi';
 import { QueryFailedError } from 'typeorm';
-import { AUTH } from '../../config/constants';
+import { AUTH, ROLES } from '../../config/constants';
 import { dbConfig } from '../../config/db';
 import { Organization } from '../../models/entities/organization';
 import { Permission } from '../../models/entities/permission';
@@ -74,9 +74,7 @@ export class AuthRepository {
         // same transaction so it is atomic with org/role/user creation. The SP
         // is idempotent (ON CONFLICT DO NOTHING), so a retry with a different
         // slug is safe.
-        await manager.query('CALL sp_seed_organization_masters($1)', [
-          organization.organizationId,
-        ]);
+        await manager.query('CALL sp_seed_organization_masters($1)', [organization.organizationId]);
 
         const role = manager.create(Role, {
           organizationId: organization.organizationId,
@@ -116,6 +114,25 @@ export class AuthRepository {
         role.updatedBy = user.userId;
         role.updatedDate = now;
         await manager.save(role);
+
+        // Seed the additional system roles for this organization (Manager,
+        // Technician, Sales Executive). They are created with is_system = true
+        // and no role_permissions rows — the Admin role above stays the only
+        // permission-attached seed. Runs inside the same transaction so the
+        // seed is atomic with org/role/user creation.
+        for (const systemRoleName of ROLES.SYSTEM_ROLE_SEED_NAMES) {
+          const systemRole = manager.create(Role, {
+            organizationId: organization.organizationId,
+            name: systemRoleName,
+            isSystem: true,
+            isActive: true,
+            createdDate: now,
+            updatedDate: now,
+            createdBy: user.userId,
+            updatedBy: user.userId,
+          });
+          await manager.save(systemRole);
+        }
 
         user.createdBy = user.userId;
         user.updatedBy = user.userId;

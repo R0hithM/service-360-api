@@ -4,6 +4,7 @@ import mastersRouter from './masters/masters.router';
 import leadsRouter from './leads/leads.router';
 import customersRouter from './customers/customers.router';
 import quotationsRouter from './quotations/quotations.router';
+import rolesRouter from './roles/roles.router';
 
 const mainRouter = express.Router();
 mainRouter.use('/users', userRouter);
@@ -11,5 +12,6 @@ mainRouter.use('/masters', mastersRouter);
 mainRouter.use('/leads', leadsRouter);
 mainRouter.use('/customers', customersRouter);
 mainRouter.use('/quotations', quotationsRouter);
+mainRouter.use('/roles', rolesRouter);
 
 export default mainRouter;
