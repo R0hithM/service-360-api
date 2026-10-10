@@ -24,3 +24,4 @@ Thumbs.db
 !.cursor/environment.json
 !.cursor/scripts/
 !.cursor/scripts/**
+.cursorignore
