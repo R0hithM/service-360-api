@@ -1,0 +1,300 @@
+import { Service } from 'typedi';
+import { EntityManager, FindOptionsOrder, FindOptionsWhere } from 'typeorm';
+import { dbConfig } from '../../config/db';
+import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
+import { Role } from '../../models/entities/role';
+import { StaffMember } from '../../models/entities/staff-member';
+import { StaffListFilter } from './staff.schema';
+
+/** Staff codes (STF00001 style) are allocated per organization. */
+const STAFF_CODE_PREFIX = 'STF';
+const STAFF_TABLE = 'staff_members';
+const SECONDS_PER_DAY = 86_400;
+
+const SORT_COLUMNS: Record<string, string> = {
+  createdAt: 's.createdDate',
+  name: 's.name',
+  code: 's.code',
+  joiningDate: 's.joiningDate',
+  monthlyBaseSalary: 's.monthlyBaseSalary',
+};
+
+/** Entity property names accepted by find options order (no alias prefix). */
+const SORT_FIELDS: Record<string, keyof StaffMember> = {
+  createdAt: 'createdDate',
+  name: 'name',
+  code: 'code',
+  joiningDate: 'joiningDate',
+  monthlyBaseSalary: 'monthlyBaseSalary',
+};
+
+/** Fully-validated create payload handed to create(); nulls normalized. */
+export interface CreateStaffRow {
+  name: string;
+  phone: string;
+  email: string | null;
+  emergencyContact: string | null;
+  residentialAddress: string | null;
+  staffType: string;
+  roleId: string;
+  joiningDate: number | null;
+  experienceYears: number | null;
+  monthlyBaseSalary: number;
+  shiftStartTime: string | null;
+  shiftEndTime: string | null;
+  dailyWorkingHours: number | null;
+  monthlyWeekOffs: number;
+  notes: string | null;
+  isActive: boolean;
+}
+
+/** Raw aggregates for GET /api/staff/stats. */
+export interface StaffStatsRaw {
+  total: number;
+  active: number;
+  inactive: number;
+  newThisMonth: number;
+  typeCounts: Map<string, number>;
+}
+
+@Service()
+export class StaffRepository {
+  // -------------------------------------------------------------- list + stats
+
+  async list(filter: StaffListFilter): Promise<{ rows: StaffMember[]; total: number }> {
+    // Free-text search ORs four ILIKE columns, which find options cannot
+    // express - only that path needs the query builder.
+    if (filter.search) {
+      return this.listWithSearch(filter);
+    }
+
+    const where: FindOptionsWhere<StaffMember> = {
+      organizationId: filter.organizationId,
+      isDeleted: false,
+    };
+    if (filter.staffType) where.staffType = filter.staffType;
+    if (filter.roleId) where.roleId = filter.roleId;
+    if (filter.isActive !== undefined) where.isActive = filter.isActive;
+
+    const order: FindOptionsOrder<StaffMember> = {};
+    order[SORT_FIELDS[filter.sortBy] ?? SORT_FIELDS.createdAt] =
+      filter.sortOrder === 'asc' ? 'ASC' : 'DESC';
+
+    const [rows, total] = await dbConfig.getRepository(StaffMember).findAndCount({
+      where,
+      relations: { role: true },
+      order,
+      skip: (filter.page - 1) * filter.limit,
+      take: filter.limit,
+    });
+
+    return { rows, total };
+  }
+
+  /**
+   * Search path (OR of four ILIKE columns) - a genuinely complex query, so it
+   * uses the query builder. The role relation is left-joined so rows come
+   * back as fully resolved as the findAndCount() path.
+   */
+  private async listWithSearch(
+    filter: StaffListFilter,
+  ): Promise<{ rows: StaffMember[]; total: number }> {
+    const qb = dbConfig
+      .getRepository(StaffMember)
+      .createQueryBuilder('s')
+      .leftJoinAndSelect('s.role', 'role')
+      .where('s.organizationId = :organizationId', { organizationId: filter.organizationId })
+      .andWhere('s.isDeleted = false')
+      .andWhere(
+        `(
+          s.name ILIKE :search
+          OR s.phone ILIKE :search
+          OR s.code ILIKE :search
+          OR s.email ILIKE :search
+        )`,
+        { search: `%${filter.search}%` },
+      );
+
+    if (filter.staffType) {
+      qb.andWhere('s.staffType = :staffType', { staffType: filter.staffType });
+    }
+    if (filter.roleId) qb.andWhere('s.roleId = :roleId', { roleId: filter.roleId });
+    if (filter.isActive !== undefined) {
+      qb.andWhere('s.isActive = :isActive', { isActive: filter.isActive });
+    }
+
+    qb.orderBy(
+      SORT_COLUMNS[filter.sortBy] ?? SORT_COLUMNS.createdAt,
+      filter.sortOrder === 'asc' ? 'ASC' : 'DESC',
+    );
+
+    const total = await qb.getCount();
+    const rows = await qb
+      .skip((filter.page - 1) * filter.limit)
+      .take(filter.limit)
+      .getMany();
+
+    return { rows, total };
+  }
+
+  /** Raw counts for GET /api/staff/stats (excludes soft-deleted rows). */
+  async statsRaw(organizationId: string): Promise<StaffStatsRaw> {
+    const monthStart =
+      Math.floor(Date.now() / (SECONDS_PER_DAY * 1000)) * SECONDS_PER_DAY - 29 * SECONDS_PER_DAY;
+
+    const totals = (await dbConfig
+      .getRepository(StaffMember)
+      .createQueryBuilder('s')
+      .select('COUNT(*)', 'total')
+      .addSelect('COUNT(*) FILTER (WHERE s.isActive = true)', 'active')
+      .addSelect('COUNT(*) FILTER (WHERE s.isActive = false)', 'inactive')
+      .addSelect('COUNT(*) FILTER (WHERE s.createdDate >= :monthStart)', 'newThisMonth')
+      .where('s.organizationId = :organizationId', { organizationId })
+      .andWhere('s.isDeleted = false')
+      .setParameters({ monthStart })
+      .getRawOne()) as Record<string, string | number | null>;
+
+    const typeRows = (await dbConfig
+      .getRepository(StaffMember)
+      .createQueryBuilder('s')
+      .select('s.staffType', 'staffType')
+      .addSelect('COUNT(*)', 'count')
+      .where('s.organizationId = :organizationId', { organizationId })
+      .andWhere('s.isDeleted = false')
+      .groupBy('s.staffType')
+      .getRawMany()) as Array<Record<string, string | number>>;
+
+    const typeCounts = new Map<string, number>();
+    for (const row of typeRows) {
+      typeCounts.set(String(row.staffType), Number(row.count));
+    }
+
+    return {
+      total: Number(totals?.total ?? 0),
+      active: Number(totals?.active ?? 0),
+      inactive: Number(totals?.inactive ?? 0),
+      newThisMonth: Number(totals?.newThisMonth ?? 0),
+      typeCounts,
+    };
+  }
+
+  // ------------------------------------------------------------------ lookups
+
+  /** Existing staff row with the role relation loaded (deleted rows included). */
+  async findById(organizationId: string, staffMemberId: string): Promise<StaffMember | null> {
+    return dbConfig.getRepository(StaffMember).findOne({
+      where: { organizationId, staffMemberId },
+      relations: { role: true },
+    });
+  }
+
+  async findRole(organizationId: string, roleId: string): Promise<Role | null> {
+    return dbConfig.getRepository(Role).findOneBy({ organizationId, roleId });
+  }
+
+  // ------------------------------------------------------------------- writes
+
+  /**
+   * Creates the staff member in a single transaction. The code (STF00001
+   * style) is allocated from organization_code_sequences with a row lock,
+   * exactly like the masters, leads and customers.
+   */
+  async create(
+    organizationId: string,
+    userId: string,
+    now: number,
+    row: CreateStaffRow,
+  ): Promise<StaffMember> {
+    return dbConfig.transaction(async (manager) => {
+      const code = await this.allocateNextStaffCode(manager, organizationId, now);
+
+      return manager.getRepository(StaffMember).save(
+        manager.getRepository(StaffMember).create({
+          organizationId,
+          code,
+          name: row.name,
+          phone: row.phone,
+          email: row.email,
+          emergencyContact: row.emergencyContact,
+          residentialAddress: row.residentialAddress,
+          staffType: row.staffType,
+          roleId: row.roleId,
+          joiningDate: row.joiningDate,
+          experienceYears: row.experienceYears,
+          monthlyBaseSalary: row.monthlyBaseSalary,
+          shiftStartTime: row.shiftStartTime,
+          shiftEndTime: row.shiftEndTime,
+          dailyWorkingHours: row.dailyWorkingHours,
+          monthlyWeekOffs: row.monthlyWeekOffs,
+          notes: row.notes,
+          isActive: row.isActive,
+          isDeleted: false,
+          createdDate: now,
+          updatedDate: now,
+          createdBy: userId,
+          updatedBy: userId,
+        }),
+      );
+    });
+  }
+
+  /** Applies a partial profile patch (updated_date is set by the DB trigger). */
+  async update(
+    organizationId: string,
+    userId: string,
+    staffMemberId: string,
+    patch: Partial<StaffMember>,
+  ): Promise<void> {
+    await dbConfig
+      .getRepository(StaffMember)
+      .update({ organizationId, staffMemberId }, { ...patch, updatedBy: userId });
+  }
+
+  /** Soft delete (sets is_deleted so list/detail endpoints hide the row). */
+  async softDelete(organizationId: string, userId: string, staffMemberId: string): Promise<void> {
+    await dbConfig
+      .getRepository(StaffMember)
+      .update({ organizationId, staffMemberId }, { isDeleted: true, updatedBy: userId });
+  }
+
+  /**
+   * Reserves the next org-scoped staff code inside the caller's transaction
+   * (row lock on organization_code_sequences).
+   */
+  private async allocateNextStaffCode(
+    manager: EntityManager,
+    organizationId: string,
+    now: number,
+  ): Promise<string> {
+    await manager
+      .createQueryBuilder()
+      .insert()
+      .into(OrganizationCodeSequence)
+      .values({
+        organizationId,
+        masterTable: STAFF_TABLE,
+        codePrefix: STAFF_CODE_PREFIX,
+        lastNumber: 0,
+        createdDate: now,
+        updatedDate: now,
+      })
+      .orIgnore()
+      .execute();
+
+    const seq = await manager
+      .getRepository(OrganizationCodeSequence)
+      .createQueryBuilder('s')
+      .setLock('pessimistic_write')
+      .where('s.organizationId = :organizationId', { organizationId })
+      .andWhere('s.masterTable = :masterTable', { masterTable: STAFF_TABLE })
+      .getOneOrFail();
+
+    const nextNumber = seq.lastNumber + 1;
+    seq.lastNumber = nextNumber;
+    seq.codePrefix = STAFF_CODE_PREFIX;
+    seq.updatedDate = now;
+    await manager.save(seq);
+
+    return `${STAFF_CODE_PREFIX}${String(nextNumber).padStart(5, '0')}`;
+  }
+}

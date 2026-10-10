@@ -1913,6 +1913,75 @@ CREATE TRIGGER trg_quotation_items_ts BEFORE INSERT OR UPDATE ON quotation_items
     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
 -- ===========================================================================
+-- Staff: per-organization staff roster (field agents and office / sales
+-- staff). Style follows customers - a coded, per-org entity allocated from
+-- organization_code_sequences (STF00001 style). No ENUM type is used;
+-- staff_type is a CHECK value list like payment_type / origin. joining_date
+-- and all audit timestamps are unix epoch seconds stored as BIGINT and
+-- maintained by fn_set_master_timestamps. shift_start_time / shift_end_time
+-- are the only TIME columns in the schema - they are daily recurring clock
+-- times, not points in time, so they are not epoch BIGINTs. Each staff member
+-- references a role belonging to the same organization.
+-- monthly_base_salary is in INR. List views hide rows where is_deleted is
+-- TRUE. No seed rows - staff are created per organization, never seeded.
+-- ===========================================================================
+CREATE TABLE IF NOT EXISTS staff_members (
+    staff_member_id      UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id      UUID         NOT NULL,
+    code                 VARCHAR(50)  NOT NULL,
+    name                 TEXT         NOT NULL,
+    phone                VARCHAR(20)  NOT NULL,
+    email                TEXT,
+    emergency_contact    VARCHAR(20),
+    residential_address  TEXT,
+    staff_type           VARCHAR(30)  NOT NULL DEFAULT 'Field Agent',
+    role_id              UUID         NOT NULL,
+    joining_date         BIGINT,
+    experience_years     NUMERIC(4,1),
+    monthly_base_salary  NUMERIC(12,2) NOT NULL DEFAULT 0,
+    shift_start_time     TIME WITHOUT TIME ZONE DEFAULT '09:00:00',
+    shift_end_time       TIME WITHOUT TIME ZONE DEFAULT '18:00:00',
+    daily_working_hours  NUMERIC(4,2)  DEFAULT 8.0,
+    monthly_week_offs    INTEGER      NOT NULL DEFAULT 4,
+    notes                TEXT,
+    is_active            BOOLEAN      NOT NULL DEFAULT TRUE,
+    is_deleted           BOOLEAN      NOT NULL DEFAULT FALSE,
+    created_date         BIGINT       NOT NULL,
+    updated_date         BIGINT       NOT NULL,
+    created_by           UUID,
+    updated_by           UUID,
+    CHECK (experience_years IS NULL OR experience_years >= 0),
+    CHECK (monthly_base_salary >= 0),
+    CHECK (daily_working_hours IS NULL OR daily_working_hours >= 0),
+    CHECK (monthly_week_offs >= 0),
+    CHECK (staff_type IN ('Field Agent','Office / Sales Staff')),
+    CONSTRAINT fk_staff_members_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_staff_members_org_role FOREIGN KEY (organization_id, role_id)
+        REFERENCES roles (organization_id, role_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_staff_members_org_id   UNIQUE (organization_id, staff_member_id),
+    CONSTRAINT uq_staff_members_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_staff_members_org_phone UNIQUE (organization_id, phone),
+    CONSTRAINT fk_staff_members_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_staff_members_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+-- Uniqueness is per organization, never global, so the same phone / code can
+-- exist in another tenant. Phone is soft-delete aware on the index (partial)
+-- but the unique constraint itself covers all rows including deleted ones,
+-- matching how customers and leads treat identity columns.
+CREATE INDEX IF NOT EXISTS idx_staff_members_organization_id ON staff_members (organization_id);
+CREATE INDEX IF NOT EXISTS idx_staff_members_role_id        ON staff_members (role_id);
+CREATE INDEX IF NOT EXISTS idx_staff_members_is_active        ON staff_members (is_active);
+CREATE INDEX IF NOT EXISTS idx_staff_members_org_created      ON staff_members (organization_id, created_date DESC) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_staff_members_org_phone        ON staff_members (organization_id, phone) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_staff_members_org_staff_type   ON staff_members (organization_id, staff_type) WHERE is_deleted = FALSE;
+DROP TRIGGER IF EXISTS trg_staff_members_ts ON staff_members;
+CREATE TRIGGER trg_staff_members_ts BEFORE INSERT OR UPDATE ON staff_members
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ===========================================================================
 -- Stored Procedure: seed default master rows for a newly-created organization.
 --
 -- Inserts default rows for implemented master tables owned by POSTGRES_DB.sql:
@@ -2330,6 +2399,9 @@ BEGIN
     PERFORM fn_upsert_org_code_sequence(p_organization_id, 'payment_modes', 'PMD');
     PERFORM fn_upsert_org_code_sequence(p_organization_id, 'customers', 'CUS');
     PERFORM fn_upsert_org_code_sequence(p_organization_id, 'quotations', 'QT');
+    -- No seed rows for staff_members; registers the STF prefix so the first
+    -- generated staff code is STF00001.
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'staff_members', 'STF');
 END;
 $$;
 
@@ -2372,6 +2444,7 @@ BEGIN
         PERFORM fn_upsert_org_code_sequence(r.organization_id, 'payment_modes', 'PMD');
         PERFORM fn_upsert_org_code_sequence(r.organization_id, 'customers', 'CUS');
         PERFORM fn_upsert_org_code_sequence(r.organization_id, 'quotations', 'QT');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'staff_members', 'STF');
     END LOOP;
 END $$;
 
@@ -2429,4 +2502,3 @@ BEGIN
         UNION ALL SELECT 'payment-modes',          'payment_modes',                    COUNT(*) FROM payment_modes                    WHERE organization_id = p_organization_id;
 END;
 $$;
-

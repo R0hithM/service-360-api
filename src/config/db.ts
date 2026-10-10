@@ -44,6 +44,7 @@ import {
   WarrantyType,
 } from '../models/entities/simple-masters';
 import { SparePart } from '../models/entities/spare-part';
+import { StaffMember } from '../models/entities/staff-member';
 import { Supplier } from '../models/entities/supplier';
 import { Tax } from '../models/entities/tax';
 import { User } from '../models/entities/user';
@@ -105,6 +106,7 @@ export const dbConfig = new DataSource({
     Customer,
     Quotation,
     QuotationItem,
+    StaffMember,
   ],
   logging: false,
 });
