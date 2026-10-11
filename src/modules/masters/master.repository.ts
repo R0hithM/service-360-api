@@ -157,8 +157,12 @@ export class MasterRepository {
       if (config.hasColor) {
         option.color = row.color ?? null;
       }
+      if (config.extraKind === 'location' && 'mainAreas' in row) {
+        option.mainAreas = (row as any).mainAreas ?? [];
+      }
       return option;
     });
+
 
   }
 
