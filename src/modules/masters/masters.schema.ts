@@ -324,7 +324,9 @@ export interface MasterOption {
   isDefault?: boolean;
   displayOrder?: number;
   color?: string | null;
+  mainAreas?: string[] | null;
 }
+
 
 
 /** Sort options accepted by the `/options` endpoints. */
