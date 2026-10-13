@@ -4,7 +4,7 @@ import { dbConfig } from '../../config/db';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { Role } from '../../models/entities/role';
 import { StaffMember } from '../../models/entities/staff-member';
-import { StaffListFilter } from './staff.schema';
+import { StaffListFilter, StaffOptionsFilter } from './staff.schema';
 
 /** Staff codes (STF00001 style) are allocated per organization. */
 const STAFF_CODE_PREFIX = 'STF';
@@ -55,6 +55,23 @@ export interface StaffStatsRaw {
   inactive: number;
   newThisMonth: number;
   typeCounts: Map<string, number>;
+}
+
+/**
+ * Flat row returned by GET /api/staff/options - only the columns needed to
+ * populate a UI select, fetched via a raw select so no full entities are
+ * hydrated.
+ */
+export interface StaffOptionRow {
+  id: string;
+  code: string;
+  name: string;
+  phone: string;
+  staffType: string;
+  /** Role id taken from the staff row itself (always set), used as role ref id. */
+  roleId: string;
+  /** Role name resolved via a left join, null when the role row is missing. */
+  roleName: string | null;
 }
 
 @Service()
@@ -135,6 +152,48 @@ export class StaffRepository {
       .getMany();
 
     return { rows, total };
+  }
+
+  /**
+   * Lightweight, unpaginated dropdown options - active, non-deleted staff
+   * only (server-enforced), minimal columns, ordered by name. The role name
+   * is left-joined; a raw select is used so full entities are never hydrated.
+   */
+  async listOptions(filter: StaffOptionsFilter): Promise<StaffOptionRow[]> {
+    const qb = dbConfig
+      .getRepository(StaffMember)
+      .createQueryBuilder('s')
+      .leftJoin('s.role', 'role')
+      .select('s.staffMemberId', 'id')
+      .addSelect('s.code', 'code')
+      .addSelect('s.name', 'name')
+      .addSelect('s.phone', 'phone')
+      .addSelect('s.staffType', 'staffType')
+      .addSelect('s.roleId', 'roleId')
+      .addSelect('role.name', 'roleName')
+      .where('s.organizationId = :organizationId', { organizationId: filter.organizationId })
+      .andWhere('s.isDeleted = false')
+      .andWhere('s.isActive = true');
+
+    if (filter.search) {
+      qb.andWhere(
+        `(
+          s.name ILIKE :search
+          OR s.phone ILIKE :search
+          OR s.code ILIKE :search
+          OR s.email ILIKE :search
+        )`,
+        { search: `%${filter.search}%` },
+      );
+    }
+    if (filter.staffType) {
+      qb.andWhere('s.staffType = :staffType', { staffType: filter.staffType });
+    }
+    if (filter.roleId) qb.andWhere('s.roleId = :roleId', { roleId: filter.roleId });
+
+    qb.orderBy('s.name', 'ASC');
+
+    return (await qb.getRawMany()) as StaffOptionRow[];
   }
 
   /** Raw counts for GET /api/staff/stats (excludes soft-deleted rows). */

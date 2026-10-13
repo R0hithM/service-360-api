@@ -4,7 +4,7 @@ import { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { StaffController } from './staff.controller';
-import { ListStaffQuery, staffSchemas } from './staff.schema';
+import { ListStaffQuery, StaffOptionsQuery, staffSchemas } from './staff.schema';
 
 const staffController = Container.get(StaffController);
 const staffRouter = Router();
@@ -54,6 +54,25 @@ staffRouter.get('/stats', async (_req, res, next) => {
       return;
     }
     next(wrapError('Staff.stats', error));
+  }
+});
+
+// GET /api/staff/options — lightweight dropdown options (no pagination).
+// Registered before /:id so the literal 'options' path is not captured by the
+// id param.
+staffRouter.get('/options', validate({ query: staffSchemas.options }), async (req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const query = req.query as unknown as StaffOptionsQuery;
+    res.json(
+      await staffController.options(query.search, query.staffType, query.roleId, organizationId),
+    );
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(wrapError('Staff.options', error));
   }
 });
 
