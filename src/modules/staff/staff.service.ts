@@ -10,6 +10,8 @@ import {
   StaffDetailDto,
   StaffListFilter,
   StaffListResult,
+  StaffOption,
+  StaffOptionsFilter,
   StaffStats,
   StaffType,
   UpdateStaffInput,
@@ -63,6 +65,25 @@ export class StaffService {
       })),
       newThisMonth: raw.newThisMonth,
     };
+  }
+
+  /**
+   * Lightweight, unpaginated dropdown options - active, non-deleted staff
+   * only (server-enforced by the repository), minimal fields, ordered by name.
+   */
+  async listOptions(filter: StaffOptionsFilter): Promise<StaffOption[]> {
+    const rows = await this.staffRepository.listOptions(filter);
+    return rows.map((row) => ({
+      id: row.id,
+      code: row.code,
+      name: row.name,
+      phone: row.phone,
+      staffType: row.staffType as StaffType,
+      role: {
+        id: row.roleId,
+        name: row.roleName ?? '',
+      },
+    }));
   }
 
   /** One non-deleted staff member, or an error when missing. */

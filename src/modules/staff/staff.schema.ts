@@ -140,6 +140,36 @@ export interface StaffTypeCount {
   count: number;
 }
 
+/**
+ * Minimal, unpaginated row used to populate UI staff dropdowns. Only active,
+ * non-deleted staff are ever returned by the options endpoint, so `isActive`
+ * is intentionally omitted to keep the payload small.
+ */
+export interface StaffOption {
+  id: string;
+  /** Staff code (STF00001 style) so the UI can label options like "STF00001 — Name". */
+  code: string;
+  name: string;
+  /** Contact phone, included to disambiguate duplicate names. */
+  phone: string;
+  staffType: StaffType;
+  /** Role reference so the UI can group or badge the options. */
+  role: StaffRoleRef;
+}
+
+/** Query string for the lightweight staff options endpoint (no pagination). */
+export interface StaffOptionsQuery {
+  /** Free-text search across name, phone, code and email. */
+  search?: string;
+  /** Filter by staff type. */
+  staffType?: StaffType;
+  /** Filter by role. */
+  roleId?: string;
+}
+
+/** Tenant-scoped options filter handed to the repository. */
+export type StaffOptionsFilter = StaffOptionsQuery & { organizationId: string };
+
 /** Payload returned by GET /api/staff/stats. */
 export interface StaffStats {
   /** Non-deleted staff in the organization. */
@@ -204,6 +234,19 @@ export const listStaffQuerySchema = z
   })
   .strict();
 
+/**
+ * Query string for the lightweight `/options` endpoint. Returns only active,
+ * non-deleted staff (server-enforced), so there is no `isActive` filter here.
+ * Results are always ordered by name, so there are no sort params either.
+ */
+export const staffOptionsQuerySchema = z
+  .object({
+    search: z.string().min(1).max(255).optional(),
+    staffType: z.enum(STAFF_TYPES).optional(),
+    roleId: z.string().uuid().optional(),
+  })
+  .strict();
+
 export const createStaffSchema: z.ZodType<CreateStaffInput> = z
   .object({
     name: z.string().min(1, 'Staff name is required').max(255),
@@ -255,6 +298,7 @@ export const staffIdParamsSchema = z
 /** Convenience barrel of all schemas used by the validation middleware. */
 export const staffSchemas = {
   list: listStaffQuerySchema,
+  options: staffOptionsQuerySchema,
   create: createStaffSchema,
   update: updateStaffSchema,
   idParams: staffIdParamsSchema,

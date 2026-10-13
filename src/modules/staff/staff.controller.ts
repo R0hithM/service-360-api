@@ -6,6 +6,7 @@ import {
   CreateStaffInput,
   StaffDetailDto,
   StaffListResult,
+  StaffOption,
   StaffSortBy,
   StaffSortOrder,
   StaffStats,
@@ -53,6 +54,21 @@ export class StaffController {
   @Get('/stats')
   public async stats(@Hidden() @Query() organizationId = ''): Promise<StaffStats> {
     return this.staffService.stats(organizationId);
+  }
+
+  /**
+   * Lightweight, unpaginated dropdown options for the caller's organization.
+   * Returns only active, non-deleted staff with the minimal fields needed to
+   * populate a select, ordered by name.
+   */
+  @Get('/options')
+  public async options(
+    @Query() search?: string,
+    @Query() staffType?: StaffType,
+    @Query() roleId?: string,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<StaffOption[]> {
+    return this.staffService.listOptions({ organizationId, search, staffType, roleId });
   }
 
   /** Fetch a single non-deleted staff member. */
