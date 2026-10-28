@@ -1982,6 +1982,197 @@ CREATE TRIGGER trg_staff_members_ts BEFORE INSERT OR UPDATE ON staff_members
     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
 -- ===========================================================================
+-- Purchase Orders: supplier purchase header, line items, and payments made
+-- against the PO. A PO can mix products and spare parts - purchase_order_items
+-- carries an item_type discriminator with exactly one of product_id /
+-- spare_part_id set. code is the human-readable id shown in the UI (PO00001
+-- style, allocated from organization_code_sequences exactly like leads,
+-- customers and quotations). supplier_id is NULL for a guest supplier; name,
+-- phone and gstin are always snapshotted on the header. unit_cost is GST
+-- exclusive - tax is added on top. Header money columns are denormalized so
+-- list views never sum lines; amount_paid / balance_due are rolled up by the
+-- application whenever a payment row changes. status is a CHECK list (Draft,
+-- Completed): moving to Completed posts line quantities into
+-- products.stock / spare_parts.stock in the same transaction and stamps
+-- completed_date; a Completed PO's lines are read-only. po_date,
+-- payment_date and all audit timestamps are unix epoch seconds stored as
+-- BIGINT. List views hide rows where is_deleted is TRUE. No seed rows.
+-- ===========================================================================
+
+-- ---------------------------------------------------------------------------
+-- purchase_orders  (one row per supplier purchase order)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS purchase_orders (
+    purchase_order_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id       UUID          NOT NULL,
+    code                  VARCHAR(50)   NOT NULL,
+    supplier_id           UUID,
+    supplier_name         VARCHAR(255)  NOT NULL,
+    supplier_phone        VARCHAR(20),
+    supplier_gstin        VARCHAR(15),
+    po_date               BIGINT        NOT NULL,
+    gross_amount          NUMERIC(12,2) NOT NULL DEFAULT 0,
+    discount_amount       NUMERIC(12,2) NOT NULL DEFAULT 0,
+    taxable_amount        NUMERIC(12,2) NOT NULL DEFAULT 0,
+    tax_amount            NUMERIC(12,2) NOT NULL DEFAULT 0,
+    cgst_amount           NUMERIC(12,2) NOT NULL DEFAULT 0,
+    sgst_amount           NUMERIC(12,2) NOT NULL DEFAULT 0,
+    igst_amount           NUMERIC(12,2) NOT NULL DEFAULT 0,
+    other_charges         NUMERIC(12,2) NOT NULL DEFAULT 0,
+    round_off             NUMERIC(12,2) NOT NULL DEFAULT 0,
+    grand_total           NUMERIC(12,2) NOT NULL DEFAULT 0,
+    amount_paid           NUMERIC(12,2) NOT NULL DEFAULT 0,
+    balance_due           NUMERIC(12,2) NOT NULL DEFAULT 0,
+    status                VARCHAR(20)   NOT NULL DEFAULT 'Draft',
+    completed_date        BIGINT,
+    notes                 TEXT,
+    is_deleted            BOOLEAN       NOT NULL DEFAULT FALSE,
+    created_date          BIGINT        NOT NULL,
+    updated_date          BIGINT        NOT NULL,
+    created_by            UUID,
+    updated_by            UUID,
+    CHECK (gross_amount    >= 0),
+    CHECK (discount_amount >= 0),
+    CHECK (taxable_amount  >= 0),
+    CHECK (tax_amount      >= 0),
+    CHECK (cgst_amount     >= 0),
+    CHECK (sgst_amount     >= 0),
+    CHECK (igst_amount     >= 0),
+    CHECK (other_charges   >= 0),
+    CHECK (grand_total     >= 0),
+    CHECK (amount_paid     >= 0),
+    CHECK (balance_due     >= 0),
+    CHECK (amount_paid <= grand_total),
+    CHECK (status IN ('Draft','Completed')),
+    CONSTRAINT ck_purchase_orders_completed_date CHECK (
+        status <> 'Completed' OR completed_date IS NOT NULL
+    ),
+    CONSTRAINT fk_purchase_orders_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_purchase_orders_org_id   UNIQUE (organization_id, purchase_order_id),
+    CONSTRAINT uq_purchase_orders_org_code UNIQUE (organization_id, code),
+    CONSTRAINT fk_purchase_orders_supplier FOREIGN KEY (organization_id, supplier_id)
+        REFERENCES suppliers (organization_id, supplier_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_purchase_orders_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_purchase_orders_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+-- round_off may be negative (grand_total minus the unrounded taxable + tax +
+-- other_charges). RESTRICT on the composite FKs is deliberate - see the
+-- customers note above.
+CREATE INDEX IF NOT EXISTS idx_purchase_orders_organization_id ON purchase_orders (organization_id);
+CREATE INDEX IF NOT EXISTS idx_purchase_orders_org_created ON purchase_orders (organization_id, created_date DESC) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_purchase_orders_org_status  ON purchase_orders (organization_id, status) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_purchase_orders_org_po_date ON purchase_orders (organization_id, po_date DESC) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_purchase_orders_supplier    ON purchase_orders (supplier_id) WHERE supplier_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_purchase_orders_supplier_name_trgm ON purchase_orders USING gin (supplier_name gin_trgm_ops);
+DROP TRIGGER IF EXISTS trg_purchase_orders_ts ON purchase_orders;
+CREATE TRIGGER trg_purchase_orders_ts BEFORE INSERT OR UPDATE ON purchase_orders
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- purchase_order_items  (one row per line; a line is either a product or a
+-- spare part, never both. Line discount_amount is rupees for the whole line;
+-- taxable_amount = quantity * unit_cost - discount_amount)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS purchase_order_items (
+    purchase_order_item_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id       UUID          NOT NULL,
+    purchase_order_id     UUID          NOT NULL,
+    line_no               INTEGER       NOT NULL,
+    item_type             VARCHAR(20)   NOT NULL,
+    product_id            UUID,
+    spare_part_id         UUID,
+    item_name             VARCHAR(255)  NOT NULL,
+    sku                   VARCHAR(100),
+    hsn                   VARCHAR(15),
+    tax_id                UUID,
+    quantity              INTEGER       NOT NULL DEFAULT 1,
+    unit_cost             NUMERIC(12,2) NOT NULL DEFAULT 0,
+    unit_mrp              NUMERIC(12,2) NOT NULL DEFAULT 0,
+    discount_amount       NUMERIC(12,2) NOT NULL DEFAULT 0,
+    gst_rate              NUMERIC(5,2)  NOT NULL DEFAULT 0,
+    taxable_amount        NUMERIC(12,2) NOT NULL DEFAULT 0,
+    tax_amount            NUMERIC(12,2) NOT NULL DEFAULT 0,
+    line_total            NUMERIC(12,2) NOT NULL DEFAULT 0,
+    created_date          BIGINT        NOT NULL,
+    updated_date          BIGINT        NOT NULL,
+    CHECK (line_no         >= 1),
+    CHECK (quantity        >= 1),
+    CHECK (unit_cost       >= 0),
+    CHECK (unit_mrp        >= 0),
+    CHECK (discount_amount >= 0),
+    CHECK (gst_rate        >= 0),
+    CHECK (taxable_amount  >= 0),
+    CHECK (tax_amount      >= 0),
+    CHECK (line_total      >= 0),
+    CHECK (item_type IN ('product','spare_part')),
+    CONSTRAINT ck_purchase_order_items_item_ref CHECK (
+        (item_type = 'product'    AND product_id    IS NOT NULL AND spare_part_id IS NULL)
+        OR
+        (item_type = 'spare_part' AND spare_part_id IS NOT NULL AND product_id    IS NULL)
+    ),
+    CONSTRAINT fk_purchase_order_items_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_purchase_order_items_line UNIQUE (purchase_order_id, line_no),
+    CONSTRAINT fk_purchase_order_items_purchase_order FOREIGN KEY (organization_id, purchase_order_id)
+        REFERENCES purchase_orders (organization_id, purchase_order_id) ON DELETE CASCADE,
+    CONSTRAINT fk_purchase_order_items_product FOREIGN KEY (organization_id, product_id)
+        REFERENCES products (organization_id, product_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_purchase_order_items_spare_part FOREIGN KEY (organization_id, spare_part_id)
+        REFERENCES spare_parts (organization_id, spare_part_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_purchase_order_items_tax FOREIGN KEY (organization_id, tax_id)
+        REFERENCES taxes (organization_id, tax_id) ON DELETE RESTRICT
+);
+-- item_name, sku, hsn and gst_rate are snapshots at save time. The composite
+-- FKs use the default MATCH SIMPLE, so whichever of product_id /
+-- spare_part_id is NULL skips its FK check.
+CREATE INDEX IF NOT EXISTS idx_purchase_order_items_organization_id ON purchase_order_items (organization_id);
+CREATE INDEX IF NOT EXISTS idx_purchase_order_items_purchase_order ON purchase_order_items (purchase_order_id, line_no);
+CREATE INDEX IF NOT EXISTS idx_purchase_order_items_product    ON purchase_order_items (organization_id, product_id) WHERE product_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_purchase_order_items_spare_part ON purchase_order_items (organization_id, spare_part_id) WHERE spare_part_id IS NOT NULL;
+DROP TRIGGER IF EXISTS trg_purchase_order_items_ts ON purchase_order_items;
+CREATE TRIGGER trg_purchase_order_items_ts BEFORE INSERT OR UPDATE ON purchase_order_items
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ---------------------------------------------------------------------------
+-- purchase_order_payments  (one row per payment made to the supplier against
+-- a PO; supports partial / multiple payments)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS purchase_order_payments (
+    purchase_order_payment_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id       UUID          NOT NULL,
+    purchase_order_id     UUID          NOT NULL,
+    payment_mode_id       UUID          NOT NULL,
+    amount                NUMERIC(12,2) NOT NULL,
+    payment_date          BIGINT        NOT NULL,
+    reference_no          VARCHAR(100),
+    notes                 TEXT,
+    created_date          BIGINT        NOT NULL,
+    updated_date          BIGINT        NOT NULL,
+    created_by            UUID,
+    updated_by            UUID,
+    CHECK (amount > 0),
+    CONSTRAINT fk_purchase_order_payments_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_purchase_order_payments_purchase_order FOREIGN KEY (organization_id, purchase_order_id)
+        REFERENCES purchase_orders (organization_id, purchase_order_id) ON DELETE CASCADE,
+    CONSTRAINT fk_purchase_order_payments_payment_mode FOREIGN KEY (organization_id, payment_mode_id)
+        REFERENCES payment_modes (organization_id, payment_mode_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_purchase_order_payments_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_purchase_order_payments_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+-- reference_no holds the UTR / cheque / transaction id where applicable.
+CREATE INDEX IF NOT EXISTS idx_purchase_order_payments_organization_id ON purchase_order_payments (organization_id);
+CREATE INDEX IF NOT EXISTS idx_purchase_order_payments_purchase_order ON purchase_order_payments (purchase_order_id, payment_date);
+DROP TRIGGER IF EXISTS trg_purchase_order_payments_ts ON purchase_order_payments;
+CREATE TRIGGER trg_purchase_order_payments_ts BEFORE INSERT OR UPDATE ON purchase_order_payments
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+-- ===========================================================================
 -- Stored Procedure: seed default master rows for a newly-created organization.
 --
 -- Inserts default rows for implemented master tables owned by POSTGRES_DB.sql:
