@@ -15,6 +15,9 @@ import { OrganizationCodeSequence } from '../models/entities/organization-code-s
 import { PaymentMode } from '../models/entities/payment-mode';
 import { Permission } from '../models/entities/permission';
 import { Product } from '../models/entities/product';
+import { PurchaseOrder } from '../models/entities/purchase-order';
+import { PurchaseOrderItem } from '../models/entities/purchase-order-item';
+import { PurchaseOrderPayment } from '../models/entities/purchase-order-payment';
 import { Quotation } from '../models/entities/quotation';
 import { QuotationItem } from '../models/entities/quotation-item';
 import { Role } from '../models/entities/role';
@@ -107,6 +110,9 @@ export const dbConfig = new DataSource({
     Quotation,
     QuotationItem,
     StaffMember,
+    PurchaseOrder,
+    PurchaseOrderItem,
+    PurchaseOrderPayment,
   ],
   logging: false,
 });
