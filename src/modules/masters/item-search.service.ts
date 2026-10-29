@@ -46,13 +46,25 @@ export class ItemSearchService {
   /**
    * Searches products and spare parts (and service types for sales) in
    * parallel, returning the top `limit` matches per type plus total counts.
+   * Empty search text (`q=`) returns an empty result without querying.
    */
   async search(filter: ItemSearchFilter): Promise<ItemSearchResult> {
+    const q = filter.q.trim();
+    if (!q) {
+      return {
+        meta: { products: 0, spareParts: 0, serviceTypes: 0 },
+        products: [],
+        spareParts: [],
+        serviceTypes: [],
+      };
+    }
+
+    const termFilter = { ...filter, q };
     const [products, spareParts, serviceTypes] = await Promise.all([
-      this.itemSearchRepository.searchProducts(filter),
-      this.itemSearchRepository.searchSpareParts(filter),
+      this.itemSearchRepository.searchProducts(termFilter),
+      this.itemSearchRepository.searchSpareParts(termFilter),
       filter.context === 'sales'
-        ? this.itemSearchRepository.searchServiceTypes(filter)
+        ? this.itemSearchRepository.searchServiceTypes(termFilter)
         : Promise.resolve({ rows: [] as ServiceTypeSearchRow[], total: 0 }),
     ]);
 

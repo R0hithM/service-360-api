@@ -17,7 +17,10 @@ export const ITEM_SEARCH = {
 
 /** Query string for GET /api/masters/item-search (shape after zod parsing). */
 export interface ItemSearchQuery {
-  /** Free text: matches name, code, sku or barcode (scanner input works too). */
+  /**
+   * Free text: matches name, code, sku or barcode (scanner input works too).
+   * Required, but may be empty: `q=` returns an empty result.
+   */
   q: string;
   context: ItemSearchContext;
   /** Max rows returned per item type (default 10, max 25). */
@@ -26,6 +29,7 @@ export interface ItemSearchQuery {
 
 /** Tenant-scoped filter handed to the repository. */
 export type ItemSearchFilter = ItemSearchQuery & { organizationId: string };
+
 
 export interface ItemSearchUnitRef {
   id: string;

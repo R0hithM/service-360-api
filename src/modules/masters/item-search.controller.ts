@@ -16,6 +16,7 @@ export class ItemSearchController {
    * name, code, sku or barcode. Exact code / sku / barcode matches are ranked
    * first. Returns at most `limit` rows per type; `meta` carries the total
    * number of matches per type so the UI can prompt for a narrower search.
+   * `q` is required but may be empty (`q=`), which returns an empty result.
    */
   @Get('item-search')
   public async search(
