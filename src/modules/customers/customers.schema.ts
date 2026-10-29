@@ -10,6 +10,11 @@ import { PAGINATION } from '../../config/constants';
 export type CustomerStatus = 'Active' | 'Inactive' | 'Blocked';
 export type CustomerSortBy = 'createdAt' | 'name' | 'code' | 'totalSpent';
 export type CustomerSortOrder = 'asc' | 'desc';
+/** Sort options accepted by GET /api/customers/options. */
+export type CustomerOptionOrderBy = 'name' | 'createdDate';
+
+/** Default number of rows returned by GET /api/customers/options. */
+export const CUSTOMER_OPTIONS_DEFAULT_LIMIT = 20;
 
 /** Query string for listing customers (shape after zod coercion/defaults). */
 export interface ListCustomersQuery {
@@ -37,6 +42,26 @@ export interface ListCustomersQuery {
 
 /** Tenant-scoped list filter handed to the repository. */
 export type CustomerListFilter = ListCustomersQuery & { organizationId: string };
+
+/** Query string for GET /api/customers/options (shape after zod coercion/defaults). */
+export interface CustomerOptionsQuery {
+  /** Free-text search across name, code and phone. */
+  search?: string;
+  orderBy?: CustomerOptionOrderBy;
+  /** Max rows returned (1–100, default 20). */
+  limit: number;
+}
+
+/**
+ * Minimal row used to populate customer dropdowns. Only Active, non-deleted
+ * customers are returned. Same field names as the supplier `MasterOption`.
+ */
+export interface CustomerOption {
+  id: string;
+  code: string;
+  name: string;
+  phone: string | null;
+}
 
 /**
  * Request body for creating a customer (staff or lead conversion). Code
@@ -232,6 +257,19 @@ export const listCustomersQuerySchema = z
   })
   .strict();
 
+export const customerOptionsQuerySchema = z
+  .object({
+    search: z.string().max(255).optional(),
+    orderBy: z.enum(['name', 'createdDate']).optional(),
+    limit: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(PAGINATION.MAX_LIMIT)
+      .default(CUSTOMER_OPTIONS_DEFAULT_LIMIT),
+  })
+  .strict();
+
 export const createCustomerSchema: z.ZodType<CreateCustomerInput> = z
   .object({
     name: z.string().min(1, 'Customer name is required').max(255),
@@ -335,6 +373,7 @@ export const customerIdParamsSchema = z
 /** Convenience barrel of all schemas used by the validation middleware. */
 export const customersSchemas = {
   list: listCustomersQuerySchema,
+  options: customerOptionsQuerySchema,
   create: createCustomerSchema,
   update: updateCustomerSchema,
   idParams: customerIdParamsSchema,
