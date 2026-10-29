@@ -4,6 +4,8 @@ import { JwtPayload } from '../../middlewares/auth';
 import { adminMiddleware } from '../../middlewares/admin';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
+import { ItemSearchController } from './item-search.controller';
+import { ItemSearchQuery, itemSearchQuerySchema } from './item-search.schema';
 import { MastersController } from './masters.controller';
 import { SpecializedMastersController } from './specialized-masters.controller';
 import {
@@ -17,6 +19,7 @@ import { ListMastersQuery, MasterOptionOrderBy, mastersSchemas, schemasForResour
 
 const mastersController = Container.get(MastersController);
 const specializedMastersController = Container.get(SpecializedMastersController);
+const itemSearchController = Container.get(ItemSearchController);
 const mastersRouter = Router();
 
 function currentUser(res: Response): JwtPayload {
@@ -39,6 +42,31 @@ mastersRouter.get('/counts', async (_req, res, next) => {
     next(new ApiError('Masters.allCounts', error instanceof Error ? error.message : String(error)));
   }
 });
+
+// Unified line-item search (products / spare parts / service types) for the
+// purchase and sales order pickers. Top-level route, registered before the
+// per-resource loop like /counts.
+mastersRouter.get(
+  '/item-search',
+  validate({ query: itemSearchQuerySchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const query = req.query as unknown as ItemSearchQuery;
+      res.json(
+        await itemSearchController.search(query.q, query.context, query.limit, organizationId),
+      );
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(
+        new ApiError('Masters.itemSearch', error instanceof Error ? error.message : String(error)),
+      );
+    }
+  },
+);
 
 function mountResource(resource: MasterResourceKey): Router {
   const resourceRouter = Router({ mergeParams: true });

@@ -1,0 +1,181 @@
+import { Service } from 'typedi';
+import { ObjectLiteral, SelectQueryBuilder } from 'typeorm';
+import { dbConfig } from '../../config/db';
+import { Product } from '../../models/entities/product';
+import { ServiceType, Unit } from '../../models/entities/simple-masters';
+import { SparePart } from '../../models/entities/spare-part';
+import { Tax } from '../../models/entities/tax';
+import { ItemSearchFilter } from './item-search.schema';
+
+/**
+ * Flat row for a matched product / spare part, fetched via a raw select so no
+ * full entities are hydrated. Numeric columns come back as strings from pg.
+ */
+export interface StockItemSearchRow {
+  id: string;
+  code: string;
+  name: string;
+  sku: string;
+  barcode: string | null;
+  hsn: string | null;
+  mrp: string;
+  sellPrice: string;
+  cost: string;
+  stock: number;
+  negativeStockAllowed: boolean;
+  unitId: string | null;
+  unitName: string | null;
+  taxId: string | null;
+  taxName: string | null;
+  taxRate: string | null;
+  total: string;
+}
+
+export interface ServiceTypeSearchRow {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  price: string;
+  total: string;
+}
+
+export interface ItemSearchPage<T> {
+  rows: T[];
+  total: number;
+}
+
+/** Escapes LIKE wildcards so user input such as "50%" is matched literally. */
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+/** Bound parameters shared by every search query. */
+function searchParams(filter: ItemSearchFilter) {
+  const escaped = escapeLike(filter.q);
+  return {
+    organizationId: filter.organizationId,
+    exact: filter.q.toLowerCase(),
+    contains: `%${escaped}%`,
+    prefix: `${escaped}%`,
+  };
+}
+
+/**
+ * Runs a ranked search query. Exact code / sku / barcode matches rank first
+ * (so a scanned barcode is always on top), then name-prefix matches, then the
+ * rest, ties broken by name. COUNT(*) OVER() carries the total match count
+ * alongside the limited rows.
+ */
+async function runRanked<T extends { total: string }>(
+  qb: SelectQueryBuilder<ObjectLiteral>,
+  alias: string,
+  rankSql: string,
+  limit: number,
+): Promise<ItemSearchPage<T>> {
+  const rows = (await qb
+    .addSelect('COUNT(*) OVER()', 'total')
+    .addSelect(rankSql, 'rank')
+    .orderBy('rank', 'ASC')
+    .addOrderBy(`${alias}.name`, 'ASC')
+    .limit(limit)
+    .getRawMany()) as T[];
+
+  return { rows, total: rows.length > 0 ? Number(rows[0].total) : 0 };
+}
+
+@Service()
+export class ItemSearchRepository {
+  searchProducts(filter: ItemSearchFilter): Promise<ItemSearchPage<StockItemSearchRow>> {
+    return this.searchStockItems(Product, 'p', 'productId', filter);
+  }
+
+  searchSpareParts(filter: ItemSearchFilter): Promise<ItemSearchPage<StockItemSearchRow>> {
+    return this.searchStockItems(SparePart, 'sp', 'sparePartId', filter);
+  }
+
+  async searchServiceTypes(filter: ItemSearchFilter): Promise<ItemSearchPage<ServiceTypeSearchRow>> {
+    const qb = dbConfig
+      .getRepository(ServiceType)
+      .createQueryBuilder('st')
+      .select('st.serviceTypeId', 'id')
+      .addSelect('st.code', 'code')
+      .addSelect('st.name', 'name')
+      .addSelect('st.description', 'description')
+      .addSelect('st.price', 'price')
+      .where('st.organizationId = :organizationId')
+      .andWhere('st.isActive = true')
+      .andWhere('(st.name ILIKE :contains OR st.code ILIKE :contains)')
+      .setParameters(searchParams(filter));
+
+    const rankSql = `CASE
+        WHEN LOWER(st.code) = :exact THEN 0
+        WHEN st.name ILIKE :prefix THEN 1
+        ELSE 2
+      END`;
+
+    return runRanked<ServiceTypeSearchRow>(
+      qb as SelectQueryBuilder<ObjectLiteral>,
+      'st',
+      rankSql,
+      filter.limit,
+    );
+  }
+
+  /** Products and spare parts share the searchable / returned columns. */
+  private async searchStockItems(
+    entity: typeof Product | typeof SparePart,
+    alias: string,
+    pk: 'productId' | 'sparePartId',
+    filter: ItemSearchFilter,
+  ): Promise<ItemSearchPage<StockItemSearchRow>> {
+    const a = alias;
+    const qb = dbConfig
+      .getRepository<Product | SparePart>(entity)
+      .createQueryBuilder(a)
+      .leftJoin(Unit, 'u', `u.unitId = ${a}.unitId AND u.organizationId = ${a}.organizationId`)
+      .leftJoin(Tax, 't', `t.taxId = ${a}.taxId AND t.organizationId = ${a}.organizationId`)
+      .select(`${a}.${pk}`, 'id')
+      .addSelect(`${a}.code`, 'code')
+      .addSelect(`${a}.name`, 'name')
+      .addSelect(`${a}.sku`, 'sku')
+      .addSelect(`${a}.barcode`, 'barcode')
+      .addSelect(`${a}.hsn`, 'hsn')
+      .addSelect(`${a}.mrp`, 'mrp')
+      .addSelect(`${a}.sellPrice`, 'sellPrice')
+      .addSelect(`${a}.cost`, 'cost')
+      .addSelect(`${a}.stock`, 'stock')
+      .addSelect(`${a}.negativeStockAllowed`, 'negativeStockAllowed')
+      .addSelect('u.unitId', 'unitId')
+      .addSelect('u.name', 'unitName')
+      .addSelect('t.taxId', 'taxId')
+      .addSelect('t.name', 'taxName')
+      .addSelect('t.rate', 'taxRate')
+      .where(`${a}.organizationId = :organizationId`)
+      .andWhere(`${a}.isActive = true`)
+      .andWhere(
+        `(
+          ${a}.name ILIKE :contains
+          OR ${a}.code ILIKE :contains
+          OR ${a}.sku ILIKE :contains
+          OR ${a}.barcode ILIKE :contains
+        )`,
+      )
+      .setParameters(searchParams(filter));
+
+    const rankSql = `CASE
+        WHEN LOWER(${a}.code) = :exact
+          OR LOWER(${a}.sku) = :exact
+          OR LOWER(${a}.barcode) = :exact THEN 0
+        WHEN ${a}.name ILIKE :prefix THEN 1
+        ELSE 2
+      END`;
+
+    return runRanked<StockItemSearchRow>(
+      qb as SelectQueryBuilder<ObjectLiteral>,
+      a,
+      rankSql,
+      filter.limit,
+    );
+  }
+}
