@@ -873,6 +873,11 @@ CREATE INDEX IF NOT EXISTS idx_products_is_active        ON products (is_active)
 CREATE INDEX IF NOT EXISTS idx_products_brand            ON products (organization_id, brand_id);
 CREATE INDEX IF NOT EXISTS idx_products_category         ON products (organization_id, category_id);
 CREATE INDEX IF NOT EXISTS idx_products_warranty         ON products (organization_id, warranty_id);
+-- Trigram indexes back the ILIKE '%term%' item search (GET /api/masters/item-search).
+CREATE INDEX IF NOT EXISTS idx_products_name_trgm    ON products USING gin (name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_products_code_trgm    ON products USING gin (code gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_products_sku_trgm     ON products USING gin (sku gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_products_barcode_trgm ON products USING gin (barcode gin_trgm_ops);
 DROP TRIGGER IF EXISTS trg_products_ts ON products;
 CREATE TRIGGER trg_products_ts BEFORE INSERT OR UPDATE ON products
     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
@@ -936,6 +941,11 @@ CREATE TABLE IF NOT EXISTS spare_parts (
 CREATE INDEX IF NOT EXISTS idx_spare_parts_organization_id ON spare_parts (organization_id);
 CREATE INDEX IF NOT EXISTS idx_spare_parts_is_active        ON spare_parts (is_active);
 CREATE INDEX IF NOT EXISTS idx_spare_parts_reorder_level   ON spare_parts (reorder_level);
+-- Trigram indexes back the ILIKE '%term%' item search (GET /api/masters/item-search).
+CREATE INDEX IF NOT EXISTS idx_spare_parts_name_trgm    ON spare_parts USING gin (name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_spare_parts_code_trgm    ON spare_parts USING gin (code gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_spare_parts_sku_trgm     ON spare_parts USING gin (sku gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_spare_parts_barcode_trgm ON spare_parts USING gin (barcode gin_trgm_ops);
 DROP TRIGGER IF EXISTS trg_spare_parts_ts ON spare_parts;
 CREATE TRIGGER trg_spare_parts_ts BEFORE INSERT OR UPDATE ON spare_parts
     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
