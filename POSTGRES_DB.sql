@@ -2593,6 +2593,8 @@ BEGIN
     -- No seed rows for staff_members; registers the STF prefix so the first
     -- generated staff code is STF00001.
     PERFORM fn_upsert_org_code_sequence(p_organization_id, 'staff_members', 'STF');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'leads', 'LD');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'purchase_orders', 'PO');
 END;
 $$;
 
@@ -2636,6 +2638,8 @@ BEGIN
         PERFORM fn_upsert_org_code_sequence(r.organization_id, 'customers', 'CUS');
         PERFORM fn_upsert_org_code_sequence(r.organization_id, 'quotations', 'QT');
         PERFORM fn_upsert_org_code_sequence(r.organization_id, 'staff_members', 'STF');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'leads', 'LD');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'purchase_orders', 'PO');
     END LOOP;
 END $$;
 
