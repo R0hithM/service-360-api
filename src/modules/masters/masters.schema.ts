@@ -315,7 +315,8 @@ export interface MasterListResult {
  * Minimal, unpaginated row used to populate UI dropdowns. Only active records
  * are ever returned by the `/options` endpoints, so `isActive` is intentionally
  * omitted to keep the payload small. `isDefault`, `displayOrder`, and `color`
- * are included when the underlying table has those columns.
+ * are included when the underlying table has those columns. `phone` is
+ * included for suppliers.
  */
 export interface MasterOption {
   id: string;
@@ -324,6 +325,7 @@ export interface MasterOption {
   isDefault?: boolean;
   displayOrder?: number;
   color?: string | null;
+  phone?: string | null;
 }
 
 

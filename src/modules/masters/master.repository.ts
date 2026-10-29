@@ -157,6 +157,9 @@ export class MasterRepository {
       if (config.hasColor) {
         option.color = row.color ?? null;
       }
+      if (config.extraKind === 'supplier') {
+        option.phone = row.phone ?? null;
+      }
       return option;
     });
 
