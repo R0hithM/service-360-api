@@ -160,8 +160,12 @@ export class MasterRepository {
       if (config.extraKind === 'supplier') {
         option.phone = row.phone ?? null;
       }
+      if (config.extraKind === 'location' && 'mainAreas' in row) {
+        option.mainAreas = (row as any).mainAreas ?? [];
+      }
       return option;
     });
+
 
   }
 

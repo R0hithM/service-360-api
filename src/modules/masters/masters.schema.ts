@@ -326,7 +326,9 @@ export interface MasterOption {
   displayOrder?: number;
   color?: string | null;
   phone?: string | null;
+  mainAreas?: string[] | null;
 }
+
 
 
 /** Sort options accepted by the `/options` endpoints. */
