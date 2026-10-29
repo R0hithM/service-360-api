@@ -5,7 +5,10 @@ import { CustomerService } from './customer.service';
 import {
   CreateCustomerInput,
   CustomerDetailDto,
+  CUSTOMER_OPTIONS_DEFAULT_LIMIT,
   CustomerListResult,
+  CustomerOption,
+  CustomerOptionOrderBy,
   CustomerSortBy,
   CustomerSortOrder,
   CustomerStats,
@@ -59,6 +62,25 @@ export class CustomerController {
   @Get('/stats')
   public async stats(@Hidden() @Query() organizationId = ''): Promise<CustomerStats> {
     return this.customerService.stats(organizationId);
+  }
+
+  /**
+   * Lightweight dropdown options — Active, non-deleted customers only, minimal
+   * payload. Capped by `limit` (default 20, max 100); use `search` to narrow.
+   */
+  @Get('/options')
+  public async options(
+    @Query() search?: string,
+    @Query() orderBy?: CustomerOptionOrderBy,
+    @Query() limit?: number,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<CustomerOption[]> {
+    return this.customerService.listOptions(
+      organizationId,
+      limit ?? CUSTOMER_OPTIONS_DEFAULT_LIMIT,
+      search,
+      orderBy,
+    );
   }
 
   /** Creates a customer (staff or lead conversion) after validating all refs. */

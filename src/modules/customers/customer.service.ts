@@ -10,6 +10,8 @@ import {
   CustomerDetailDto,
   CustomerListFilter,
   CustomerListResult,
+  CustomerOption,
+  CustomerOptionOrderBy,
   CustomerStats,
   CustomerStatus,
   UpdateCustomerInput,
@@ -34,6 +36,22 @@ export class CustomerService {
       // so every value is mapped synchronously - no extra lookups per row.
       data: rows.map((customer) => this.toDetailDto(customer)),
     };
+  }
+
+  /** Capped dropdown options (Active, non-deleted customers only). */
+  async listOptions(
+    organizationId: string,
+    limit: number,
+    search?: string,
+    orderBy?: CustomerOptionOrderBy,
+  ): Promise<CustomerOption[]> {
+    const rows = await this.customerRepository.listOptions(organizationId, limit, search, orderBy);
+    return rows.map((customer) => ({
+      id: customer.customerId,
+      code: customer.code,
+      name: customer.name,
+      phone: customer.phone ?? null,
+    }));
   }
 
   /** Aggregate customer KPIs: total, per-status, per-type, spend and recency. */

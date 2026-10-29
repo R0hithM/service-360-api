@@ -7,7 +7,7 @@ import { LeadSource } from '../../models/entities/lead-source';
 import { Location } from '../../models/entities/location';
 import { CustomerCategory, CustomerTag, CustomerType } from '../../models/entities/simple-masters';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
-import { CustomerListFilter } from './customers.schema';
+import { CustomerListFilter, CustomerOptionOrderBy } from './customers.schema';
 
 /** Customer codes (CUS00001 style) are allocated per organization. */
 const CUSTOMER_CODE_PREFIX = 'CUS';
@@ -167,6 +167,40 @@ export class CustomerRepository {
       .getMany();
 
     return { rows, total };
+  }
+
+  /**
+   * Lightweight dropdown query: Active, non-deleted customers only, selecting
+   * just the option columns. Capped by `limit` since the table can be large -
+   * callers narrow results with `search`.
+   */
+  async listOptions(
+    organizationId: string,
+    limit: number,
+    search?: string,
+    orderBy?: CustomerOptionOrderBy,
+  ): Promise<Customer[]> {
+    const qb = dbConfig
+      .getRepository(Customer)
+      .createQueryBuilder('c')
+      .select(['c.customerId', 'c.code', 'c.name', 'c.phone'])
+      .where('c.organizationId = :organizationId', { organizationId })
+      .andWhere('c.isDeleted = false')
+      .andWhere('c.status = :status', { status: 'Active' });
+
+    if (search) {
+      qb.andWhere('(c.name ILIKE :search OR c.code ILIKE :search OR c.phone ILIKE :search)', {
+        search: `%${search}%`,
+      });
+    }
+
+    if (orderBy === 'createdDate') {
+      qb.orderBy('c.createdDate', 'DESC');
+    } else {
+      qb.orderBy('c.name', 'ASC').addOrderBy('c.code', 'ASC');
+    }
+
+    return qb.take(limit).getMany();
   }
 
   /** Raw counts for GET /api/customers/stats (excludes soft-deleted rows). */

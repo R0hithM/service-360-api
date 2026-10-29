@@ -4,7 +4,7 @@ import { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { CustomerController } from './customer.controller';
-import { ListCustomersQuery, customersSchemas } from './customers.schema';
+import { CustomerOptionsQuery, ListCustomersQuery, customersSchemas } from './customers.schema';
 
 const customerController = Container.get(CustomerController);
 const customersRouter = Router();
@@ -59,6 +59,27 @@ customersRouter.get('/stats', async (_req, res, next) => {
     next(wrapError('Customers.stats', error));
   }
 });
+
+// GET /api/customers/options — capped dropdown options (Active customers only).
+customersRouter.get(
+  '/options',
+  validate({ query: customersSchemas.options }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const query = req.query as unknown as CustomerOptionsQuery;
+      res.json(
+        await customerController.options(query.search, query.orderBy, query.limit, organizationId),
+      );
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Customers.options', error));
+    }
+  },
+);
 
 // POST /api/customers — create a customer (staff or lead conversion).
 customersRouter.post('/', validate({ body: customersSchemas.create }), async (req, res, next) => {
