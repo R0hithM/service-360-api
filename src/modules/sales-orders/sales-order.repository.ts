@@ -1,0 +1,741 @@
+import { Service } from 'typedi';
+import {
+  Between,
+  EntityManager,
+  FindOperator,
+  FindOptionsOrder,
+  FindOptionsWhere,
+  In,
+  LessThanOrEqual,
+  MoreThanOrEqual,
+} from 'typeorm';
+import { dbConfig } from '../../config/db';
+import { ApiError } from '../../models/api-error';
+import { Customer } from '../../models/entities/customer';
+import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
+import { PaymentMode } from '../../models/entities/payment-mode';
+import { Product } from '../../models/entities/product';
+import { SalesOrder } from '../../models/entities/sales-order';
+import { SalesOrderItem } from '../../models/entities/sales-order-item';
+import { SalesOrderPayment } from '../../models/entities/sales-order-payment';
+import { ServiceType } from '../../models/entities/simple-masters';
+import { SparePart } from '../../models/entities/spare-part';
+import { Tax } from '../../models/entities/tax';
+import {
+  SalesOrderItemInput,
+  SalesOrderListFilter,
+  SalesOrderPaymentInput,
+  SalesOrderStatus,
+} from './sales-orders.schema';
+
+/** Sales order codes (INV00001 style) are allocated per organization. */
+const SALES_ORDER_CODE_PREFIX = 'INV';
+const SALES_ORDER_TABLE = 'sales_orders';
+
+export const DRAFT_STATUS: SalesOrderStatus = 'Draft';
+export const COMPLETED_STATUS: SalesOrderStatus = 'Completed';
+
+const SORT_COLUMNS: Record<string, string> = {
+  createdAt: 'so.createdDate',
+  orderDate: 'so.orderDate',
+  code: 'so.code',
+  grandTotal: 'so.grandTotal',
+  customerName: 'so.customerName',
+};
+
+/** Entity property names accepted by find options order (no alias prefix). */
+const SORT_FIELDS: Record<string, keyof SalesOrder> = {
+  createdAt: 'createdDate',
+  orderDate: 'orderDate',
+  code: 'code',
+  grandTotal: 'grandTotal',
+  customerName: 'customerName',
+};
+
+/** Fully-validated create payload handed to create(); nulls normalized. */
+export interface CreateSalesOrderRow {
+  customerId: string | null;
+  customerName: string;
+  customerPhone: string | null;
+  customerGstin: string | null;
+  orderDate: number;
+  grossAmount: number;
+  discountAmount: number;
+  taxableAmount: number;
+  taxAmount: number;
+  cgstAmount: number;
+  sgstAmount: number;
+  igstAmount: number;
+  otherCharges: number;
+  roundOff: number;
+  grandTotal: number;
+  status: SalesOrderStatus;
+  notes: string | null;
+  items: SalesOrderItemInput[];
+  payments: SalesOrderPaymentInput[];
+}
+
+/** Raw aggregates for GET /api/sales-orders/stats. */
+export interface SalesOrderStatsRaw {
+  total: number;
+  draftCount: number;
+  completedCount: number;
+  totalValue: number;
+  totalPaid: number;
+  totalBalanceDue: number;
+}
+
+/** Rounds to paise so JS float sums match NUMERIC(12,2). */
+function toMoney(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/** The line fields that matter for stock (service lines carry neither id). */
+type StockLine = { productId?: string | null; sparePartId?: string | null; quantity: number };
+
+/** Aggregates quantities per catalog row so each row is updated once. */
+function aggregateStockLines(items: StockLine[]) {
+  const productQty = new Map<string, number>();
+  const sparePartQty = new Map<string, number>();
+  for (const item of items) {
+    if (item.productId) {
+      productQty.set(item.productId, (productQty.get(item.productId) ?? 0) + item.quantity);
+    } else if (item.sparePartId) {
+      sparePartQty.set(item.sparePartId, (sparePartQty.get(item.sparePartId) ?? 0) + item.quantity);
+    }
+  }
+  return { productQty, sparePartQty };
+}
+
+@Service()
+export class SalesOrderRepository {
+  // -------------------------------------------------------------- list + stats
+
+  async list(filter: SalesOrderListFilter): Promise<{ rows: SalesOrder[]; total: number }> {
+    // Free-text search ORs three ILIKE columns, which find options cannot
+    // express - only that path needs the query builder.
+    if (filter.search) {
+      return this.listWithSearch(filter);
+    }
+
+    const where: FindOptionsWhere<SalesOrder> = {
+      organizationId: filter.organizationId,
+      isDeleted: false,
+    };
+    if (filter.status) where.status = filter.status;
+    if (filter.customerId) where.customerId = filter.customerId;
+
+    const orderDate = this.orderDateRange(filter);
+    if (orderDate) where.orderDate = orderDate;
+
+    const order: FindOptionsOrder<SalesOrder> = {};
+    order[SORT_FIELDS[filter.sortBy] ?? SORT_FIELDS.createdAt] =
+      filter.sortOrder === 'asc' ? 'ASC' : 'DESC';
+
+    const [rows, total] = await dbConfig.getRepository(SalesOrder).findAndCount({
+      where,
+      order,
+      skip: (filter.page - 1) * filter.limit,
+      take: filter.limit,
+    });
+
+    return { rows, total };
+  }
+
+  /** Search path (OR of three ILIKE columns) using the query builder. */
+  private async listWithSearch(
+    filter: SalesOrderListFilter,
+  ): Promise<{ rows: SalesOrder[]; total: number }> {
+    const qb = dbConfig
+      .getRepository(SalesOrder)
+      .createQueryBuilder('so')
+      .where('so.organizationId = :organizationId', { organizationId: filter.organizationId })
+      .andWhere('so.isDeleted = false')
+      .andWhere(
+        `(
+          so.code ILIKE :search
+          OR so.customerName ILIKE :search
+          OR so.customerPhone ILIKE :search
+        )`,
+        { search: `%${filter.search}%` },
+      );
+
+    if (filter.status) qb.andWhere('so.status = :status', { status: filter.status });
+    if (filter.customerId) {
+      qb.andWhere('so.customerId = :customerId', { customerId: filter.customerId });
+    }
+    if (filter.orderDateFrom !== undefined) {
+      qb.andWhere('so.orderDate >= :orderDateFrom', { orderDateFrom: filter.orderDateFrom });
+    }
+    if (filter.orderDateTo !== undefined) {
+      qb.andWhere('so.orderDate <= :orderDateTo', { orderDateTo: filter.orderDateTo });
+    }
+
+    qb.orderBy(
+      SORT_COLUMNS[filter.sortBy] ?? SORT_COLUMNS.createdAt,
+      filter.sortOrder === 'asc' ? 'ASC' : 'DESC',
+    );
+
+    const total = await qb.getCount();
+    const rows = await qb
+      .skip((filter.page - 1) * filter.limit)
+      .take(filter.limit)
+      .getMany();
+
+    return { rows, total };
+  }
+
+  /** Builds the order_date range operator used by the find options path. */
+  private orderDateRange(filter: SalesOrderListFilter): FindOperator<number> | undefined {
+    const from = filter.orderDateFrom;
+    const to = filter.orderDateTo;
+    if (from !== undefined && to !== undefined) return Between(from, to);
+    if (from !== undefined) return MoreThanOrEqual(from);
+    if (to !== undefined) return LessThanOrEqual(to);
+    return undefined;
+  }
+
+  /** Raw aggregates for GET /api/sales-orders/stats (excludes soft-deleted rows). */
+  async statsRaw(organizationId: string): Promise<SalesOrderStatsRaw> {
+    const row = (await dbConfig
+      .getRepository(SalesOrder)
+      .createQueryBuilder('so')
+      .select('COUNT(*)', 'total')
+      .addSelect('COUNT(*) FILTER (WHERE so.status = :draft)', 'draftCount')
+      .addSelect('COUNT(*) FILTER (WHERE so.status = :completed)', 'completedCount')
+      .addSelect('COALESCE(SUM(so.grandTotal), 0)', 'totalValue')
+      .addSelect('COALESCE(SUM(so.amountPaid), 0)', 'totalPaid')
+      .addSelect('COALESCE(SUM(so.balanceDue), 0)', 'totalBalanceDue')
+      .where('so.organizationId = :organizationId', { organizationId })
+      .andWhere('so.isDeleted = false')
+      .setParameters({ draft: DRAFT_STATUS, completed: COMPLETED_STATUS })
+      .getRawOne()) as Record<string, string | number | null>;
+
+    return {
+      total: Number(row?.total ?? 0),
+      draftCount: Number(row?.draftCount ?? 0),
+      completedCount: Number(row?.completedCount ?? 0),
+      totalValue: Number(row?.totalValue ?? 0),
+      totalPaid: Number(row?.totalPaid ?? 0),
+      totalBalanceDue: Number(row?.totalBalanceDue ?? 0),
+    };
+  }
+
+  /** Item counts per sales order for the list view (single grouped query). */
+  async countItemsBySalesOrderIds(
+    organizationId: string,
+    salesOrderIds: string[],
+  ): Promise<Map<string, number>> {
+    if (salesOrderIds.length === 0) {
+      return new Map();
+    }
+
+    const rows = (await dbConfig
+      .getRepository(SalesOrderItem)
+      .createQueryBuilder('soi')
+      .select('soi.salesOrderId', 'salesOrderId')
+      .addSelect('COUNT(*)', 'count')
+      .where('soi.organizationId = :organizationId', { organizationId })
+      .andWhere('soi.salesOrderId IN (:...salesOrderIds)', { salesOrderIds })
+      .groupBy('soi.salesOrderId')
+      .getRawMany()) as Array<Record<string, string | number>>;
+
+    return new Map(rows.map((row) => [String(row.salesOrderId), Number(row.count)]));
+  }
+
+  // ------------------------------------------------------------------ lookups
+
+  /** Existing sales order row (deleted rows included). */
+  async findById(organizationId: string, salesOrderId: string): Promise<SalesOrder | null> {
+    return dbConfig.getRepository(SalesOrder).findOneBy({ organizationId, salesOrderId });
+  }
+
+  /** Lines ordered by line_no (used by the detail payload). */
+  async findItems(salesOrderId: string): Promise<SalesOrderItem[]> {
+    return dbConfig.getRepository(SalesOrderItem).find({
+      where: { salesOrderId },
+      order: { lineNo: 'ASC' },
+    });
+  }
+
+  /** Payments ordered oldest first (used by the detail payload). */
+  async findPayments(salesOrderId: string): Promise<SalesOrderPayment[]> {
+    return dbConfig.getRepository(SalesOrderPayment).find({
+      where: { salesOrderId },
+      order: { paymentDate: 'ASC', createdDate: 'ASC' },
+    });
+  }
+
+  async findPayment(
+    organizationId: string,
+    salesOrderId: string,
+    salesOrderPaymentId: string,
+  ): Promise<SalesOrderPayment | null> {
+    return dbConfig
+      .getRepository(SalesOrderPayment)
+      .findOneBy({ organizationId, salesOrderId, salesOrderPaymentId });
+  }
+
+  async findCustomer(organizationId: string, customerId: string): Promise<Customer | null> {
+    return dbConfig.getRepository(Customer).findOneBy({ organizationId, customerId });
+  }
+
+  /** Service types referenced by the item lines (batched existence check). */
+  async findServiceTypes(organizationId: string, serviceTypeIds: string[]): Promise<ServiceType[]> {
+    if (serviceTypeIds.length === 0) {
+      return [];
+    }
+    return dbConfig.getRepository(ServiceType).find({
+      where: { organizationId, serviceTypeId: In(serviceTypeIds) },
+    });
+  }
+
+  /** Payment modes for a batch of ids (existence checks and detail refs). */
+  async findPaymentModes(
+    organizationId: string,
+    paymentModeIds: string[],
+  ): Promise<Map<string, PaymentMode>> {
+    const unique = [...new Set(paymentModeIds)];
+    if (unique.length === 0) {
+      return new Map();
+    }
+    const rows = await dbConfig.getRepository(PaymentMode).find({
+      where: { organizationId, paymentModeId: In(unique) },
+    });
+    return new Map(rows.map((row) => [row.paymentModeId, row]));
+  }
+
+  /** Catalog products referenced by the item lines (batched existence check). */
+  async findProducts(organizationId: string, productIds: string[]): Promise<Product[]> {
+    if (productIds.length === 0) {
+      return [];
+    }
+    return dbConfig.getRepository(Product).find({
+      where: { organizationId, productId: In(productIds) },
+    });
+  }
+
+  /** Spare parts referenced by the item lines (batched existence check). */
+  async findSpareParts(organizationId: string, sparePartIds: string[]): Promise<SparePart[]> {
+    if (sparePartIds.length === 0) {
+      return [];
+    }
+    return dbConfig.getRepository(SparePart).find({
+      where: { organizationId, sparePartId: In(sparePartIds) },
+    });
+  }
+
+  /** Taxes master rows referenced by the item lines (batched existence check). */
+  async findTaxes(organizationId: string, taxIds: string[]): Promise<Tax[]> {
+    if (taxIds.length === 0) {
+      return [];
+    }
+    return dbConfig.getRepository(Tax).find({
+      where: { organizationId, taxId: In(taxIds) },
+    });
+  }
+
+  // ------------------------------------------------------------------- writes
+
+  /**
+   * Creates the sales order with its lines and optional payments in a
+   * single transaction. When created as Completed, stock is deducted and the
+   * customer roll-ups are updated in the same transaction (an insufficient
+   * stock ApiError rolls everything back). line_no is assigned here (1..N in
+   * payload order) - clients never send it.
+   */
+  async create(
+    organizationId: string,
+    userId: string,
+    now: number,
+    row: CreateSalesOrderRow,
+  ): Promise<SalesOrder> {
+    return dbConfig.transaction(async (manager) => {
+      const code = await this.allocateNextSalesOrderCode(manager, organizationId, now);
+      const isCompleted = row.status === COMPLETED_STATUS;
+      const amountPaid = toMoney(row.payments.reduce((sum, payment) => sum + payment.amount, 0));
+
+      const salesOrder = await manager.getRepository(SalesOrder).save(
+        manager.getRepository(SalesOrder).create({
+          organizationId,
+          code,
+          customerId: row.customerId,
+          customerName: row.customerName,
+          customerPhone: row.customerPhone,
+          customerGstin: row.customerGstin,
+          orderDate: row.orderDate,
+          grossAmount: row.grossAmount,
+          discountAmount: row.discountAmount,
+          taxableAmount: row.taxableAmount,
+          taxAmount: row.taxAmount,
+          cgstAmount: row.cgstAmount,
+          sgstAmount: row.sgstAmount,
+          igstAmount: row.igstAmount,
+          otherCharges: row.otherCharges,
+          roundOff: row.roundOff,
+          grandTotal: row.grandTotal,
+          amountPaid,
+          balanceDue: toMoney(row.grandTotal - amountPaid),
+          status: row.status,
+          completedDate: isCompleted ? now : null,
+          notes: row.notes,
+          isDeleted: false,
+          createdDate: now,
+          updatedDate: now,
+          createdBy: userId,
+          updatedBy: userId,
+        }),
+      );
+
+      await this.insertItems(manager, organizationId, salesOrder.salesOrderId, now, row.items);
+
+      if (row.payments.length > 0) {
+        await manager.getRepository(SalesOrderPayment).insert(
+          row.payments.map((payment) => ({
+            organizationId,
+            salesOrderId: salesOrder.salesOrderId,
+            ...this.toPaymentRow(payment),
+            createdDate: now,
+            updatedDate: now,
+            createdBy: userId,
+            updatedBy: userId,
+          })),
+        );
+      }
+
+      if (isCompleted) {
+        await this.applyCompletion(manager, organizationId, salesOrder, row.items);
+      }
+
+      return salesOrder;
+    });
+  }
+
+  /**
+   * Applies a partial header patch and (optionally) replaces the whole item
+   * set, in one transaction. Only Draft rows are touched, so a concurrent
+   * completion cannot be overwritten; returns false when nothing was updated.
+   * amountPaid / balanceDue are recomputed in case grandTotal changed.
+   */
+  async update(
+    organizationId: string,
+    userId: string,
+    now: number,
+    salesOrderId: string,
+    patch: Partial<SalesOrder>,
+    items: SalesOrderItemInput[] | null,
+  ): Promise<boolean> {
+    return dbConfig.transaction(async (manager) => {
+      const result = await manager
+        .getRepository(SalesOrder)
+        .update(
+          { organizationId, salesOrderId, status: DRAFT_STATUS, isDeleted: false },
+          { ...patch, updatedBy: userId },
+        );
+      if (!result.affected) {
+        return false;
+      }
+
+      if (items !== null) {
+        await manager.getRepository(SalesOrderItem).delete({ organizationId, salesOrderId });
+        await this.insertItems(manager, organizationId, salesOrderId, now, items);
+      }
+
+      await this.recalculatePaymentTotals(manager, organizationId, salesOrderId);
+      return true;
+    });
+  }
+
+  /**
+   * Draft -> Completed: stamps completed_date, deducts product / spare part
+   * quantities from stock and updates the customer roll-ups in one
+   * transaction. The status update is guarded on status = Draft so two
+   * concurrent calls can never deduct stock twice; returns false when the
+   * sales order was not in Draft. Throws ApiError (rolled back) when a line
+   * has insufficient stock.
+   */
+  async complete(
+    organizationId: string,
+    userId: string,
+    now: number,
+    salesOrderId: string,
+  ): Promise<boolean> {
+    return dbConfig.transaction(async (manager) => {
+      const result = await manager.getRepository(SalesOrder).update(
+        { organizationId, salesOrderId, status: DRAFT_STATUS, isDeleted: false },
+        { status: COMPLETED_STATUS, completedDate: now, updatedBy: userId },
+      );
+      if (!result.affected) {
+        return false;
+      }
+
+      const header = await manager
+        .getRepository(SalesOrder)
+        .findOneByOrFail({ organizationId, salesOrderId });
+      const items = await manager.getRepository(SalesOrderItem).find({
+        where: { organizationId, salesOrderId },
+      });
+      await this.applyCompletion(manager, organizationId, header, items);
+      return true;
+    });
+  }
+
+  /** Soft delete; guarded on Draft so stock never needs reversing. */
+  async softDelete(organizationId: string, userId: string, salesOrderId: string): Promise<boolean> {
+    const result = await dbConfig
+      .getRepository(SalesOrder)
+      .update(
+        { organizationId, salesOrderId, status: DRAFT_STATUS, isDeleted: false },
+        { isDeleted: true, updatedBy: userId },
+      );
+    return Boolean(result.affected);
+  }
+
+  /**
+   * Adds a payment and recomputes the header roll-ups. The header row is
+   * locked first so concurrent payments cannot together overpay; returns
+   * false (nothing written) when the amount exceeds the outstanding balance.
+   */
+  async addPayment(
+    organizationId: string,
+    userId: string,
+    now: number,
+    salesOrderId: string,
+    payment: SalesOrderPaymentInput,
+  ): Promise<boolean> {
+    return dbConfig.transaction(async (manager) => {
+      const header = await manager
+        .getRepository(SalesOrder)
+        .createQueryBuilder('so')
+        .setLock('pessimistic_write')
+        .where('so.organizationId = :organizationId', { organizationId })
+        .andWhere('so.salesOrderId = :salesOrderId', { salesOrderId })
+        .getOneOrFail();
+
+      const paid = await this.sumPayments(manager, organizationId, salesOrderId);
+      if (toMoney(paid + payment.amount) > header.grandTotal) {
+        return false;
+      }
+
+      await manager.getRepository(SalesOrderPayment).insert({
+        organizationId,
+        salesOrderId,
+        ...this.toPaymentRow(payment),
+        createdDate: now,
+        updatedDate: now,
+        createdBy: userId,
+        updatedBy: userId,
+      });
+
+      await this.recalculatePaymentTotals(manager, organizationId, salesOrderId);
+      return true;
+    });
+  }
+
+  /** Removes a payment and recomputes the header roll-ups. */
+  async deletePayment(
+    organizationId: string,
+    userId: string,
+    salesOrderId: string,
+    salesOrderPaymentId: string,
+  ): Promise<void> {
+    await dbConfig.transaction(async (manager) => {
+      await manager
+        .getRepository(SalesOrderPayment)
+        .delete({ organizationId, salesOrderId, salesOrderPaymentId });
+      await this.recalculatePaymentTotals(manager, organizationId, salesOrderId);
+      await manager
+        .getRepository(SalesOrder)
+        .update({ organizationId, salesOrderId }, { updatedBy: userId });
+    });
+  }
+
+  // ------------------------------------------------------------------ helpers
+
+  private async insertItems(
+    manager: EntityManager,
+    organizationId: string,
+    salesOrderId: string,
+    now: number,
+    items: SalesOrderItemInput[],
+  ): Promise<void> {
+    await manager.getRepository(SalesOrderItem).insert(
+      items.map((item, index) => ({
+        organizationId,
+        salesOrderId,
+        lineNo: index + 1,
+        ...this.toItemRow(item),
+        createdDate: now,
+        updatedDate: now,
+      })),
+    );
+  }
+
+  /** Maps a validated item input onto sales_order_items columns. */
+  private toItemRow(item: SalesOrderItemInput) {
+    return {
+      itemType: item.itemType,
+      productId: item.itemType === 'product' ? (item.productId ?? null) : null,
+      sparePartId: item.itemType === 'spare_part' ? (item.sparePartId ?? null) : null,
+      serviceTypeId: item.itemType === 'service' ? (item.serviceTypeId ?? null) : null,
+      itemName: item.itemName,
+      sku: item.sku ?? null,
+      hsn: item.hsn ?? null,
+      taxId: item.taxId ?? null,
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+      unitMrp: item.unitMrp,
+      discountAmount: item.discountAmount,
+      gstRate: item.gstRate,
+      taxableAmount: item.taxableAmount,
+      taxAmount: item.taxAmount,
+      lineTotal: item.lineTotal,
+    };
+  }
+
+  private toPaymentRow(payment: SalesOrderPaymentInput) {
+    return {
+      paymentModeId: payment.paymentModeId,
+      amount: payment.amount,
+      paymentDate: payment.paymentDate,
+      referenceNo: payment.referenceNo ?? null,
+      notes: payment.notes ?? null,
+    };
+  }
+
+  /** Stock deduction + customer roll-ups, run whenever a sale is completed. */
+  private async applyCompletion(
+    manager: EntityManager,
+    organizationId: string,
+    header: Pick<SalesOrder, 'customerId' | 'grandTotal'>,
+    items: StockLine[],
+  ): Promise<void> {
+    const { productQty, sparePartQty } = aggregateStockLines(items);
+    await this.deductStock(manager, organizationId, Product, 'productId', productQty);
+    await this.deductStock(manager, organizationId, SparePart, 'sparePartId', sparePartQty);
+
+    if (header.customerId) {
+      const where = { organizationId, customerId: header.customerId };
+      const productsSold = [...productQty.values()].reduce((sum, qty) => sum + qty, 0);
+      if (header.grandTotal > 0) {
+        await manager.increment(Customer, where, 'totalSpent', header.grandTotal);
+      }
+      if (productsSold > 0) {
+        await manager.increment(Customer, where, 'productsCount', productsSold);
+      }
+    }
+  }
+
+  /**
+   * Subtracts quantities from products.stock / spare_parts.stock. Each update
+   * is conditional (negative_stock_allowed OR stock >= quantity), so the check
+   * and the write are one atomic statement and concurrent sales cannot
+   * oversell. Throws ApiError when a row has insufficient stock.
+   */
+  private async deductStock(
+    manager: EntityManager,
+    organizationId: string,
+    entity: typeof Product | typeof SparePart,
+    pk: 'productId' | 'sparePartId',
+    quantities: Map<string, number>,
+  ): Promise<void> {
+    const repository = manager.getRepository<Product | SparePart>(entity);
+    const pkColumn = pk === 'productId' ? 'product_id' : 'spare_part_id';
+    for (const [id, quantity] of quantities) {
+      const result = await repository
+        .createQueryBuilder()
+        .update()
+        .set({ stock: () => 'stock - :quantity' })
+        .where(`organization_id = :organizationId AND ${pkColumn} = :id`)
+        .andWhere('(negative_stock_allowed = TRUE OR stock >= :quantity)')
+        .setParameters({ organizationId, id, quantity })
+        .execute();
+
+      if (!result.affected) {
+        const item = await repository.findOne({
+          select: { name: true, stock: true },
+          where: { organizationId, [pk]: id },
+        });
+        throw new ApiError(
+          'SalesOrders.stock',
+          item
+            ? `Insufficient stock for "${item.name}" (available ${item.stock}, required ${quantity})`
+            : 'One or more stock items not found for this organization',
+        );
+      }
+    }
+  }
+
+  private async sumPayments(
+    manager: EntityManager,
+    organizationId: string,
+    salesOrderId: string,
+  ): Promise<number> {
+    const row = (await manager
+      .getRepository(SalesOrderPayment)
+      .createQueryBuilder('sop')
+      .select('COALESCE(SUM(sop.amount), 0)', 'paid')
+      .where('sop.organizationId = :organizationId', { organizationId })
+      .andWhere('sop.salesOrderId = :salesOrderId', { salesOrderId })
+      .getRawOne()) as Record<string, string | number | null>;
+    return Number(row?.paid ?? 0);
+  }
+
+  /** Re-derives amount_paid / balance_due from the payment rows. */
+  private async recalculatePaymentTotals(
+    manager: EntityManager,
+    organizationId: string,
+    salesOrderId: string,
+  ): Promise<void> {
+    const header = await manager
+      .getRepository(SalesOrder)
+      .findOneByOrFail({ organizationId, salesOrderId });
+    const amountPaid = toMoney(await this.sumPayments(manager, organizationId, salesOrderId));
+
+    await manager.getRepository(SalesOrder).update(
+      { organizationId, salesOrderId },
+      { amountPaid, balanceDue: toMoney(header.grandTotal - amountPaid) },
+    );
+  }
+
+  /**
+   * Reserves the next org-scoped sales order code inside the caller's
+   * transaction (row lock on organization_code_sequences).
+   */
+  private async allocateNextSalesOrderCode(
+    manager: EntityManager,
+    organizationId: string,
+    now: number,
+  ): Promise<string> {
+    await manager
+      .createQueryBuilder()
+      .insert()
+      .into(OrganizationCodeSequence)
+      .values({
+        organizationId,
+        masterTable: SALES_ORDER_TABLE,
+        codePrefix: SALES_ORDER_CODE_PREFIX,
+        lastNumber: 0,
+        createdDate: now,
+        updatedDate: now,
+      })
+      .orIgnore()
+      .execute();
+
+    const seq = await manager
+      .getRepository(OrganizationCodeSequence)
+      .createQueryBuilder('s')
+      .setLock('pessimistic_write')
+      .where('s.organizationId = :organizationId', { organizationId })
+      .andWhere('s.masterTable = :masterTable', { masterTable: SALES_ORDER_TABLE })
+      .getOneOrFail();
+
+    const nextNumber = seq.lastNumber + 1;
+    seq.lastNumber = nextNumber;
+    seq.codePrefix = SALES_ORDER_CODE_PREFIX;
+    seq.updatedDate = now;
+    await manager.save(seq);
+
+    return `${SALES_ORDER_CODE_PREFIX}${String(nextNumber).padStart(5, '0')}`;
+  }
+}
