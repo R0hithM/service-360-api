@@ -1,0 +1,207 @@
+import { Router, Response } from 'express';
+import { Container } from 'typedi';
+import { JwtPayload } from '../../middlewares/auth';
+import { validate } from '../../middlewares/validation';
+import { ApiError } from '../../models/api-error';
+import { SalesOrderController } from './sales-order.controller';
+import { ListSalesOrdersQuery, salesOrdersSchemas } from './sales-orders.schema';
+
+const salesOrderController = Container.get(SalesOrderController);
+const salesOrdersRouter = Router();
+
+function currentUser(res: Response): JwtPayload {
+  return res.locals.user as JwtPayload;
+}
+
+function wrapError(scope: string, error: unknown): ApiError {
+  return new ApiError(scope, error instanceof Error ? error.message : String(error));
+}
+
+// GET /api/sales-orders — paginated, filterable list.
+salesOrdersRouter.get(
+  '/',
+  validate({ query: salesOrdersSchemas.list }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const query = req.query as unknown as ListSalesOrdersQuery;
+      const result = await salesOrderController.list(
+        query.page,
+        query.limit,
+        query.search,
+        query.status,
+        query.customerId,
+        query.orderDateFrom,
+        query.orderDateTo,
+        query.sortBy,
+        query.sortOrder,
+        organizationId,
+      );
+      res.json(result);
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('SalesOrders.list', error));
+    }
+  },
+);
+
+// GET /api/sales-orders/stats — list KPIs. Registered before /:id.
+salesOrdersRouter.get('/stats', async (_req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    res.json(await salesOrderController.stats(organizationId));
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(wrapError('SalesOrders.stats', error));
+  }
+});
+
+// GET /api/sales-orders/:id — fetch single sales order with lines and payments.
+salesOrdersRouter.get(
+  '/:id',
+  validate({ params: salesOrdersSchemas.idParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      res.json(await salesOrderController.getById(req.params.id, organizationId));
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('SalesOrders.getById', error));
+    }
+  },
+);
+
+// POST /api/sales-orders — create a sales order (header + lines + optional payments).
+salesOrdersRouter.post(
+  '/',
+  validate({ body: salesOrdersSchemas.create }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const result = await salesOrderController.create(req.body, organizationId, userId);
+      res.status(201).json(result);
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('SalesOrders.create', error));
+    }
+  },
+);
+
+// PUT /api/sales-orders/:id — edit a Draft sales order.
+salesOrdersRouter.put(
+  '/:id',
+  validate({ params: salesOrdersSchemas.idParams, body: salesOrdersSchemas.update }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      res.json(
+        await salesOrderController.update(req.params.id, req.body, organizationId, userId),
+      );
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('SalesOrders.update', error));
+    }
+  },
+);
+
+// PATCH /api/sales-orders/:id/complete — Draft -> Completed, deducts stock.
+salesOrdersRouter.patch(
+  '/:id/complete',
+  validate({ params: salesOrdersSchemas.idParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      res.json(await salesOrderController.complete(req.params.id, organizationId, userId));
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('SalesOrders.complete', error));
+    }
+  },
+);
+
+// DELETE /api/sales-orders/:id — soft delete a Draft sales order.
+salesOrdersRouter.delete(
+  '/:id',
+  validate({ params: salesOrdersSchemas.idParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      res.json(await salesOrderController.softDelete(req.params.id, organizationId, userId));
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('SalesOrders.softDelete', error));
+    }
+  },
+);
+
+// POST /api/sales-orders/:id/payments — record a customer payment.
+salesOrdersRouter.post(
+  '/:id/payments',
+  validate({ params: salesOrdersSchemas.idParams, body: salesOrdersSchemas.addPayment }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const result = await salesOrderController.addPayment(
+        req.params.id,
+        req.body,
+        organizationId,
+        userId,
+      );
+      res.status(201).json(result);
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('SalesOrders.addPayment', error));
+    }
+  },
+);
+
+// DELETE /api/sales-orders/:id/payments/:paymentId — remove a payment.
+salesOrdersRouter.delete(
+  '/:id/payments/:paymentId',
+  validate({ params: salesOrdersSchemas.paymentParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      res.json(
+        await salesOrderController.deletePayment(
+          req.params.id,
+          req.params.paymentId,
+          organizationId,
+          userId,
+        ),
+      );
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('SalesOrders.deletePayment', error));
+    }
+  },
+);
+
+export default salesOrdersRouter;

@@ -22,6 +22,9 @@ import { Quotation } from '../models/entities/quotation';
 import { QuotationItem } from '../models/entities/quotation-item';
 import { Role } from '../models/entities/role';
 import { RolePermission } from '../models/entities/role-permission';
+import { SalesOrder } from '../models/entities/sales-order';
+import { SalesOrderItem } from '../models/entities/sales-order-item';
+import { SalesOrderPayment } from '../models/entities/sales-order-payment';
 import {
   Brand,
   Color,
@@ -113,6 +116,9 @@ export const dbConfig = new DataSource({
     PurchaseOrder,
     PurchaseOrderItem,
     PurchaseOrderPayment,
+    SalesOrder,
+    SalesOrderItem,
+    SalesOrderPayment,
   ],
   logging: false,
 });
