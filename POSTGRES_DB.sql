@@ -936,8 +936,6 @@ CREATE TABLE IF NOT EXISTS spare_parts (
     CONSTRAINT fk_spare_parts_updated_by FOREIGN KEY (updated_by)
         REFERENCES users (user_id) ON DELETE SET NULL
 );
--- No stock >= 0 CHECK - see the products note above.
-ALTER TABLE spare_parts DROP CONSTRAINT IF EXISTS spare_parts_stock_check;
 CREATE INDEX IF NOT EXISTS idx_spare_parts_organization_id ON spare_parts (organization_id);
 CREATE INDEX IF NOT EXISTS idx_spare_parts_is_active        ON spare_parts (is_active);
 CREATE INDEX IF NOT EXISTS idx_spare_parts_reorder_level   ON spare_parts (reorder_level);
