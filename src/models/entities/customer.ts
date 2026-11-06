@@ -37,8 +37,20 @@ export class Customer {
   @Column({ type: 'text' })
   name!: string;
 
+  @Column({ type: 'varchar', length: 10, name: 'customer_segment', default: 'B2C', nullable: true })
+  customerSegment!: string | null;
+
+  @Column({ type: 'text', name: 'trade_name', nullable: true })
+  tradeName!: string | null;
+
   @Column({ type: 'text', name: 'contact_person', nullable: true })
   contactPerson!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  designation!: string | null;
+
+  @Column({ type: 'varchar', length: 10, nullable: true })
+  pan!: string | null;
 
   @Column({ type: 'uuid', name: 'customer_type_id', nullable: true })
   customerTypeId!: string | null;
@@ -135,6 +147,9 @@ export class Customer {
 
   @Column({ type: 'text', nullable: true })
   address!: string | null;
+
+  @Column({ type: 'text', name: 'site_address', nullable: true })
+  siteAddress!: string | null;
 
   @Column({ type: 'text', default: 'Active' })
   status!: string;

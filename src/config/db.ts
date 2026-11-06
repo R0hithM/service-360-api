@@ -25,6 +25,8 @@ import { RolePermission } from '../models/entities/role-permission';
 import { SalesOrder } from '../models/entities/sales-order';
 import { SalesOrderItem } from '../models/entities/sales-order-item';
 import { SalesOrderPayment } from '../models/entities/sales-order-payment';
+import { SalesReturn } from '../models/entities/sales-return';
+import { SalesReturnItem } from '../models/entities/sales-return-item';
 import {
   Brand,
   Color,
@@ -119,6 +121,8 @@ export const dbConfig = new DataSource({
     SalesOrder,
     SalesOrderItem,
     SalesOrderPayment,
+    SalesReturn,
+    SalesReturnItem,
   ],
   logging: false,
 });

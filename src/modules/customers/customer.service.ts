@@ -94,7 +94,11 @@ export class CustomerService {
     const customer = await this.customerRepository.create(organizationId, userId, unixSeconds(), {
       name: input.name,
       phone: input.phone,
+      customerSegment: input.customerSegment ?? 'B2C',
+      tradeName: input.tradeName ?? null,
       contactPerson: input.contactPerson ?? null,
+      designation: input.designation ?? null,
+      pan: input.pan ?? null,
       email: input.email ?? null,
       whatsapp: input.whatsapp ?? null,
       gstin: input.gstin ?? null,
@@ -116,6 +120,7 @@ export class CustomerService {
       city: input.city ?? null,
       mapLink: input.mapLink ?? null,
       address: input.address ?? null,
+      siteAddress: input.siteAddress ?? null,
       status: input.status ?? 'Active',
       sourceLeadId: input.sourceLeadId ?? null,
     } satisfies CreateCustomerRow);
@@ -143,7 +148,11 @@ export class CustomerService {
 
     if (input.name !== undefined) patch.name = input.name;
     if (input.phone !== undefined) patch.phone = input.phone;
+    if (input.customerSegment !== undefined) patch.customerSegment = input.customerSegment ?? 'B2C';
+    if (input.tradeName !== undefined) patch.tradeName = input.tradeName ?? null;
     if (input.contactPerson !== undefined) patch.contactPerson = input.contactPerson ?? null;
+    if (input.designation !== undefined) patch.designation = input.designation ?? null;
+    if (input.pan !== undefined) patch.pan = input.pan ?? null;
     if (input.email !== undefined) patch.email = input.email ?? null;
     if (input.whatsapp !== undefined) patch.whatsapp = input.whatsapp ?? null;
     if (input.gstin !== undefined) patch.gstin = input.gstin ?? null;
@@ -157,6 +166,7 @@ export class CustomerService {
     if (input.city !== undefined) patch.city = input.city ?? null;
     if (input.mapLink !== undefined) patch.mapLink = input.mapLink ?? null;
     if (input.address !== undefined) patch.address = input.address ?? null;
+    if (input.siteAddress !== undefined) patch.siteAddress = input.siteAddress ?? null;
     if (input.status !== undefined) patch.status = input.status;
 
     // special_day/special_date cross rule against the effective values.
@@ -334,7 +344,11 @@ export class CustomerService {
       id: customer.customerId,
       code: customer.code,
       name: customer.name,
+      customerSegment: customer.customerSegment ?? 'B2C',
+      tradeName: customer.tradeName ?? null,
       contactPerson: customer.contactPerson,
+      designation: customer.designation ?? null,
+      pan: customer.pan ?? null,
       customerType: type ? { id: type.customerTypeId, name: type.name, color: type.color } : null,
       customerCategory: category
         ? { id: category.customerCategoryId, name: category.name, color: category.color }
@@ -365,6 +379,7 @@ export class CustomerService {
       city: customer.city,
       mapLink: customer.mapLink,
       address: customer.address,
+      siteAddress: customer.siteAddress ?? null,
       status: customer.status as CustomerStatus,
       sourceLeadId: customer.sourceLeadId,
       totalSpent: customer.totalSpent,

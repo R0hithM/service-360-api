@@ -18,6 +18,8 @@ import { Product } from '../../models/entities/product';
 import { SalesOrder } from '../../models/entities/sales-order';
 import { SalesOrderItem } from '../../models/entities/sales-order-item';
 import { SalesOrderPayment } from '../../models/entities/sales-order-payment';
+import { SalesReturn } from '../../models/entities/sales-return';
+import { SalesReturnItem } from '../../models/entities/sales-return-item';
 import { ServiceType } from '../../models/entities/simple-masters';
 import { SparePart } from '../../models/entities/spare-part';
 import { Tax } from '../../models/entities/tax';
@@ -26,11 +28,15 @@ import {
   SalesOrderListFilter,
   SalesOrderPaymentInput,
   SalesOrderStatus,
+  CreateSalesReturnInput,
+  SalesReturnDto,
 } from './sales-orders.schema';
 
 /** Sales order codes (INV00001 style) are allocated per organization. */
 const SALES_ORDER_CODE_PREFIX = 'INV';
 const SALES_ORDER_TABLE = 'sales_orders';
+const SALES_RETURN_CODE_PREFIX = 'SRTN';
+const SALES_RETURN_TABLE = 'sales_returns';
 
 export const DRAFT_STATUS: SalesOrderStatus = 'Draft';
 export const COMPLETED_STATUS: SalesOrderStatus = 'Completed';
@@ -738,4 +744,418 @@ export class SalesOrderRepository {
 
     return `${SALES_ORDER_CODE_PREFIX}${String(nextNumber).padStart(5, '0')}`;
   }
+
+  /**
+   * Reserves the next org-scoped sales return code (SRTN00001) inside the caller's
+   * transaction (row lock on organization_code_sequences).
+   */
+  private async allocateNextReturnCode(
+    manager: EntityManager,
+    organizationId: string,
+    now: number,
+  ): Promise<string> {
+    await manager
+      .createQueryBuilder()
+      .insert()
+      .into(OrganizationCodeSequence)
+      .values({
+        organizationId,
+        masterTable: SALES_RETURN_TABLE,
+        codePrefix: SALES_RETURN_CODE_PREFIX,
+        lastNumber: 0,
+        createdDate: now,
+        updatedDate: now,
+      })
+      .orIgnore()
+      .execute();
+
+    const seq = await manager
+      .getRepository(OrganizationCodeSequence)
+      .createQueryBuilder('s')
+      .setLock('pessimistic_write')
+      .where('s.organizationId = :organizationId', { organizationId })
+      .andWhere('s.masterTable = :masterTable', { masterTable: SALES_RETURN_TABLE })
+      .getOneOrFail();
+
+    const nextNumber = seq.lastNumber + 1;
+    seq.lastNumber = nextNumber;
+    seq.codePrefix = SALES_RETURN_CODE_PREFIX;
+    seq.updatedDate = now;
+    await manager.save(seq);
+
+    return `${SALES_RETURN_CODE_PREFIX}${String(nextNumber).padStart(5, '0')}`;
+  }
+
+  /**
+   * Fetches all sales returns for a sales order with their line items.
+   */
+  async findReturns(salesOrderId: string): Promise<SalesReturnDto[]> {
+    const returns = await dbConfig.getRepository(SalesReturn).find({
+      where: { salesOrderId, isDeleted: false },
+      order: { returnDate: 'DESC', createdDate: 'DESC' },
+    });
+
+    if (returns.length === 0) return [];
+
+    const returnIds = returns.map((r) => r.salesReturnId);
+    const returnItems = await dbConfig.getRepository(SalesReturnItem).find({
+      where: { salesReturnId: In(returnIds) },
+      order: { createdDate: 'ASC' },
+    });
+
+    const itemsByReturnId = new Map<string, SalesReturnItem[]>();
+    for (const item of returnItems) {
+      const arr = itemsByReturnId.get(item.salesReturnId) ?? [];
+      arr.push(item);
+      itemsByReturnId.set(item.salesReturnId, arr);
+    }
+
+    return returns.map((r) => ({
+      id: r.salesReturnId,
+      code: r.code,
+      salesOrderId: r.salesOrderId,
+      salesOrderCode: r.salesOrderCode,
+      customerId: r.customerId,
+      customerName: r.customerName,
+      customerPhone: r.customerPhone,
+      returnDate: r.returnDate,
+      resolution: r.resolution,
+      paymentModeId: r.paymentModeId,
+      refundReference: r.refundReference,
+      totalTaxableAmount: r.totalTaxableAmount,
+      totalTaxAmount: r.totalTaxAmount,
+      totalReturnAmount: r.totalReturnAmount,
+      status: r.status,
+      notes: r.notes,
+      createdDate: r.createdDate,
+      items: (itemsByReturnId.get(r.salesReturnId) ?? []).map((i) => ({
+        id: i.salesReturnItemId,
+        salesReturnId: i.salesReturnId,
+        salesOrderItemId: i.salesOrderItemId,
+        itemType: i.itemType,
+        productId: i.productId,
+        sparePartId: i.sparePartId,
+        serviceTypeId: i.serviceTypeId,
+        itemName: i.itemName,
+        sku: i.sku,
+        hsn: i.hsn,
+        quantity: i.quantity,
+        unitPrice: i.unitPrice,
+        gstRate: i.gstRate,
+        taxableAmount: i.taxableAmount,
+        taxAmount: i.taxAmount,
+        returnTotal: i.returnTotal,
+        returnReason: i.returnReason,
+        productCondition: i.productCondition,
+        serialNumber: i.serialNumber,
+        inspectionRemarks: i.inspectionRemarks,
+        inventoryRestocked: i.inventoryRestocked,
+        createdDate: i.createdDate,
+      })),
+    }));
+  }
+
+  /**
+   * Returns a map of sales_order_item_id -> total returned quantity for non-deleted returns.
+   */
+  async getReturnedQuantitiesByOrderItem(salesOrderId: string): Promise<Map<string, number>> {
+    const rows = (await dbConfig
+      .getRepository(SalesReturnItem)
+      .createQueryBuilder('sri')
+      .innerJoin(SalesReturn, 'sr', 'sr.salesReturnId = sri.salesReturnId')
+      .select('sri.salesOrderItemId', 'salesOrderItemId')
+      .addSelect('COALESCE(SUM(sri.quantity), 0)', 'totalReturned')
+      .where('sr.salesOrderId = :salesOrderId', { salesOrderId })
+      .andWhere('sr.isDeleted = false')
+      .groupBy('sri.salesOrderItemId')
+      .getRawMany()) as Array<{ salesOrderItemId: string; totalReturned: string | number }>;
+
+    const map = new Map<string, number>();
+    for (const row of rows) {
+      map.set(String(row.salesOrderItemId), Number(row.totalReturned));
+    }
+    return map;
+  }
+
+  /**
+   * Processes a product return against a Completed sales order in one atomic transaction:
+   * 1. Validates order is Completed.
+   * 2. Validates return quantities don't exceed remaining eligible quantity.
+   * 3. Calculates prorated taxable, tax, and total return amounts.
+   * 4. Allocates SRTN00001 sequence number.
+   * 5. Saves sales_returns and sales_return_items.
+   * 6. Updates inventory for resellable items (Product.stock / SparePart.stock).
+   * 7. Updates customer roll-ups (totalSpent / productsCount).
+   * 8. Keeps the original sales order locked and Completed.
+   */
+  async createReturn(
+    organizationId: string,
+    userId: string,
+    now: number,
+    salesOrderId: string,
+    input: CreateSalesReturnInput,
+  ): Promise<SalesReturnDto> {
+    return dbConfig.transaction(async (manager) => {
+      // 1. Lock and fetch original sales order
+      const salesOrder = await manager
+        .getRepository(SalesOrder)
+        .createQueryBuilder('so')
+        .setLock('pessimistic_write')
+        .where('so.organizationId = :organizationId', { organizationId })
+        .andWhere('so.salesOrderId = :salesOrderId', { salesOrderId })
+        .andWhere('so.isDeleted = false')
+        .getOne();
+
+      if (!salesOrder) {
+        throw new ApiError('SalesOrderReturn.create', 'Sales order not found for this organization');
+      }
+
+      if (salesOrder.status !== COMPLETED_STATUS) {
+        throw new ApiError(
+          'SalesOrderReturn.create',
+          'Product returns can only be processed for Completed sales invoices. Draft invoices must be completed or edited instead.',
+        );
+      }
+
+      // 2. Fetch original lines
+      const originalLines = await manager.getRepository(SalesOrderItem).find({
+        where: { organizationId, salesOrderId },
+      });
+      const originalLinesMap = new Map<string, SalesOrderItem>(
+        originalLines.map((line) => [line.salesOrderItemId, line]),
+      );
+
+      // 3. Fetch already returned quantities
+      const existingReturnedMap = await this.getReturnedQuantitiesByOrderItem(salesOrderId);
+
+      // 4. Validate return items and calculate totals
+      interface ProcessedReturnItem {
+        originalLine: SalesOrderItem;
+        quantity: number;
+        returnReason: string;
+        productCondition: string;
+        serialNumber: string | null;
+        inspectionRemarks: string | null;
+        taxableAmount: number;
+        taxAmount: number;
+        returnTotal: number;
+        isResellable: boolean;
+      }
+
+      const processedItems: ProcessedReturnItem[] = [];
+
+      for (const item of input.items) {
+        const originalLine = originalLinesMap.get(item.salesOrderItemId);
+        if (!originalLine) {
+          throw new ApiError(
+            'SalesOrderReturn.create',
+            `Line item "${item.salesOrderItemId}" does not belong to this sales invoice.`,
+          );
+        }
+
+        const alreadyReturned = existingReturnedMap.get(item.salesOrderItemId) ?? 0;
+        const availableQty = originalLine.quantity - alreadyReturned;
+
+        if (item.quantity <= 0) {
+          throw new ApiError('SalesOrderReturn.create', `Return quantity for "${originalLine.itemName}" must be at least 1.`);
+        }
+
+        if (item.quantity > availableQty) {
+          throw new ApiError(
+            'SalesOrderReturn.create',
+            `Cannot return ${item.quantity} units of "${originalLine.itemName}". Only ${availableQty} units available for return (${alreadyReturned} already returned out of ${originalLine.quantity} purchased).`,
+          );
+        }
+
+        // Keep running returned count updated in case same line appears multiple times in batch
+        existingReturnedMap.set(item.salesOrderItemId, alreadyReturned + item.quantity);
+
+        const ratio = item.quantity / originalLine.quantity;
+        const taxableAmount = toMoney(originalLine.taxableAmount * ratio);
+        const taxAmount = toMoney(originalLine.taxAmount * ratio);
+        const returnTotal = toMoney(originalLine.lineTotal * ratio);
+
+        // Determine if condition is resellable (restockable)
+        const cond = item.productCondition.toLowerCase();
+        const isResellable =
+          cond.includes('brand new') ||
+          cond.includes('good') ||
+          cond.includes('working') ||
+          cond.includes('unopened') ||
+          cond.includes('sealed');
+
+        processedItems.push({
+          originalLine,
+          quantity: item.quantity,
+          returnReason: item.returnReason,
+          productCondition: item.productCondition,
+          serialNumber: item.serialNumber ?? null,
+          inspectionRemarks: item.inspectionRemarks ?? null,
+          taxableAmount,
+          taxAmount,
+          returnTotal,
+          isResellable,
+        });
+      }
+
+      const totalTaxableAmount = toMoney(processedItems.reduce((sum, i) => sum + i.taxableAmount, 0));
+      const totalTaxAmount = toMoney(processedItems.reduce((sum, i) => sum + i.taxAmount, 0));
+      const totalReturnAmount = toMoney(processedItems.reduce((sum, i) => sum + i.returnTotal, 0));
+
+      // 5. Allocate return code
+      const code = await this.allocateNextReturnCode(manager, organizationId, now);
+
+      // 6. Insert SalesReturn
+      const returnDate = input.returnDate && input.returnDate > 0 ? input.returnDate : now;
+      const salesReturn = await manager.getRepository(SalesReturn).save(
+        manager.getRepository(SalesReturn).create({
+          organizationId,
+          code,
+          salesOrderId: salesOrder.salesOrderId,
+          salesOrderCode: salesOrder.code,
+          customerId: salesOrder.customerId,
+          customerName: salesOrder.customerName,
+          customerPhone: salesOrder.customerPhone,
+          returnDate,
+          resolution: input.resolution,
+          paymentModeId: input.paymentModeId ?? null,
+          refundReference: input.refundReference ?? null,
+          totalTaxableAmount,
+          totalTaxAmount,
+          totalReturnAmount,
+          status: 'Completed',
+          notes: input.notes ?? null,
+          isDeleted: false,
+          createdDate: now,
+          updatedDate: now,
+          createdBy: userId,
+          updatedBy: userId,
+        }),
+      );
+
+      // 7. Insert SalesReturnItems & Update Inventory
+      const returnItemRows = [];
+      for (const item of processedItems) {
+        const line = item.originalLine;
+
+        // Inventory update if resellable
+        if (item.isResellable) {
+          if (line.itemType === 'product' && line.productId) {
+            await manager.increment(
+              Product,
+              { organizationId, productId: line.productId },
+              'stock',
+              item.quantity,
+            );
+          } else if (line.itemType === 'spare_part' && line.sparePartId) {
+            await manager.increment(
+              SparePart,
+              { organizationId, sparePartId: line.sparePartId },
+              'stock',
+              item.quantity,
+            );
+          }
+        }
+
+        const returnItem = manager.getRepository(SalesReturnItem).create({
+          organizationId,
+          salesReturnId: salesReturn.salesReturnId,
+          salesOrderItemId: line.salesOrderItemId,
+          itemType: line.itemType,
+          productId: line.productId,
+          sparePartId: line.sparePartId,
+          serviceTypeId: line.serviceTypeId,
+          itemName: line.itemName,
+          sku: line.sku,
+          hsn: line.hsn,
+          quantity: item.quantity,
+          unitPrice: line.unitPrice,
+          gstRate: line.gstRate,
+          taxableAmount: item.taxableAmount,
+          taxAmount: item.taxAmount,
+          returnTotal: item.returnTotal,
+          returnReason: item.returnReason,
+          productCondition: item.productCondition,
+          serialNumber: item.serialNumber,
+          inspectionRemarks: item.inspectionRemarks,
+          inventoryRestocked: item.isResellable,
+          createdDate: now,
+          updatedDate: now,
+        });
+
+        returnItemRows.push(returnItem);
+      }
+
+      const savedItems = await manager.getRepository(SalesReturnItem).save(returnItemRows);
+
+      // 8. Update Customer Roll-ups if customer is linked
+      if (salesOrder.customerId) {
+        const custWhere = { organizationId, customerId: salesOrder.customerId };
+        const cust = await manager.getRepository(Customer).findOneBy(custWhere);
+
+        if (cust) {
+          // If resolution is Refund or Store Credit, adjust totalSpent
+          if (input.resolution === 'Refund' || input.resolution === 'Store Credit') {
+            const newTotalSpent = Math.max(0, toMoney(Number(cust.totalSpent || 0) - totalReturnAmount));
+            await manager.update(Customer, custWhere, { totalSpent: newTotalSpent });
+          }
+
+          // Adjust products count
+          const productsReturned = processedItems
+            .filter((i) => i.originalLine.itemType === 'product')
+            .reduce((sum, i) => sum + i.quantity, 0);
+
+          if (productsReturned > 0) {
+            const newProductsCount = Math.max(0, (cust.productsCount || 0) - productsReturned);
+            await manager.update(Customer, custWhere, { productsCount: newProductsCount });
+          }
+        }
+      }
+
+      return {
+        id: salesReturn.salesReturnId,
+        code: salesReturn.code,
+        salesOrderId: salesReturn.salesOrderId,
+        salesOrderCode: salesReturn.salesOrderCode,
+        customerId: salesReturn.customerId,
+        customerName: salesReturn.customerName,
+        customerPhone: salesReturn.customerPhone,
+        returnDate: salesReturn.returnDate,
+        resolution: salesReturn.resolution,
+        paymentModeId: salesReturn.paymentModeId,
+        refundReference: salesReturn.refundReference,
+        totalTaxableAmount: salesReturn.totalTaxableAmount,
+        totalTaxAmount: salesReturn.totalTaxAmount,
+        totalReturnAmount: salesReturn.totalReturnAmount,
+        status: salesReturn.status,
+        notes: salesReturn.notes,
+        createdDate: salesReturn.createdDate,
+        items: savedItems.map((i) => ({
+          id: i.salesReturnItemId,
+          salesReturnId: i.salesReturnId,
+          salesOrderItemId: i.salesOrderItemId,
+          itemType: i.itemType,
+          productId: i.productId,
+          sparePartId: i.sparePartId,
+          serviceTypeId: i.serviceTypeId,
+          itemName: i.itemName,
+          sku: i.sku,
+          hsn: i.hsn,
+          quantity: i.quantity,
+          unitPrice: i.unitPrice,
+          gstRate: i.gstRate,
+          taxableAmount: i.taxableAmount,
+          taxAmount: i.taxAmount,
+          returnTotal: i.returnTotal,
+          returnReason: i.returnReason,
+          productCondition: i.productCondition,
+          serialNumber: i.serialNumber,
+          inspectionRemarks: i.inspectionRemarks,
+          inventoryRestocked: i.inventoryRestocked,
+          createdDate: i.createdDate,
+        })),
+      };
+    });
+  }
+
 }

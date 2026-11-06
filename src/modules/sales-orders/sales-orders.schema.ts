@@ -68,6 +68,8 @@ export interface SalesOrderItemInput {
   taxableAmount: number;
   taxAmount: number;
   lineTotal: number;
+  returnedQuantity?: number;
+  availableReturnQuantity?: number;
 }
 
 /** One payment received from the customer against a sales order. */
@@ -170,6 +172,8 @@ export interface SalesOrderItemDto {
   taxableAmount: number;
   taxAmount: number;
   lineTotal: number;
+  returnedQuantity?: number;
+  availableReturnQuantity?: number;
 }
 
 export interface SalesOrderPaymentDto {
@@ -208,6 +212,7 @@ export interface SalesOrderDetailDto {
   notes: string | null;
   items: SalesOrderItemDto[];
   payments: SalesOrderPaymentDto[];
+  returns?: SalesReturnDto[];
   createdAt: number;
   updatedAt: number;
 }
@@ -255,6 +260,73 @@ export interface SalesOrderStats {
 }
 
 // ---------------------------------------------------------------------------
+
+export type SalesReturnResolution = 'Refund' | 'Replacement' | 'Repair' | 'Store Credit';
+
+export interface CreateSalesReturnItemInput {
+  salesOrderItemId: string;
+  quantity: number;
+  returnReason: string;
+  productCondition: string;
+  serialNumber?: string | null;
+  inspectionRemarks?: string | null;
+}
+
+export interface CreateSalesReturnInput {
+  returnDate?: number;
+  resolution: SalesReturnResolution;
+  paymentModeId?: string | null;
+  refundReference?: string | null;
+  notes?: string | null;
+  items: CreateSalesReturnItemInput[];
+}
+
+export interface SalesReturnItemDto {
+  id: string;
+  salesReturnId: string;
+  salesOrderItemId: string;
+  itemType: string;
+  productId: string | null;
+  sparePartId: string | null;
+  serviceTypeId: string | null;
+  itemName: string;
+  sku: string | null;
+  hsn: string | null;
+  quantity: number;
+  unitPrice: number;
+  gstRate: number;
+  taxableAmount: number;
+  taxAmount: number;
+  returnTotal: number;
+  returnReason: string;
+  productCondition: string;
+  serialNumber: string | null;
+  inspectionRemarks: string | null;
+  inventoryRestocked: boolean;
+  createdDate: number;
+}
+
+export interface SalesReturnDto {
+  id: string;
+  code: string;
+  salesOrderId: string;
+  salesOrderCode: string;
+  customerId: string | null;
+  customerName: string;
+  customerPhone: string | null;
+  returnDate: number;
+  resolution: string;
+  paymentModeId: string | null;
+  refundReference: string | null;
+  totalTaxableAmount: number;
+  totalTaxAmount: number;
+  totalReturnAmount: number;
+  status: string;
+  notes: string | null;
+  createdDate: number;
+  items: SalesReturnItemDto[];
+}
+
 // Zod schemas (runtime validation used by the validate() middleware)
 // ---------------------------------------------------------------------------
 
@@ -388,6 +460,32 @@ export const updateSalesOrderSchema: z.ZodType<UpdateSalesOrderInput> = z
   })
   .strict() as z.ZodType<UpdateSalesOrderInput>;
 
+
+export const createSalesReturnItemSchema: z.ZodType<CreateSalesReturnItemInput> = z
+  .object({
+    salesOrderItemId: z.string().uuid('A valid sales order item id is required'),
+    quantity: z.number().int().min(1, 'Quantity must be at least 1'),
+    returnReason: z.string().min(1, 'Return reason is required').max(100),
+    productCondition: z.string().min(1, 'Product condition is required').max(50),
+    serialNumber: optionalNullableText(100),
+    inspectionRemarks: optionalNullableText(),
+  })
+  .strict();
+
+export const createSalesReturnSchema: z.ZodType<CreateSalesReturnInput> = z
+  .object({
+    returnDate: z.number().int().min(0).optional(),
+    resolution: z.enum(['Refund', 'Replacement', 'Repair', 'Store Credit']),
+    paymentModeId: optionalNullableUuid,
+    refundReference: optionalNullableText(100),
+    notes: optionalNullableText(),
+    items: z
+      .array(createSalesReturnItemSchema)
+      .min(1, 'At least one item must be selected for return')
+      .max(100),
+  })
+  .strict();
+
 export const salesOrderIdParamsSchema = z
   .object({
     id: z.string().uuid('A valid sales order id is required'),
@@ -408,5 +506,6 @@ export const salesOrdersSchemas = {
   update: updateSalesOrderSchema,
   addPayment: salesOrderPaymentSchema,
   idParams: salesOrderIdParamsSchema,
+  createReturn: createSalesReturnSchema,
   paymentParams: salesOrderPaymentParamsSchema,
 } as const;

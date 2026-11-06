@@ -42,7 +42,11 @@ const SORT_FIELDS: Record<string, keyof Customer> = {
 export interface CreateCustomerRow {
   name: string;
   phone: string;
+  customerSegment: string | null;
+  tradeName: string | null;
   contactPerson: string | null;
+  designation: string | null;
+  pan: string | null;
   email: string | null;
   whatsapp: string | null;
   gstin: string | null;
@@ -64,6 +68,7 @@ export interface CreateCustomerRow {
   city: string | null;
   mapLink: string | null;
   address: string | null;
+  siteAddress: string | null;
   status: string;
   sourceLeadId: string | null;
 }
@@ -329,7 +334,11 @@ export class CustomerRepository {
           code,
           name: row.name,
           phone: row.phone,
+          customerSegment: row.customerSegment ?? 'B2C',
+          tradeName: row.tradeName,
           contactPerson: row.contactPerson,
+          designation: row.designation,
+          pan: row.pan,
           email: row.email,
           whatsapp: row.whatsapp,
           gstin: row.gstin,
@@ -351,6 +360,7 @@ export class CustomerRepository {
           city: row.city,
           mapLink: row.mapLink,
           address: row.address,
+          siteAddress: row.siteAddress,
           status: row.status,
           sourceLeadId: row.sourceLeadId,
           totalSpent: 0,

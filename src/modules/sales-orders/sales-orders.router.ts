@@ -204,4 +204,47 @@ salesOrdersRouter.delete(
   },
 );
 
+
+// GET /api/sales-orders/:id/returns — list all returns against this sales order.
+salesOrdersRouter.get(
+  '/:id/returns',
+  validate({ params: salesOrdersSchemas.idParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      res.json(await salesOrderController.getReturns(req.params.id, organizationId));
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('SalesOrders.getReturns', error));
+    }
+  },
+);
+
+// POST /api/sales-orders/:id/returns — create a return against this sales order.
+salesOrdersRouter.post(
+  '/:id/returns',
+  validate({ params: salesOrdersSchemas.idParams, body: salesOrdersSchemas.createReturn }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const result = await salesOrderController.createReturn(
+        req.params.id,
+        req.body,
+        organizationId,
+        userId,
+      );
+      res.status(201).json(result);
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('SalesOrders.createReturn', error));
+    }
+  },
+);
+
 export default salesOrdersRouter;

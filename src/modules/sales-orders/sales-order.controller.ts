@@ -25,6 +25,8 @@ import {
   SalesOrderStats,
   SalesOrderStatus,
   UpdateSalesOrderInput,
+  CreateSalesReturnInput,
+  SalesReturnDto,
 } from './sales-orders.schema';
 
 @Route('api/sales-orders')
@@ -148,4 +150,28 @@ export class SalesOrderController {
   ): Promise<SalesOrderDetailDto> {
     return this.salesOrderService.deletePayment(id, paymentId, organizationId, userId);
   }
+
+  /** Fetches all product returns recorded against this sales order. */
+  @Get('/{id}/returns')
+  public async getReturns(
+    @Path() id: string,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<SalesReturnDto[]> {
+    return this.salesOrderService.getReturns(id, organizationId);
+  }
+
+  /**
+   * Processes a product return against a completed sales order.
+   * Updates inventory for restockable items and adjusts customer roll-ups.
+   */
+  @Post('/{id}/returns')
+  public async createReturn(
+    @Path() id: string,
+    @Body() body: CreateSalesReturnInput,
+    @Hidden() @Query() organizationId = '',
+    @Hidden() @Query() userId = '',
+  ): Promise<SalesReturnDto> {
+    return this.salesOrderService.createReturn(id, body, organizationId, userId);
+  }
+
 }
