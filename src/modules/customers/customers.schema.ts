@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { PAGINATION } from '../../config/constants';
 
 // ---------------------------------------------------------------------------
-// Customers module – tsoa-compatible interfaces (OpenAPI models) + zod schemas
+// Customers module — tsoa-compatible interfaces (OpenAPI models) + zod schemas
 // (runtime validation). tsoa cannot resolve `z.infer` aliases, so the zod
 // schemas are annotated with `z.ZodType<XxxInput>` to stay in sync.
 // ---------------------------------------------------------------------------
@@ -73,7 +73,15 @@ export interface CreateCustomerInput {
   name: string;
   /** Contact phone (max 20 characters). */
   phone: string;
+  /** Customer classification segment: B2C or B2B. */
+  customerSegment?: 'B2C' | 'B2B' | string | null;
+  /** Trade name / Brand name for B2B commercial entities. */
+  tradeName?: string | null;
   contactPerson?: string | null;
+  /** Designation / Role for contact person in B2B entity. */
+  designation?: string | null;
+  /** 10-character PAN number for tax & business compliance. */
+  pan?: string | null;
   email?: string | null;
   whatsapp?: string | null;
   gstin?: string | null;
@@ -102,6 +110,8 @@ export interface CreateCustomerInput {
   city?: string | null;
   mapLink?: string | null;
   address?: string | null;
+  /** Separate delivery site / plant / warehouse address. */
+  siteAddress?: string | null;
   /** Defaults to 'Active' when omitted. */
   status?: CustomerStatus;
   /** Converting lead, when the customer came from the CRM. */
@@ -112,7 +122,11 @@ export interface CreateCustomerInput {
 export interface UpdateCustomerInput {
   name?: string;
   phone?: string;
+  customerSegment?: 'B2C' | 'B2B' | string | null;
+  tradeName?: string | null;
   contactPerson?: string | null;
+  designation?: string | null;
+  pan?: string | null;
   email?: string | null;
   whatsapp?: string | null;
   gstin?: string | null;
@@ -134,6 +148,7 @@ export interface UpdateCustomerInput {
   city?: string | null;
   mapLink?: string | null;
   address?: string | null;
+  siteAddress?: string | null;
   status?: CustomerStatus;
 }
 
@@ -171,7 +186,11 @@ export interface CustomerDetailDto {
   id: string;
   code: string;
   name: string;
+  customerSegment: string | null;
+  tradeName: string | null;
   contactPerson: string | null;
+  designation: string | null;
+  pan: string | null;
   customerType: CustomerMasterRef | null;
   customerCategory: CustomerMasterRef | null;
   customerTag: CustomerMasterRef | null;
@@ -194,6 +213,7 @@ export interface CustomerDetailDto {
   city: string | null;
   mapLink: string | null;
   address: string | null;
+  siteAddress: string | null;
   status: CustomerStatus;
   sourceLeadId: string | null;
   totalSpent: number;
@@ -274,7 +294,11 @@ export const createCustomerSchema: z.ZodType<CreateCustomerInput> = z
   .object({
     name: z.string().min(1, 'Customer name is required').max(255),
     phone: z.string().min(1, 'Phone is required').max(20),
+    customerSegment: z.enum(['B2C', 'B2B']).nullable().optional(),
+    tradeName: optionalNullableText(255),
     contactPerson: optionalNullableText(255),
+    designation: optionalNullableText(255),
+    pan: z.string().max(10).nullable().optional(),
     email: optionalNullableText(255),
     whatsapp: z.string().max(20).nullable().optional(),
     gstin: z.string().max(15).nullable().optional(),
@@ -300,6 +324,7 @@ export const createCustomerSchema: z.ZodType<CreateCustomerInput> = z
     city: optionalNullableText(),
     mapLink: optionalNullableText(),
     address: optionalNullableText(),
+    siteAddress: optionalNullableText(),
     status: z.enum(['Active', 'Inactive', 'Blocked']).optional(),
     sourceLeadId: z.string().uuid().nullable().optional(),
   })
@@ -325,7 +350,11 @@ export const updateCustomerSchema: z.ZodType<UpdateCustomerInput> = z
   .object({
     name: z.string().min(1).max(255).optional(),
     phone: z.string().min(1).max(20).optional(),
+    customerSegment: z.enum(['B2C', 'B2B']).nullable().optional(),
+    tradeName: optionalNullableText(255),
     contactPerson: optionalNullableText(255),
+    designation: optionalNullableText(255),
+    pan: z.string().max(10).nullable().optional(),
     email: optionalNullableText(255),
     whatsapp: z.string().max(20).nullable().optional(),
     gstin: z.string().max(15).nullable().optional(),
@@ -351,6 +380,7 @@ export const updateCustomerSchema: z.ZodType<UpdateCustomerInput> = z
     city: optionalNullableText(),
     mapLink: optionalNullableText(),
     address: optionalNullableText(),
+    siteAddress: optionalNullableText(),
     status: z.enum(['Active', 'Inactive', 'Blocked']).optional(),
   })
   .strict()
