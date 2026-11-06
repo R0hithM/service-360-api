@@ -25,6 +25,8 @@ import {
   SalesOrderStats,
   SalesOrderStatus,
   UpdateSalesOrderInput,
+  CreateSalesReturnInput,
+  SalesReturnDto,
 } from './sales-orders.schema';
 
 @Service()
@@ -400,24 +402,54 @@ export class SalesOrderService {
       throw new ApiError('SalesOrders.detail', 'Sales order not found for this organization');
     }
 
-    const [items, payments, customer] = await Promise.all([
+    const [items, payments, customer, returns, returnedQtyMap] = await Promise.all([
       this.salesOrderRepository.findItems(salesOrderId),
       this.salesOrderRepository.findPayments(salesOrderId),
       salesOrder.customerId
         ? this.salesOrderRepository.findCustomer(organizationId, salesOrder.customerId)
         : Promise.resolve(null),
+      this.salesOrderRepository.findReturns(salesOrderId),
+      this.salesOrderRepository.getReturnedQuantitiesByOrderItem(salesOrderId),
     ]);
     const paymentModes = await this.salesOrderRepository.findPaymentModes(
       organizationId,
       payments.map((payment) => payment.paymentModeId),
     );
 
-    return this.toDetailDto(salesOrder, items, payments, paymentModes, customer);
+    return this.toDetailDto(salesOrder, items, payments, paymentModes, customer, returns, returnedQtyMap);
+  }
+
+
+  /** Fetches return history for a sales order. */
+  async getReturns(salesOrderId: string, organizationId: string): Promise<SalesReturnDto[]> {
+    await this.requireSalesOrder('SalesOrders.getReturns', organizationId, salesOrderId);
+    return this.salesOrderRepository.findReturns(salesOrderId);
+  }
+
+  /** Creates a product return against a completed sales order. */
+  async createReturn(
+    salesOrderId: string,
+    input: CreateSalesReturnInput,
+    organizationId: string,
+    userId: string,
+  ): Promise<SalesReturnDto> {
+    const scope = 'SalesOrders.createReturn';
+    const salesOrder = await this.requireSalesOrder(scope, organizationId, salesOrderId);
+    if (salesOrder.status !== 'Completed') {
+      throw new ApiError(scope, 'Product returns can only be created for Completed sales orders.');
+    }
+    return this.salesOrderRepository.createReturn(
+      organizationId,
+      userId,
+      unixSeconds(),
+      salesOrderId,
+      input,
+    );
   }
 
   // ------------------------------------------------------------------ mappers
 
-  private toItemDto(item: SalesOrderItem): SalesOrderItemDto {
+  private toItemDto(item: SalesOrderItem, returnedQty = 0): SalesOrderItemDto {
     return {
       id: item.salesOrderItemId,
       lineNo: item.lineNo,
@@ -437,6 +469,8 @@ export class SalesOrderService {
       taxableAmount: item.taxableAmount,
       taxAmount: item.taxAmount,
       lineTotal: item.lineTotal,
+      returnedQuantity: returnedQty,
+      availableReturnQuantity: Math.max(0, item.quantity - returnedQty),
     };
   }
 
@@ -464,6 +498,8 @@ export class SalesOrderService {
     payments: SalesOrderPayment[],
     paymentModes: Map<string, PaymentMode>,
     customer: Customer | null,
+    returns: SalesReturnDto[] = [],
+    returnedQtyMap: Map<string, number> = new Map(),
   ): SalesOrderDetailDto {
     return {
       id: salesOrder.salesOrderId,
@@ -490,10 +526,13 @@ export class SalesOrderService {
       status: salesOrder.status as SalesOrderStatus,
       completedAt: salesOrder.completedDate,
       notes: salesOrder.notes,
-      items: items.map((item) => this.toItemDto(item)),
+      items: items.map((item) =>
+        this.toItemDto(item, returnedQtyMap.get(item.salesOrderItemId) ?? 0),
+      ),
       payments: payments.map((payment) =>
         this.toPaymentDto(payment, paymentModes.get(payment.paymentModeId)),
       ),
+      returns,
       createdAt: salesOrder.createdDate,
       updatedAt: salesOrder.updatedDate,
     };
