@@ -177,6 +177,9 @@ export class SalesOrderService {
     if (!updated) {
       throw new ApiError(scope, 'Completed sales orders cannot be edited');
     }
+    if (input.status === 'Completed') {
+      return this.complete(salesOrderId, organizationId, userId);
+    }
     return this.loadDetail(salesOrderId, organizationId);
   }
 

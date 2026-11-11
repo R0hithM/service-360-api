@@ -8,6 +8,7 @@ import rolesRouter from './roles/roles.router';
 import staffRouter from './staff/staff.router';
 import purchaseOrdersRouter from './purchase-orders/purchase-orders.router';
 import salesOrdersRouter from './sales-orders/sales-orders.router';
+import inventoryRouter from './inventory/inventory.router';
 
 const mainRouter = express.Router();
 mainRouter.use('/users', userRouter);
@@ -19,5 +20,6 @@ mainRouter.use('/roles', rolesRouter);
 mainRouter.use('/staff', staffRouter);
 mainRouter.use('/purchase-orders', purchaseOrdersRouter);
 mainRouter.use('/sales-orders', salesOrdersRouter);
+mainRouter.use('/inventory', inventoryRouter);
 
 export default mainRouter;

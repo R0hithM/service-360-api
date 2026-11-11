@@ -136,8 +136,10 @@ export interface UpdateSalesOrderInput {
   otherCharges?: number;
   roundOff?: number;
   grandTotal?: number;
+  status?: SalesOrderStatus;
   notes?: string | null;
   items?: SalesOrderItemInput[];
+  payments?: SalesOrderPaymentInput[];
 }
 
 /** Light reference to the customers master row backing customer_id. */
@@ -455,8 +457,10 @@ export const updateSalesOrderSchema: z.ZodType<UpdateSalesOrderInput> = z
     otherCharges: money.optional(),
     roundOff: z.number().optional(),
     grandTotal: money.optional(),
+    status: statusEnum.optional(),
     notes: optionalNullableText(),
     items: z.array(salesOrderItemSchema).min(1).max(500).optional(),
+    payments: z.array(salesOrderPaymentSchema).optional(),
   })
   .strict() as z.ZodType<UpdateSalesOrderInput>;
 
