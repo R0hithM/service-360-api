@@ -29,6 +29,7 @@ import { SalesReturn } from '../models/entities/sales-return';
 import { SalesReturnItem } from '../models/entities/sales-return-item';
 import { StockAdjustment } from '../models/entities/stock-adjustment';
 import { InventoryTransaction } from '../models/entities/inventory-transaction';
+import { Expense } from '../models/entities/expense';
 import {
   Brand,
   Color,
@@ -127,6 +128,7 @@ export const dbConfig = new DataSource({
     SalesReturnItem,
     StockAdjustment,
     InventoryTransaction,
+    Expense,
   ],
   logging: false,
 });
