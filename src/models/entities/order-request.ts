@@ -7,11 +7,11 @@ import { User } from './user';
 export interface OrderRequestItemPayload {
   id?: string;
   itemType?: 'product' | 'spare_part';
-  productId?: string;
-  sparePartId?: string;
+  productId?: string | null;
+  sparePartId?: string | null;
   productName: string;
-  sku?: string;
-  hsn?: string;
+  sku?: string | null;
+  hsn?: string | null;
   qty: number;
 }
 
