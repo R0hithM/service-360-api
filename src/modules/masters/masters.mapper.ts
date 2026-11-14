@@ -31,6 +31,7 @@ export const AUDIT_FIELDS: { prop: keyof MasterEntity | string; col: string }[] 
   { prop: 'reorderLevel', col: 'reorder_level' },
   { prop: 'negativeStockAllowed', col: 'negative_stock_allowed' },
   { prop: 'specs', col: 'specs' },
+  { prop: 'spares', col: 'spares' },
   { prop: 'warrantyMonths', col: 'warranty_months' },
   { prop: 'warrantyTypeId', col: 'warranty_type_id' },
   { prop: 'warrantyId', col: 'warranty_id' },
@@ -103,6 +104,7 @@ function applyCreateExtras(
       row.reorderLevel = input.reorderLevel ?? 0;
       row.negativeStockAllowed = input.negativeStockAllowed ?? false;
       row.specs = input.specs ?? null;
+      row.spares = input.spares ?? null;
       row.warrantyMonths = input.warrantyMonths ?? null;
       row.warrantyTypeId = input.warrantyTypeId ?? null;
       row.warrantyId = input.warrantyId ?? null;
@@ -213,6 +215,7 @@ function applyUpdateExtras(
       setIfDefined(patch, 'reorderLevel', input.reorderLevel);
       setIfDefined(patch, 'negativeStockAllowed', input.negativeStockAllowed);
       setIfDefined(patch, 'specs', input.specs);
+      setIfDefined(patch, 'spares', input.spares);
       setIfDefined(patch, 'warrantyMonths', input.warrantyMonths);
       setIfDefined(patch, 'warrantyTypeId', input.warrantyTypeId);
       setIfDefined(patch, 'warrantyId', input.warrantyId);

@@ -39,11 +39,26 @@ export class CustomerSparePart {
   @Column({ type: 'int', default: 1 })
   quantity!: number;
 
-  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'unit_price', default: 0 })
-  unitPrice!: number;
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'unit_price', nullable: true, default: null })
+  unitPrice!: number | null;
 
-  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'total_price', default: 0 })
-  totalPrice!: number;
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'total_price', nullable: true, default: null })
+  totalPrice!: number | null;
+
+  @Column({ type: 'uuid', name: 'customer_product_id', nullable: true })
+  customerProductId!: string | null;
+
+  @Column({ type: 'uuid', name: 'sales_order_item_id', nullable: true })
+  salesOrderItemId!: string | null;
+
+  @Column({ type: 'int', name: 'warranty_months', nullable: true })
+  warrantyMonths!: number | null;
+
+  @Column({ type: 'varchar', length: 50, name: 'mapping_type', default: 'DIRECT_SALE' })
+  mappingType!: 'PRODUCT_MAPPED' | 'DIRECT_SALE' | 'REPLACEMENT';
+
+  @Column({ type: 'varchar', length: 255, name: 'parent_product_name', nullable: true })
+  parentProductName!: string | null;
 
   @Column({ type: 'varchar', length: 50, name: 'sale_date' })
   saleDate!: string;

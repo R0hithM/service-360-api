@@ -35,8 +35,11 @@ CREATE TABLE IF NOT EXISTS customer_products (
     installation_technician_name VARCHAR(150),
     installation_note            TEXT,
     installation_status          VARCHAR(50) DEFAULT 'Pending',
+    registration_status          VARCHAR(50) DEFAULT 'Pending',
     sales_order_id               UUID, -- NULL if added directly without invoice
-    status                       VARCHAR(50) NOT NULL DEFAULT 'Active', -- 'Active', 'Working', 'Under Repair', 'Expired'
+    sales_order_item_id          UUID, -- Link to sales order item line
+    unit_index                   INT NOT NULL DEFAULT 1, -- Unit sequence for multi-qty purchases
+    status                       VARCHAR(50) NOT NULL DEFAULT 'Active', -- 'Active', 'Pending Setup', 'Completed', 'Working', 'Under Repair', 'Expired'
     notes                        TEXT,
     image_url                    TEXT,
     is_deleted                   BOOLEAN NOT NULL DEFAULT FALSE,
@@ -70,3 +73,6 @@ ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS sku VARCHAR(100);
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS quantity INT NOT NULL DEFAULT 1;
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS price NUMERIC(12, 2) NOT NULL DEFAULT 0.00;
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS invoice_number VARCHAR(100);
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS registration_status VARCHAR(50) DEFAULT 'Pending';
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS sales_order_item_id UUID;
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS unit_index INT NOT NULL DEFAULT 1;

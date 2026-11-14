@@ -824,6 +824,7 @@ CREATE TABLE IF NOT EXISTS products (
     reorder_level        INTEGER      NOT NULL DEFAULT 0,
     negative_stock_allowed BOOLEAN      NOT NULL DEFAULT FALSE,
     specs                JSONB,
+    spares               JSONB,
     warranty_months      INTEGER,
     warranty_type_id     UUID,
     warranty_id          UUID,

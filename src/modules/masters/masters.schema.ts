@@ -71,6 +71,7 @@ export interface CreateMasterInput extends CreateSimpleMasterInput {
   reorderLevel?: number;
   negativeStockAllowed?: boolean;
   specs?: unknown[] | null;
+  spares?: unknown[] | null;
   warrantyMonths?: number | null;
   warrantyTypeId?: string | null;
   warrantyId?: string | null;
@@ -127,6 +128,7 @@ export interface UpdateMasterInput extends UpdateSimpleMasterInput {
   reorderLevel?: number;
   negativeStockAllowed?: boolean;
   specs?: unknown[] | null;
+  spares?: unknown[] | null;
   warrantyMonths?: number | null;
   warrantyTypeId?: string | null;
   warrantyId?: string | null;
@@ -263,6 +265,7 @@ export interface MasterRecord {
   reorderLevel?: number;
   negativeStockAllowed?: boolean;
   specs?: unknown[] | null;
+  spares?: unknown[] | null;
   warrantyMonths?: number | null;
   barcodeOption?: BarcodeOption;
   barcode?: string | null;
@@ -541,6 +544,7 @@ const productFields = {
   reorderLevel: z.number().int().min(0).optional(),
   negativeStockAllowed: z.boolean().optional(),
   specs: z.array(z.unknown()).nullable().optional(),
+  spares: z.array(z.unknown()).nullable().optional(),
   warrantyMonths: z.number().int().min(0).nullable().optional(),
   warrantyTypeId: optionalUuid,
   warrantyId: optionalUuid,
@@ -573,6 +577,7 @@ export const updateProductSchema: z.ZodType<UpdateMasterInput> = z
     reorderLevel: z.number().int().min(0).optional(),
     negativeStockAllowed: z.boolean().optional(),
     specs: z.array(z.unknown()).nullable().optional(),
+    spares: z.array(z.unknown()).nullable().optional(),
     warrantyMonths: z.number().int().min(0).nullable().optional(),
     warrantyTypeId: optionalUuid,
     warrantyId: optionalUuid,

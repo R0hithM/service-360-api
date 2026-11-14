@@ -1,6 +1,11 @@
 import { Service } from 'typedi';
+import { In } from 'typeorm';
+import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { CustomerProduct } from '../../models/entities/customer-product';
+import { CustomerSparePart } from '../../models/entities/customer-spare-part';
+import { Product } from '../../models/entities/product';
+import { SparePart } from '../../models/entities/spare-part';
 import { unixSeconds } from '../../utils/unix-time';
 import { CustomerProductRepository } from './customer-product.repository';
 import {
@@ -28,6 +33,32 @@ export function computeOverallSetupStatus(
   if (isInstDone && !isRegDone) return 'Pending Registration';
   if (!isInstDone && isRegDone) return 'Pending Installation';
   return 'Completed';
+}
+
+function parseToIsoDateStr(val?: number | string | Date | null): string {
+  if (!val) {
+    return new Date().toISOString().slice(0, 10);
+  }
+  if (typeof val === 'number') {
+    const ms = val < 10000000000 ? val * 1000 : val;
+    const d = new Date(ms);
+    return !isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+  }
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (/^\d+$/.test(trimmed)) {
+      const num = Number(trimmed);
+      const ms = num < 10000000000 ? num * 1000 : num;
+      const d = new Date(ms);
+      return !isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+    }
+    const d = new Date(trimmed);
+    return !isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+  }
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    return val.toISOString().slice(0, 10);
+  }
+  return new Date().toISOString().slice(0, 10);
 }
 
 @Service()
@@ -153,6 +184,130 @@ export class CustomerProductService {
     // Update customer products count
     const totalCount = await this.customerProductRepo.countByCustomer(organizationId, input.customerId);
     await this.customerProductRepo.updateCustomerProductsCount(organizationId, input.customerId, totalCount);
+
+    // If product has compatible spares configured in master, automatically map them to the customer profile
+    if (input.productId) {
+      try {
+        const prodRepo = dbConfig.getRepository(Product);
+        const masterProduct = await prodRepo.findOne({
+          where: { organizationId, productId: input.productId },
+        });
+
+        if (masterProduct && Array.isArray(masterProduct.spares) && masterProduct.spares.length > 0) {
+          const cspRepo = dbConfig.getRepository(CustomerSparePart);
+          const rawSpareIds: string[] = [];
+          const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+          for (const spItem of masterProduct.spares) {
+            let partIdentifier = '';
+            if (Array.isArray(spItem)) {
+              partIdentifier = String(spItem[0] || '').trim();
+            } else if (spItem && typeof spItem === 'object') {
+              const spObj = spItem as Record<string, unknown>;
+              partIdentifier = String(
+                spObj.partName || spObj.name || spObj.spareId || spObj.sparePartId || ''
+              ).trim();
+            }
+            if (partIdentifier && uuidRegex.test(partIdentifier)) {
+              rawSpareIds.push(partIdentifier);
+            }
+          }
+
+          const spareMasterMap = new Map<string, SparePart>();
+          if (rawSpareIds.length > 0) {
+            const distinctSpareIds = Array.from(new Set(rawSpareIds));
+            const masterSpares = await dbConfig.getRepository(SparePart).find({
+              where: { organizationId, sparePartId: In(distinctSpareIds) },
+            });
+            masterSpares.forEach((ms) => spareMasterMap.set(ms.sparePartId, ms));
+          }
+
+          const spareRowsToInsert: Partial<CustomerSparePart>[] = [];
+
+          for (const spItem of masterProduct.spares) {
+            let partIdentifier = '';
+            let qty = 1;
+            let warrantyMonths: number | null = null;
+
+            if (Array.isArray(spItem)) {
+              partIdentifier = String(spItem[0] || '').trim();
+              qty = Math.max(1, Number(spItem[1]) || 1);
+              warrantyMonths =
+                spItem[2] !== undefined && spItem[2] !== null && spItem[2] !== ''
+                  ? Number(spItem[2])
+                  : null;
+            } else if (spItem && typeof spItem === 'object') {
+              const spObj = spItem as Record<string, unknown>;
+              partIdentifier = String(
+                spObj.partName || spObj.name || spObj.spareId || spObj.sparePartId || ''
+              ).trim();
+              qty = Math.max(1, Number(spObj.quantity || spObj.qty) || 1);
+              warrantyMonths =
+                spObj.warrantyMonths !== undefined && spObj.warrantyMonths !== null
+                  ? Number(spObj.warrantyMonths)
+                  : null;
+            }
+
+            if (!partIdentifier) continue;
+
+            const spareFromMaster = spareMasterMap.get(partIdentifier);
+            const partName = spareFromMaster ? spareFromMaster.name : partIdentifier;
+            const partCode = spareFromMaster ? spareFromMaster.code : null;
+            const sku = spareFromMaster ? spareFromMaster.sku : null;
+            const sparePartId = spareFromMaster
+              ? spareFromMaster.sparePartId
+              : uuidRegex.test(partIdentifier)
+              ? partIdentifier
+              : null;
+
+            const purchaseDateVal = parseToIsoDateStr(created.purchaseDate || input.purchaseDate);
+            let replacementDueDate: string | null = null;
+            if (warrantyMonths && warrantyMonths > 0) {
+              const d = new Date(purchaseDateVal);
+              if (!isNaN(d.getTime())) {
+                d.setMonth(d.getMonth() + warrantyMonths);
+                replacementDueDate = !isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : null;
+              }
+            }
+
+            spareRowsToInsert.push({
+              organizationId,
+              customerId: input.customerId,
+              customerProductId: created.customerProductId,
+              sparePartId: sparePartId ?? null,
+              salesOrderId: created.salesOrderId ?? null,
+              salesOrderItemId: created.salesOrderItemId ?? null,
+              partName,
+              partCode,
+              sku,
+              partCategory: 'Component',
+              quantity: qty,
+              unitPrice: null, // Strictly NULL: bundled equipment component
+              totalPrice: null, // Strictly NULL: not revenue-generating
+              warrantyMonths,
+              mappingType: 'PRODUCT_MAPPED',
+              parentProductName: created.productName,
+              saleDate: created.purchaseDate || new Date().toISOString().slice(0, 10),
+              replacementDueDate,
+              status: created.installationStatus === 'Completed' ? 'Installed' : 'Included with Product',
+              invoiceNumber: created.invoiceNumber ?? null,
+              isDeleted: false,
+              createdBy: userId ?? null,
+              updatedBy: userId ?? null,
+              createdDate: now,
+              updatedDate: now,
+            });
+          }
+
+          if (spareRowsToInsert.length > 0) {
+            const spareEntities = spareRowsToInsert.map((s) => cspRepo.create(s));
+            await cspRepo.save(spareEntities);
+          }
+        }
+      } catch (err: unknown) {
+        console.warn('Could not auto-map compatible spares for customer product:', err);
+      }
+    }
 
     const reloaded = await this.customerProductRepo.findById(organizationId, created.customerProductId);
     return this.toDto(reloaded || created);
