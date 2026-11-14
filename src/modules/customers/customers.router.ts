@@ -96,6 +96,24 @@ customersRouter.post('/', validate({ body: customersSchemas.create }), async (re
   }
 });
 
+// GET /api/customers/:id — get a customer profile by ID.
+customersRouter.get(
+  '/:id',
+  validate({ params: customersSchemas.idParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      res.json(await customerController.getCustomer(req.params.id, organizationId));
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Customers.getById', error));
+    }
+  },
+);
+
 // PUT /api/customers/:id — update a customer profile.
 customersRouter.put(
   '/:id',

@@ -70,6 +70,16 @@ export class CustomerService {
     };
   }
 
+  /** Retrieves single customer profile by ID. */
+  async getById(organizationId: string, customerId: string): Promise<CustomerDetailDto> {
+    const scope = 'Customers.getById';
+    const customer = await this.customerRepository.findById(organizationId, customerId);
+    if (!customer || customer.isDeleted) {
+      throw new ApiError(scope, 'Customer not found');
+    }
+    return this.toDetailDto(customer);
+  }
+
   /** Creates a customer (staff or lead conversion) after validating all refs. */
   async create(
     input: CreateCustomerInput,

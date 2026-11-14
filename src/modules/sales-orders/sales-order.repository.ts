@@ -12,6 +12,8 @@ import {
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { Customer } from '../../models/entities/customer';
+import { CustomerProduct } from '../../models/entities/customer-product';
+import { InventoryTransaction } from '../../models/entities/inventory-transaction';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { PaymentMode } from '../../models/entities/payment-mode';
 import { Product } from '../../models/entities/product';
@@ -410,7 +412,7 @@ export class SalesOrderRepository {
       }
 
       if (isCompleted) {
-        await this.applyCompletion(manager, organizationId, salesOrder, row.items);
+        await this.applyCompletion(manager, organizationId, salesOrder, row.items, now, userId);
       }
 
       return salesOrder;
@@ -481,7 +483,7 @@ export class SalesOrderRepository {
       const items = await manager.getRepository(SalesOrderItem).find({
         where: { organizationId, salesOrderId },
       });
-      await this.applyCompletion(manager, organizationId, header, items);
+      await this.applyCompletion(manager, organizationId, header, items, now, userId);
       return true;
     });
   }
@@ -613,22 +615,138 @@ export class SalesOrderRepository {
   private async applyCompletion(
     manager: EntityManager,
     organizationId: string,
-    header: Pick<SalesOrder, 'customerId' | 'grandTotal'>,
+    header: Pick<SalesOrder, 'salesOrderId' | 'customerId' | 'grandTotal' | 'code' | 'orderDate'>,
     items: StockLine[],
+    now: number,
+    userId?: string | null,
   ): Promise<void> {
     const { productQty, sparePartQty } = aggregateStockLines(items);
-    await this.deductStock(manager, organizationId, Product, 'productId', productQty);
-    await this.deductStock(manager, organizationId, SparePart, 'sparePartId', sparePartQty);
+    await this.deductStock(
+      manager,
+      organizationId,
+      Product,
+      'productId',
+      productQty,
+      header.salesOrderId,
+      header.code,
+      now,
+      userId,
+    );
+    await this.deductStock(
+      manager,
+      organizationId,
+      SparePart,
+      'sparePartId',
+      sparePartQty,
+      header.salesOrderId,
+      header.code,
+      now,
+      userId,
+    );
 
     if (header.customerId) {
       const where = { organizationId, customerId: header.customerId };
-      const productsSold = [...productQty.values()].reduce((sum, qty) => sum + qty, 0);
-      if (header.grandTotal > 0) {
-        await manager.increment(Customer, where, 'totalSpent', header.grandTotal);
+      const cust = await manager.getRepository(Customer).findOne({ where });
+      if (cust) {
+        if (header.grandTotal > 0) {
+          cust.totalSpent = Number(cust.totalSpent || 0) + Number(header.grandTotal || 0);
+        }
+        // Only increment productsCount and auto-create products for B2C customers, not B2B bulk buyers!
+        if (cust.customerSegment !== 'B2B') {
+          const productsSold = [...productQty.values()].reduce((sum, qty) => sum + qty, 0);
+          if (productsSold > 0) {
+            cust.productsCount = Number(cust.productsCount || 0) + productsSold;
+          }
+          await this.autoCreatePendingCustomerProducts(manager, organizationId, header, now, userId);
+        }
+        await manager.save(cust);
       }
-      if (productsSold > 0) {
-        await manager.increment(Customer, where, 'productsCount', productsSold);
+    }
+  }
+
+  /**
+   * Idempotently generates individual CustomerProduct records (Pending Setup)
+   * for B2C customer billing. Splits multi-quantity lines into distinct unit
+   * records for individual serial number and warranty tracking.
+   */
+  private async autoCreatePendingCustomerProducts(
+    manager: EntityManager,
+    organizationId: string,
+    header: Pick<SalesOrder, 'salesOrderId' | 'customerId' | 'code' | 'orderDate'>,
+    now: number,
+    userId?: string | null,
+  ): Promise<void> {
+    if (!header.customerId) return;
+
+    const cpRepo = manager.getRepository(CustomerProduct);
+
+    // 1. Idempotency guard: prevent duplicate creation on API retries or repeated completion calls
+    const existingCount = await cpRepo.count({
+      where: { organizationId, salesOrderId: header.salesOrderId, isDeleted: false },
+    });
+    if (existingCount > 0) {
+      return;
+    }
+
+    // 2. Fetch saved items to guarantee salesOrderItemId and line details are present
+    const savedItems = await manager.getRepository(SalesOrderItem).find({
+      where: { organizationId, salesOrderId: header.salesOrderId },
+      order: { lineNo: 'ASC' },
+    });
+
+    const productLines = savedItems.filter(
+      (item) => item.itemType === 'product' && Boolean(item.productId || item.itemName),
+    );
+
+    if (productLines.length === 0) return;
+
+    let purchaseDateStr = new Date().toISOString().slice(0, 10);
+    if (header.orderDate) {
+      purchaseDateStr = String(header.orderDate).slice(0, 10);
+    }
+
+    const rowsToInsert: Partial<CustomerProduct>[] = [];
+
+    for (const line of productLines) {
+      const qty = Math.max(1, line.quantity || 1);
+
+      // Support multi-quantity: create separate records for each physical unit for individual serial numbers
+      for (let u = 1; u <= qty; u++) {
+        rowsToInsert.push({
+          organizationId,
+          customerId: header.customerId,
+          productType: 'catalog',
+          productId: line.productId ?? null,
+          productName: line.itemName || 'Purchased Equipment',
+          brand: null,
+          modelName: null,
+          sku: line.sku ?? null,
+          quantity: 1, // 1 unit per physical tracking record
+          price: line.unitPrice || 0,
+          invoiceNumber: header.code,
+          salesOrderId: header.salesOrderId,
+          salesOrderItemId: line.salesOrderItemId ?? null,
+          unitIndex: u,
+          serialNumber: null, // Awaits customer product setup
+          purchaseDate: purchaseDateStr,
+          installationRequired: true,
+          installationStatus: 'Pending',
+          registrationStatus: 'Pending',
+          status: 'Pending Setup',
+          warrantyTimeline: '1 Year',
+          warrantyStartDate: purchaseDateStr,
+          isDeleted: false,
+          createdBy: userId ?? null,
+          updatedBy: userId ?? null,
+          createdDate: now,
+          updatedDate: now,
+        });
       }
+    }
+
+    if (rowsToInsert.length > 0) {
+      const entities = rowsToInsert.map((r) => cpRepo.create(r));
+      await cpRepo.save(entities);
     }
   }
 
@@ -637,6 +755,7 @@ export class SalesOrderRepository {
    * is conditional (negative_stock_allowed OR stock >= quantity), so the check
    * and the write are one atomic statement and concurrent sales cannot
    * oversell. Throws ApiError when a row has insufficient stock.
+   * Logs immutable audit movements in inventory_transactions.
    */
   private async deductStock(
     manager: EntityManager,
@@ -644,10 +763,33 @@ export class SalesOrderRepository {
     entity: typeof Product | typeof SparePart,
     pk: 'productId' | 'sparePartId',
     quantities: Map<string, number>,
+    referenceId: string,
+    referenceCode?: string | null,
+    now?: number,
+    userId?: string | null,
   ): Promise<void> {
     const repository = manager.getRepository<Product | SparePart>(entity);
+    const txRepo = manager.getRepository(InventoryTransaction);
     const pkColumn = pk === 'productId' ? 'product_id' : 'spare_part_id';
+    const txDate = now || Math.floor(Date.now() / 1000);
+
     for (const [id, quantity] of quantities) {
+      const currentItem = await repository.findOne({
+        where: { organizationId, [pk]: id },
+      });
+
+      if (!currentItem) {
+        throw new ApiError('SalesOrders.stock', 'One or more stock items not found for this organization');
+      }
+
+      const prevBalance = currentItem.stock;
+      if (!currentItem.negativeStockAllowed && prevBalance < quantity) {
+        throw new ApiError(
+          'SalesOrders.stock',
+          `Insufficient stock for "${currentItem.name}" (available ${prevBalance}, required ${quantity})`,
+        );
+      }
+
       const result = await repository
         .createQueryBuilder()
         .update()
@@ -658,17 +800,30 @@ export class SalesOrderRepository {
         .execute();
 
       if (!result.affected) {
-        const item = await repository.findOne({
-          select: { name: true, stock: true },
-          where: { organizationId, [pk]: id },
-        });
         throw new ApiError(
           'SalesOrders.stock',
-          item
-            ? `Insufficient stock for "${item.name}" (available ${item.stock}, required ${quantity})`
-            : 'One or more stock items not found for this organization',
+          `Insufficient stock for "${currentItem.name}" (available ${prevBalance}, required ${quantity})`,
         );
       }
+
+      const newBalance = prevBalance - quantity;
+
+      // Log immutable stock movement transaction
+      await txRepo.insert({
+        organizationId,
+        productId: pk === 'productId' ? id : null,
+        sparePartId: pk === 'sparePartId' ? id : null,
+        referenceId,
+        referenceType: 'SALES_ORDER',
+        transactionType: 'OUT',
+        quantityIn: 0,
+        quantityOut: quantity,
+        previousBalance: prevBalance,
+        newBalance: newBalance,
+        remarks: `Sales Order ${referenceCode || referenceId}`,
+        createdBy: userId || null,
+        transactionDate: txDate,
+      });
     }
   }
 
@@ -1041,19 +1196,55 @@ export class SalesOrderRepository {
         // Inventory update if resellable
         if (item.isResellable) {
           if (line.itemType === 'product' && line.productId) {
+            const pRepo = manager.getRepository(Product);
+            const p = await pRepo.findOne({ where: { organizationId, productId: line.productId } });
+            const prev = p?.stock ?? 0;
             await manager.increment(
               Product,
               { organizationId, productId: line.productId },
               'stock',
               item.quantity,
             );
+            await manager.getRepository(InventoryTransaction).insert({
+              organizationId,
+              productId: line.productId,
+              sparePartId: null,
+              referenceId: salesReturn.salesReturnId,
+              referenceType: 'SALES_RETURN',
+              transactionType: 'IN',
+              quantityIn: item.quantity,
+              quantityOut: 0,
+              previousBalance: prev,
+              newBalance: prev + item.quantity,
+              remarks: `Return Voucher ${salesReturn.code}`,
+              createdBy: userId || null,
+              transactionDate: now,
+            });
           } else if (line.itemType === 'spare_part' && line.sparePartId) {
+            const spRepo = manager.getRepository(SparePart);
+            const sp = await spRepo.findOne({ where: { organizationId, sparePartId: line.sparePartId } });
+            const prev = sp?.stock ?? 0;
             await manager.increment(
               SparePart,
               { organizationId, sparePartId: line.sparePartId },
               'stock',
               item.quantity,
             );
+            await manager.getRepository(InventoryTransaction).insert({
+              organizationId,
+              productId: null,
+              sparePartId: line.sparePartId,
+              referenceId: salesReturn.salesReturnId,
+              referenceType: 'SALES_RETURN',
+              transactionType: 'IN',
+              quantityIn: item.quantity,
+              quantityOut: 0,
+              previousBalance: prev,
+              newBalance: prev + item.quantity,
+              remarks: `Return Voucher ${salesReturn.code}`,
+              createdBy: userId || null,
+              transactionDate: now,
+            });
           }
         }
 
@@ -1100,14 +1291,16 @@ export class SalesOrderRepository {
             await manager.update(Customer, custWhere, { totalSpent: newTotalSpent });
           }
 
-          // Adjust products count
-          const productsReturned = processedItems
-            .filter((i) => i.originalLine.itemType === 'product')
-            .reduce((sum, i) => sum + i.quantity, 0);
+          // Adjust products count (B2C only)
+          if (cust.customerSegment !== 'B2B') {
+            const productsReturned = processedItems
+              .filter((i) => i.originalLine.itemType === 'product')
+              .reduce((sum, i) => sum + i.quantity, 0);
 
-          if (productsReturned > 0) {
-            const newProductsCount = Math.max(0, (cust.productsCount || 0) - productsReturned);
-            await manager.update(Customer, custWhere, { productsCount: newProductsCount });
+            if (productsReturned > 0) {
+              const newProductsCount = Math.max(0, (cust.productsCount || 0) - productsReturned);
+              await manager.update(Customer, custWhere, { productsCount: newProductsCount });
+            }
           }
         }
       }
