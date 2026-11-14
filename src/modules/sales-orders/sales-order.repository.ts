@@ -1,4 +1,5 @@
-import { Service } from 'typedi';
+import { Container, Service } from 'typedi';
+import { CustomerWarrantyRepository } from '../customer-warranties/customer-warranty.repository';
 import {
   Between,
   EntityManager,
@@ -92,6 +93,14 @@ export interface SalesOrderStatsRaw {
   totalValue: number;
   totalPaid: number;
   totalBalanceDue: number;
+}
+
+function parseWarrantyMonthsSafe(val: unknown): number | null {
+  if (val === undefined || val === null || val === '') return null;
+  const match = String(val).match(/\d+/);
+  if (!match) return null;
+  const n = parseInt(match[0], 10);
+  return !isNaN(n) && n > 0 ? n : null;
 }
 
 /** Rounds to paise so JS float sums match NUMERIC(12,2). */
@@ -786,6 +795,16 @@ export class SalesOrderRepository {
       const entities = rowsToInsert.map((r) => cpRepo.create(r));
       const savedCustomerProducts = await cpRepo.save(entities);
 
+      // Automatically generate warranty schedule for each unit
+      try {
+        const warrantyRepo = Container.get(CustomerWarrantyRepository);
+        for (const cp of savedCustomerProducts) {
+          await warrantyRepo.generateScheduleForProduct(organizationId, cp, userId);
+        }
+      } catch (wErr: unknown) {
+        console.warn('Could not auto-generate warranty schedule from sales order:', wErr);
+      }
+
       // Automatically map compatible spare parts configured for these products
       const cspRepo = manager.getRepository(CustomerSparePart);
       const productIds = Array.from(
@@ -854,20 +873,14 @@ export class SalesOrderRepository {
             if (Array.isArray(spItem)) {
               partIdentifier = String(spItem[0] || '').trim();
               qty = Math.max(1, Number(spItem[1]) || 1);
-              warrantyMonths =
-                spItem[2] !== undefined && spItem[2] !== null && spItem[2] !== ''
-                  ? Number(spItem[2])
-                  : null;
+              warrantyMonths = parseWarrantyMonthsSafe(spItem[2]);
             } else if (spItem && typeof spItem === 'object') {
               const spObj = spItem as Record<string, unknown>;
               partIdentifier = String(
                 spObj.partName || spObj.name || spObj.spareId || spObj.sparePartId || ''
               ).trim();
               qty = Math.max(1, Number(spObj.quantity || spObj.qty) || 1);
-              warrantyMonths =
-                spObj.warrantyMonths !== undefined && spObj.warrantyMonths !== null
-                  ? Number(spObj.warrantyMonths)
-                  : null;
+              warrantyMonths = parseWarrantyMonthsSafe(spObj.warrantyMonths ?? spObj.warranty);
             }
 
             if (!partIdentifier) continue;

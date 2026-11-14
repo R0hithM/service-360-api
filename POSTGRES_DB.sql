@@ -3134,3 +3134,48 @@ BEGIN
         UNION ALL SELECT 'payment-modes',          'payment_modes',                    COUNT(*) FROM payment_modes                    WHERE organization_id = p_organization_id;
 END;
 $$;
+
+-- ---------------------------------------------------------------------------
+-- customer_warranty_services
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS customer_warranty_services (
+    customer_warranty_service_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id              UUID NOT NULL,
+    customer_id                  UUID NOT NULL,
+    customer_product_id          UUID NOT NULL,
+    service_number               VARCHAR(50) NOT NULL,
+    sequence_number              INT NOT NULL DEFAULT 1,
+    service_type                 VARCHAR(100) NOT NULL DEFAULT 'General Service',
+    coverage                     VARCHAR(100) NOT NULL DEFAULT 'Under Warranty',
+    scheduled_date               VARCHAR(30) NOT NULL,
+    technician_id                UUID,
+    technician_name              VARCHAR(150),
+    status                       VARCHAR(50) NOT NULL DEFAULT 'Upcoming',
+    started_date                 VARCHAR(30),
+    completed_date               VARCHAR(30),
+    completed_by                 VARCHAR(150),
+    completion_notes             TEXT,
+    cancellation_reason          TEXT,
+    is_deleted                   BOOLEAN NOT NULL DEFAULT FALSE,
+    created_by                   UUID,
+    updated_by                   UUID,
+    created_date                 BIGINT NOT NULL,
+    updated_date                 BIGINT NOT NULL,
+    CONSTRAINT fk_cust_warranty_srv_org FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_cust_warranty_srv_customer FOREIGN KEY (customer_id)
+        REFERENCES customers (customer_id) ON DELETE CASCADE,
+    CONSTRAINT fk_cust_warranty_srv_product FOREIGN KEY (customer_product_id)
+        REFERENCES customer_products (customer_product_id) ON DELETE CASCADE,
+    CONSTRAINT fk_cust_warranty_srv_tech FOREIGN KEY (technician_id)
+        REFERENCES staff_members (staff_member_id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_cust_warranty_srv_org ON customer_warranty_services (organization_id);
+CREATE INDEX IF NOT EXISTS idx_cust_warranty_srv_cust ON customer_warranty_services (customer_id);
+CREATE INDEX IF NOT EXISTS idx_cust_warranty_srv_prod ON customer_warranty_services (customer_product_id);
+CREATE INDEX IF NOT EXISTS idx_cust_warranty_srv_status ON customer_warranty_services (status);
+CREATE INDEX IF NOT EXISTS idx_cust_warranty_srv_sched ON customer_warranty_services (scheduled_date);
+CREATE INDEX IF NOT EXISTS idx_cust_warranty_srv_tech ON customer_warranty_services (technician_id);
+CREATE INDEX IF NOT EXISTS idx_cust_warranty_srv_created ON customer_warranty_services (created_date DESC);
+

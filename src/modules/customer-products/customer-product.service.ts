@@ -1,4 +1,4 @@
-import { Service } from 'typedi';
+import { Container, Service } from 'typedi';
 import { In } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
@@ -7,6 +7,7 @@ import { CustomerSparePart } from '../../models/entities/customer-spare-part';
 import { Product } from '../../models/entities/product';
 import { SparePart } from '../../models/entities/spare-part';
 import { unixSeconds } from '../../utils/unix-time';
+import { CustomerWarrantyRepository } from '../customer-warranties/customer-warranty.repository';
 import { CustomerProductRepository } from './customer-product.repository';
 import {
   CreateCustomerProductInput,
@@ -59,6 +60,14 @@ function parseToIsoDateStr(val?: number | string | Date | null): string {
     return val.toISOString().slice(0, 10);
   }
   return new Date().toISOString().slice(0, 10);
+}
+
+function parseWarrantyMonthsSafe(val: unknown): number | null {
+  if (val === undefined || val === null || val === '') return null;
+  const match = String(val).match(/\d+/);
+  if (!match) return null;
+  const n = parseInt(match[0], 10);
+  return !isNaN(n) && n > 0 ? n : null;
 }
 
 @Service()
@@ -232,20 +241,14 @@ export class CustomerProductService {
             if (Array.isArray(spItem)) {
               partIdentifier = String(spItem[0] || '').trim();
               qty = Math.max(1, Number(spItem[1]) || 1);
-              warrantyMonths =
-                spItem[2] !== undefined && spItem[2] !== null && spItem[2] !== ''
-                  ? Number(spItem[2])
-                  : null;
+              warrantyMonths = parseWarrantyMonthsSafe(spItem[2]);
             } else if (spItem && typeof spItem === 'object') {
               const spObj = spItem as Record<string, unknown>;
               partIdentifier = String(
                 spObj.partName || spObj.name || spObj.spareId || spObj.sparePartId || ''
               ).trim();
               qty = Math.max(1, Number(spObj.quantity || spObj.qty) || 1);
-              warrantyMonths =
-                spObj.warrantyMonths !== undefined && spObj.warrantyMonths !== null
-                  ? Number(spObj.warrantyMonths)
-                  : null;
+              warrantyMonths = parseWarrantyMonthsSafe(spObj.warrantyMonths ?? spObj.warranty);
             }
 
             if (!partIdentifier) continue;
@@ -307,6 +310,13 @@ export class CustomerProductService {
       } catch (err: unknown) {
         console.warn('Could not auto-map compatible spares for customer product:', err);
       }
+    }
+
+    try {
+      const warrantyRepo = Container.get(CustomerWarrantyRepository);
+      await warrantyRepo.generateScheduleForProduct(organizationId, created, userId);
+    } catch (wErr: unknown) {
+      console.warn('Could not auto-generate warranty schedule for customer product:', wErr);
     }
 
     const reloaded = await this.customerProductRepo.findById(organizationId, created.customerProductId);
