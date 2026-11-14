@@ -93,7 +93,7 @@ const itemSchema = z.object({
   qty: z.coerce.number().int().min(1, 'Quantity must be at least 1').default(1),
 });
 
-export const createOrderRequestSchema: z.ZodType<CreateOrderRequestInput> = z.object({
+export const createOrderRequestSchema: z.ZodType<CreateOrderRequestInput, z.ZodTypeDef, unknown> = z.object({
   supplierId: z.string().uuid().nullish(),
   supplierName: z.string().min(1, 'Supplier name is required'),
   supplierType: z.string().default('Registered Supplier'),
@@ -105,7 +105,7 @@ export const createOrderRequestSchema: z.ZodType<CreateOrderRequestInput> = z.ob
   notes: z.string().nullish(),
 });
 
-export const updateOrderRequestSchema: z.ZodType<UpdateOrderRequestInput> = z.object({
+export const updateOrderRequestSchema: z.ZodType<UpdateOrderRequestInput, z.ZodTypeDef, unknown> = z.object({
   supplierId: z.string().uuid().nullish(),
   supplierName: z.string().optional(),
   supplierType: z.string().optional(),
