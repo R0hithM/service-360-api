@@ -93,6 +93,15 @@ export class CustomerController {
     return this.customerService.create(body, organizationId, userId);
   }
 
+  /** Retrieves a single customer profile by ID. */
+  @Get('/{id}')
+  public async getCustomer(
+    @Path() id: string,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<CustomerDetailDto> {
+    return this.customerService.getById(organizationId, id);
+  }
+
   /** Partial profile edit; validates every changed reference before patching. */
   @Put('/{id}')
   public async update(

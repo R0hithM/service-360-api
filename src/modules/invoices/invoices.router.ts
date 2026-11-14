@@ -1,0 +1,372 @@
+import { Request, Response, Router } from 'express';
+import { dbConfig } from '../../config/db';
+import { Invoice } from '../../models/entities/invoice';
+import { InvoicePayment } from '../../models/entities/invoice-payment';
+import { DuePayment } from '../../models/entities/due-payment';
+import { Customer } from '../../models/entities/customer';
+
+const router = Router();
+
+function getOrgId(res: Response, req: Request): string {
+  return res.locals.user?.organizationId || req.headers['x-organization-id'] as string || '69fcc13f-7399-44f6-a17d-edd409bf5a3e';
+}
+
+function getUserId(res: Response): string | null {
+  return res.locals.user?.userId || null;
+}
+
+const isUuid = (val?: string | null): boolean =>
+  Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
+
+async function resolveCustomerUuid(idOrCode: string): Promise<{ customerId: string; orgId?: string }> {
+  try {
+    const custRepo = dbConfig.getRepository(Customer);
+    if (isUuid(idOrCode)) {
+      const found = await custRepo.findOne({ where: { customerId: idOrCode } });
+      if (found) return { customerId: found.customerId, orgId: found.organizationId };
+      return { customerId: idOrCode };
+    }
+    const found = await custRepo.findOne({ where: { code: idOrCode } });
+    if (found) return { customerId: found.customerId, orgId: found.organizationId };
+  } catch {}
+  return { customerId: idOrCode };
+}
+
+/**
+ * GET /api/invoices
+ * List all invoices with optional category & status filtering
+ */
+router.get('/', async (req: Request, res: Response) => {
+  try {
+    const category = req.query.category as string | undefined;
+    const status = req.query.status as string | undefined;
+    const search = req.query.search as string | undefined;
+
+    const repo = dbConfig.getRepository(Invoice);
+    const qb = repo.createQueryBuilder('inv')
+      .where('inv.isDeleted = false');
+
+    if (category && category !== 'All') {
+      qb.andWhere('inv.invoiceCategory = :category', { category });
+    }
+    if (status && status !== 'All') {
+      qb.andWhere('inv.status = :status', { status });
+    }
+    if (search && search.trim()) {
+      qb.andWhere('(LOWER(inv.invoiceNumber) LIKE :q OR LOWER(inv.customerName) LIKE :q)', { q: `%${search.toLowerCase().trim()}%` });
+    }
+
+    qb.orderBy('inv.createdDate', 'DESC');
+    const invoices = await qb.getMany();
+    res.json({ success: true, data: invoices.map((i) => ({ ...i, id: i.invoiceId })), total: invoices.length });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, error: msg });
+  }
+});
+
+/**
+ * GET /api/invoices/due-payments
+ * List all outstanding due invoices across all categories
+ */
+router.get('/due-payments', async (req: Request, res: Response) => {
+  try {
+    const repo = dbConfig.getRepository(Invoice);
+    const dueInvoices = await repo.createQueryBuilder('inv')
+      .where('inv.isDeleted = false')
+      .andWhere('inv.balanceDue > 0')
+      .orderBy('inv.dueDate', 'ASC')
+      .getMany();
+
+    res.json({ success: true, data: dueInvoices.map((i) => ({ ...i, id: i.invoiceId })), total: dueInvoices.length });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, error: msg });
+  }
+});
+
+/**
+ * GET /api/invoices/customer/:customerId
+ * Get all invoices for a customer across all categories
+ */
+router.get('/customer/:customerId', async (req: Request, res: Response) => {
+  try {
+    const { customerId: idOrCode } = req.params;
+    const resolved = await resolveCustomerUuid(idOrCode);
+    const targetCustId = resolved.customerId;
+
+    if (!isUuid(targetCustId)) {
+      res.json([]);
+      return;
+    }
+
+    const repo = dbConfig.getRepository(Invoice);
+    const invoices = await repo.find({
+      where: { customerId: targetCustId, isDeleted: false },
+      order: { createdDate: 'DESC' },
+    });
+
+    res.json(invoices.map((i) => ({ ...i, id: i.invoiceId })));
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, error: msg });
+  }
+});
+
+/**
+ * GET /api/invoices/:id
+ * Retrieve single invoice with payment audit history
+ */
+router.get('/:id', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const invoiceRepo = dbConfig.getRepository(Invoice);
+    const paymentRepo = dbConfig.getRepository(InvoicePayment);
+
+    const invoice = await invoiceRepo.findOne({
+      where: { invoiceId: id, isDeleted: false },
+    });
+
+    if (!invoice) {
+      res.status(404).json({ success: false, message: 'Invoice not found' });
+      return;
+    }
+
+    const payments = await paymentRepo.find({
+      where: { invoiceId: id },
+      order: { paymentDate: 'ASC' },
+    });
+
+    res.json({ success: true, data: { ...invoice, payments, id: invoice.invoiceId } });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, error: msg });
+  }
+});
+
+/**
+ * POST /api/invoices
+ * Create centralized invoice (from Sales, AMC, Warranty, or Service Booking)
+ */
+router.post('/', async (req: Request, res: Response) => {
+  try {
+    const tokenOrg = getOrgId(res, req);
+    const userId = getUserId(res);
+    const invoiceRepo = dbConfig.getRepository(Invoice);
+    const paymentRepo = dbConfig.getRepository(InvoicePayment);
+
+    const {
+      invoiceNumber,
+      customerId: rawCustId,
+      customerName,
+      customerPhone,
+      customerEmail,
+      customerAddress,
+      invoiceCategory,
+      sourceType,
+      sourceId,
+      subtotal = 0,
+      taxAmount = 0,
+      discountAmount = 0,
+      grandTotal,
+      totalAmount,
+      amountPaid,
+      paidAmount,
+      dueDate,
+      notes,
+      paymentMode = 'Cash',
+      initialPayment,
+    } = req.body;
+
+    const resolved = await resolveCustomerUuid(rawCustId);
+    const effOrgId = resolved.orgId || tokenOrg;
+    const effCustId = resolved.customerId;
+
+    const effectivePaid = Number(amountPaid ?? paidAmount) || (initialPayment ? Number(initialPayment) : 0);
+    const effectiveTotal = Number(grandTotal ?? totalAmount) || 0;
+    const balanceDue = Math.max(0, effectiveTotal - effectivePaid);
+
+    let status = 'Pending';
+    if (balanceDue === 0 && effectiveTotal > 0) {
+      status = 'Paid';
+    } else if (effectivePaid > 0 && balanceDue > 0) {
+      status = 'Partially Paid';
+    }
+
+    const nowEpoch = Math.floor(Date.now() / 1000);
+    const newInvoice = invoiceRepo.create({
+      organizationId: effOrgId,
+      invoiceNumber: invoiceNumber || `INV-${Math.floor(10000 + Math.random() * 90000)}`,
+      customerId: effCustId,
+      customerName,
+      customerPhone: customerPhone || null,
+      customerEmail: customerEmail || null,
+      customerAddress: customerAddress || null,
+      invoiceCategory: invoiceCategory || 'General',
+      sourceType: sourceType || 'sales_order',
+      sourceId: isUuid(sourceId) ? sourceId : null,
+      invoiceDate: nowEpoch,
+      dueDate: dueDate ? (typeof dueDate === 'number' ? dueDate : Math.floor(new Date(dueDate).getTime() / 1000)) : null,
+      subtotal: Number(subtotal) || effectiveTotal,
+      taxAmount: Number(taxAmount) || 0,
+      discountAmount: Number(discountAmount) || 0,
+      grandTotal: effectiveTotal,
+      amountPaid: effectivePaid,
+      balanceDue,
+      status,
+      notes: notes || null,
+      createdDate: nowEpoch,
+      updatedDate: nowEpoch,
+      createdBy: isUuid(userId) ? userId : null,
+      updatedBy: isUuid(userId) ? userId : null,
+    });
+
+    const savedInvoice = await invoiceRepo.save(newInvoice);
+
+    // Automatically record outstanding balance in due_payments table
+    if (balanceDue > 0) {
+      try {
+        const dueRepo = dbConfig.getRepository(DuePayment);
+        const duePayment = dueRepo.create({
+          organizationId: effOrgId,
+          invoiceId: savedInvoice.invoiceId,
+          customerId: effCustId,
+          customerName: savedInvoice.customerName,
+          customerPhone: savedInvoice.customerPhone || null,
+          invoiceCategory: savedInvoice.invoiceCategory,
+          originalAmount: effectiveTotal,
+          paidAmount: effectivePaid,
+          outstandingAmount: balanceDue,
+          dueDate: savedInvoice.dueDate,
+          status: status === 'Partially Paid' ? 'Partially Paid' : 'Pending',
+          createdDate: nowEpoch,
+          updatedDate: nowEpoch,
+          createdBy: isUuid(userId) ? userId : null,
+          updatedBy: isUuid(userId) ? userId : null,
+        });
+        await dueRepo.save(duePayment);
+      } catch (dueErr) {
+        console.warn('[Invoices] Failed to sync due_payment:', dueErr);
+      }
+    }
+
+    // If an initial payment was received, record an immutable payment entry
+    if (effectivePaid > 0) {
+      const payment = paymentRepo.create({
+        organizationId: effOrgId,
+        invoiceId: savedInvoice.invoiceId,
+        customerId: savedInvoice.customerId,
+        amount: effectivePaid,
+        paymentDate: nowEpoch,
+        paymentMode: paymentMode || 'Cash',
+        notes: 'Initial invoice settlement',
+        createdDate: nowEpoch,
+        updatedDate: nowEpoch,
+        createdBy: isUuid(userId) ? userId : null,
+        updatedBy: isUuid(userId) ? userId : null,
+      });
+      await paymentRepo.save(payment);
+    }
+
+    res.status(201).json({ success: true, data: { ...savedInvoice, id: savedInvoice.invoiceId } });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, error: msg });
+  }
+});
+
+/**
+ * POST /api/invoices/:id/payments
+ * Record a payment / partial payment against an invoice (settling Due Payments)
+ */
+router.post('/:id/payments', async (req: Request, res: Response) => {
+  try {
+    const userId = getUserId(res);
+    const { id } = req.params;
+    const { amount, paymentMode = 'Cash', transactionReference, notes } = req.body;
+
+    const invoiceRepo = dbConfig.getRepository(Invoice);
+    const paymentRepo = dbConfig.getRepository(InvoicePayment);
+
+    const invoice = await invoiceRepo.findOne({
+      where: { invoiceId: id, isDeleted: false },
+    });
+
+    if (!invoice) {
+      res.status(404).json({ success: false, message: 'Invoice not found' });
+      return;
+    }
+
+    const payAmount = Number(amount);
+    if (!payAmount || payAmount <= 0) {
+      res.status(400).json({ success: false, message: 'Invalid payment amount' });
+      return;
+    }
+
+    const currentPaid = Number(invoice.amountPaid) || 0;
+    const newPaid = currentPaid + payAmount;
+    const total = Number(invoice.grandTotal) || 0;
+    const newBalance = Math.max(0, total - newPaid);
+
+    let newStatus = invoice.status;
+    if (newBalance === 0) {
+      newStatus = 'Paid';
+    } else if (newPaid > 0) {
+      newStatus = 'Partially Paid';
+    }
+
+    const nowEpoch = Math.floor(Date.now() / 1000);
+
+    const payment = paymentRepo.create({
+      organizationId: invoice.organizationId,
+      invoiceId: invoice.invoiceId,
+      amount: payAmount,
+      paymentDate: nowEpoch,
+      paymentMode,
+      referenceNo: transactionReference || null,
+      notes: notes || null,
+      createdDate: nowEpoch,
+      updatedDate: nowEpoch,
+      createdBy: isUuid(userId) ? userId : null,
+      updatedBy: isUuid(userId) ? userId : null,
+    });
+
+    await paymentRepo.save(payment);
+
+    invoice.amountPaid = newPaid;
+    invoice.balanceDue = newBalance;
+    invoice.status = newStatus;
+    invoice.updatedDate = nowEpoch;
+    invoice.updatedBy = isUuid(userId) ? userId : null;
+    await invoiceRepo.save(invoice);
+
+    // Sync corresponding record in due_payments table
+    try {
+      const dueRepo = dbConfig.getRepository(DuePayment);
+      const dueRecord = await dueRepo.findOne({ where: { invoiceId: invoice.invoiceId } });
+      if (dueRecord) {
+        dueRecord.paidAmount = newPaid;
+        dueRecord.outstandingAmount = newBalance;
+        dueRecord.status = newBalance === 0 ? 'Settled' : 'Partially Paid';
+        dueRecord.updatedDate = nowEpoch;
+        dueRecord.updatedBy = isUuid(userId) ? userId : null;
+        await dueRepo.save(dueRecord);
+      }
+    } catch (syncErr) {
+      console.warn('[Invoices] Failed to sync due_payments table on payment:', syncErr);
+    }
+
+    res.json({
+      success: true,
+      data: {
+        invoice: { ...invoice, id: invoice.invoiceId },
+        payment,
+      },
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, error: msg });
+  }
+});
+
+export default router;

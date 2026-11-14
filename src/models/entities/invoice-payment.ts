@@ -1,0 +1,47 @@
+import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
+import { unixTimestampTransformer } from '../../utils/unix-time';
+
+@Entity({ name: 'invoice_payments' })
+@Index('idx_invoice_payments_invoice', ['invoiceId'])
+@Index('idx_invoice_payments_customer', ['customerId'])
+export class InvoicePayment {
+  @PrimaryGeneratedColumn('uuid', { name: 'payment_id' })
+  paymentId!: string;
+
+  @Column({ type: 'uuid', name: 'organization_id' })
+  organizationId!: string;
+
+  @Column({ type: 'uuid', name: 'invoice_id' })
+  invoiceId!: string;
+
+  @Column({ type: 'uuid', name: 'customer_id' })
+  customerId!: string;
+
+  @Column({ type: 'varchar', length: 50, name: 'payment_mode' })
+  paymentMode!: string;
+
+  @Column({ type: 'numeric', precision: 12, scale: 2 })
+  amount!: number;
+
+  @Column({ type: 'bigint', name: 'payment_date', transformer: unixTimestampTransformer })
+  paymentDate!: number;
+
+  @Column({ type: 'varchar', length: 100, name: 'reference_no', nullable: true })
+  referenceNo!: string | null;
+
+  @Column({ type: 'text', nullable: true })
+  notes!: string | null;
+
+  @Column({ type: 'bigint', name: 'created_date', transformer: unixTimestampTransformer })
+  createdDate!: number;
+
+  @Column({ type: 'bigint', name: 'updated_date', transformer: unixTimestampTransformer })
+  updatedDate!: number;
+
+  @Column({ type: 'uuid', name: 'created_by', nullable: true })
+  createdBy!: string | null;
+
+  @Column({ type: 'uuid', name: 'updated_by', nullable: true })
+  updatedBy!: string | null;
+}
+

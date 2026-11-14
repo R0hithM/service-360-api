@@ -9,7 +9,7 @@ export interface OrderRequestItemDto {
   productName: string;
   sku?: string | null;
   hsn?: string | null;
-  qty: number;
+  qty?: number;
 }
 
 export interface OrderRequestDto {

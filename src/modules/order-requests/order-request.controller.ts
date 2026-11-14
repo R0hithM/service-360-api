@@ -83,7 +83,6 @@ export class OrderRequestController {
    * Updates an existing order request.
    */
   @Put('/{id}')
-  @Patch('/{id}')
   public async updateOrderRequest(
     @Path() id: string,
     @Body() body: UpdateOrderRequestInput,
