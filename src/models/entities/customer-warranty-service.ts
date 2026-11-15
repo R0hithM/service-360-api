@@ -92,3 +92,4 @@ export class CustomerWarrantyService {
   @Column({ type: 'uuid', name: 'updated_by', nullable: true })
   updatedBy!: string | null;
 }
+

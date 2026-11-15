@@ -137,3 +137,4 @@ export const customerWarrantySchemas = {
     customerProductId: z.string().uuid(),
   }),
 };
+

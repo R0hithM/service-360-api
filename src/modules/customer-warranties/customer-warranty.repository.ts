@@ -53,14 +53,9 @@ export class CustomerWarrantyRepository {
       if (!productsWithServices.has(cp.customerProductId)) {
         const generated = await this.generateScheduleForProduct(organizationId, cp, userId);
         if (generated.length > 0) {
-          generatedBatches.push(...generated);
+          existingServices.push(...generated);
         }
       }
-    }
-
-    if (generatedBatches.length > 0) {
-      const saved = await this.repo.save(generatedBatches);
-      existingServices = [...existingServices, ...saved];
     }
 
     const servicesMap = new Map<string, CustomerWarrantyService[]>();
@@ -249,6 +244,8 @@ export class CustomerWarrantyRepository {
       rows.push(s);
     }
 
-    return rows;
+    if (rows.length === 0) return [];
+    return this.repo.save(rows);
   }
 }
+

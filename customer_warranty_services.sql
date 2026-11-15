@@ -60,3 +60,4 @@ ALTER TABLE customer_warranty_services ADD COLUMN IF NOT EXISTS completed_date V
 ALTER TABLE customer_warranty_services ADD COLUMN IF NOT EXISTS completed_by VARCHAR(150);
 ALTER TABLE customer_warranty_services ADD COLUMN IF NOT EXISTS completion_notes TEXT;
 ALTER TABLE customer_warranty_services ADD COLUMN IF NOT EXISTS cancellation_reason TEXT;
+
