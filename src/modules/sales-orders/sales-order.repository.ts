@@ -1,4 +1,5 @@
-import { Service } from 'typedi';
+import { Container, Service } from 'typedi';
+import { CustomerWarrantyRepository } from '../customer-warranties/customer-warranty.repository';
 import {
   Between,
   EntityManager,
@@ -13,6 +14,7 @@ import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { Customer } from '../../models/entities/customer';
 import { CustomerProduct } from '../../models/entities/customer-product';
+import { CustomerSparePart } from '../../models/entities/customer-spare-part';
 import { InventoryTransaction } from '../../models/entities/inventory-transaction';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { PaymentMode } from '../../models/entities/payment-mode';
@@ -91,6 +93,14 @@ export interface SalesOrderStatsRaw {
   totalValue: number;
   totalPaid: number;
   totalBalanceDue: number;
+}
+
+function parseWarrantyMonthsSafe(val: unknown): number | null {
+  if (val === undefined || val === null || val === '') return null;
+  const match = String(val).match(/\d+/);
+  if (!match) return null;
+  const n = parseInt(match[0], 10);
+  return !isNaN(n) && n > 0 ? n : null;
 }
 
 /** Rounds to paise so JS float sums match NUMERIC(12,2). */
@@ -664,10 +674,37 @@ export class SalesOrderRepository {
     }
   }
 
+  private parseToIsoDateStr(val?: number | string | Date | null): string {
+    if (!val) {
+      return new Date().toISOString().slice(0, 10);
+    }
+    if (typeof val === 'number') {
+      const ms = val < 10000000000 ? val * 1000 : val;
+      const d = new Date(ms);
+      return !isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+    }
+    if (typeof val === 'string') {
+      const trimmed = val.trim();
+      if (/^\d+$/.test(trimmed)) {
+        const num = Number(trimmed);
+        const ms = num < 10000000000 ? num * 1000 : num;
+        const d = new Date(ms);
+        return !isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+      }
+      const d = new Date(trimmed);
+      return !isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+    }
+    if (val instanceof Date && !isNaN(val.getTime())) {
+      return val.toISOString().slice(0, 10);
+    }
+    return new Date().toISOString().slice(0, 10);
+  }
+
   /**
    * Idempotently generates individual CustomerProduct records (Pending Setup)
-   * for B2C customer billing. Splits multi-quantity lines into distinct unit
-   * records for individual serial number and warranty tracking.
+   * and maps compatible CustomerSparePart records (NULL pricing) for B2C customer billing.
+   * Splits multi-quantity lines into distinct unit records for individual serial number
+   * and warranty tracking.
    */
   private async autoCreatePendingCustomerProducts(
     manager: EntityManager,
@@ -677,6 +714,19 @@ export class SalesOrderRepository {
     userId?: string | null,
   ): Promise<void> {
     if (!header.customerId) return;
+
+    // B2C vs B2B separation: B2B purchases maintain invoice-only tracking
+    const customer = await manager.getRepository(Customer).findOne({
+      where: { organizationId, customerId: header.customerId },
+      select: ['customerId', 'customerSegment', 'gstin'],
+    });
+
+    const isB2B =
+      customer?.customerSegment === 'B2B' ||
+      Boolean(customer?.gstin && customer.gstin.trim());
+    if (isB2B) {
+      return;
+    }
 
     const cpRepo = manager.getRepository(CustomerProduct);
 
@@ -700,10 +750,7 @@ export class SalesOrderRepository {
 
     if (productLines.length === 0) return;
 
-    let purchaseDateStr = new Date().toISOString().slice(0, 10);
-    if (header.orderDate) {
-      purchaseDateStr = String(header.orderDate).slice(0, 10);
-    }
+    const purchaseDateStr = this.parseToIsoDateStr(header.orderDate);
 
     const rowsToInsert: Partial<CustomerProduct>[] = [];
 
@@ -746,7 +793,152 @@ export class SalesOrderRepository {
 
     if (rowsToInsert.length > 0) {
       const entities = rowsToInsert.map((r) => cpRepo.create(r));
-      await cpRepo.save(entities);
+      const savedCustomerProducts = await cpRepo.save(entities);
+
+      // Automatically generate warranty schedule for each unit
+      try {
+        const warrantyRepo = Container.get(CustomerWarrantyRepository);
+        for (const cp of savedCustomerProducts) {
+          await warrantyRepo.generateScheduleForProduct(organizationId, cp, userId);
+        }
+      } catch (wErr: unknown) {
+        console.warn('Could not auto-generate warranty schedule from sales order:', wErr);
+      }
+
+      // Automatically map compatible spare parts configured for these products
+      const cspRepo = manager.getRepository(CustomerSparePart);
+      const productIds = Array.from(
+        new Set(
+          productLines
+            .map((l) => l.productId)
+            .filter((id): id is string => Boolean(id))
+        )
+      );
+
+      if (productIds.length > 0) {
+        const masterProducts = await manager.getRepository(Product).find({
+          where: { organizationId, productId: In(productIds) },
+        });
+        const productMap = new Map(masterProducts.map((p) => [p.productId, p]));
+
+        // Check if any spare part is referenced by UUID to resolve its official name and SKU
+        const rawSpareIds: string[] = [];
+        const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+        for (const mp of masterProducts) {
+          if (!Array.isArray(mp.spares)) continue;
+          for (const spItem of mp.spares) {
+            let partIdentifier = '';
+            if (Array.isArray(spItem)) {
+              partIdentifier = String(spItem[0] || '').trim();
+            } else if (spItem && typeof spItem === 'object') {
+              const spObj = spItem as Record<string, unknown>;
+              partIdentifier = String(
+                spObj.partName || spObj.name || spObj.spareId || spObj.sparePartId || ''
+              ).trim();
+            }
+            if (partIdentifier && uuidRegex.test(partIdentifier)) {
+              rawSpareIds.push(partIdentifier);
+            }
+          }
+        }
+
+        const spareMasterMap = new Map<string, SparePart>();
+        if (rawSpareIds.length > 0) {
+          const distinctSpareIds = Array.from(new Set(rawSpareIds));
+          const masterSpares = await manager.getRepository(SparePart).find({
+            where: { organizationId, sparePartId: In(distinctSpareIds) },
+          });
+          masterSpares.forEach((ms) => spareMasterMap.set(ms.sparePartId, ms));
+        }
+
+        const spareRowsToInsert: Partial<CustomerSparePart>[] = [];
+
+        for (const cp of savedCustomerProducts) {
+          if (!cp.productId) continue;
+          const masterProduct = productMap.get(cp.productId);
+          if (
+            !masterProduct ||
+            !Array.isArray(masterProduct.spares) ||
+            masterProduct.spares.length === 0
+          ) {
+            continue;
+          }
+
+          for (const spItem of masterProduct.spares) {
+            let partIdentifier = '';
+            let qty = 1;
+            let warrantyMonths: number | null = null;
+
+            if (Array.isArray(spItem)) {
+              partIdentifier = String(spItem[0] || '').trim();
+              qty = Math.max(1, Number(spItem[1]) || 1);
+              warrantyMonths = parseWarrantyMonthsSafe(spItem[2]);
+            } else if (spItem && typeof spItem === 'object') {
+              const spObj = spItem as Record<string, unknown>;
+              partIdentifier = String(
+                spObj.partName || spObj.name || spObj.spareId || spObj.sparePartId || ''
+              ).trim();
+              qty = Math.max(1, Number(spObj.quantity || spObj.qty) || 1);
+              warrantyMonths = parseWarrantyMonthsSafe(spObj.warrantyMonths ?? spObj.warranty);
+            }
+
+            if (!partIdentifier) continue;
+
+            const spareFromMaster = spareMasterMap.get(partIdentifier);
+            const partName = spareFromMaster ? spareFromMaster.name : partIdentifier;
+            const partCode = spareFromMaster ? spareFromMaster.code : null;
+            const sku = spareFromMaster ? spareFromMaster.sku : null;
+            const sparePartId = spareFromMaster
+              ? spareFromMaster.sparePartId
+              : uuidRegex.test(partIdentifier)
+              ? partIdentifier
+              : null;
+
+            let replacementDueDate: string | null = null;
+            if (warrantyMonths && warrantyMonths > 0) {
+              const d = new Date(purchaseDateStr);
+              if (!isNaN(d.getTime())) {
+                d.setMonth(d.getMonth() + warrantyMonths);
+                replacementDueDate = !isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : null;
+              }
+            }
+
+            spareRowsToInsert.push({
+              organizationId,
+              customerId: header.customerId,
+              customerProductId: cp.customerProductId,
+              sparePartId: sparePartId ?? null,
+              salesOrderId: header.salesOrderId,
+              salesOrderItemId: cp.salesOrderItemId ?? null,
+              partName,
+              partCode,
+              sku,
+              partCategory: 'Component',
+              quantity: qty,
+              unitPrice: null, // Strictly NULL: bundled equipment component, not separately sold
+              totalPrice: null, // Strictly NULL: not calculated or displayed as separate sales revenue
+              warrantyMonths,
+              mappingType: 'PRODUCT_MAPPED',
+              parentProductName: cp.productName,
+              saleDate: purchaseDateStr,
+              replacementDueDate,
+              status: 'Included with Product',
+              invoiceNumber: header.code,
+              isDeleted: false,
+              createdBy: userId ?? null,
+              updatedBy: userId ?? null,
+              createdDate: now,
+              updatedDate: now,
+            });
+          }
+        }
+
+        if (spareRowsToInsert.length > 0) {
+          const spareEntities = spareRowsToInsert.map((s) => cspRepo.create(s));
+          await cspRepo.save(spareEntities);
+        }
+      }
     }
   }
 

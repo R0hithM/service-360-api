@@ -13,6 +13,7 @@ import expenseRouter from './expenses/expense.router';
 import orderRequestsRouter from './order-requests/order-request.router';
 import customerProductsRouter from './customer-products/customer-product.router';
 import customerSparesRouter from './customer-spares/customer-spares.router';
+import customerWarrantiesRouter from './customer-warranties/customer-warranty.router';
 import invoicesRouter from './invoices/invoices.router';
 import duePaymentsRouter from './due-payments/due-payments.router';
 
@@ -23,6 +24,7 @@ mainRouter.use('/leads', leadsRouter);
 mainRouter.use('/customers', customersRouter);
 mainRouter.use('/customer-products', customerProductsRouter);
 mainRouter.use('/customer-spares', customerSparesRouter);
+mainRouter.use('/customer-warranties', customerWarrantiesRouter);
 mainRouter.use('/invoices', invoicesRouter);
 mainRouter.use('/due-payments', duePaymentsRouter);
 mainRouter.use('/quotations', quotationsRouter);

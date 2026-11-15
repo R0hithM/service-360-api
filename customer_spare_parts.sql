@@ -11,18 +11,23 @@ CREATE TABLE IF NOT EXISTS customer_spare_parts (
     organization_id             UUID NOT NULL,
     customer_id                 UUID NOT NULL,
     spare_part_id               UUID,                          -- NULL for manual or custom items
+    customer_product_id         UUID,                          -- Parent customer product/equipment
     sales_order_id              UUID,                          -- Optional link to sales order
+    sales_order_item_id         UUID,                          -- Link to invoice line item
     invoice_number              VARCHAR(100),                  -- Invoice reference
     part_name                   VARCHAR(255) NOT NULL,
     part_code                   VARCHAR(100),                  -- e.g. 'SPT-C101'
     sku                         VARCHAR(100),
     part_category               VARCHAR(100) DEFAULT 'General',-- 'Filters', 'Cartridges', 'Electrical', etc.
     quantity                    INT NOT NULL DEFAULT 1,
-    unit_price                  NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
-    total_price                 NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    unit_price                  NUMERIC(12, 2) DEFAULT NULL,   -- NULL for product-mapped bundled parts
+    total_price                 NUMERIC(12, 2) DEFAULT NULL,   -- NULL for product-mapped bundled parts
+    warranty_months             INT,                           -- Warranty duration in months
+    mapping_type                VARCHAR(50) NOT NULL DEFAULT 'DIRECT_SALE', -- 'PRODUCT_MAPPED' | 'DIRECT_SALE' | 'REPLACEMENT'
+    parent_product_name         VARCHAR(255),                  -- Cached parent equipment name
     sale_date                   VARCHAR(30) NOT NULL,          -- YYYY-MM-DD
     replacement_due_date        VARCHAR(30),                   -- YYYY-MM-DD
-    status                      VARCHAR(50) NOT NULL DEFAULT 'Installed', -- 'Installed', 'Pending Replacement', 'Overdue', 'Replaced'
+    status                      VARCHAR(50) NOT NULL DEFAULT 'Installed', -- 'Included with Product', 'Installed', 'Pending Replacement', 'Overdue', 'Replacement Completed'
     technician_id               UUID,
     technician_name             VARCHAR(150),
     notes                       TEXT,
@@ -37,7 +42,11 @@ CREATE TABLE IF NOT EXISTS customer_spare_parts (
     CONSTRAINT fk_customer_spare_parts_customer FOREIGN KEY (customer_id)
         REFERENCES customers (customer_id) ON DELETE CASCADE,
     CONSTRAINT fk_customer_spare_parts_spare FOREIGN KEY (spare_part_id)
-        REFERENCES spare_parts (spare_part_id) ON DELETE SET NULL
+        REFERENCES spare_parts (spare_part_id) ON DELETE SET NULL,
+    CONSTRAINT fk_customer_spare_parts_product FOREIGN KEY (customer_product_id)
+        REFERENCES customer_products (customer_product_id) ON DELETE SET NULL,
+    CONSTRAINT fk_customer_spare_parts_sales_order FOREIGN KEY (sales_order_id)
+        REFERENCES sales_orders (sales_order_id) ON DELETE SET NULL
 );
 
 -- ---------------------------------------------------------------------------
@@ -48,7 +57,22 @@ CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_cust ON customer_spare_parts
 CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_status ON customer_spare_parts (status);
 CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_due ON customer_spare_parts (replacement_due_date);
 CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_order ON customer_spare_parts (sales_order_id);
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_cp ON customer_spare_parts (customer_product_id);
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_mapping ON customer_spare_parts (mapping_type);
 CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_created ON customer_spare_parts (created_date DESC);
+
+-- ---------------------------------------------------------------------------
+-- Migration snippet for existing databases
+-- ---------------------------------------------------------------------------
+ALTER TABLE customer_spare_parts ALTER COLUMN unit_price DROP NOT NULL;
+ALTER TABLE customer_spare_parts ALTER COLUMN unit_price DROP DEFAULT;
+ALTER TABLE customer_spare_parts ALTER COLUMN total_price DROP NOT NULL;
+ALTER TABLE customer_spare_parts ALTER COLUMN total_price DROP DEFAULT;
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_product_id UUID;
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS sales_order_item_id UUID;
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS warranty_months INT;
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS mapping_type VARCHAR(50) DEFAULT 'DIRECT_SALE';
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS parent_product_name VARCHAR(255);
 
 -- ===========================================================================
 -- Useful Production Queries for Customer Spare Parts

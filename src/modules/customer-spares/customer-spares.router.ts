@@ -104,6 +104,8 @@ router.post('/', async (req: Request, res: Response) => {
 
     const {
       customerId: rawCustId,
+      customerProductId,
+      salesOrderItemId,
       sparePartId,
       salesOrderId,
       invoiceNumber,
@@ -112,7 +114,7 @@ router.post('/', async (req: Request, res: Response) => {
       sku,
       partCategory = 'General',
       quantity = 1,
-      salePrice = 0,
+      salePrice,
       unitPrice,
       totalPrice,
       saleDate,
@@ -120,6 +122,9 @@ router.post('/', async (req: Request, res: Response) => {
       status = 'Installed',
       technicianId,
       technicianName,
+      warrantyMonths,
+      mappingType = 'DIRECT_SALE',
+      parentProductName,
       notes,
     } = req.body;
 
@@ -127,14 +132,27 @@ router.post('/', async (req: Request, res: Response) => {
     const effOrgId = resolved.orgId || tokenOrg;
     const effCustId = resolved.customerId;
 
-    const effUnitPrice = unitPrice !== undefined ? Number(unitPrice) : Number(salePrice) || 0;
+    // Support strict NULL price for bundled/mapped components (not separately sold items)
+    const effUnitPrice =
+      unitPrice !== undefined
+        ? unitPrice === null ? null : Number(unitPrice)
+        : salePrice !== undefined && salePrice !== null
+          ? Number(salePrice)
+          : null;
     const effQty = Math.max(1, Number(quantity) || 1);
-    const effTotal = totalPrice !== undefined ? Number(totalPrice) : effUnitPrice * effQty;
+    const effTotal =
+      totalPrice !== undefined
+        ? totalPrice === null ? null : Number(totalPrice)
+        : effUnitPrice !== null
+          ? effUnitPrice * effQty
+          : null;
 
     const nowEpoch = Math.floor(Date.now() / 1000);
     const item = repo.create({
       organizationId: effOrgId,
       customerId: effCustId,
+      customerProductId: isUuid(customerProductId) ? customerProductId : null,
+      salesOrderItemId: isUuid(salesOrderItemId) ? salesOrderItemId : null,
       sparePartId: isUuid(sparePartId) ? sparePartId : null,
       salesOrderId: isUuid(salesOrderId) ? salesOrderId : null,
       invoiceNumber: invoiceNumber || null,
@@ -147,6 +165,9 @@ router.post('/', async (req: Request, res: Response) => {
       totalPrice: effTotal,
       saleDate: saleDate || new Date().toISOString().split('T')[0],
       replacementDueDate: replacementDueDate || null,
+      warrantyMonths: warrantyMonths !== undefined && warrantyMonths !== null ? Number(warrantyMonths) : null,
+      mappingType: mappingType || 'DIRECT_SALE',
+      parentProductName: parentProductName || null,
       status,
       technicianId: isUuid(technicianId) ? technicianId : null,
       technicianName: technicianName || null,
@@ -214,11 +235,15 @@ router.put('/:id', async (req: Request, res: Response) => {
     if (partCode) existing.partCode = partCode;
     if (sku) existing.sku = sku;
     if (quantity !== undefined) existing.quantity = Math.max(1, Number(quantity) || 1);
-    if (unitPrice !== undefined || salePrice !== undefined) existing.unitPrice = Number(unitPrice ?? salePrice);
+    if (unitPrice !== undefined) {
+      existing.unitPrice = unitPrice === null ? null : Number(unitPrice);
+    } else if (salePrice !== undefined) {
+      existing.unitPrice = salePrice === null ? null : Number(salePrice);
+    }
     if (totalPrice !== undefined) {
-      existing.totalPrice = Number(totalPrice);
+      existing.totalPrice = totalPrice === null ? null : Number(totalPrice);
     } else if (quantity !== undefined || unitPrice !== undefined || salePrice !== undefined) {
-      existing.totalPrice = existing.unitPrice * existing.quantity;
+      existing.totalPrice = existing.unitPrice !== null ? existing.unitPrice * existing.quantity : null;
     }
     if (saleDate) existing.saleDate = saleDate;
     if (replacementDueDate !== undefined) existing.replacementDueDate = replacementDueDate;

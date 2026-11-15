@@ -4,6 +4,7 @@ import { AmcPlan } from '../models/entities/amc-plan';
 import { Customer } from '../models/entities/customer';
 import { CustomerProduct } from '../models/entities/customer-product';
 import { CustomerSparePart } from '../models/entities/customer-spare-part';
+import { CustomerWarrantyService } from '../models/entities/customer-warranty-service';
 import { Invoice } from '../models/entities/invoice';
 import { InvoicePayment } from '../models/entities/invoice-payment';
 import { DuePayment } from '../models/entities/due-payment';
@@ -123,6 +124,7 @@ export const dbConfig = new DataSource({
     Customer,
     CustomerProduct,
     CustomerSparePart,
+    CustomerWarrantyService,
     Invoice,
     InvoicePayment,
     DuePayment,

@@ -39,6 +39,7 @@ salesOrdersRouter.get(
       );
       res.json(result);
     } catch (error: unknown) {
+      console.error('[SalesOrders.create ERROR]:', error);
       if (error instanceof ApiError) {
         next(error);
         return;
@@ -71,6 +72,7 @@ salesOrdersRouter.get(
       const { organizationId } = currentUser(res);
       res.json(await salesOrderController.getById(req.params.id, organizationId));
     } catch (error: unknown) {
+      console.error('[SalesOrders.create ERROR]:', error);
       if (error instanceof ApiError) {
         next(error);
         return;
@@ -90,6 +92,7 @@ salesOrdersRouter.post(
       const result = await salesOrderController.create(req.body, organizationId, userId);
       res.status(201).json(result);
     } catch (error: unknown) {
+      console.error('[SalesOrders.create ERROR]:', error);
       if (error instanceof ApiError) {
         next(error);
         return;
@@ -110,6 +113,7 @@ salesOrdersRouter.put(
         await salesOrderController.update(req.params.id, req.body, organizationId, userId),
       );
     } catch (error: unknown) {
+      console.error('[SalesOrders.create ERROR]:', error);
       if (error instanceof ApiError) {
         next(error);
         return;
@@ -128,6 +132,7 @@ salesOrdersRouter.patch(
       const { organizationId, userId } = currentUser(res);
       res.json(await salesOrderController.complete(req.params.id, organizationId, userId));
     } catch (error: unknown) {
+      console.error('[SalesOrders.create ERROR]:', error);
       if (error instanceof ApiError) {
         next(error);
         return;
@@ -146,6 +151,7 @@ salesOrdersRouter.delete(
       const { organizationId, userId } = currentUser(res);
       res.json(await salesOrderController.softDelete(req.params.id, organizationId, userId));
     } catch (error: unknown) {
+      console.error('[SalesOrders.create ERROR]:', error);
       if (error instanceof ApiError) {
         next(error);
         return;
@@ -170,6 +176,7 @@ salesOrdersRouter.post(
       );
       res.status(201).json(result);
     } catch (error: unknown) {
+      console.error('[SalesOrders.create ERROR]:', error);
       if (error instanceof ApiError) {
         next(error);
         return;
@@ -195,6 +202,7 @@ salesOrdersRouter.delete(
         ),
       );
     } catch (error: unknown) {
+      console.error('[SalesOrders.create ERROR]:', error);
       if (error instanceof ApiError) {
         next(error);
         return;
@@ -214,6 +222,7 @@ salesOrdersRouter.get(
       const { organizationId } = currentUser(res);
       res.json(await salesOrderController.getReturns(req.params.id, organizationId));
     } catch (error: unknown) {
+      console.error('[SalesOrders.create ERROR]:', error);
       if (error instanceof ApiError) {
         next(error);
         return;
@@ -238,6 +247,7 @@ salesOrdersRouter.post(
       );
       res.status(201).json(result);
     } catch (error: unknown) {
+      console.error('[SalesOrders.create ERROR]:', error);
       if (error instanceof ApiError) {
         next(error);
         return;

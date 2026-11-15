@@ -76,6 +76,9 @@ export class Product extends TenantMaster {
   @Column({ type: 'jsonb', nullable: true })
   specs!: unknown[] | null;
 
+  @Column({ type: 'jsonb', nullable: true })
+  spares!: unknown[] | null;
+
   @Column({ type: 'int', name: 'warranty_months', nullable: true })
   warrantyMonths!: number | null;
 
