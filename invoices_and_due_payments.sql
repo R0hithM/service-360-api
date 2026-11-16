@@ -63,22 +63,23 @@ CREATE TABLE IF NOT EXISTS invoice_payments (
     payment_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id         UUID NOT NULL,
     invoice_id              UUID NOT NULL,
-    payment_number          VARCHAR(100),
+    customer_id             UUID NOT NULL,
+    payment_mode            VARCHAR(50) NOT NULL DEFAULT 'Cash',         -- 'Cash', 'UPI', 'Bank Transfer', 'Credit Card', 'Cheque'
     amount                  NUMERIC(12, 2) NOT NULL,
     payment_date            BIGINT NOT NULL,                             -- Unix Epoch seconds
-    payment_mode            VARCHAR(50) NOT NULL DEFAULT 'Cash',         -- 'Cash', 'UPI', 'Bank Transfer', 'Credit Card', 'Cheque'
-    transaction_reference   VARCHAR(150),                                -- Bank UTR, UPI Txn ID, Cheque #
+    reference_no            VARCHAR(100),                                -- Bank UTR, UPI Txn ID, Cheque #
     notes                   TEXT,
-    is_deleted              BOOLEAN NOT NULL DEFAULT FALSE,
-    created_by              UUID,
-    updated_by              UUID,
     created_date            BIGINT NOT NULL,
     updated_date            BIGINT NOT NULL,
+    created_by              UUID,
+    updated_by              UUID,
 
     CONSTRAINT fk_invoice_payments_org FOREIGN KEY (organization_id)
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT fk_invoice_payments_invoice FOREIGN KEY (invoice_id)
-        REFERENCES invoices (invoice_id) ON DELETE CASCADE
+        REFERENCES invoices (invoice_id) ON DELETE CASCADE,
+    CONSTRAINT fk_invoice_payments_customer FOREIGN KEY (customer_id)
+        REFERENCES customers (customer_id) ON DELETE CASCADE
 );
 
 -- ---------------------------------------------------------------------------
@@ -94,7 +95,14 @@ CREATE INDEX IF NOT EXISTS idx_invoices_created_date ON invoices (created_date D
 
 CREATE INDEX IF NOT EXISTS idx_invoice_payments_org ON invoice_payments (organization_id);
 CREATE INDEX IF NOT EXISTS idx_invoice_payments_inv ON invoice_payments (invoice_id);
+CREATE INDEX IF NOT EXISTS idx_invoice_payments_customer ON invoice_payments (customer_id);
 CREATE INDEX IF NOT EXISTS idx_invoice_payments_date ON invoice_payments (payment_date DESC);
+
+-- ---------------------------------------------------------------------------
+-- Migration snippet for existing tables (idempotent ALTERs)
+-- ---------------------------------------------------------------------------
+ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS customer_id UUID;
+ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS reference_no VARCHAR(100);
 
 
 -- ===========================================================================
@@ -168,7 +176,7 @@ CREATE INDEX IF NOT EXISTS idx_invoice_payments_date ON invoice_payments (paymen
 --     to_timestamp(p.payment_date) AS timestamp
 -- FROM invoice_payments p
 -- JOIN invoices inv ON p.invoice_id = inv.invoice_id
--- WHERE inv.customer_id = '560af0c2-4c0d-4881-b3b8-63db3e7a44c7' AND p.is_deleted = false
+-- WHERE inv.customer_id = '560af0c2-4c0d-4881-b3b8-63db3e7a44c7'
 -- ORDER BY timestamp DESC;
 
 -- ---------------------------------------------------------------------------
@@ -177,11 +185,12 @@ CREATE INDEX IF NOT EXISTS idx_invoice_payments_date ON invoice_payments (paymen
 -- BEGIN;
 -- -- 1. Insert payment record
 -- INSERT INTO invoice_payments (
---     organization_id, invoice_id, amount, payment_date, payment_mode, 
---     transaction_reference, notes, created_date, updated_date
+--     organization_id, invoice_id, customer_id, amount, payment_date, payment_mode, 
+--     reference_no, notes, created_date, updated_date
 -- ) VALUES (
 --     'd5cf175d-15c9-4156-880b-5e6650520a32',
 --     '6ea3afac-6d6b-4a3b-bfef-f64b05c1e44d',
+--     '560af0c2-4c0d-4881-b3b8-63db3e7a44c7',
 --     1500.00,
 --     EXTRACT(EPOCH FROM NOW())::BIGINT,
 --     'UPI',
