@@ -112,29 +112,40 @@ export class ItemSearchRepository {
       .addSelect('w.name', 'warrantyName')
       .addSelect('w.duration', 'warrantyDuration')
       .where(`${a}.organizationId = :organizationId`)
-      .andWhere(`${a}.isActive = true`)
-      .andWhere(
+      .andWhere(`${a}.isActive = true`);
+
+    const q = (filter.q || '').trim();
+    if (q) {
+      qb.andWhere(
         `(
           ${a}.name ILIKE :contains
           OR ${a}.code ILIKE :contains
           OR ${a}.sku ILIKE :contains
           OR ${a}.barcode ILIKE :contains
         )`,
-      )
-      .setParameters(searchParams(filter));
+      ).setParameters(searchParams(filter));
 
-    const rankSql = `CASE
-        WHEN LOWER(${a}.code) = :exact
-          OR LOWER(${a}.sku) = :exact
-          OR LOWER(${a}.barcode) = :exact THEN 0
-        WHEN ${a}.name ILIKE :prefix THEN 1
-        ELSE 2
-      END`;
+      const rankSql = `CASE
+          WHEN LOWER(${a}.code) = :exact
+            OR LOWER(${a}.sku) = :exact
+            OR LOWER(${a}.barcode) = :exact THEN 0
+          WHEN ${a}.name ILIKE :prefix THEN 1
+          ELSE 2
+        END`;
 
+      return runRanked<ProductSearchRow>(
+        qb as SelectQueryBuilder<ObjectLiteral>,
+        a,
+        rankSql,
+        filter.limit,
+      );
+    }
+
+    qb.setParameters({ organizationId: filter.organizationId });
     return runRanked<ProductSearchRow>(
       qb as SelectQueryBuilder<ObjectLiteral>,
       a,
-      rankSql,
+      '0',
       filter.limit,
     );
   }
@@ -173,29 +184,40 @@ export class ItemSearchRepository {
       .addSelect('t.name', 'taxName')
       .addSelect('t.rate', 'taxRate')
       .where(`${a}.organizationId = :organizationId`)
-      .andWhere(`${a}.isActive = true`)
-      .andWhere(
+      .andWhere(`${a}.isActive = true`);
+
+    const q = (filter.q || '').trim();
+    if (q) {
+      qb.andWhere(
         `(
           ${a}.name ILIKE :contains
           OR ${a}.code ILIKE :contains
           OR ${a}.sku ILIKE :contains
           OR ${a}.barcode ILIKE :contains
         )`,
-      )
-      .setParameters(searchParams(filter));
+      ).setParameters(searchParams(filter));
 
-    const rankSql = `CASE
-        WHEN LOWER(${a}.code) = :exact
-          OR LOWER(${a}.sku) = :exact
-          OR LOWER(${a}.barcode) = :exact THEN 0
-        WHEN ${a}.name ILIKE :prefix THEN 1
-        ELSE 2
-      END`;
+      const rankSql = `CASE
+          WHEN LOWER(${a}.code) = :exact
+            OR LOWER(${a}.sku) = :exact
+            OR LOWER(${a}.barcode) = :exact THEN 0
+          WHEN ${a}.name ILIKE :prefix THEN 1
+          ELSE 2
+        END`;
 
+      return runRanked<StockItemSearchRow>(
+        qb as SelectQueryBuilder<ObjectLiteral>,
+        a,
+        rankSql,
+        filter.limit,
+      );
+    }
+
+    qb.setParameters({ organizationId: filter.organizationId });
     return runRanked<StockItemSearchRow>(
       qb as SelectQueryBuilder<ObjectLiteral>,
       a,
-      rankSql,
+      '0',
       filter.limit,
     );
   }

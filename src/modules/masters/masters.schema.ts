@@ -332,6 +332,15 @@ export interface MasterOption {
   mainAreas?: string[] | null;
   rate?: number;
   duration?: string | null;
+  stock?: number;
+  reorderLevel?: number;
+  negativeStockAllowed?: boolean;
+  mrp?: number;
+  sellPrice?: number;
+  cost?: number;
+  sku?: string;
+  warrantyMonths?: number | null;
+  taxId?: string | null;
 }
 
 

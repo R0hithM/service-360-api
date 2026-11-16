@@ -41,6 +41,30 @@ export class CustomerProductRepository {
     });
   }
 
+  async findByInvoiceAndProduct(
+    organizationId: string,
+    customerId: string,
+    invoiceNumber: string,
+    productId?: string | null,
+    serialNumber?: string | null
+  ): Promise<CustomerProduct | null> {
+    const qb = this.repo
+      .createQueryBuilder('cp')
+      .where('cp.organizationId = :organizationId', { organizationId })
+      .andWhere('cp.customerId = :customerId', { customerId })
+      .andWhere('cp.invoiceNumber = :invoiceNumber', { invoiceNumber })
+      .andWhere('cp.isDeleted = false');
+
+    if (productId) {
+      qb.andWhere('cp.productId = :productId', { productId });
+    }
+    if (serialNumber) {
+      qb.andWhere('cp.serialNumber = :serialNumber', { serialNumber });
+    }
+
+    return qb.getOne();
+  }
+
   async listByCustomer(organizationId: string, customerId: string): Promise<CustomerProduct[]> {
     return this.repo.find({
       where: { organizationId, customerId, isDeleted: false },

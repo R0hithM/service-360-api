@@ -182,6 +182,21 @@ router.post('/', async (req: Request, res: Response) => {
     const effOrgId = resolved.orgId || tokenOrg;
     const effCustId = resolved.customerId;
 
+    // Backend Idempotency: return existing invoice if invoiceNumber already exists in org
+    if (invoiceNumber) {
+      const existingInv = await invoiceRepo.findOne({
+        where: { organizationId: effOrgId, invoiceNumber, isDeleted: false },
+      });
+      if (existingInv) {
+        res.json({
+          success: true,
+          data: { ...existingInv, id: existingInv.invoiceId },
+          isDuplicate: true,
+        });
+        return;
+      }
+    }
+
     const effectivePaid = Number(amountPaid ?? paidAmount) || (initialPayment ? Number(initialPayment) : 0);
     const effectiveTotal = Number(grandTotal ?? totalAmount) || 0;
     const balanceDue = Math.max(0, effectiveTotal - effectivePaid);

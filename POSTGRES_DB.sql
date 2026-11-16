@@ -3194,6 +3194,7 @@ CREATE INDEX IF NOT EXISTS idx_customer_products_org_customer ON customer_produc
 CREATE INDEX IF NOT EXISTS idx_customer_products_created_date ON customer_products (organization_id, created_date DESC);
 CREATE INDEX IF NOT EXISTS idx_customer_products_serial ON customer_products (organization_id, serial_number);
 CREATE INDEX IF NOT EXISTS idx_customer_products_status ON customer_products (organization_id, status);
+CREATE INDEX IF NOT EXISTS idx_customer_products_invoice ON customer_products (organization_id, invoice_number);
 
 -- ---------------------------------------------------------------------------
 -- customer_warranty_services

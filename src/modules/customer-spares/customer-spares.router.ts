@@ -132,6 +132,22 @@ router.post('/', async (req: Request, res: Response) => {
     const effOrgId = resolved.orgId || tokenOrg;
     const effCustId = resolved.customerId;
 
+    // Check if spare is already mapped to this customer product to prevent duplicate rows
+    if (isUuid(customerProductId) && partName) {
+      const existing = await repo.findOne({
+        where: {
+          customerId: effCustId,
+          customerProductId,
+          partName: String(partName).trim(),
+          isDeleted: false,
+        },
+      });
+      if (existing) {
+        res.status(200).json({ ...existing, id: existing.customerSparePartId });
+        return;
+      }
+    }
+
     // Support strict NULL price for bundled/mapped components (not separately sold items)
     const effUnitPrice =
       unitPrice !== undefined
