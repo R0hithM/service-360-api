@@ -3136,6 +3136,67 @@ END;
 $$;
 
 -- ---------------------------------------------------------------------------
+-- customer_products (Assets & Registered Equipment)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS customer_products (
+    customer_product_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id              UUID NOT NULL,
+    customer_id                  UUID NOT NULL,
+    product_type                 VARCHAR(30) NOT NULL DEFAULT 'catalog', -- 'catalog' | 'existing'
+    product_id                   UUID,
+    product_name                 VARCHAR(255) NOT NULL,
+    brand                        VARCHAR(100),
+    model_name                   VARCHAR(150),
+    sku                          VARCHAR(100),
+    quantity                     INT NOT NULL DEFAULT 1,
+    price                        NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    invoice_number               VARCHAR(100),
+    serial_number                VARCHAR(100),
+    purchase_year                VARCHAR(10),
+    purchase_date                VARCHAR(30),
+    reference_by                 VARCHAR(100),
+    warranty_code                VARCHAR(100),
+    warranty_timeline            VARCHAR(50),
+    warranty_start_date          VARCHAR(30),
+    warranty_end_date            VARCHAR(30),
+    first_service_date           VARCHAR(30),
+    installation_required        BOOLEAN NOT NULL DEFAULT FALSE,
+    installation_date            VARCHAR(30),
+    installation_time_slot       VARCHAR(50),
+    installation_technician_id   UUID,
+    installation_technician_name VARCHAR(150),
+    installation_note            TEXT,
+    installation_status          VARCHAR(50) DEFAULT 'Pending',
+    registration_status          VARCHAR(50) DEFAULT 'Pending',
+    sales_order_id               UUID,
+    sales_order_item_id          UUID,
+    unit_index                   INT NOT NULL DEFAULT 1,
+    status                       VARCHAR(50) NOT NULL DEFAULT 'Active',
+    notes                        TEXT,
+    image_url                    TEXT,
+    is_deleted                   BOOLEAN NOT NULL DEFAULT FALSE,
+    created_by                   UUID,
+    updated_by                   UUID,
+    created_date                 BIGINT NOT NULL,
+    updated_date                 BIGINT NOT NULL,
+    CONSTRAINT fk_customer_products_org FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_customer_products_customer FOREIGN KEY (customer_id)
+        REFERENCES customers (customer_id) ON DELETE CASCADE,
+    CONSTRAINT fk_customer_products_product FOREIGN KEY (product_id)
+        REFERENCES products (product_id) ON DELETE SET NULL,
+    CONSTRAINT fk_customer_products_sales_order FOREIGN KEY (sales_order_id)
+        REFERENCES sales_orders (sales_order_id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_customer_products_org_id ON customer_products (organization_id);
+CREATE INDEX IF NOT EXISTS idx_customer_products_org_customer ON customer_products (organization_id, customer_id);
+CREATE INDEX IF NOT EXISTS idx_customer_products_created_date ON customer_products (organization_id, created_date DESC);
+CREATE INDEX IF NOT EXISTS idx_customer_products_serial ON customer_products (organization_id, serial_number);
+CREATE INDEX IF NOT EXISTS idx_customer_products_status ON customer_products (organization_id, status);
+CREATE INDEX IF NOT EXISTS idx_customer_products_invoice ON customer_products (organization_id, invoice_number);
+
+-- ---------------------------------------------------------------------------
 -- customer_warranty_services
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS customer_warranty_services (
@@ -3178,4 +3239,214 @@ CREATE INDEX IF NOT EXISTS idx_cust_warranty_srv_status ON customer_warranty_ser
 CREATE INDEX IF NOT EXISTS idx_cust_warranty_srv_sched ON customer_warranty_services (scheduled_date);
 CREATE INDEX IF NOT EXISTS idx_cust_warranty_srv_tech ON customer_warranty_services (technician_id);
 CREATE INDEX IF NOT EXISTS idx_cust_warranty_srv_created ON customer_warranty_services (created_date DESC);
+
+-- ---------------------------------------------------------------------------
+-- customer_spare_parts (Consumables, Filters & Spare Part Tracking)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS customer_spare_parts (
+    customer_spare_part_id      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id             UUID NOT NULL,
+    customer_id                 UUID NOT NULL,
+    spare_part_id               UUID,
+    customer_product_id         UUID,
+    sales_order_id              UUID,
+    sales_order_item_id         UUID,
+    invoice_number              VARCHAR(100),
+    part_name                   VARCHAR(255) NOT NULL,
+    part_code                   VARCHAR(100),
+    sku                         VARCHAR(100),
+    part_category               VARCHAR(100) DEFAULT 'General',
+    quantity                    INT NOT NULL DEFAULT 1,
+    unit_price                  NUMERIC(12, 2) DEFAULT NULL,
+    total_price                 NUMERIC(12, 2) DEFAULT NULL,
+    warranty_months             INT,
+    mapping_type                VARCHAR(50) NOT NULL DEFAULT 'DIRECT_SALE',
+    parent_product_name         VARCHAR(255),
+    sale_date                   VARCHAR(30) NOT NULL,
+    replacement_due_date        VARCHAR(30),
+    status                      VARCHAR(50) NOT NULL DEFAULT 'Installed',
+    technician_id               UUID,
+    technician_name             VARCHAR(150),
+    notes                       TEXT,
+    is_deleted                  BOOLEAN NOT NULL DEFAULT FALSE,
+    created_by                  UUID,
+    updated_by                  UUID,
+    created_date                BIGINT NOT NULL,
+    updated_date                BIGINT NOT NULL,
+
+    CONSTRAINT fk_customer_spare_parts_org FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_customer_spare_parts_customer FOREIGN KEY (customer_id)
+        REFERENCES customers (customer_id) ON DELETE CASCADE,
+    CONSTRAINT fk_customer_spare_parts_spare FOREIGN KEY (spare_part_id)
+        REFERENCES spare_parts (spare_part_id) ON DELETE SET NULL,
+    CONSTRAINT fk_customer_spare_parts_product FOREIGN KEY (customer_product_id)
+        REFERENCES customer_products (customer_product_id) ON DELETE SET NULL,
+    CONSTRAINT fk_customer_spare_parts_sales_order FOREIGN KEY (sales_order_id)
+        REFERENCES sales_orders (sales_order_id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_org ON customer_spare_parts (organization_id);
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_cust ON customer_spare_parts (customer_id);
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_status ON customer_spare_parts (status);
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_due ON customer_spare_parts (replacement_due_date);
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_order ON customer_spare_parts (sales_order_id);
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_cp ON customer_spare_parts (customer_product_id);
+
+-- ---------------------------------------------------------------------------
+-- invoices (Centralized Unified Billing)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS invoices (
+    invoice_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id         UUID NOT NULL,
+    invoice_number          VARCHAR(100) NOT NULL,
+    customer_id             UUID NOT NULL,
+    customer_name           VARCHAR(255) NOT NULL,
+    customer_phone          VARCHAR(50),
+    customer_email          VARCHAR(255),
+    customer_address        TEXT,
+    invoice_category        VARCHAR(50) NOT NULL DEFAULT 'Product Sale',
+    source_type             VARCHAR(50) NOT NULL DEFAULT 'sales_order',
+    source_id               VARCHAR(100),
+    invoice_date            BIGINT NOT NULL,
+    due_date                BIGINT,
+    subtotal                NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    tax_amount              NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    discount_amount         NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    grand_total             NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    amount_paid             NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    balance_due             NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    status                  VARCHAR(50) NOT NULL DEFAULT 'Pending',
+    payment_terms           VARCHAR(100),
+    notes                   TEXT,
+    is_deleted              BOOLEAN NOT NULL DEFAULT FALSE,
+    created_by              UUID,
+    updated_by              UUID,
+    created_date            BIGINT NOT NULL,
+    updated_date            BIGINT NOT NULL,
+
+    CONSTRAINT fk_invoices_org FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_invoices_customer FOREIGN KEY (customer_id)
+        REFERENCES customers (customer_id) ON DELETE CASCADE,
+    CONSTRAINT uq_invoices_org_invoice_number UNIQUE (organization_id, invoice_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_invoices_org_id ON invoices (organization_id);
+CREATE INDEX IF NOT EXISTS idx_invoices_customer_id ON invoices (customer_id);
+CREATE INDEX IF NOT EXISTS idx_invoices_category ON invoices (invoice_category);
+CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices (status);
+CREATE INDEX IF NOT EXISTS idx_invoices_balance_due ON invoices (balance_due) WHERE balance_due > 0 AND is_deleted = false;
+CREATE INDEX IF NOT EXISTS idx_invoices_due_date ON invoices (due_date);
+CREATE INDEX IF NOT EXISTS idx_invoices_created_date ON invoices (created_date DESC);
+
+-- ---------------------------------------------------------------------------
+-- invoice_payments (Settlement audit trail)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS invoice_payments (
+    payment_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id         UUID NOT NULL,
+    invoice_id              UUID NOT NULL,
+    customer_id             UUID NOT NULL,
+    payment_mode            VARCHAR(50) NOT NULL DEFAULT 'Cash',
+    amount                  NUMERIC(12, 2) NOT NULL,
+    payment_date            BIGINT NOT NULL,
+    reference_no            VARCHAR(100),
+    notes                   TEXT,
+    created_date            BIGINT NOT NULL,
+    updated_date            BIGINT NOT NULL,
+    created_by              UUID,
+    updated_by              UUID,
+
+    CONSTRAINT fk_invoice_payments_org FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_invoice_payments_invoice FOREIGN KEY (invoice_id)
+        REFERENCES invoices (invoice_id) ON DELETE CASCADE,
+    CONSTRAINT fk_invoice_payments_customer FOREIGN KEY (customer_id)
+        REFERENCES customers (customer_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_invoice_payments_org ON invoice_payments (organization_id);
+CREATE INDEX IF NOT EXISTS idx_invoice_payments_inv ON invoice_payments (invoice_id);
+CREATE INDEX IF NOT EXISTS idx_invoice_payments_customer ON invoice_payments (customer_id);
+CREATE INDEX IF NOT EXISTS idx_invoice_payments_date ON invoice_payments (payment_date DESC);
+
+-- ---------------------------------------------------------------------------
+-- due_payments (Collections, Aging & Reminder Audit)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS due_payments (
+    due_payment_id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id          UUID NOT NULL,
+    invoice_id               UUID NOT NULL UNIQUE,
+    customer_id              UUID NOT NULL,
+    customer_name            VARCHAR(255) NOT NULL,
+    customer_phone           VARCHAR(50),
+    invoice_category         VARCHAR(50) NOT NULL,
+    original_amount          NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    paid_amount              NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    outstanding_amount       NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    due_date                 BIGINT,
+    status                   VARCHAR(50) NOT NULL DEFAULT 'Pending',
+    reminder_count           INT NOT NULL DEFAULT 0,
+    last_reminder_date       BIGINT,
+    notes                    TEXT,
+    is_deleted               BOOLEAN NOT NULL DEFAULT FALSE,
+    created_date             BIGINT NOT NULL,
+    updated_date             BIGINT NOT NULL,
+    created_by               UUID,
+    updated_by               UUID,
+
+    CONSTRAINT fk_due_payments_org FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_due_payments_invoice FOREIGN KEY (invoice_id)
+        REFERENCES invoices (invoice_id) ON DELETE CASCADE,
+    CONSTRAINT fk_due_payments_customer FOREIGN KEY (customer_id)
+        REFERENCES customers (customer_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_due_payments_org ON due_payments (organization_id);
+CREATE INDEX IF NOT EXISTS idx_due_payments_cust ON due_payments (customer_id);
+CREATE INDEX IF NOT EXISTS idx_due_payments_status ON due_payments (status);
+CREATE INDEX IF NOT EXISTS idx_due_payments_due_date ON due_payments (due_date);
+
+-- ---------------------------------------------------------------------------
+-- expenses (Operational Claims & Vouchers)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS expenses (
+    expense_id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id      UUID          NOT NULL,
+    expense_number       VARCHAR(50)   NOT NULL,
+    code                 VARCHAR(50)   NOT NULL,
+    expense_date         VARCHAR(20)   NOT NULL,
+    expense_category     VARCHAR(100)  NOT NULL,
+    expense_for          VARCHAR(50)   NOT NULL DEFAULT 'Office',
+    technician_id        UUID,
+    technician_name      VARCHAR(100),
+    paid_to              VARCHAR(150),
+    payment_mode         VARCHAR(50)   NOT NULL DEFAULT 'Cash',
+    amount               NUMERIC(12,2) NOT NULL DEFAULT 0,
+    paid_by              VARCHAR(100)  NOT NULL,
+    description          TEXT,
+    receipt_attached     VARCHAR(255),
+    receipt_url          VARCHAR(500),
+    notes                TEXT,
+    created_by           UUID,
+    created_date         BIGINT        NOT NULL,
+    updated_date         BIGINT        NOT NULL,
+    CHECK (amount >= 0),
+    CHECK (expense_for IN ('Office', 'Technician', 'Operations')),
+    CONSTRAINT fk_expenses_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_expenses_org_id     UNIQUE (organization_id, expense_id),
+    CONSTRAINT uq_expenses_org_number UNIQUE (organization_id, expense_number),
+    CONSTRAINT uq_expenses_org_code   UNIQUE (organization_id, code),
+    CONSTRAINT fk_expenses_technician FOREIGN KEY (technician_id)
+        REFERENCES staff_members (staff_member_id) ON DELETE SET NULL,
+    CONSTRAINT fk_expenses_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_expenses_organization_id ON expenses (organization_id);
+CREATE INDEX IF NOT EXISTS idx_expenses_technician_id ON expenses (technician_id);
+CREATE INDEX IF NOT EXISTS idx_expenses_expense_date ON expenses (expense_date);
 

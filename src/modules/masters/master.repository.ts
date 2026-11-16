@@ -164,10 +164,30 @@ export class MasterRepository {
         option.mainAreas = (row as any).mainAreas ?? [];
       }
       if (config.extraKind === 'tax' && 'rate' in row) {
-        option.rate = Number((row as any).rate ?? 0);
+        option.rate = Number((row as Record<string, unknown>).rate ?? 0);
       }
       if (config.extraKind === 'warranty' && 'duration' in row) {
-        option.duration = (row as any).duration ?? null;
+        const d = (row as Record<string, unknown>).duration;
+        option.duration = typeof d === 'string' ? d : null;
+      }
+      if (config.extraKind === 'product' || config.extraKind === 'spare-part') {
+        const r = row as Record<string, unknown>;
+        if ('stock' in r) option.stock = Number(r.stock ?? 0);
+        if ('negativeStockAllowed' in r) option.negativeStockAllowed = Boolean(r.negativeStockAllowed);
+        if ('reorderLevel' in r) option.reorderLevel = Number(r.reorderLevel ?? 0);
+        if ('mrp' in r) option.mrp = Number(r.mrp ?? 0);
+        if ('sellPrice' in r) option.sellPrice = Number(r.sellPrice ?? 0);
+        if ('cost' in r) option.cost = Number(r.cost ?? 0);
+        if ('sku' in r) option.sku = typeof r.sku === 'string' ? r.sku : undefined;
+        if ('warrantyMonths' in r) {
+          option.warrantyMonths =
+            r.warrantyMonths !== null && r.warrantyMonths !== undefined
+              ? Number(r.warrantyMonths)
+              : null;
+        }
+        if ('taxId' in r) {
+          option.taxId = typeof r.taxId === 'string' ? r.taxId : null;
+        }
       }
       return option;
     });

@@ -4,6 +4,7 @@ import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { CustomerProduct } from '../../models/entities/customer-product';
 import { CustomerSparePart } from '../../models/entities/customer-spare-part';
+import { InventoryTransaction } from '../../models/entities/inventory-transaction';
 import { Product } from '../../models/entities/product';
 import { SparePart } from '../../models/entities/spare-part';
 import { unixSeconds } from '../../utils/unix-time';
@@ -129,6 +130,20 @@ export class CustomerProductService {
       throw new ApiError(scope, 'Customer not found for this organization');
     }
 
+    // Backend Idempotency: prevent duplicate customer product creation & duplicate stock deduction
+    if (input.invoiceNumber && input.customerId && (input.productId || input.serialNumber)) {
+      const existingCp = await this.customerProductRepo.findByInvoiceAndProduct(
+        organizationId,
+        input.customerId,
+        input.invoiceNumber,
+        input.productId,
+        input.serialNumber
+      );
+      if (existingCp) {
+        return this.toDto(existingCp);
+      }
+    }
+
     const productType = input.productType || 'catalog';
     let productName = input.productName?.trim() || '';
 
@@ -142,6 +157,25 @@ export class CustomerProductService {
     }
 
     const now = unixSeconds();
+    const prodRepo = dbConfig.getRepository(Product);
+    let masterProduct: Product | null = null;
+    const qtyToDeduct = Math.max(1, Number(input.quantity) || 1);
+
+    // Pre-validate stock availability before billing/registration
+    if (input.productId && productType === 'catalog') {
+      masterProduct = await prodRepo.findOne({
+        where: { organizationId, productId: input.productId },
+      });
+      if (masterProduct) {
+        const currentStock = Number(masterProduct.stock ?? 0);
+        if (!masterProduct.negativeStockAllowed && currentStock < qtyToDeduct) {
+          throw new ApiError(
+            scope,
+            `Insufficient inventory stock for "${masterProduct.name}". Available stock: ${currentStock}, requested: ${qtyToDeduct}`
+          );
+        }
+      }
+    }
 
     const instRequired = input.installationRequired ?? false;
     const instStatus = input.installationStatus ?? (instRequired ? 'Pending' : 'Not Required');
@@ -190,6 +224,50 @@ export class CustomerProductService {
       updatedDate: now,
     });
 
+    // Atomic inventory stock deduction and audit movement logging
+    if (input.productId && productType === 'catalog' && masterProduct) {
+      const prevStock = Number(masterProduct.stock ?? 0);
+      const deductRes = await prodRepo
+        .createQueryBuilder()
+        .update()
+        .set({ stock: () => 'stock - :qtyToDeduct', updatedDate: now })
+        .where('organization_id = :organizationId AND product_id = :productId')
+        .andWhere('(negative_stock_allowed = TRUE OR stock >= :qtyToDeduct)')
+        .setParameters({ organizationId, productId: input.productId, qtyToDeduct })
+        .execute();
+
+      if (!deductRes.affected) {
+        await this.customerProductRepo.softDelete(organizationId, created.customerProductId, userId);
+        throw new ApiError(
+          scope,
+          `Insufficient inventory stock for "${masterProduct.name}". Stock was depleted concurrently.`
+        );
+      }
+
+      const newStock = prevStock - qtyToDeduct;
+
+      try {
+        const txRepo = dbConfig.getRepository(InventoryTransaction);
+        await txRepo.insert({
+          organizationId,
+          productId: input.productId,
+          sparePartId: null,
+          referenceId: created.customerProductId,
+          referenceType: 'CUSTOMER_PRODUCT',
+          transactionType: 'OUT',
+          quantityIn: 0,
+          quantityOut: qtyToDeduct,
+          previousBalance: prevStock,
+          newBalance: newStock,
+          remarks: `Billed & registered to customer: ${customer.name} (Invoice: ${input.invoiceNumber || 'N/A'})`,
+          createdBy: userId || null,
+          transactionDate: now,
+        });
+      } catch (txErr: unknown) {
+        console.warn('Could not record inventory transaction for customer product:', txErr);
+      }
+    }
+
     // Update customer products count
     const totalCount = await this.customerProductRepo.countByCustomer(organizationId, input.customerId);
     await this.customerProductRepo.updateCustomerProductsCount(organizationId, input.customerId, totalCount);
@@ -197,14 +275,16 @@ export class CustomerProductService {
     // If product has compatible spares configured in master, automatically map them to the customer profile
     if (input.productId) {
       try {
-        const prodRepo = dbConfig.getRepository(Product);
-        const masterProduct = await prodRepo.findOne({
-          where: { organizationId, productId: input.productId },
-        });
+        if (!masterProduct) {
+          masterProduct = await prodRepo.findOne({
+            where: { organizationId, productId: input.productId },
+          });
+        }
 
         if (masterProduct && Array.isArray(masterProduct.spares) && masterProduct.spares.length > 0) {
           const cspRepo = dbConfig.getRepository(CustomerSparePart);
           const rawSpareIds: string[] = [];
+          const rawSpareNamesOrCodes: string[] = [];
           const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
           for (const spItem of masterProduct.spares) {
@@ -214,22 +294,57 @@ export class CustomerProductService {
             } else if (spItem && typeof spItem === 'object') {
               const spObj = spItem as Record<string, unknown>;
               partIdentifier = String(
-                spObj.partName || spObj.name || spObj.spareId || spObj.sparePartId || ''
+                spObj.partName || spObj.name || spObj.spareId || spObj.sparePartId || spObj.code || ''
               ).trim();
             }
-            if (partIdentifier && uuidRegex.test(partIdentifier)) {
+            if (!partIdentifier) continue;
+            if (uuidRegex.test(partIdentifier)) {
               rawSpareIds.push(partIdentifier);
+            } else {
+              rawSpareNamesOrCodes.push(partIdentifier);
             }
           }
 
           const spareMasterMap = new Map<string, SparePart>();
+          const spareRepo = dbConfig.getRepository(SparePart);
+
           if (rawSpareIds.length > 0) {
             const distinctSpareIds = Array.from(new Set(rawSpareIds));
-            const masterSpares = await dbConfig.getRepository(SparePart).find({
+            const masterSpares = await spareRepo.find({
               where: { organizationId, sparePartId: In(distinctSpareIds) },
             });
-            masterSpares.forEach((ms) => spareMasterMap.set(ms.sparePartId, ms));
+            masterSpares.forEach((ms) => {
+              spareMasterMap.set(ms.sparePartId, ms);
+              if (ms.name) spareMasterMap.set(ms.name.toLowerCase().trim(), ms);
+              if (ms.code) spareMasterMap.set(ms.code.toLowerCase().trim(), ms);
+            });
           }
+
+          if (rawSpareNamesOrCodes.length > 0) {
+            const distinctNamesOrCodes = Array.from(new Set(rawSpareNamesOrCodes));
+            const masterSpares = await spareRepo.find({
+              where: [
+                { organizationId, name: In(distinctNamesOrCodes) },
+                { organizationId, code: In(distinctNamesOrCodes) },
+              ],
+            });
+            masterSpares.forEach((ms) => {
+              spareMasterMap.set(ms.sparePartId, ms);
+              if (ms.name) spareMasterMap.set(ms.name.toLowerCase().trim(), ms);
+              if (ms.code) spareMasterMap.set(ms.code.toLowerCase().trim(), ms);
+            });
+          }
+
+          // Check already mapped spares for this customerProduct to prevent duplicates
+          const existingSpares = await cspRepo.find({
+            where: {
+              organizationId,
+              customerId: input.customerId,
+              customerProductId: created.customerProductId,
+              isDeleted: false,
+            },
+          });
+          const existingNames = new Set(existingSpares.map((s) => (s.partName || '').toLowerCase().trim()));
 
           const spareRowsToInsert: Partial<CustomerSparePart>[] = [];
 
@@ -245,7 +360,7 @@ export class CustomerProductService {
             } else if (spItem && typeof spItem === 'object') {
               const spObj = spItem as Record<string, unknown>;
               partIdentifier = String(
-                spObj.partName || spObj.name || spObj.spareId || spObj.sparePartId || ''
+                spObj.partName || spObj.name || spObj.spareId || spObj.sparePartId || spObj.code || ''
               ).trim();
               qty = Math.max(1, Number(spObj.quantity || spObj.qty) || 1);
               warrantyMonths = parseWarrantyMonthsSafe(spObj.warrantyMonths ?? spObj.warranty);
@@ -253,7 +368,9 @@ export class CustomerProductService {
 
             if (!partIdentifier) continue;
 
-            const spareFromMaster = spareMasterMap.get(partIdentifier);
+            const spareFromMaster =
+              spareMasterMap.get(partIdentifier) ||
+              spareMasterMap.get(partIdentifier.toLowerCase().trim());
             const partName = spareFromMaster ? spareFromMaster.name : partIdentifier;
             const partCode = spareFromMaster ? spareFromMaster.code : null;
             const sku = spareFromMaster ? spareFromMaster.sku : null;
@@ -262,6 +379,11 @@ export class CustomerProductService {
               : uuidRegex.test(partIdentifier)
               ? partIdentifier
               : null;
+
+            if (existingNames.has(partName.toLowerCase().trim())) {
+              continue; // Avoid duplicate
+            }
+            existingNames.add(partName.toLowerCase().trim());
 
             const purchaseDateVal = parseToIsoDateStr(created.purchaseDate || input.purchaseDate);
             let replacementDueDate: string | null = null;
@@ -293,7 +415,7 @@ export class CustomerProductService {
               saleDate: created.purchaseDate || new Date().toISOString().slice(0, 10),
               replacementDueDate,
               status: created.installationStatus === 'Completed' ? 'Installed' : 'Included with Product',
-              invoiceNumber: created.invoiceNumber ?? null,
+              invoiceNumber: created.invoiceNumber || input.invoiceNumber || null,
               isDeleted: false,
               createdBy: userId ?? null,
               updatedBy: userId ?? null,
@@ -421,7 +543,45 @@ export class CustomerProductService {
   }
 
   async softDelete(id: string, organizationId: string, userId?: string): Promise<{ success: boolean }> {
+    const existing = await this.customerProductRepo.findById(organizationId, id);
     const success = await this.customerProductRepo.softDelete(organizationId, id, userId);
+
+    if (success && existing && existing.productId && existing.productType === 'catalog') {
+      try {
+        const qtyToRestore = Math.max(1, Number(existing.quantity) || 1);
+        const prodRepo = dbConfig.getRepository(Product);
+        const prod = await prodRepo.findOne({ where: { organizationId, productId: existing.productId } });
+        if (prod) {
+          await prodRepo
+            .createQueryBuilder()
+            .update()
+            .set({ stock: () => 'stock + :qtyToRestore', updatedDate: unixSeconds() })
+            .where('organization_id = :organizationId AND product_id = :productId')
+            .setParameters({ organizationId, productId: existing.productId, qtyToRestore })
+            .execute();
+
+          const txRepo = dbConfig.getRepository(InventoryTransaction);
+          await txRepo.insert({
+            organizationId,
+            productId: existing.productId,
+            sparePartId: null,
+            referenceId: existing.customerProductId,
+            referenceType: 'CUSTOMER_PRODUCT_DELETED',
+            transactionType: 'IN',
+            quantityIn: qtyToRestore,
+            quantityOut: 0,
+            previousBalance: Number(prod.stock ?? 0),
+            newBalance: Number(prod.stock ?? 0) + qtyToRestore,
+            remarks: `Cancelled/deleted customer product: ${existing.productName}`,
+            createdBy: userId || null,
+            transactionDate: unixSeconds(),
+          });
+        }
+      } catch (rErr: unknown) {
+        console.warn('Could not restore inventory stock on customer product deletion:', rErr);
+      }
+    }
+
     return { success };
   }
 }

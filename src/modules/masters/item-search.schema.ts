@@ -12,18 +12,18 @@ export type ItemSearchContext = 'purchase' | 'sales';
 
 export const ITEM_SEARCH = {
   DEFAULT_LIMIT: 10,
-  MAX_LIMIT: 25,
+  MAX_LIMIT: 100,
 } as const;
 
 /** Query string for GET /api/masters/item-search (shape after zod parsing). */
 export interface ItemSearchQuery {
   /**
    * Free text: matches name, code, sku or barcode (scanner input works too).
-   * Required, but may be empty: `q=` returns an empty result.
+   * Optional: empty `q` returns top active items up to limit.
    */
   q: string;
   context: ItemSearchContext;
-  /** Max rows returned per item type (default 10, max 25). */
+  /** Max rows returned per item type (default 10, max 100). */
   limit: number;
 }
 
@@ -84,7 +84,7 @@ export interface ItemSearchResult {
 
 export const itemSearchQuerySchema = z
   .object({
-    q: z.string().trim().min(1, 'Search text is required').max(100),
+    q: z.string().trim().max(100).optional().default(''),
     context: z.enum(['purchase', 'sales']),
     limit: z.coerce
       .number()

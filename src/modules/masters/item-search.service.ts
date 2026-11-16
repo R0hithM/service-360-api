@@ -62,18 +62,10 @@ export class ItemSearchService {
   /**
    * Searches active products and spare parts in parallel, returning the top
    * `limit` matches per type plus total counts. Service types are omitted.
-   * Empty search text (`q=`) returns an empty result without querying.
+   * Empty search text (`q=''`) returns top active items without term filtering.
    */
   async search(filter: ItemSearchFilter): Promise<ItemSearchResult> {
-    const q = filter.q.trim();
-    if (!q) {
-      return {
-        meta: { products: 0, spareParts: 0 },
-        products: [],
-        spareParts: [],
-      };
-    }
-
+    const q = (filter.q || '').trim();
     const termFilter = { ...filter, q };
     const [products, spareParts] = await Promise.all([
       this.itemSearchRepository.searchProducts(termFilter),
