@@ -56,6 +56,9 @@ export class Invoice {
   @Column({ type: 'numeric', precision: 12, scale: 2, name: 'discount_amount', default: 0 })
   discountAmount!: number;
 
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'exchange_amount', default: 0 })
+  exchangeAmount!: number;
+
   @Column({ type: 'numeric', precision: 12, scale: 2, name: 'grand_total', default: 0 })
   grandTotal!: number;
 
