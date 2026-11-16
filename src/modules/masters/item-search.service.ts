@@ -1,13 +1,13 @@
 import { Service } from 'typedi';
 import {
   ItemSearchRepository,
-  ServiceTypeSearchRow,
+  ProductSearchRow,
   StockItemSearchRow,
 } from './item-search.repository';
 import {
   ItemSearchFilter,
+  ItemSearchProductOption,
   ItemSearchResult,
-  ItemSearchServiceTypeOption,
   ItemSearchStockOption,
 } from './item-search.schema';
 
@@ -29,13 +29,29 @@ function toStockOption(row: StockItemSearchRow): ItemSearchStockOption {
   };
 }
 
-function toServiceTypeOption(row: ServiceTypeSearchRow): ItemSearchServiceTypeOption {
+function toProductOption(row: ProductSearchRow): ItemSearchProductOption {
+  const base = toStockOption(row);
+  const months =
+    row.warrantyMonths !== null && row.warrantyMonths !== undefined && !isNaN(Number(row.warrantyMonths))
+      ? Number(row.warrantyMonths)
+      : null;
+
+  let duration = row.warrantyDuration ?? null;
+  if (!duration && months && months > 0) {
+    if (months % 12 === 0) {
+      const years = months / 12;
+      duration = `${years} Year${years > 1 ? 's' : ''}`;
+    } else {
+      duration = `${months} Month${months > 1 ? 's' : ''}`;
+    }
+  }
+
+  const warrantyName = row.warrantyName ?? (duration ? `${duration} Warranty` : null);
+
   return {
-    id: row.id,
-    code: row.code,
-    name: row.name,
-    description: row.description,
-    price: Number(row.price),
+    ...base,
+    warrantyMonths: months,
+    warrantyName,
   };
 }
 
@@ -44,39 +60,33 @@ export class ItemSearchService {
   constructor(private readonly itemSearchRepository: ItemSearchRepository) {}
 
   /**
-   * Searches products and spare parts (and service types for sales) in
-   * parallel, returning the top `limit` matches per type plus total counts.
+   * Searches active products and spare parts in parallel, returning the top
+   * `limit` matches per type plus total counts. Service types are omitted.
    * Empty search text (`q=`) returns an empty result without querying.
    */
   async search(filter: ItemSearchFilter): Promise<ItemSearchResult> {
     const q = filter.q.trim();
     if (!q) {
       return {
-        meta: { products: 0, spareParts: 0, serviceTypes: 0 },
+        meta: { products: 0, spareParts: 0 },
         products: [],
         spareParts: [],
-        serviceTypes: [],
       };
     }
 
     const termFilter = { ...filter, q };
-    const [products, spareParts, serviceTypes] = await Promise.all([
+    const [products, spareParts] = await Promise.all([
       this.itemSearchRepository.searchProducts(termFilter),
       this.itemSearchRepository.searchSpareParts(termFilter),
-      filter.context === 'sales'
-        ? this.itemSearchRepository.searchServiceTypes(termFilter)
-        : Promise.resolve({ rows: [] as ServiceTypeSearchRow[], total: 0 }),
     ]);
 
     return {
       meta: {
         products: products.total,
         spareParts: spareParts.total,
-        serviceTypes: serviceTypes.total,
       },
-      products: products.rows.map(toStockOption),
+      products: products.rows.map(toProductOption),
       spareParts: spareParts.rows.map(toStockOption),
-      serviceTypes: serviceTypes.rows.map(toServiceTypeOption),
     };
   }
 }

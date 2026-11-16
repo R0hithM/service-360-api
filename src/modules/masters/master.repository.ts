@@ -163,6 +163,12 @@ export class MasterRepository {
       if (config.extraKind === 'location' && 'mainAreas' in row) {
         option.mainAreas = (row as any).mainAreas ?? [];
       }
+      if (config.extraKind === 'tax' && 'rate' in row) {
+        option.rate = Number((row as any).rate ?? 0);
+      }
+      if (config.extraKind === 'warranty' && 'duration' in row) {
+        option.duration = (row as any).duration ?? null;
+      }
       return option;
     });
 

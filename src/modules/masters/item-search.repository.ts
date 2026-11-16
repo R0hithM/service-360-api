@@ -2,9 +2,10 @@ import { Service } from 'typedi';
 import { ObjectLiteral, SelectQueryBuilder } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { Product } from '../../models/entities/product';
-import { ServiceType, Unit } from '../../models/entities/simple-masters';
+import { Unit } from '../../models/entities/simple-masters';
 import { SparePart } from '../../models/entities/spare-part';
 import { Tax } from '../../models/entities/tax';
+import { Warranty } from '../../models/entities/warranty';
 import { ItemSearchFilter } from './item-search.schema';
 
 /**
@@ -31,13 +32,10 @@ export interface StockItemSearchRow {
   total: string;
 }
 
-export interface ServiceTypeSearchRow {
-  id: string;
-  code: string;
-  name: string;
-  description: string | null;
-  price: string;
-  total: string;
+export interface ProductSearchRow extends StockItemSearchRow {
+  warrantyMonths: string | number | null;
+  warrantyName: string | null;
+  warrantyDuration: string | null;
 }
 
 export interface ItemSearchPage<T> {
@@ -86,40 +84,63 @@ async function runRanked<T extends { total: string }>(
 
 @Service()
 export class ItemSearchRepository {
-  searchProducts(filter: ItemSearchFilter): Promise<ItemSearchPage<StockItemSearchRow>> {
-    return this.searchStockItems(Product, 'p', 'productId', filter);
+  async searchProducts(filter: ItemSearchFilter): Promise<ItemSearchPage<ProductSearchRow>> {
+    const a = 'p';
+    const qb = dbConfig
+      .getRepository(Product)
+      .createQueryBuilder(a)
+      .leftJoin(Unit, 'u', `u.unitId = ${a}.unitId AND u.organizationId = ${a}.organizationId`)
+      .leftJoin(Tax, 't', `t.taxId = ${a}.taxId AND t.organizationId = ${a}.organizationId`)
+      .leftJoin(Warranty, 'w', `w.warrantyId = ${a}.warrantyId AND w.organizationId = ${a}.organizationId`)
+      .select(`${a}.productId`, 'id')
+      .addSelect(`${a}.code`, 'code')
+      .addSelect(`${a}.name`, 'name')
+      .addSelect(`${a}.sku`, 'sku')
+      .addSelect(`${a}.barcode`, 'barcode')
+      .addSelect(`${a}.hsn`, 'hsn')
+      .addSelect(`${a}.mrp`, 'mrp')
+      .addSelect(`${a}.sellPrice`, 'sellPrice')
+      .addSelect(`${a}.cost`, 'cost')
+      .addSelect(`${a}.stock`, 'stock')
+      .addSelect(`${a}.negativeStockAllowed`, 'negativeStockAllowed')
+      .addSelect('u.unitId', 'unitId')
+      .addSelect('u.name', 'unitName')
+      .addSelect('t.taxId', 'taxId')
+      .addSelect('t.name', 'taxName')
+      .addSelect('t.rate', 'taxRate')
+      .addSelect(`${a}.warrantyMonths`, 'warrantyMonths')
+      .addSelect('w.name', 'warrantyName')
+      .addSelect('w.duration', 'warrantyDuration')
+      .where(`${a}.organizationId = :organizationId`)
+      .andWhere(`${a}.isActive = true`)
+      .andWhere(
+        `(
+          ${a}.name ILIKE :contains
+          OR ${a}.code ILIKE :contains
+          OR ${a}.sku ILIKE :contains
+          OR ${a}.barcode ILIKE :contains
+        )`,
+      )
+      .setParameters(searchParams(filter));
+
+    const rankSql = `CASE
+        WHEN LOWER(${a}.code) = :exact
+          OR LOWER(${a}.sku) = :exact
+          OR LOWER(${a}.barcode) = :exact THEN 0
+        WHEN ${a}.name ILIKE :prefix THEN 1
+        ELSE 2
+      END`;
+
+    return runRanked<ProductSearchRow>(
+      qb as SelectQueryBuilder<ObjectLiteral>,
+      a,
+      rankSql,
+      filter.limit,
+    );
   }
 
   searchSpareParts(filter: ItemSearchFilter): Promise<ItemSearchPage<StockItemSearchRow>> {
     return this.searchStockItems(SparePart, 'sp', 'sparePartId', filter);
-  }
-
-  async searchServiceTypes(filter: ItemSearchFilter): Promise<ItemSearchPage<ServiceTypeSearchRow>> {
-    const qb = dbConfig
-      .getRepository(ServiceType)
-      .createQueryBuilder('st')
-      .select('st.serviceTypeId', 'id')
-      .addSelect('st.code', 'code')
-      .addSelect('st.name', 'name')
-      .addSelect('st.description', 'description')
-      .addSelect('st.price', 'price')
-      .where('st.organizationId = :organizationId')
-      .andWhere('st.isActive = true')
-      .andWhere('(st.name ILIKE :contains OR st.code ILIKE :contains)')
-      .setParameters(searchParams(filter));
-
-    const rankSql = `CASE
-        WHEN LOWER(st.code) = :exact THEN 0
-        WHEN st.name ILIKE :prefix THEN 1
-        ELSE 2
-      END`;
-
-    return runRanked<ServiceTypeSearchRow>(
-      qb as SelectQueryBuilder<ObjectLiteral>,
-      'st',
-      rankSql,
-      filter.limit,
-    );
   }
 
   /** Products and spare parts share the searchable / returned columns. */
