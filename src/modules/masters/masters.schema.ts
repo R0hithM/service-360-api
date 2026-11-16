@@ -330,6 +330,8 @@ export interface MasterOption {
   color?: string | null;
   phone?: string | null;
   mainAreas?: string[] | null;
+  rate?: number;
+  duration?: string | null;
 }
 
 

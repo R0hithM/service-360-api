@@ -59,31 +59,23 @@ export interface ItemSearchStockOption {
   unit: ItemSearchUnitRef | null;
   tax: ItemSearchTaxRef | null;
 }
-
-/** One matched service type (sales context only). */
-export interface ItemSearchServiceTypeOption {
-  id: string;
-  code: string;
-  name: string;
-  description: string | null;
-  price: number;
+/** One matched product with warranty information. */
+export interface ItemSearchProductOption extends ItemSearchStockOption {
+  warrantyMonths: number | null;
+  warrantyName: string | null;
 }
 
-/** Total number of matches per type (not capped by limit). */
+/** Total number of matches per type (products and spare parts only). */
 export interface ItemSearchMeta {
   products: number;
   spareParts: number;
-  /** Always 0 in the purchase context. */
-  serviceTypes: number;
 }
 
 /** Payload returned by GET /api/masters/item-search. */
 export interface ItemSearchResult {
   meta: ItemSearchMeta;
-  products: ItemSearchStockOption[];
+  products: ItemSearchProductOption[];
   spareParts: ItemSearchStockOption[];
-  /** Always empty in the purchase context. */
-  serviceTypes: ItemSearchServiceTypeOption[];
 }
 
 // ---------------------------------------------------------------------------
