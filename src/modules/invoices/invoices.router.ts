@@ -4,6 +4,7 @@ import { Invoice } from '../../models/entities/invoice';
 import { InvoicePayment } from '../../models/entities/invoice-payment';
 import { DuePayment } from '../../models/entities/due-payment';
 import { Customer } from '../../models/entities/customer';
+import { ExchangeTransaction } from '../../models/entities/exchange-transaction';
 
 const router = Router();
 
@@ -137,7 +138,28 @@ router.get('/:id', async (req: Request, res: Response) => {
       order: { paymentDate: 'ASC' },
     });
 
-    res.json({ success: true, data: { ...invoice, payments, id: invoice.invoiceId } });
+    const exRepo = dbConfig.getRepository(ExchangeTransaction);
+    const exchangeRecord = await exRepo.findOne({
+      where: { invoiceId: id, isDeleted: false },
+    });
+
+    res.json({
+      success: true,
+      data: {
+        ...invoice,
+        payments,
+        id: invoice.invoiceId,
+        exchangeDetails: exchangeRecord
+          ? {
+              id: exchangeRecord.exchangeTransactionId,
+              exchangeProductName: exchangeRecord.exchangeProductName,
+              offerPrice: Number(exchangeRecord.offerPrice || 0),
+              exchangeImageUrl: exchangeRecord.exchangeImageUrl,
+              status: exchangeRecord.status,
+            }
+          : null,
+      },
+    });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
@@ -168,6 +190,8 @@ router.post('/', async (req: Request, res: Response) => {
       subtotal = 0,
       taxAmount = 0,
       discountAmount = 0,
+      exchangeAmount = 0,
+      exchangeDetails,
       grandTotal,
       totalAmount,
       amountPaid,
@@ -182,15 +206,40 @@ router.post('/', async (req: Request, res: Response) => {
     const effOrgId = resolved.orgId || tokenOrg;
     const effCustId = resolved.customerId;
 
+    const effectiveExchangeAmount =
+      Number(exchangeAmount) || (exchangeDetails?.offerPrice ? Number(exchangeDetails.offerPrice) : 0);
+
     // Backend Idempotency: return existing invoice if invoiceNumber already exists in org
     if (invoiceNumber) {
       const existingInv = await invoiceRepo.findOne({
         where: { organizationId: effOrgId, invoiceNumber, isDeleted: false },
       });
       if (existingInv) {
+        let existingEx = null;
+        try {
+          const exRepo = dbConfig.getRepository(ExchangeTransaction);
+          const foundEx = await exRepo.findOne({
+            where: { invoiceId: existingInv.invoiceId, isDeleted: false },
+          });
+          if (foundEx) {
+            existingEx = {
+              id: foundEx.exchangeTransactionId,
+              exchangeProductName: foundEx.exchangeProductName,
+              offerPrice: Number(foundEx.offerPrice || 0),
+              exchangeImageUrl: foundEx.exchangeImageUrl,
+              status: foundEx.status,
+            };
+          }
+        } catch {}
+
         res.json({
           success: true,
-          data: { ...existingInv, id: existingInv.invoiceId },
+          data: {
+            ...existingInv,
+            id: existingInv.invoiceId,
+            exchangeAmount: Number(existingInv.exchangeAmount || 0),
+            exchangeDetails: existingEx,
+          },
           isDuplicate: true,
         });
         return;
@@ -225,6 +274,7 @@ router.post('/', async (req: Request, res: Response) => {
       subtotal: Number(subtotal) || effectiveTotal,
       taxAmount: Number(taxAmount) || 0,
       discountAmount: Number(discountAmount) || 0,
+      exchangeAmount: effectiveExchangeAmount,
       grandTotal: effectiveTotal,
       amountPaid: effectivePaid,
       balanceDue,
@@ -237,6 +287,38 @@ router.post('/', async (req: Request, res: Response) => {
     });
 
     const savedInvoice = await invoiceRepo.save(newInvoice);
+
+    // Save linked exchange transaction record if exchange details provided
+    let savedExchangeRecord: ExchangeTransaction | null = null;
+    if (exchangeDetails && exchangeDetails.exchangeProductName && exchangeDetails.exchangeProductName.trim()) {
+      try {
+        const exRepo = dbConfig.getRepository(ExchangeTransaction);
+        const newEx = exRepo.create({
+          organizationId: effOrgId,
+          customerId: effCustId,
+          invoiceId: savedInvoice.invoiceId,
+          invoiceNumber: savedInvoice.invoiceNumber,
+          newProductId: isUuid(exchangeDetails.newProductId) ? exchangeDetails.newProductId : null,
+          exchangeProductName: exchangeDetails.exchangeProductName.trim(),
+          offerPrice: effectiveExchangeAmount,
+          exchangeImageUrl: exchangeDetails.exchangeImageUrl || null,
+          status: exchangeDetails.status || 'Received',
+          brand: exchangeDetails.brand?.trim() || null,
+          modelNumber: exchangeDetails.modelNumber?.trim() || null,
+          serialNumber: exchangeDetails.serialNumber?.trim() || null,
+          productCondition: exchangeDetails.productCondition?.trim() || null,
+          notes: exchangeDetails.notes?.trim() || null,
+          isDeleted: false,
+          createdBy: isUuid(userId) ? userId : null,
+          updatedBy: isUuid(userId) ? userId : null,
+          createdDate: nowEpoch,
+          updatedDate: nowEpoch,
+        });
+        savedExchangeRecord = await exRepo.save(newEx);
+      } catch (exErr) {
+        console.warn('[Invoices] Could not persist linked exchange transaction:', exErr);
+      }
+    }
 
     // Automatically record outstanding balance in due_payments table
     if (balanceDue > 0) {
@@ -283,7 +365,23 @@ router.post('/', async (req: Request, res: Response) => {
       await paymentRepo.save(payment);
     }
 
-    res.status(201).json({ success: true, data: { ...savedInvoice, id: savedInvoice.invoiceId } });
+    res.status(201).json({
+      success: true,
+      data: {
+        ...savedInvoice,
+        id: savedInvoice.invoiceId,
+        exchangeAmount: effectiveExchangeAmount,
+        exchangeDetails: savedExchangeRecord
+          ? {
+              id: savedExchangeRecord.exchangeTransactionId,
+              exchangeProductName: savedExchangeRecord.exchangeProductName,
+              offerPrice: Number(savedExchangeRecord.offerPrice || 0),
+              exchangeImageUrl: savedExchangeRecord.exchangeImageUrl,
+              status: savedExchangeRecord.status,
+            }
+          : null,
+      },
+    });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });

@@ -16,6 +16,8 @@ import customerSparesRouter from './customer-spares/customer-spares.router';
 import customerWarrantiesRouter from './customer-warranties/customer-warranty.router';
 import invoicesRouter from './invoices/invoices.router';
 import duePaymentsRouter from './due-payments/due-payments.router';
+import exchangeTransactionsRouter from './exchange-transactions/exchange-transactions.router';
+import uploadsRouter from './uploads/uploads.router';
 
 const mainRouter = express.Router();
 mainRouter.use('/users', userRouter);
@@ -27,6 +29,8 @@ mainRouter.use('/customer-spares', customerSparesRouter);
 mainRouter.use('/customer-warranties', customerWarrantiesRouter);
 mainRouter.use('/invoices', invoicesRouter);
 mainRouter.use('/due-payments', duePaymentsRouter);
+mainRouter.use('/exchange-transactions', exchangeTransactionsRouter);
+mainRouter.use('/uploads', uploadsRouter);
 mainRouter.use('/quotations', quotationsRouter);
 mainRouter.use('/roles', rolesRouter);
 mainRouter.use('/staff', staffRouter);

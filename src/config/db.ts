@@ -37,6 +37,7 @@ import { StockAdjustment } from '../models/entities/stock-adjustment';
 import { InventoryTransaction } from '../models/entities/inventory-transaction';
 import { Expense } from '../models/entities/expense';
 import { OrderRequest } from '../models/entities/order-request';
+import { ExchangeTransaction } from '../models/entities/exchange-transaction';
 import {
   Brand,
   Color,
@@ -143,6 +144,7 @@ export const dbConfig = new DataSource({
     InventoryTransaction,
     Expense,
     OrderRequest,
+    ExchangeTransaction,
   ],
   logging: false,
 });
