@@ -39,7 +39,7 @@ export interface ProductWarrantyDto {
   totalServices: number;
   completedServices: number;
   servicesRatio: string;
-  status: 'Active' | 'Expired' | 'Expiring Soon';
+  status: 'Active' | 'Expired' | 'Expiring Soon' | 'No Warranty';
   services: CustomerWarrantyServiceDto[];
 }
 

@@ -3493,3 +3493,10 @@ CREATE INDEX IF NOT EXISTS idx_exchange_transactions_date ON exchange_transactio
 
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS exchange_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00;
 
+-- Customer Products warranty columns migration
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS warranty_code VARCHAR(100);
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS warranty_timeline VARCHAR(50);
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS warranty_start_date VARCHAR(30);
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS warranty_end_date VARCHAR(30);
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS first_service_date VARCHAR(30);
+

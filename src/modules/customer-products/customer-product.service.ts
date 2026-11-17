@@ -182,6 +182,14 @@ export class CustomerProductService {
     const regStatus = input.registrationStatus ?? (input.serialNumber && input.serialNumber.trim() ? 'Completed' : 'Pending');
     const status = input.status ?? computeOverallSetupStatus(instStatus, regStatus, instRequired);
 
+    const inputTl = (input.warrantyTimeline || '').trim().toLowerCase();
+    const isNoWarranty = inputTl === 'none' || inputTl === 'no warranty' || inputTl === '0' || inputTl === '0 months';
+    const finalWarrantyCode = isNoWarranty ? null : (input.warrantyCode ?? null);
+    const finalWarrantyTimeline = isNoWarranty ? 'None' : (input.warrantyTimeline ?? null);
+    const finalWarrantyStartDate = isNoWarranty ? null : (input.warrantyStartDate ?? null);
+    const finalWarrantyEndDate = isNoWarranty ? null : (input.warrantyEndDate ?? null);
+    const finalFirstServiceDate = isNoWarranty ? null : (input.firstServiceDate ?? null);
+
     const created = await this.customerProductRepo.create({
       organizationId,
       customerId: input.customerId,
@@ -198,11 +206,11 @@ export class CustomerProductService {
       purchaseYear: input.purchaseYear ?? null,
       purchaseDate: input.purchaseDate ?? null,
       referenceBy: input.referenceBy ?? null,
-      warrantyCode: input.warrantyCode ?? null,
-      warrantyTimeline: input.warrantyTimeline ?? null,
-      warrantyStartDate: input.warrantyStartDate ?? null,
-      warrantyEndDate: input.warrantyEndDate ?? null,
-      firstServiceDate: input.firstServiceDate ?? null,
+      warrantyCode: finalWarrantyCode,
+      warrantyTimeline: finalWarrantyTimeline,
+      warrantyStartDate: finalWarrantyStartDate,
+      warrantyEndDate: finalWarrantyEndDate,
+      firstServiceDate: finalFirstServiceDate,
       installationRequired: instRequired,
       installationDate: input.installationDate ?? null,
       installationTimeSlot: input.installationTimeSlot ?? null,
@@ -434,11 +442,20 @@ export class CustomerProductService {
       }
     }
 
-    try {
-      const warrantyRepo = Container.get(CustomerWarrantyRepository);
-      await warrantyRepo.generateScheduleForProduct(organizationId, created, userId);
-    } catch (wErr: unknown) {
-      console.warn('Could not auto-generate warranty schedule for customer product:', wErr);
+    const createdTl = (created.warrantyTimeline || '').trim().toLowerCase();
+    const isExplicitNoWarranty =
+      createdTl === 'none' ||
+      createdTl === 'no warranty' ||
+      createdTl === '0' ||
+      createdTl === '0 months';
+
+    if (!isExplicitNoWarranty && (created.productType === 'catalog' || created.warrantyTimeline || created.warrantyStartDate)) {
+      try {
+        const warrantyRepo = Container.get(CustomerWarrantyRepository);
+        await warrantyRepo.generateScheduleForProduct(organizationId, created, userId);
+      } catch (wErr: unknown) {
+        console.warn('Could not auto-generate warranty schedule for customer product:', wErr);
+      }
     }
 
     const reloaded = await this.customerProductRepo.findById(organizationId, created.customerProductId);
@@ -502,11 +519,25 @@ export class CustomerProductService {
     if (input.purchaseYear !== undefined) patch.purchaseYear = input.purchaseYear;
     if (input.purchaseDate !== undefined) patch.purchaseDate = input.purchaseDate;
     if (input.referenceBy !== undefined) patch.referenceBy = input.referenceBy;
-    if (input.warrantyCode !== undefined) patch.warrantyCode = input.warrantyCode;
-    if (input.warrantyTimeline !== undefined) patch.warrantyTimeline = input.warrantyTimeline;
-    if (input.warrantyStartDate !== undefined) patch.warrantyStartDate = input.warrantyStartDate;
-    if (input.warrantyEndDate !== undefined) patch.warrantyEndDate = input.warrantyEndDate;
-    if (input.firstServiceDate !== undefined) patch.firstServiceDate = input.firstServiceDate;
+    if (input.warrantyTimeline !== undefined) {
+      const tlNorm = (input.warrantyTimeline || '').trim().toLowerCase();
+      const isInputNone = tlNorm === 'none' || tlNorm === 'no warranty' || tlNorm === '0' || tlNorm === '0 months' || !input.warrantyTimeline;
+      if (isInputNone) {
+        patch.warrantyTimeline = 'None';
+        patch.warrantyStartDate = null;
+        patch.warrantyEndDate = null;
+        patch.warrantyCode = null;
+        patch.firstServiceDate = null;
+      } else {
+        patch.warrantyTimeline = input.warrantyTimeline;
+      }
+    }
+    if (patch.warrantyTimeline !== 'None') {
+      if (input.warrantyCode !== undefined) patch.warrantyCode = input.warrantyCode;
+      if (input.warrantyStartDate !== undefined) patch.warrantyStartDate = input.warrantyStartDate;
+      if (input.warrantyEndDate !== undefined) patch.warrantyEndDate = input.warrantyEndDate;
+      if (input.firstServiceDate !== undefined) patch.firstServiceDate = input.firstServiceDate;
+    }
     if (input.installationRequired !== undefined) patch.installationRequired = input.installationRequired;
     if (input.installationDate !== undefined) patch.installationDate = input.installationDate;
     if (input.installationTimeSlot !== undefined) patch.installationTimeSlot = input.installationTimeSlot;
@@ -539,6 +570,23 @@ export class CustomerProductService {
     if (!updated) {
       throw new ApiError(scope, 'Failed to update customer product');
     }
+
+    try {
+      const warrantyRepo = Container.get(CustomerWarrantyRepository);
+      const isNowNoWarranty =
+        updated.warrantyTimeline === 'None' ||
+        (!updated.warrantyTimeline && !updated.warrantyStartDate && !updated.warrantyEndDate);
+
+      if (isNowNoWarranty) {
+        await warrantyRepo.deleteServicesByProduct(organizationId, id);
+      } else if (patch.warrantyTimeline !== undefined || patch.warrantyStartDate !== undefined) {
+        await warrantyRepo.deleteServicesByProduct(organizationId, id);
+        await warrantyRepo.generateScheduleForProduct(organizationId, updated, userId);
+      }
+    } catch (wErr: unknown) {
+      console.warn('Could not sync warranty schedule on customer product update:', wErr);
+    }
+
     return this.toDto(updated);
   }
 

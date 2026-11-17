@@ -27,6 +27,7 @@ import { SalesReturnItem } from '../../models/entities/sales-return-item';
 import { ServiceType } from '../../models/entities/simple-masters';
 import { SparePart } from '../../models/entities/spare-part';
 import { Tax } from '../../models/entities/tax';
+import { Warranty } from '../../models/entities/warranty';
 import {
   SalesOrderItemInput,
   SalesOrderListFilter,
@@ -752,10 +753,52 @@ export class SalesOrderRepository {
 
     const purchaseDateStr = this.parseToIsoDateStr(header.orderDate);
 
+    // Fetch master products and configured warranties upfront
+    const productIds = Array.from(
+      new Set(
+        productLines
+          .map((l) => l.productId)
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+
+    const masterProducts = productIds.length > 0
+      ? await manager.getRepository(Product).find({ where: { organizationId, productId: In(productIds) } })
+      : [];
+    const productMap = new Map(masterProducts.map((p) => [p.productId, p]));
+
+    const warrantyIds = Array.from(
+      new Set(
+        masterProducts
+          .map((p) => p.warrantyId)
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+    const masterWarranties = warrantyIds.length > 0
+      ? await manager.getRepository(Warranty).find({ where: { organizationId, warrantyId: In(warrantyIds) } })
+      : [];
+    const warrantyMap = new Map(masterWarranties.map((w) => [w.warrantyId, w]));
+
     const rowsToInsert: Partial<CustomerProduct>[] = [];
 
     for (const line of productLines) {
       const qty = Math.max(1, line.quantity || 1);
+
+      const masterProd = line.productId ? productMap.get(line.productId) : null;
+      let lineTimeline = 'None';
+      let lineStartDate: string | null = null;
+
+      if (masterProd) {
+        if (masterProd.warrantyId && warrantyMap.has(masterProd.warrantyId)) {
+          const w = warrantyMap.get(masterProd.warrantyId)!;
+          lineTimeline = w.name || w.duration || '1 Year';
+          lineStartDate = purchaseDateStr;
+        } else if (masterProd.warrantyMonths && masterProd.warrantyMonths > 0) {
+          const m = masterProd.warrantyMonths;
+          lineTimeline = m % 12 === 0 ? `${m / 12} Year${m > 12 ? 's' : ''}` : `${m} Months`;
+          lineStartDate = purchaseDateStr;
+        }
+      }
 
       // Support multi-quantity: create separate records for each physical unit for individual serial numbers
       for (let u = 1; u <= qty; u++) {
@@ -780,8 +823,8 @@ export class SalesOrderRepository {
           installationStatus: 'Pending',
           registrationStatus: 'Pending',
           status: 'Pending Setup',
-          warrantyTimeline: '1 Year',
-          warrantyStartDate: purchaseDateStr,
+          warrantyTimeline: lineTimeline,
+          warrantyStartDate: lineStartDate,
           isDeleted: false,
           createdBy: userId ?? null,
           updatedBy: userId ?? null,
@@ -795,11 +838,13 @@ export class SalesOrderRepository {
       const entities = rowsToInsert.map((r) => cpRepo.create(r));
       const savedCustomerProducts = await cpRepo.save(entities);
 
-      // Automatically generate warranty schedule for each unit
+      // Automatically generate warranty schedule for each unit with active warranty
       try {
         const warrantyRepo = Container.get(CustomerWarrantyRepository);
         for (const cp of savedCustomerProducts) {
-          await warrantyRepo.generateScheduleForProduct(organizationId, cp, userId);
+          if (cp.warrantyTimeline && cp.warrantyTimeline !== 'None') {
+            await warrantyRepo.generateScheduleForProduct(organizationId, cp, userId);
+          }
         }
       } catch (wErr: unknown) {
         console.warn('Could not auto-generate warranty schedule from sales order:', wErr);
@@ -807,18 +852,7 @@ export class SalesOrderRepository {
 
       // Automatically map compatible spare parts configured for these products
       const cspRepo = manager.getRepository(CustomerSparePart);
-      const productIds = Array.from(
-        new Set(
-          productLines
-            .map((l) => l.productId)
-            .filter((id): id is string => Boolean(id))
-        )
-      );
-
       if (productIds.length > 0) {
-        const masterProducts = await manager.getRepository(Product).find({
-          where: { organizationId, productId: In(productIds) },
-        });
         const productMap = new Map(masterProducts.map((p) => [p.productId, p]));
 
         // Check if any spare part is referenced by UUID to resolve its official name and SKU
