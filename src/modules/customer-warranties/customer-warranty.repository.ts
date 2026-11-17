@@ -28,16 +28,16 @@ export class CustomerWarrantyRepository {
     customerId: string,
     userId?: string | null
   ): Promise<{ products: CustomerProduct[]; servicesMap: Map<string, CustomerWarrantyService[]> }> {
-    const products = await this.cpRepo.find({
+    const allProducts = await this.cpRepo.find({
       where: { organizationId, customerId, isDeleted: false },
       order: { createdDate: 'DESC' },
     });
 
-    if (products.length === 0) {
+    if (allProducts.length === 0) {
       return { products: [], servicesMap: new Map() };
     }
 
-    const productIds = products.map((p) => p.customerProductId);
+    const productIds = allProducts.map((p) => p.customerProductId);
 
     // Fetch existing services for all customer products
     let existingServices = await this.repo.find({
@@ -47,13 +47,15 @@ export class CustomerWarrantyRepository {
 
     // Check which products need schedule generation
     const productsWithServices = new Set(existingServices.map((s) => s.customerProductId));
-    const generatedBatches: CustomerWarrantyService[] = [];
 
-    for (const cp of products) {
+    for (const cp of allProducts) {
       if (!productsWithServices.has(cp.customerProductId)) {
-        const generated = await this.generateScheduleForProduct(organizationId, cp, userId);
-        if (generated.length > 0) {
-          existingServices.push(...generated);
+        if (cp.productType === 'catalog' || cp.warrantyTimeline || cp.warrantyStartDate) {
+          const generated = await this.generateScheduleForProduct(organizationId, cp, userId);
+          if (generated.length > 0) {
+            existingServices.push(...generated);
+            productsWithServices.add(cp.customerProductId);
+          }
         }
       }
     }
@@ -65,7 +67,17 @@ export class CustomerWarrantyRepository {
       servicesMap.set(s.customerProductId, list);
     }
 
-    return { products, servicesMap };
+    // Filter to ONLY products that legitimately have warranty coverage
+    // Existing customer appliances with no warranty are excluded from the Warranty tab
+    const warrantyProducts = allProducts.filter((p) => {
+      const hasServices = servicesMap.has(p.customerProductId) && (servicesMap.get(p.customerProductId)?.length || 0) > 0;
+      if (hasServices) return true;
+      if (p.warrantyTimeline && p.warrantyTimeline.trim() && p.warrantyTimeline !== '—') return true;
+      if (p.warrantyStartDate || p.warrantyEndDate) return true;
+      return false;
+    });
+
+    return { products: warrantyProducts, servicesMap };
   }
 
   /**
@@ -158,8 +170,13 @@ export class CustomerWarrantyRepository {
     });
     if (existing > 0) return [];
 
-    let totalVisits = 4; // Default to 4 services for 1 Year
-    let durationMonths = 12;
+    // CRITICAL: Existing customer appliances without explicit warranty DO NOT have warranty visits
+    if (cp.productType === 'existing' && !cp.warrantyTimeline && !cp.warrantyStartDate) {
+      return [];
+    }
+
+    let totalVisits = 0;
+    let durationMonths = 0;
 
     // Check if master product has configured warranty visits
     if (cp.productId) {
@@ -173,26 +190,40 @@ export class CustomerWarrantyRepository {
         if (masterWarranty?.visits && masterWarranty.visits > 0) {
           totalVisits = masterWarranty.visits;
         }
+        if (masterWarranty?.duration) {
+          const dLower = masterWarranty.duration.toLowerCase();
+          if (dLower.includes('2 year') || dLower.includes('24 month')) durationMonths = 24;
+          else if (dLower.includes('3 year') || dLower.includes('36 month')) durationMonths = 36;
+          else if (dLower.includes('6 month')) durationMonths = 6;
+          else if (dLower.includes('1 year') || dLower.includes('12 month')) durationMonths = 12;
+        }
       } else if (masterProd?.warrantyMonths && masterProd.warrantyMonths > 0) {
         durationMonths = masterProd.warrantyMonths;
         totalVisits = Math.max(1, Math.round(durationMonths / 3)); // 1 service every 3 months
       }
     }
 
-    // Parse warranty timeline string if available (e.g., '2 Years' = 6 visits, '6 Months' = 2 visits)
-    const tl = (cp.warrantyTimeline || '').toLowerCase();
-    if (tl.includes('2 year') || tl.includes('24 month')) {
-      durationMonths = 24;
-      totalVisits = 6;
-    } else if (tl.includes('3 year') || tl.includes('36 month')) {
-      durationMonths = 36;
-      totalVisits = 8;
-    } else if (tl.includes('6 month')) {
-      durationMonths = 6;
-      totalVisits = 2;
-    } else if (tl.includes('1 year') || tl.includes('12 month')) {
-      durationMonths = 12;
-      totalVisits = 4;
+    // Parse warranty timeline string if available
+    if (cp.warrantyTimeline) {
+      const tl = cp.warrantyTimeline.toLowerCase();
+      if (tl.includes('2 year') || tl.includes('24 month')) {
+        durationMonths = 24;
+        totalVisits = totalVisits || 6;
+      } else if (tl.includes('3 year') || tl.includes('36 month')) {
+        durationMonths = 36;
+        totalVisits = totalVisits || 8;
+      } else if (tl.includes('6 month')) {
+        durationMonths = 6;
+        totalVisits = totalVisits || 2;
+      } else if (tl.includes('1 year') || tl.includes('12 month')) {
+        durationMonths = 12;
+        totalVisits = totalVisits || 4;
+      }
+    }
+
+    // If no warranty was configured, do NOT generate any warranty services
+    if (totalVisits <= 0 || durationMonths <= 0) {
+      return [];
     }
 
     const startDateStr = cp.warrantyStartDate || cp.purchaseDate || new Date().toISOString().slice(0, 10);

@@ -434,11 +434,13 @@ export class CustomerProductService {
       }
     }
 
-    try {
-      const warrantyRepo = Container.get(CustomerWarrantyRepository);
-      await warrantyRepo.generateScheduleForProduct(organizationId, created, userId);
-    } catch (wErr: unknown) {
-      console.warn('Could not auto-generate warranty schedule for customer product:', wErr);
+    if (created.productType === 'catalog' || created.warrantyTimeline || created.warrantyStartDate) {
+      try {
+        const warrantyRepo = Container.get(CustomerWarrantyRepository);
+        await warrantyRepo.generateScheduleForProduct(organizationId, created, userId);
+      } catch (wErr: unknown) {
+        console.warn('Could not auto-generate warranty schedule for customer product:', wErr);
+      }
     }
 
     const reloaded = await this.customerProductRepo.findById(organizationId, created.customerProductId);

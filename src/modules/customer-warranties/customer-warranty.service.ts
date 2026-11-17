@@ -82,7 +82,7 @@ export class CustomerWarrantyServiceClass {
         serialNumber: cp.serialNumber ?? null,
         invoiceNumber: cp.invoiceNumber ?? null,
         purchaseDate: cp.purchaseDate ?? null,
-        warrantyPeriod: cp.warrantyTimeline || '1 Year',
+        warrantyPeriod: cp.warrantyTimeline || (totalServices > 0 ? '1 Year' : 'No Warranty'),
         startDate,
         endDate,
         totalServices,
