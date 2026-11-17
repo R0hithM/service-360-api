@@ -29,24 +29,57 @@ function toStockOption(row: StockItemSearchRow): ItemSearchStockOption {
   };
 }
 
+function parseDurationToMonths(duration: string | null | undefined): number | null {
+  if (!duration) return null;
+  const trimmed = duration.trim().toLowerCase();
+  if (trimmed === '0' || trimmed === 'none' || trimmed === 'no warranty') return 0;
+  
+  const yearMatch = trimmed.match(/^(\d+(?:\.\d+)?)\s*year/);
+  if (yearMatch) {
+    return Math.round(parseFloat(yearMatch[1]) * 12);
+  }
+  const monthMatch = trimmed.match(/^(\d+(?:\.\d+)?)\s*month/);
+  if (monthMatch) {
+    return Math.round(parseFloat(monthMatch[1]));
+  }
+  const dayMatch = trimmed.match(/^(\d+(?:\.\d+)?)\s*day/);
+  if (dayMatch) {
+    return Math.max(1, Math.round(parseFloat(dayMatch[1]) / 30));
+  }
+  const numOnly = parseFloat(trimmed);
+  if (!isNaN(numOnly)) {
+    return Math.round(numOnly);
+  }
+  return null;
+}
+
 function toProductOption(row: ProductSearchRow): ItemSearchProductOption {
   const base = toStockOption(row);
-  const months =
+  let months =
     row.warrantyMonths !== null && row.warrantyMonths !== undefined && !isNaN(Number(row.warrantyMonths))
       ? Number(row.warrantyMonths)
       : null;
 
+  if (months === null && row.warrantyDuration) {
+    months = parseDurationToMonths(row.warrantyDuration);
+  }
+  if (months === null && row.warrantyName) {
+    months = parseDurationToMonths(row.warrantyName);
+  }
+
   let duration = row.warrantyDuration ?? null;
-  if (!duration && months && months > 0) {
+  if (!duration && months !== null && months > 0) {
     if (months % 12 === 0) {
       const years = months / 12;
       duration = `${years} Year${years > 1 ? 's' : ''}`;
     } else {
       duration = `${months} Month${months > 1 ? 's' : ''}`;
     }
+  } else if (!duration && months === 0) {
+    duration = 'None';
   }
 
-  const warrantyName = row.warrantyName ?? (duration ? `${duration} Warranty` : null);
+  const warrantyName = row.warrantyName ?? (duration ? (duration === 'None' ? 'None' : `${duration} Warranty`) : null);
 
   return {
     ...base,

@@ -77,3 +77,8 @@ ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS invoice_number VARCHAR(10
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS registration_status VARCHAR(50) DEFAULT 'Pending';
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS sales_order_item_id UUID;
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS unit_index INT NOT NULL DEFAULT 1;
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS warranty_code VARCHAR(100);
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS warranty_timeline VARCHAR(50);
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS warranty_start_date VARCHAR(30);
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS warranty_end_date VARCHAR(30);
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS first_service_date VARCHAR(30);

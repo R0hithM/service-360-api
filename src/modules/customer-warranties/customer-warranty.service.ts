@@ -4,7 +4,7 @@ import { ApiError } from '../../models/api-error';
 import { CustomerWarrantyService } from '../../models/entities/customer-warranty-service';
 import { StaffMember } from '../../models/entities/staff-member';
 import { unixSeconds } from '../../utils/unix-time';
-import { CustomerWarrantyRepository } from './customer-warranty.repository';
+import { CustomerWarrantyRepository, parseDurationMonths } from './customer-warranty.repository';
 import {
   AssignTechnicianInput,
   CancelServiceInput,
@@ -38,11 +38,26 @@ export class CustomerWarrantyServiceClass {
 
     const todayStr = new Date().toISOString().slice(0, 10);
 
-    return products.map((cp) => {
+    const warrantyDtos: ProductWarrantyDto[] = [];
+
+    for (const cp of products) {
       const services = servicesMap.get(cp.customerProductId) || [];
       const totalServices = services.length;
       const completedServices = services.filter((s) => s.status === 'Completed').length;
       const servicesRatio = `${completedServices}/${totalServices}`;
+
+      const tlNorm = (cp.warrantyTimeline || '').trim().toLowerCase();
+      const isExplicitNoWarranty =
+        tlNorm === 'none' ||
+        tlNorm === 'no warranty' ||
+        tlNorm === '0' ||
+        tlNorm === '0 months' ||
+        (!cp.warrantyTimeline && !cp.warrantyStartDate && !cp.warrantyEndDate);
+
+      // Do NOT include products with no warranty in the warranty coverage API
+      if (isExplicitNoWarranty) {
+        continue;
+      }
 
       const startDate = cp.warrantyStartDate || cp.purchaseDate || todayStr;
 
@@ -50,17 +65,13 @@ export class CustomerWarrantyServiceClass {
       let endDate = cp.warrantyEndDate;
       if (!endDate) {
         const start = new Date(startDate);
-        const tl = (cp.warrantyTimeline || '1 Year').toLowerCase();
-        let addMonths = 12;
-        if (tl.includes('2 year') || tl.includes('24 month')) addMonths = 24;
-        else if (tl.includes('3 year') || tl.includes('36 month')) addMonths = 36;
-        else if (tl.includes('6 month')) addMonths = 6;
+        const addMonths = parseDurationMonths(cp.warrantyTimeline) || 12;
         start.setMonth(start.getMonth() + addMonths);
         endDate = !isNaN(start.getTime()) ? start.toISOString().slice(0, 10) : todayStr;
       }
 
       // Compute status: Active vs Expired vs Expiring Soon
-      let status: 'Active' | 'Expired' | 'Expiring Soon' = 'Active';
+      let status: 'Active' | 'Expired' | 'Expiring Soon' | 'No Warranty' = 'Active';
       if (todayStr > endDate) {
         status = 'Expired';
       } else {
@@ -72,7 +83,7 @@ export class CustomerWarrantyServiceClass {
         }
       }
 
-      return {
+      warrantyDtos.push({
         customerProductId: cp.customerProductId,
         productId: cp.productId ?? null,
         productName: cp.productName,
@@ -90,8 +101,10 @@ export class CustomerWarrantyServiceClass {
         servicesRatio,
         status,
         services: services.map((s) => this.toServiceDto(s)),
-      };
-    });
+      });
+    }
+
+    return warrantyDtos;
   }
 
   /**
