@@ -10,7 +10,9 @@ import {
   CancelServiceInput,
   CompleteServiceInput,
   CustomerWarrantyServiceDto,
+  ListOrganizationWarrantiesQuery,
   ListWarrantyHistoryQuery,
+  OrganizationWarrantiesResponseDto,
   ProductWarrantyDto,
   RescheduleServiceInput,
   StartServiceInput,
@@ -301,6 +303,17 @@ export class CustomerWarrantyServiceClass {
 
     const saved = await this.warrantyRepo.save(service);
     return this.toServiceDto(saved);
+  }
+
+  /**
+   * Retrieves organization-wide customer warranty records with summary stats,
+   * live service ratios, and linked customer details.
+   */
+  async getOrganizationWarranties(
+    organizationId: string,
+    query: ListOrganizationWarrantiesQuery
+  ): Promise<OrganizationWarrantiesResponseDto> {
+    return this.warrantyRepo.findOrganizationWarranties(organizationId, query);
   }
 
   private toServiceDto(s: CustomerWarrantyService): CustomerWarrantyServiceDto {
