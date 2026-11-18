@@ -142,10 +142,10 @@ export class AmcContractService {
           organizationId,
           invoiceNumber,
           customerId: customer.customerId,
-          customerName: customer.customerName,
-          customerPhone: customer.contactPhone || customer.mobile || null,
+          customerName: customer.name,
+          customerPhone: customer.phone || null,
           customerEmail: customer.email || null,
-          customerAddress: customer.billingAddress || customer.addressLine1 || null,
+          customerAddress: customer.address || null,
           invoiceCategory: 'AMC',
           sourceType: 'amc_contract',
           sourceId: contractNumber,
@@ -157,8 +157,7 @@ export class AmcContractService {
           grandTotal: input.grandTotal,
           amountPaid: input.amountPaid,
           balanceDue: input.balanceDue,
-          status: input.balanceDue <= 0 ? 'Paid' : 'Pending',
-          paymentStatus: input.balanceDue <= 0 ? 'Full' : input.amountPaid > 0 ? 'Partial' : 'Pending',
+          status: input.balanceDue <= 0 ? 'Paid' : input.amountPaid > 0 ? 'Partially Paid' : 'Pending',
           createdDate: now,
           updatedDate: now,
           createdBy: userId || null,
@@ -171,20 +170,26 @@ export class AmcContractService {
 
         // Create Due Payment record if balance > 0
         if (input.balanceDue > 0) {
+          const dueTimestamp = input.dueDate
+            ? Math.floor(new Date(input.dueDate).getTime() / 1000)
+            : input.endDate
+            ? Math.floor(new Date(input.endDate).getTime() / 1000)
+            : null;
+
           const due = dueRepo.create({
             organizationId,
             invoiceId: savedInvoice.invoiceId,
             customerId: customer.customerId,
-            customerName: customer.customerName,
-            customerPhone: customer.contactPhone || customer.mobile || null,
-            invoiceNumber: savedInvoice.invoiceNumber,
+            customerName: customer.name,
+            customerPhone: customer.phone || null,
             invoiceCategory: 'AMC',
-            totalAmount: input.grandTotal,
+            originalAmount: input.grandTotal,
             paidAmount: input.amountPaid,
             outstandingAmount: input.balanceDue,
-            dueDate: input.dueDate || input.endDate,
-            paymentMode: input.paymentMethod || 'Pending',
+            dueDate: dueTimestamp,
             status: 'Pending',
+            notes: input.notes || `${plan.name} Contract for ${product.productName}`,
+            isDeleted: false,
             createdDate: now,
             updatedDate: now,
             createdBy: userId || null,
@@ -282,7 +287,7 @@ export class AmcContractService {
         customerId: savedContract.customerId,
         customerName: customer.name,
         customerPhone: customer.phone,
-        customerAddress: customer.addressLine1,
+        customerAddress: customer.address || null,
         customerProductId: savedContract.customerProductId,
         productName: product.productName,
         serialNumber: product.serialNumber,
@@ -393,7 +398,7 @@ export class AmcContractService {
         customerId: c.customerId,
         customerName: cust?.name || 'Unknown Customer',
         customerPhone: cust?.phone || null,
-        customerAddress: cust?.addressLine1 || null,
+        customerAddress: cust?.address || null,
         customerProductId: c.customerProductId,
         productName: prod?.productName || 'Equipment',
         serialNumber: prod?.serialNumber || null,
@@ -493,7 +498,7 @@ export class AmcContractService {
       customerId: contract.customerId,
       customerName: customer?.name || 'Unknown Customer',
       customerPhone: customer?.phone || null,
-      customerAddress: customer?.addressLine1 || null,
+      customerAddress: customer?.address || null,
       customerProductId: contract.customerProductId,
       productName: product?.productName || 'Equipment',
       serialNumber: product?.serialNumber || null,
@@ -568,7 +573,7 @@ export class AmcContractService {
           customerId: c.customerId,
           customerName: customer?.name || 'Unknown Customer',
           customerPhone: customer?.phone || null,
-          customerAddress: customer?.addressLine1 || null,
+          customerAddress: customer?.address || null,
           customerProductId: c.customerProductId,
           productName: prod?.productName || 'Equipment',
           serialNumber: prod?.serialNumber || null,
@@ -640,7 +645,7 @@ export class AmcContractService {
     const tech = await this.amcRepo.staffRepo.findOne({
       where: { staffMemberId: input.technicianId },
     });
-    const techName = input.technicianName || (tech ? `${tech.firstName} ${tech.lastName || ''}`.trim() : 'Technician');
+    const techName = input.technicianName || tech?.name || 'Technician';
 
     visit.technicianId = input.technicianId;
     visit.technicianName = techName;
