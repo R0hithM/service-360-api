@@ -5,6 +5,7 @@ import {
   CancelServiceInput,
   CompleteServiceInput,
   CustomerWarrantyServiceDto,
+  OrganizationWarrantiesResponseDto,
   ProductWarrantyDto,
   RescheduleServiceInput,
   StartServiceInput,
@@ -18,6 +19,32 @@ import { CustomerWarrantyServiceClass } from './customer-warranty.service';
 @Service()
 export class CustomerWarrantyController {
   constructor(private readonly warrantyService: CustomerWarrantyServiceClass) {}
+
+  /**
+   * Retrieves organization-wide customer warranty records with summary stats,
+   * live service ratios, and linked customer details for the Warranty Management dashboard.
+   */
+  @Get('/')
+  public async getOrganizationWarranties(
+    @Query() status?: string,
+    @Query() period?: string,
+    @Query() startDate?: string,
+    @Query() endDate?: string,
+    @Query() search?: string,
+    @Query() page?: number,
+    @Query() limit?: number,
+    @Hidden() @Query() organizationId = ''
+  ): Promise<OrganizationWarrantiesResponseDto> {
+    return this.warrantyService.getOrganizationWarranties(organizationId, {
+      status,
+      period,
+      startDate,
+      endDate,
+      search,
+      page,
+      limit,
+    });
+  }
 
   /**
    * Retrieves all purchased products with unified warranty summaries,

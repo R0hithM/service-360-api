@@ -4,7 +4,7 @@ import { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { CustomerWarrantyController } from './customer-warranty.controller';
-import { customerWarrantySchemas } from './customer-warranty.schema';
+import { customerWarrantySchemas, ListOrganizationWarrantiesQuery } from './customer-warranty.schema';
 
 const customerWarrantyController = Container.get(CustomerWarrantyController);
 const customerWarrantiesRouter = Router();
@@ -16,6 +16,32 @@ function currentUser(res: Response): JwtPayload {
 function wrapError(scope: string, error: unknown): ApiError {
   return new ApiError(scope, error instanceof Error ? error.message : String(error));
 }
+
+// GET /api/customer-warranties
+customerWarrantiesRouter.get(
+  '/',
+  validate({ query: customerWarrantySchemas.organizationWarrantiesQuery }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const query = req.query as ListOrganizationWarrantiesQuery;
+      const result = await customerWarrantyController.getOrganizationWarranties(
+        query.status,
+        query.period,
+        query.startDate,
+        query.endDate,
+        query.search,
+        query.page,
+        query.limit,
+        organizationId
+      );
+      res.json(result);
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('CustomerWarranties.getOrganizationWarranties', error));
+    }
+  }
+);
 
 // GET /api/customer-warranties/customer/:customerId
 customerWarrantiesRouter.get(

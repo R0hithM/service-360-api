@@ -85,6 +85,59 @@ export interface CancelServiceInput {
   cancellationReason: string;
 }
 
+
+export interface OrganizationWarrantyItemDto {
+  customerProductId: string;
+  warrantyReference: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail?: string | null;
+  customerAddress: string;
+  productId: string | null;
+  productName: string;
+  brand: string | null;
+  modelName: string | null;
+  sku: string | null;
+  serialNumber: string | null;
+  invoiceNumber: string | null;
+  purchaseDate: string | null;
+  startDate: string;
+  endDate: string;
+  daysRemaining: number;
+  status: 'Active' | 'Expiring' | 'Expired';
+  warrantyPeriod: string;
+  totalServices: number;
+  completedServices: number;
+  servicesRatio: string;
+}
+
+export interface OrganizationWarrantiesSummaryDto {
+  activeCount: number;
+  expiringCount: number;
+  expiredCount: number;
+  totalRegisteredProducts: number;
+  allCount: number;
+}
+
+export interface OrganizationWarrantiesResponseDto {
+  items: OrganizationWarrantyItemDto[];
+  summary: OrganizationWarrantiesSummaryDto;
+  total: number;
+  page?: number;
+  limit?: number;
+}
+
+export interface ListOrganizationWarrantiesQuery {
+  status?: string;
+  period?: string;
+  startDate?: string;
+  endDate?: string;
+  search?: string;
+  page?: number;
+  limit?: number;
+}
+
 export interface ListWarrantyHistoryQuery {
   customerProductId?: string;
   status?: string;
@@ -115,6 +168,16 @@ export const customerWarrantySchemas = {
 
   cancel: z.object({
     cancellationReason: z.string().min(1, 'Cancellation reason is required'),
+  }),
+
+  organizationWarrantiesQuery: z.object({
+    status: z.string().optional(),
+    period: z.string().optional(),
+    startDate: z.string().optional(),
+    endDate: z.string().optional(),
+    search: z.string().optional(),
+    page: z.coerce.number().int().min(1).optional().default(1),
+    limit: z.coerce.number().int().min(1).max(500).optional().default(100),
   }),
 
   historyQuery: z.object({

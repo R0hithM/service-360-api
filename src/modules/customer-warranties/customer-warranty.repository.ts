@@ -1,13 +1,20 @@
 import { Service } from 'typedi';
 import { In, Repository } from 'typeorm';
 import { dbConfig } from '../../config/db';
+import { Customer } from '../../models/entities/customer';
 import { CustomerProduct } from '../../models/entities/customer-product';
 import { CustomerWarrantyService } from '../../models/entities/customer-warranty-service';
 import { Product } from '../../models/entities/product';
 import { StaffMember } from '../../models/entities/staff-member';
 import { Warranty } from '../../models/entities/warranty';
 import { unixSeconds } from '../../utils/unix-time';
-import { ListWarrantyHistoryQuery } from './customer-warranty.schema';
+import {
+  ListOrganizationWarrantiesQuery,
+  ListWarrantyHistoryQuery,
+  OrganizationWarrantiesResponseDto,
+  OrganizationWarrantiesSummaryDto,
+  OrganizationWarrantyItemDto,
+} from './customer-warranty.schema';
 
 /**
  * Dynamically parses duration string (e.g. "1 year", "2 years", "6 months", "18 months") into months.
@@ -106,6 +113,230 @@ export class CustomerWarrantyRepository {
   /**
    * Retrieves all services under a specific customer product.
    */
+
+  /**
+   * Retrieves organization-wide warranty agreements report across all customers,
+   * with live stat metrics (active, expiring, expired, total products), customer details,
+   * live service completion ratios, and search / period filtering.
+   */
+  async findOrganizationWarranties(
+    organizationId: string,
+    filter: ListOrganizationWarrantiesQuery
+  ): Promise<OrganizationWarrantiesResponseDto> {
+    // 1. Fetch all customer products for this organization
+    const allCp = await this.cpRepo.find({
+      where: { organizationId, isDeleted: false },
+      order: { createdDate: 'DESC' },
+    });
+
+    const totalRegisteredProducts = allCp.length;
+
+    // 2. Filter to customer products with legitimate warranty coverage
+    const warrantyProducts = allCp.filter((cp) => {
+      const tl = (cp.warrantyTimeline || '').trim().toLowerCase();
+      if (tl === 'none' || tl === 'no warranty' || tl === '0' || tl === '0 months') {
+        return false;
+      }
+      if (!cp.warrantyTimeline && !cp.warrantyStartDate && !cp.warrantyEndDate) {
+        return false;
+      }
+      return true;
+    });
+
+    if (warrantyProducts.length === 0) {
+      return {
+        items: [],
+        summary: {
+          activeCount: 0,
+          expiringCount: 0,
+          expiredCount: 0,
+          totalRegisteredProducts,
+          allCount: 0,
+        },
+        total: 0,
+        page: filter.page || 1,
+        limit: filter.limit || 100,
+      };
+    }
+
+    // 3. Batch fetch customer profiles for all warranty products
+    const customerIds = Array.from(new Set(warrantyProducts.map((p) => p.customerId)));
+    const customers = await dbConfig.getRepository(Customer).find({
+      where: { organizationId, customerId: In(customerIds) },
+    });
+    const customerMap = new Map(customers.map((c) => [c.customerId, c]));
+
+    // 4. Batch fetch service visits to calculate live completion ratios
+    const cpIds = warrantyProducts.map((p) => p.customerProductId);
+    const services = await this.repo.find({
+      where: { organizationId, customerProductId: In(cpIds), isDeleted: false },
+      order: { sequenceNumber: 'ASC' },
+    });
+    const servicesMap = new Map<string, CustomerWarrantyService[]>();
+    for (const s of services) {
+      const list = servicesMap.get(s.customerProductId) || [];
+      list.push(s);
+      servicesMap.set(s.customerProductId, list);
+    }
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    // 5. Transform each warranty product into an OrganizationWarrantyItemDto
+    const allItems: OrganizationWarrantyItemDto[] = warrantyProducts.map((cp) => {
+      const cust = customerMap.get(cp.customerId);
+      const customerName = cust?.name || 'Unknown Customer';
+      const customerPhone = cust?.phone || cust?.whatsapp || '—';
+      const addressParts = [cust?.address, cust?.addressArea, cust?.city].filter(Boolean);
+      const customerAddress = addressParts.length > 0 ? addressParts.join(', ') : '—';
+
+      const startDate = cp.warrantyStartDate || cp.purchaseDate || todayStr;
+      let endDate = cp.warrantyEndDate;
+      if (!endDate) {
+        const start = new Date(startDate);
+        const addMonths = parseDurationMonths(cp.warrantyTimeline) || 12;
+        start.setMonth(start.getMonth() + addMonths);
+        endDate = !isNaN(start.getTime()) ? start.toISOString().slice(0, 10) : todayStr;
+      }
+
+      const dEnd = new Date(endDate);
+      dEnd.setHours(0, 0, 0, 0);
+      const diffMs = dEnd.getTime() - today.getTime();
+      const daysRemaining = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+
+      let status: 'Active' | 'Expiring' | 'Expired' = 'Active';
+      if (daysRemaining <= 0) {
+        status = 'Expired';
+      } else if (daysRemaining <= 30) {
+        status = 'Expiring';
+      }
+
+      const prodServices = servicesMap.get(cp.customerProductId) || [];
+      const totalServices = prodServices.length;
+      const completedServices = prodServices.filter((s) => s.status === 'Completed').length;
+      const servicesRatio = `${completedServices}/${totalServices}`;
+
+      const warrantyReference =
+        cp.warrantyCode ||
+        (cp.serialNumber ? `SN-${cp.serialNumber}` : `WRT-${cp.customerProductId.slice(0, 8).toUpperCase()}`);
+
+      return {
+        customerProductId: cp.customerProductId,
+        warrantyReference,
+        customerId: cp.customerId,
+        customerName,
+        customerPhone,
+        customerEmail: cust?.email ?? null,
+        customerAddress,
+        productId: cp.productId ?? null,
+        productName: cp.productName,
+        brand: cp.brand ?? null,
+        modelName: cp.modelName ?? null,
+        sku: cp.sku ?? null,
+        serialNumber: cp.serialNumber ?? null,
+        invoiceNumber: cp.invoiceNumber ?? null,
+        purchaseDate: cp.purchaseDate ?? null,
+        startDate,
+        endDate,
+        daysRemaining,
+        status,
+        warrantyPeriod: cp.warrantyTimeline || '1 Year',
+        totalServices,
+        completedServices,
+        servicesRatio,
+      };
+    });
+
+    // 6. Compute global summary metrics across ALL warranties (before view filters)
+    const activeCount = allItems.filter((i) => i.status === 'Active').length;
+    const expiringCount = allItems.filter((i) => i.status === 'Expiring').length;
+    const expiredCount = allItems.filter((i) => i.status === 'Expired').length;
+    const allCount = allItems.length;
+
+    // 7. Apply filtering
+    let filtered = allItems;
+
+    // Filter by tab / status
+    if (filter.status && filter.status.toLowerCase() !== 'all') {
+      const st = filter.status.toLowerCase();
+      filtered = filtered.filter((i) => i.status.toLowerCase() === st);
+    }
+
+    // Filter by period
+    if (filter.period && filter.period !== 'all') {
+      const p = filter.period.toLowerCase();
+      if (p === 'today') {
+        filtered = filtered.filter((i) => i.endDate === todayStr);
+      } else if (p === 'week') {
+        const startOfWeek = new Date(today);
+        startOfWeek.setDate(today.getDate() - today.getDay());
+        const endOfWeek = new Date(today);
+        endOfWeek.setDate(today.getDate() + (6 - today.getDay()));
+        filtered = filtered.filter((i) => {
+          const d = new Date(i.endDate);
+          return d >= startOfWeek && d <= endOfWeek;
+        });
+      } else if (p === 'past_month') {
+        const pastMonth = new Date(today);
+        pastMonth.setDate(today.getDate() - 30);
+        filtered = filtered.filter((i) => {
+          const d = new Date(i.endDate);
+          return d >= pastMonth && d <= today;
+        });
+      } else if (p === 'next_month') {
+        const nextMonth = new Date(today);
+        nextMonth.setDate(today.getDate() + 30);
+        filtered = filtered.filter((i) => {
+          const d = new Date(i.endDate);
+          return d >= today && d <= nextMonth;
+        });
+      } else if (p === 'custom' && filter.startDate && filter.endDate) {
+        const dStart = new Date(filter.startDate);
+        const dEnd = new Date(filter.endDate);
+        dEnd.setHours(23, 59, 59, 999);
+        filtered = filtered.filter((i) => {
+          const d = new Date(i.endDate);
+          return d >= dStart && d <= dEnd;
+        });
+      }
+    }
+
+    // Filter by search string
+    if (filter.search && filter.search.trim()) {
+      const q = filter.search.trim().toLowerCase();
+      filtered = filtered.filter(
+        (i) =>
+          i.customerName.toLowerCase().includes(q) ||
+          i.customerPhone.includes(q) ||
+          i.productName.toLowerCase().includes(q) ||
+          i.warrantyReference.toLowerCase().includes(q) ||
+          (i.serialNumber && i.serialNumber.toLowerCase().includes(q)) ||
+          (i.sku && i.sku.toLowerCase().includes(q))
+      );
+    }
+
+    // 8. Apply pagination
+    const page = Math.max(1, Number(filter.page) || 1);
+    const limit = Math.max(1, Number(filter.limit) || 100);
+    const startIndex = (page - 1) * limit;
+    const paginatedItems = filtered.slice(startIndex, startIndex + limit);
+
+    return {
+      items: paginatedItems,
+      summary: {
+        activeCount,
+        expiringCount,
+        expiredCount,
+        totalRegisteredProducts,
+        allCount,
+      },
+      total: filtered.length,
+      page,
+      limit,
+    };
+  }
+
   async findServicesByProduct(
     organizationId: string,
     customerProductId: string
