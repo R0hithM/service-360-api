@@ -1,0 +1,151 @@
+import { z } from 'zod';
+import {
+  ServiceRequestPriority,
+  ServiceRequestStatus,
+  ServiceRequestType,
+} from '../../models/entities/customer-service-request';
+
+export interface CustomerServiceRequestDto {
+  serviceRequestId: string;
+  organizationId: string;
+  requestNumber: string;
+  customerId: string;
+  customerName?: string;
+  customerPhone?: string | null;
+  customerProductId: string;
+  productName?: string;
+  brand?: string | null;
+  modelName?: string | null;
+  serialNumber?: string | null;
+  serviceCategory: string;
+  serviceType: ServiceRequestType;
+  serviceLocation: string;
+  scheduledDate: string;
+  timeSlot: string;
+  priority: ServiceRequestPriority;
+  technicianId?: string | null;
+  technicianName?: string | null;
+  status: ServiceRequestStatus;
+  complaintRemarks?: string | null;
+  internalNotes?: string | null;
+  startedDate?: string | null;
+  completedDate?: string | null;
+  completedBy?: string | null;
+  completionNotes?: string | null;
+  cancellationReason?: string | null;
+  createdDate: number;
+  updatedDate: number;
+}
+
+export interface ListCustomerServiceRequestsResponseDto {
+  items: CustomerServiceRequestDto[];
+  pagination: {
+    page: number;
+    limit: number;
+    totalCount: number;
+    totalPages: number;
+  };
+}
+
+export interface CreateServiceRequestInput {
+  customerId: string;
+  customerProductId: string;
+  serviceCategory: string;
+  serviceType: ServiceRequestType;
+  serviceLocation: string;
+  scheduledDate: string;
+  timeSlot: string;
+  priority?: ServiceRequestPriority;
+  technicianId?: string | null;
+  technicianName?: string | null;
+  complaintRemarks?: string | null;
+  internalNotes?: string | null;
+}
+
+export interface UpdateServiceRequestInput {
+  serviceCategory?: string;
+  serviceType?: ServiceRequestType;
+  serviceLocation?: string;
+  scheduledDate?: string;
+  timeSlot?: string;
+  priority?: ServiceRequestPriority;
+  technicianId?: string | null;
+  technicianName?: string | null;
+  complaintRemarks?: string | null;
+  internalNotes?: string | null;
+}
+
+export interface AssignTechnicianInput {
+  technicianId: string;
+  technicianName?: string;
+}
+
+export interface UpdateStatusInput {
+  status: ServiceRequestStatus;
+  startedDate?: string;
+  completedDate?: string;
+  completedBy?: string;
+  completionNotes?: string;
+  cancellationReason?: string;
+}
+
+export const customerServiceRequestSchemas = {
+  create: z.object({
+    customerId: z.string().uuid(),
+    customerProductId: z.string().uuid(),
+    serviceCategory: z.string().min(1, 'Service category is required'),
+    serviceType: z.enum(['Warranty', 'Out-of-Warranty', 'AMC']),
+    serviceLocation: z.string().min(1, 'Service location is required'),
+    scheduledDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Scheduled date must be YYYY-MM-DD'),
+    timeSlot: z.string().min(1, 'Time slot is required'),
+    priority: z.enum(['Low', 'Medium', 'High', 'Critical']).optional().default('Medium'),
+    technicianId: z.string().uuid().optional().nullable(),
+    technicianName: z.string().optional().nullable(),
+    complaintRemarks: z.string().optional().nullable(),
+    internalNotes: z.string().optional().nullable(),
+  }),
+
+  update: z.object({
+    serviceCategory: z.string().min(1).optional(),
+    serviceType: z.enum(['Warranty', 'Out-of-Warranty', 'AMC']).optional(),
+    serviceLocation: z.string().min(1).optional(),
+    scheduledDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    timeSlot: z.string().min(1).optional(),
+    priority: z.enum(['Low', 'Medium', 'High', 'Critical']).optional(),
+    technicianId: z.string().uuid().optional().nullable(),
+    technicianName: z.string().optional().nullable(),
+    complaintRemarks: z.string().optional().nullable(),
+    internalNotes: z.string().optional().nullable(),
+  }),
+
+  query: z.object({
+    status: z.string().optional(),
+    serviceType: z.string().optional(),
+    customerId: z.string().optional(),
+    search: z.string().optional(),
+    page: z.coerce.number().int().min(1).optional().default(1),
+    limit: z.coerce.number().int().min(1).max(200).optional().default(50),
+  }),
+
+  assignTechnician: z.object({
+    technicianId: z.string().uuid(),
+    technicianName: z.string().optional(),
+  }),
+
+  updateStatus: z.object({
+    status: z.enum(['Scheduled', 'Assigned', 'In Progress', 'Completed', 'Cancelled']),
+    startedDate: z.string().optional(),
+    completedDate: z.string().optional(),
+    completedBy: z.string().optional(),
+    completionNotes: z.string().optional(),
+    cancellationReason: z.string().optional(),
+  }),
+
+  params: z.object({
+    id: z.string().min(1),
+  }),
+
+  customerParams: z.object({
+    customerId: z.string().min(1),
+  }),
+};

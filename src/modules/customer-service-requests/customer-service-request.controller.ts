@@ -1,0 +1,127 @@
+import { Body, Delete, Get, Hidden, Path, Post, Put, Query, Route, Security, Tags } from 'tsoa';
+import { Service } from 'typedi';
+import {
+  AssignTechnicianInput,
+  CreateServiceRequestInput,
+  CustomerServiceRequestDto,
+  ListCustomerServiceRequestsResponseDto,
+  UpdateServiceRequestInput,
+  UpdateStatusInput,
+} from './customer-service-request.schema';
+import { CustomerServiceRequestService } from './customer-service-request.service';
+
+@Route('api/customer-service-requests')
+@Tags('CustomerServiceRequests')
+@Security('token')
+@Service()
+export class CustomerServiceRequestController {
+  constructor(private readonly service: CustomerServiceRequestService) {}
+
+  /**
+   * Creates a new customer on-demand service request / booking.
+   */
+  @Post('/')
+  public async create(
+    @Body() input: CreateServiceRequestInput,
+    @Hidden() @Query() organizationId = '',
+    @Hidden() @Query() userId = ''
+  ): Promise<CustomerServiceRequestDto> {
+    return this.service.create(organizationId, input, userId);
+  }
+
+  /**
+   * Retrieves a paginated list of service requests with status, type, and keyword search filters.
+   */
+  @Get('/')
+  public async list(
+    @Query() status?: string,
+    @Query() serviceType?: string,
+    @Query() customerId?: string,
+    @Query() search?: string,
+    @Query() page?: number,
+    @Query() limit?: number,
+    @Hidden() @Query() organizationId = ''
+  ): Promise<ListCustomerServiceRequestsResponseDto> {
+    return this.service.list(organizationId, {
+      status,
+      serviceType,
+      customerId,
+      search,
+      page: page || 1,
+      limit: limit || 50,
+    });
+  }
+
+  /**
+   * Retrieves all service requests for a specific customer profile (Service History tab).
+   */
+  @Get('/customer/{customerId}')
+  public async listByCustomer(
+    @Path() customerId: string,
+    @Hidden() @Query() organizationId = ''
+  ): Promise<CustomerServiceRequestDto[]> {
+    return this.service.listByCustomer(organizationId, customerId);
+  }
+
+  /**
+   * Retrieves details of a single service request by ID.
+   */
+  @Get('/{id}')
+  public async getById(
+    @Path() id: string,
+    @Hidden() @Query() organizationId = ''
+  ): Promise<CustomerServiceRequestDto> {
+    return this.service.getById(organizationId, id);
+  }
+
+  /**
+   * Updates service request schedule, category, location, or notes.
+   */
+  @Put('/{id}')
+  public async update(
+    @Path() id: string,
+    @Body() input: UpdateServiceRequestInput,
+    @Hidden() @Query() organizationId = '',
+    @Hidden() @Query() userId = ''
+  ): Promise<CustomerServiceRequestDto> {
+    return this.service.update(organizationId, id, input, userId);
+  }
+
+  /**
+   * Assigns or reassigns a field technician to the service request.
+   */
+  @Put('/{id}/assign')
+  public async assignTechnician(
+    @Path() id: string,
+    @Body() input: AssignTechnicianInput,
+    @Hidden() @Query() organizationId = '',
+    @Hidden() @Query() userId = ''
+  ): Promise<CustomerServiceRequestDto> {
+    return this.service.assignTechnician(organizationId, id, input, userId);
+  }
+
+  /**
+   * Updates lifecycle status ('Scheduled' | 'Assigned' | 'In Progress' | 'Completed' | 'Cancelled').
+   */
+  @Put('/{id}/status')
+  public async updateStatus(
+    @Path() id: string,
+    @Body() input: UpdateStatusInput,
+    @Hidden() @Query() organizationId = '',
+    @Hidden() @Query() userId = ''
+  ): Promise<CustomerServiceRequestDto> {
+    return this.service.updateStatus(organizationId, id, input, userId);
+  }
+
+  /**
+   * Soft-deletes a service request.
+   */
+  @Delete('/{id}')
+  public async delete(
+    @Path() id: string,
+    @Hidden() @Query() organizationId = '',
+    @Hidden() @Query() userId = ''
+  ): Promise<{ success: boolean }> {
+    return this.service.softDelete(organizationId, id, userId);
+  }
+}

@@ -40,6 +40,7 @@ import { OrderRequest } from '../models/entities/order-request';
 import { ExchangeTransaction } from '../models/entities/exchange-transaction';
 import { CustomerAmcContract } from '../models/entities/customer-amc-contract';
 import { AmcServiceVisit } from '../models/entities/amc-service-visit';
+import { CustomerServiceRequest } from '../models/entities/customer-service-request';
 import {
   Brand,
   Color,
@@ -149,6 +150,7 @@ export const dbConfig = new DataSource({
     ExchangeTransaction,
     CustomerAmcContract,
     AmcServiceVisit,
+    CustomerServiceRequest,
   ],
   logging: false,
 });
@@ -235,9 +237,47 @@ export async function initializeDatabase(): Promise<DataSource> {
       CREATE INDEX IF NOT EXISTS idx_amc_visits_status ON amc_service_visits (organization_id, status);
       CREATE INDEX IF NOT EXISTS idx_amc_visits_tech ON amc_service_visits (technician_id);
       CREATE INDEX IF NOT EXISTS idx_amc_visits_created ON amc_service_visits (created_date DESC);
+
+      CREATE TABLE IF NOT EXISTS customer_service_requests (
+          service_request_id   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          organization_id      UUID NOT NULL,
+          request_number       VARCHAR(50) NOT NULL,
+          customer_id          UUID NOT NULL,
+          customer_product_id  UUID NOT NULL,
+          service_category     VARCHAR(100) NOT NULL,
+          service_type         VARCHAR(50) NOT NULL,
+          service_location     TEXT NOT NULL,
+          scheduled_date       VARCHAR(30) NOT NULL,
+          time_slot            VARCHAR(50) NOT NULL,
+          priority             VARCHAR(30) NOT NULL DEFAULT 'Medium',
+          technician_id        UUID,
+          technician_name      VARCHAR(150),
+          status               VARCHAR(50) NOT NULL DEFAULT 'Assigned',
+          complaint_remarks    TEXT,
+          internal_notes       TEXT,
+          started_date         VARCHAR(30),
+          completed_date       VARCHAR(30),
+          completed_by         VARCHAR(150),
+          completion_notes     TEXT,
+          cancellation_reason  TEXT,
+          is_deleted           BOOLEAN NOT NULL DEFAULT FALSE,
+          created_by           UUID,
+          updated_by           UUID,
+          created_date         BIGINT NOT NULL,
+          updated_date         BIGINT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_csr_org ON customer_service_requests (organization_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_csr_org_reqno ON customer_service_requests (organization_id, request_number);
+      CREATE INDEX IF NOT EXISTS idx_csr_customer ON customer_service_requests (organization_id, customer_id);
+      CREATE INDEX IF NOT EXISTS idx_csr_product ON customer_service_requests (organization_id, customer_product_id);
+      CREATE INDEX IF NOT EXISTS idx_csr_status ON customer_service_requests (organization_id, status);
+      CREATE INDEX IF NOT EXISTS idx_csr_scheduled ON customer_service_requests (organization_id, scheduled_date);
+      CREATE INDEX IF NOT EXISTS idx_csr_technician ON customer_service_requests (technician_id);
+      CREATE INDEX IF NOT EXISTS idx_csr_created ON customer_service_requests (created_date DESC);
     `);
   } catch (schemaErr) {
-    console.warn('AMC schema bootstrap check:', schemaErr);
+    console.warn('AMC / Service Requests schema bootstrap check:', schemaErr);
   }
 
   return dbConfig;

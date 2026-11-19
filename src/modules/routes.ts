@@ -18,6 +18,7 @@ import invoicesRouter from './invoices/invoices.router';
 import duePaymentsRouter from './due-payments/due-payments.router';
 import exchangeTransactionsRouter from './exchange-transactions/exchange-transactions.router';
 import amcContractsRouter from './amc-contracts/amc-contract.router';
+import customerServiceRequestsRouter from './customer-service-requests/customer-service-request.router';
 import uploadsRouter from './uploads/uploads.router';
 
 const mainRouter = express.Router();
@@ -32,6 +33,7 @@ mainRouter.use('/invoices', invoicesRouter);
 mainRouter.use('/due-payments', duePaymentsRouter);
 mainRouter.use('/exchange-transactions', exchangeTransactionsRouter);
 mainRouter.use('/amc-contracts', amcContractsRouter);
+mainRouter.use('/customer-service-requests', customerServiceRequestsRouter);
 mainRouter.use('/uploads', uploadsRouter);
 mainRouter.use('/quotations', quotationsRouter);
 mainRouter.use('/roles', rolesRouter);
