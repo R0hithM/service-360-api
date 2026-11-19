@@ -75,12 +75,13 @@ export interface UpdateServiceRequestInput {
   internalNotes?: string | null;
 }
 
-export interface AssignTechnicianInput {
+export interface AssignServiceRequestTechnicianInput {
   technicianId: string;
   technicianName?: string;
 }
+export type AssignTechnicianInput = AssignServiceRequestTechnicianInput;
 
-export interface UpdateStatusInput {
+export interface UpdateServiceRequestStatusInput {
   status: ServiceRequestStatus;
   startedDate?: string;
   completedDate?: string;
@@ -88,6 +89,7 @@ export interface UpdateStatusInput {
   completionNotes?: string;
   cancellationReason?: string;
 }
+export type UpdateStatusInput = UpdateServiceRequestStatusInput;
 
 export const customerServiceRequestSchemas = {
   create: z.object({
@@ -143,10 +145,10 @@ export const customerServiceRequestSchemas = {
   }),
 
   params: z.object({
-    id: z.string().min(1),
+    id: z.string().uuid('Invalid service request ID format'),
   }),
 
   customerParams: z.object({
-    customerId: z.string().min(1),
+    customerId: z.string().uuid('Invalid customer ID format'),
   }),
 };

@@ -1,12 +1,12 @@
 import { Body, Delete, Get, Hidden, Path, Post, Put, Query, Route, Security, Tags } from 'tsoa';
 import { Service } from 'typedi';
 import {
-  AssignTechnicianInput,
+  AssignServiceRequestTechnicianInput,
   CreateServiceRequestInput,
   CustomerServiceRequestDto,
   ListCustomerServiceRequestsResponseDto,
   UpdateServiceRequestInput,
-  UpdateStatusInput,
+  UpdateServiceRequestStatusInput,
 } from './customer-service-request.schema';
 import { CustomerServiceRequestService } from './customer-service-request.service';
 
@@ -95,7 +95,7 @@ export class CustomerServiceRequestController {
   @Put('/{id}/assign')
   public async assignTechnician(
     @Path() id: string,
-    @Body() input: AssignTechnicianInput,
+    @Body() input: AssignServiceRequestTechnicianInput,
     @Hidden() @Query() organizationId = '',
     @Hidden() @Query() userId = ''
   ): Promise<CustomerServiceRequestDto> {
@@ -108,7 +108,7 @@ export class CustomerServiceRequestController {
   @Put('/{id}/status')
   public async updateStatus(
     @Path() id: string,
-    @Body() input: UpdateStatusInput,
+    @Body() input: UpdateServiceRequestStatusInput,
     @Hidden() @Query() organizationId = '',
     @Hidden() @Query() userId = ''
   ): Promise<CustomerServiceRequestDto> {

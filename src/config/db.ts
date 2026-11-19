@@ -264,7 +264,16 @@ export async function initializeDatabase(): Promise<DataSource> {
           created_by           UUID,
           updated_by           UUID,
           created_date         BIGINT NOT NULL,
-          updated_date         BIGINT NOT NULL
+          updated_date         BIGINT NOT NULL,
+
+          CONSTRAINT fk_csr_organization FOREIGN KEY (organization_id)
+              REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+          CONSTRAINT fk_csr_customer FOREIGN KEY (customer_id)
+              REFERENCES customers (customer_id) ON DELETE CASCADE,
+          CONSTRAINT fk_csr_customer_product FOREIGN KEY (customer_product_id)
+              REFERENCES customer_products (customer_product_id) ON DELETE CASCADE,
+          CONSTRAINT fk_csr_technician FOREIGN KEY (technician_id)
+              REFERENCES staff_members (staff_member_id) ON DELETE SET NULL
       );
 
       ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS priority VARCHAR(30) NOT NULL DEFAULT 'Medium';

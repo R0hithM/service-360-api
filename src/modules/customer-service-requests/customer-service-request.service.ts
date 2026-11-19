@@ -2,10 +2,14 @@ import { Service } from 'typedi';
 import { In, Repository } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
-import { CustomerServiceRequest } from '../../models/entities/customer-service-request';
+import {
+  CustomerServiceRequest,
+  ServiceRequestStatus,
+} from '../../models/entities/customer-service-request';
 import { Customer } from '../../models/entities/customer';
 import { CustomerProduct } from '../../models/entities/customer-product';
 import { StaffMember } from '../../models/entities/staff-member';
+import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { unixSeconds } from '../../utils/unix-time';
 import {
   AssignTechnicianInput,
@@ -15,6 +19,14 @@ import {
   UpdateServiceRequestInput,
   UpdateStatusInput,
 } from './customer-service-request.schema';
+
+export const ALLOWED_STATUS_TRANSITIONS: Record<ServiceRequestStatus, ServiceRequestStatus[]> = {
+  Scheduled: ['Assigned', 'In Progress', 'Cancelled'],
+  Assigned: ['Scheduled', 'In Progress', 'Cancelled'],
+  'In Progress': ['Completed', 'Cancelled', 'Assigned'],
+  Completed: [], // Terminal state
+  Cancelled: [], // Terminal state
+};
 
 @Service()
 export class CustomerServiceRequestService {
@@ -34,6 +46,41 @@ export class CustomerServiceRequestService {
     return dbConfig.getRepository(StaffMember);
   }
 
+  private async getNextRequestNumber(organizationId: string): Promise<string> {
+    const now = unixSeconds();
+    const manager = dbConfig.manager;
+
+    await manager
+      .createQueryBuilder()
+      .insert()
+      .into(OrganizationCodeSequence)
+      .values({
+        organizationId,
+        masterTable: 'customer_service_requests',
+        codePrefix: 'SR-',
+        lastNumber: 10000,
+        createdDate: now,
+        updatedDate: now,
+      })
+      .orIgnore()
+      .execute();
+
+    const seq = await manager
+      .getRepository(OrganizationCodeSequence)
+      .createQueryBuilder('s')
+      .setLock('pessimistic_write')
+      .where('s.organizationId = :organizationId', { organizationId })
+      .andWhere('s.masterTable = :masterTable', { masterTable: 'customer_service_requests' })
+      .getOneOrFail();
+
+    const nextNumber = seq.lastNumber + 1;
+    seq.lastNumber = nextNumber;
+    seq.updatedDate = now;
+    await manager.save(seq);
+
+    return `SR-${nextNumber}`;
+  }
+
   async create(
     organizationId: string,
     input: CreateServiceRequestInput,
@@ -47,35 +94,35 @@ export class CustomerServiceRequestService {
       throw new ApiError('ServiceRequest.create', 'Customer not found or not in this organization');
     }
 
-    // 2. Validate Customer Product
+    // 2. Validate Customer Product & Verify Ownership Relationship
     const product = await this.productRepo.findOne({
       where: { organizationId, customerProductId: input.customerProductId, isDeleted: false },
     });
     if (!product) {
       throw new ApiError('ServiceRequest.create', 'Customer product not found');
     }
+    if (product.customerId !== input.customerId) {
+      throw new ApiError(
+        'ServiceRequest.create',
+        'Customer product does not belong to the specified customer'
+      );
+    }
 
-    // 3. Resolve Technician Name if technicianId provided
-    let techName: string | null = input.technicianName || null;
+    // 3. Validate Technician & Resolve Name if technicianId provided
+    let techName: string | null = null;
     if (input.technicianId) {
       const staff = await this.staffRepo.findOne({
         where: { organizationId, staffMemberId: input.technicianId },
       });
-      if (staff) {
-        techName = staff.name;
+      if (!staff) {
+        throw new ApiError('ServiceRequest.create', 'Staff member / technician not found');
       }
+      techName = staff.name;
     }
 
-    // 4. Generate unique Request Number
+    // 4. Generate atomic, collision-resistant Request Number via database sequence
     const now = unixSeconds();
-    let requestNumber = `SR-${Math.floor(10000 + Math.random() * 90000)}`;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const existing = await this.reqRepo.findOne({
-        where: { organizationId, requestNumber },
-      });
-      if (!existing) break;
-      requestNumber = `SR-${Math.floor(10000 + Math.random() * 90000)}`;
-    }
+    const requestNumber = await this.getNextRequestNumber(organizationId);
 
     const initialStatus = input.technicianId ? 'Assigned' : 'Scheduled';
 
@@ -256,15 +303,20 @@ export class CustomerServiceRequestService {
     if (input.internalNotes !== undefined) item.internalNotes = input.internalNotes;
 
     if (input.technicianId !== undefined) {
-      item.technicianId = input.technicianId;
       if (input.technicianId) {
         const staff = await this.staffRepo.findOne({
           where: { organizationId, staffMemberId: input.technicianId },
         });
-        item.technicianName = input.technicianName || staff?.name || 'Technician';
+        if (!staff) {
+          throw new ApiError('ServiceRequest.update', 'Staff member / technician not found');
+        }
+        item.technicianId = input.technicianId;
+        item.technicianName = input.technicianName || staff.name;
         if (item.status === 'Scheduled') item.status = 'Assigned';
       } else {
+        item.technicianId = null;
         item.technicianName = null;
+        if (item.status === 'Assigned') item.status = 'Scheduled';
       }
     }
 
@@ -291,7 +343,10 @@ export class CustomerServiceRequestService {
     const staff = await this.staffRepo.findOne({
       where: { organizationId, staffMemberId: input.technicianId },
     });
-    const techName = input.technicianName || staff?.name || 'Technician';
+    if (!staff) {
+      throw new ApiError('ServiceRequest.assignTechnician', 'Staff member / technician not found');
+    }
+    const techName = input.technicianName || staff.name;
 
     item.technicianId = input.technicianId;
     item.technicianName = techName;
@@ -316,6 +371,16 @@ export class CustomerServiceRequestService {
     });
     if (!item) {
       throw new ApiError('ServiceRequest.updateStatus', 'Service request not found');
+    }
+
+    if (item.status !== input.status) {
+      const allowed = ALLOWED_STATUS_TRANSITIONS[item.status] || [];
+      if (!allowed.includes(input.status)) {
+        throw new ApiError(
+          'ServiceRequest.updateStatus',
+          `Invalid status transition from '${item.status}' to '${input.status}'. Allowed transitions: ${allowed.length > 0 ? allowed.join(', ') : 'none (terminal state)'}`
+        );
+      }
     }
 
     const todayStr = new Date().toISOString().slice(0, 10);
