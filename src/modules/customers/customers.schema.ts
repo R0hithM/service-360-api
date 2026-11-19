@@ -280,6 +280,7 @@ export const listCustomersQuerySchema = z
 export const customerOptionsQuerySchema = z
   .object({
     search: z.string().max(255).optional(),
+    isActive: z.coerce.boolean().optional(),
     orderBy: z.enum(['name', 'createdDate']).optional(),
     limit: z.coerce
       .number()
@@ -288,7 +289,7 @@ export const customerOptionsQuerySchema = z
       .max(PAGINATION.MAX_LIMIT)
       .default(CUSTOMER_OPTIONS_DEFAULT_LIMIT),
   })
-  .strict();
+  .strip();
 
 export const createCustomerSchema: z.ZodType<CreateCustomerInput> = z
   .object({
