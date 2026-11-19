@@ -281,7 +281,12 @@ export const listCustomersQuerySchema = z
 export const customerOptionsQuerySchema = z
   .object({
     search: z.string().max(255).optional(),
-    isActive: z.coerce.boolean().optional(),
+    isActive: z
+      .union([
+        z.boolean(),
+        z.enum(['true', 'false']).transform((val) => val === 'true'),
+      ])
+      .optional(),
     orderBy: z.enum(['name', 'createdDate']).optional(),
     limit: z.coerce
       .number()

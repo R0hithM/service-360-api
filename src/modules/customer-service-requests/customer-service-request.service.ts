@@ -114,10 +114,18 @@ export class CustomerServiceRequestService {
       let techName: string | null = null;
       if (input.technicianId) {
         const staff = await manager.getRepository(StaffMember).findOne({
-          where: { organizationId, staffMemberId: input.technicianId },
+          where: {
+            organizationId,
+            staffMemberId: input.technicianId,
+            isActive: true,
+            isDeleted: false,
+          },
         });
         if (!staff) {
-          throw new ApiError('ServiceRequest.create', 'Staff member / technician not found');
+          throw new ApiError(
+            'ServiceRequest.create',
+            'Staff member / technician not found, inactive, or deleted'
+          );
         }
         techName = staff.name;
       }
@@ -308,10 +316,18 @@ export class CustomerServiceRequestService {
     if (input.technicianId !== undefined) {
       if (input.technicianId) {
         const staff = await this.staffRepo.findOne({
-          where: { organizationId, staffMemberId: input.technicianId },
+          where: {
+            organizationId,
+            staffMemberId: input.technicianId,
+            isActive: true,
+            isDeleted: false,
+          },
         });
         if (!staff) {
-          throw new ApiError('ServiceRequest.update', 'Staff member / technician not found');
+          throw new ApiError(
+            'ServiceRequest.update',
+            'Staff member / technician not found, inactive, or deleted'
+          );
         }
         item.technicianId = input.technicianId;
         item.technicianName = input.technicianName || staff.name;
@@ -344,10 +360,18 @@ export class CustomerServiceRequestService {
     }
 
     const staff = await this.staffRepo.findOne({
-      where: { organizationId, staffMemberId: input.technicianId },
+      where: {
+        organizationId,
+        staffMemberId: input.technicianId,
+        isActive: true,
+        isDeleted: false,
+      },
     });
     if (!staff) {
-      throw new ApiError('ServiceRequest.assignTechnician', 'Staff member / technician not found');
+      throw new ApiError(
+        'ServiceRequest.assignTechnician',
+        'Staff member / technician not found, inactive, or deleted'
+      );
     }
     const techName = input.technicianName || staff.name;
 
