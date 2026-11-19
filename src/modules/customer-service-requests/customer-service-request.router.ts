@@ -44,9 +44,10 @@ customerServiceRequestsRouter.get(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { organizationId } = currentUser(res);
-      const { status, serviceType, customerId, search, page, limit } = req.query as {
+      const { status, serviceType, priority, customerId, search, page, limit } = req.query as {
         status?: string;
         serviceType?: string;
+        priority?: string;
         customerId?: string;
         search?: string;
         page?: number;
@@ -55,6 +56,7 @@ customerServiceRequestsRouter.get(
       const result = await controller.list(
         status,
         serviceType,
+        priority,
         customerId,
         search,
         page ? Number(page) : undefined,

@@ -36,6 +36,7 @@ export class CustomerServiceRequestController {
   public async list(
     @Query() status?: string,
     @Query() serviceType?: string,
+    @Query() priority?: string,
     @Query() customerId?: string,
     @Query() search?: string,
     @Query() page?: number,
@@ -45,6 +46,7 @@ export class CustomerServiceRequestController {
     return this.service.list(organizationId, {
       status,
       serviceType,
+      priority,
       customerId,
       search,
       page: page || 1,

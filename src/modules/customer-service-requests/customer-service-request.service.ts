@@ -112,6 +112,7 @@ export class CustomerServiceRequestService {
     opts: {
       status?: string;
       serviceType?: string;
+      priority?: string;
       customerId?: string;
       search?: string;
       page: number;
@@ -134,9 +135,13 @@ export class CustomerServiceRequestService {
       qb.andWhere('csr.service_type = :serviceType', { serviceType: opts.serviceType });
     }
 
+    if (opts.priority && opts.priority !== 'All') {
+      qb.andWhere('csr.priority = :priority', { priority: opts.priority });
+    }
+
     if (opts.search?.trim()) {
       qb.andWhere(
-        '(csr.request_number ILIKE :search OR csr.service_category ILIKE :search OR csr.technician_name ILIKE :search OR csr.complaint_remarks ILIKE :search)',
+        '(csr.request_number ILIKE :search OR csr.service_category ILIKE :search OR csr.technician_name ILIKE :search OR csr.complaint_remarks ILIKE :search OR csr.priority ILIKE :search)',
         { search: `%${opts.search.trim()}%` }
       );
     }

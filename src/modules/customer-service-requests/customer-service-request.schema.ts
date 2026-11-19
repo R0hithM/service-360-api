@@ -121,6 +121,7 @@ export const customerServiceRequestSchemas = {
   query: z.object({
     status: z.string().optional(),
     serviceType: z.string().optional(),
+    priority: z.string().optional(),
     customerId: z.string().optional(),
     search: z.string().optional(),
     page: z.coerce.number().int().min(1).optional().default(1),

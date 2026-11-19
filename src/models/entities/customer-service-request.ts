@@ -19,6 +19,7 @@ export type ServiceRequestPriority = 'Low' | 'Medium' | 'High' | 'Critical';
 @Index('idx_csr_product', ['organizationId', 'customerProductId'])
 @Index('idx_csr_status', ['organizationId', 'status'])
 @Index('idx_csr_scheduled', ['organizationId', 'scheduledDate'])
+@Index('idx_csr_priority', ['organizationId', 'priority'])
 @Index('idx_csr_technician', ['technicianId'])
 @Index('idx_csr_created', ['createdDate'])
 export class CustomerServiceRequest {
