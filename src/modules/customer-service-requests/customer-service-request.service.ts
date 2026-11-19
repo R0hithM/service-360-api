@@ -1,5 +1,5 @@
 import { Service } from 'typedi';
-import { In, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import {
@@ -21,9 +21,9 @@ import {
 } from './customer-service-request.schema';
 
 export const ALLOWED_STATUS_TRANSITIONS: Record<ServiceRequestStatus, ServiceRequestStatus[]> = {
-  Scheduled: ['Assigned', 'In Progress', 'Cancelled'],
-  Assigned: ['Scheduled', 'In Progress', 'Cancelled'],
-  'In Progress': ['Completed', 'Cancelled', 'Assigned'],
+  Scheduled: ['Assigned', 'Cancelled'],
+  Assigned: ['In Progress', 'Scheduled', 'Cancelled'],
+  'In Progress': ['Completed', 'Cancelled'],
   Completed: [], // Terminal state
   Cancelled: [], // Terminal state
 };
@@ -46,10 +46,11 @@ export class CustomerServiceRequestService {
     return dbConfig.getRepository(StaffMember);
   }
 
-  private async getNextRequestNumber(organizationId: string): Promise<string> {
-    const now = unixSeconds();
-    const manager = dbConfig.manager;
-
+  private async allocateNextRequestNumber(
+    manager: EntityManager,
+    organizationId: string,
+    now: number
+  ): Promise<string> {
     await manager
       .createQueryBuilder()
       .insert()
@@ -86,72 +87,74 @@ export class CustomerServiceRequestService {
     input: CreateServiceRequestInput,
     userId?: string | null
   ): Promise<CustomerServiceRequestDto> {
-    // 1. Validate Customer
-    const customer = await this.customerRepo.findOne({
-      where: { organizationId, customerId: input.customerId, isDeleted: false },
-    });
-    if (!customer) {
-      throw new ApiError('ServiceRequest.create', 'Customer not found or not in this organization');
-    }
-
-    // 2. Validate Customer Product & Verify Ownership Relationship
-    const product = await this.productRepo.findOne({
-      where: { organizationId, customerProductId: input.customerProductId, isDeleted: false },
-    });
-    if (!product) {
-      throw new ApiError('ServiceRequest.create', 'Customer product not found');
-    }
-    if (product.customerId !== input.customerId) {
-      throw new ApiError(
-        'ServiceRequest.create',
-        'Customer product does not belong to the specified customer'
-      );
-    }
-
-    // 3. Validate Technician & Resolve Name if technicianId provided
-    let techName: string | null = null;
-    if (input.technicianId) {
-      const staff = await this.staffRepo.findOne({
-        where: { organizationId, staffMemberId: input.technicianId },
+    return dbConfig.transaction(async (manager: EntityManager) => {
+      // 1. Validate Customer
+      const customer = await manager.getRepository(Customer).findOne({
+        where: { organizationId, customerId: input.customerId, isDeleted: false },
       });
-      if (!staff) {
-        throw new ApiError('ServiceRequest.create', 'Staff member / technician not found');
+      if (!customer) {
+        throw new ApiError('ServiceRequest.create', 'Customer not found or not in this organization');
       }
-      techName = staff.name;
-    }
 
-    // 4. Generate atomic, collision-resistant Request Number via database sequence
-    const now = unixSeconds();
-    const requestNumber = await this.getNextRequestNumber(organizationId);
+      // 2. Validate Customer Product & Verify Ownership Relationship
+      const product = await manager.getRepository(CustomerProduct).findOne({
+        where: { organizationId, customerProductId: input.customerProductId, isDeleted: false },
+      });
+      if (!product) {
+        throw new ApiError('ServiceRequest.create', 'Customer product not found');
+      }
+      if (product.customerId !== input.customerId) {
+        throw new ApiError(
+          'ServiceRequest.create',
+          'Customer product does not belong to the specified customer'
+        );
+      }
 
-    const initialStatus = input.technicianId ? 'Assigned' : 'Scheduled';
+      // 3. Validate Technician & Resolve Name if technicianId provided
+      let techName: string | null = null;
+      if (input.technicianId) {
+        const staff = await manager.getRepository(StaffMember).findOne({
+          where: { organizationId, staffMemberId: input.technicianId },
+        });
+        if (!staff) {
+          throw new ApiError('ServiceRequest.create', 'Staff member / technician not found');
+        }
+        techName = staff.name;
+      }
 
-    const entity = this.reqRepo.create({
-      organizationId,
-      requestNumber,
-      customerId: input.customerId,
-      customerProductId: input.customerProductId,
-      serviceCategory: input.serviceCategory,
-      serviceType: input.serviceType,
-      serviceLocation: input.serviceLocation,
-      scheduledDate: input.scheduledDate,
-      timeSlot: input.timeSlot,
-      priority: input.priority || 'Medium',
-      technicianId: input.technicianId || null,
-      technicianName: techName,
-      status: initialStatus,
-      complaintRemarks: input.complaintRemarks || null,
-      internalNotes: input.internalNotes || null,
-      isDeleted: false,
-      createdBy: userId || null,
-      updatedBy: userId || null,
-      createdDate: now,
-      updatedDate: now,
+      // 4. Allocate atomic sequence number inside the active transaction with pessimistic lock
+      const now = unixSeconds();
+      const requestNumber = await this.allocateNextRequestNumber(manager, organizationId, now);
+
+      const initialStatus = input.technicianId ? 'Assigned' : 'Scheduled';
+
+      const entity = manager.getRepository(CustomerServiceRequest).create({
+        organizationId,
+        requestNumber,
+        customerId: input.customerId,
+        customerProductId: input.customerProductId,
+        serviceCategory: input.serviceCategory,
+        serviceType: input.serviceType,
+        serviceLocation: input.serviceLocation,
+        scheduledDate: input.scheduledDate,
+        timeSlot: input.timeSlot,
+        priority: input.priority || 'Medium',
+        technicianId: input.technicianId || null,
+        technicianName: techName,
+        status: initialStatus,
+        complaintRemarks: input.complaintRemarks || null,
+        internalNotes: input.internalNotes || null,
+        isDeleted: false,
+        createdBy: userId || null,
+        updatedBy: userId || null,
+        createdDate: now,
+        updatedDate: now,
+      });
+
+      const saved = await manager.getRepository(CustomerServiceRequest).save(entity);
+
+      return this.toDto(saved, customer, product);
     });
-
-    const saved = await this.reqRepo.save(entity);
-
-    return this.toDto(saved, customer, product);
   }
 
   async list(

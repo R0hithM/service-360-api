@@ -47,6 +47,7 @@ export type CustomerListFilter = ListCustomersQuery & { organizationId: string }
 export interface CustomerOptionsQuery {
   /** Free-text search across name, code and phone. */
   search?: string;
+  isActive?: boolean;
   orderBy?: CustomerOptionOrderBy;
   /** Max rows returned (1–100, default 20). */
   limit: number;
