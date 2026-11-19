@@ -18,15 +18,10 @@ import {
   ListCustomerServiceRequestsResponseDto,
   UpdateServiceRequestInput,
   UpdateStatusInput,
+  ALLOWED_STATUS_TRANSITIONS,
 } from './customer-service-request.schema';
 
-export const ALLOWED_STATUS_TRANSITIONS: Record<ServiceRequestStatus, ServiceRequestStatus[]> = {
-  Scheduled: ['Assigned', 'Cancelled'],
-  Assigned: ['In Progress', 'Scheduled', 'Cancelled'],
-  'In Progress': ['Completed', 'Cancelled'],
-  Completed: [], // Terminal state
-  Cancelled: [], // Terminal state
-};
+export { ALLOWED_STATUS_TRANSITIONS };
 
 @Service()
 export class CustomerServiceRequestService {

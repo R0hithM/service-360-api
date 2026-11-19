@@ -152,3 +152,11 @@ export const customerServiceRequestSchemas = {
     customerId: z.string().uuid('Invalid customer ID format'),
   }),
 };
+
+export const ALLOWED_STATUS_TRANSITIONS: Record<ServiceRequestStatus, ServiceRequestStatus[]> = {
+  Scheduled: ['Assigned', 'Cancelled'],
+  Assigned: ['In Progress', 'Scheduled', 'Cancelled'],
+  'In Progress': ['Completed', 'Cancelled'],
+  Completed: [],
+  Cancelled: [],
+};

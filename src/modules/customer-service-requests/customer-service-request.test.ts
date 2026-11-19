@@ -1,7 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { customerServiceRequestSchemas } from './customer-service-request.schema';
-import { ALLOWED_STATUS_TRANSITIONS } from './customer-service-request.service';
+import {
+  customerServiceRequestSchemas,
+  ALLOWED_STATUS_TRANSITIONS,
+} from './customer-service-request.schema';
 import { customerOptionsQuerySchema } from '../customers/customers.schema';
 import type { ServiceRequestStatus } from '../../models/entities/customer-service-request';
 

@@ -10,6 +10,14 @@ jobs:
   test-and-build:
     name: Build & Test
     runs-on: ubuntu-latest
+    env:
+      NODE_ENV: test
+      JWT_SECRET: ci-dummy-jwt-secret-must-be-at-least-16-chars-long
+      DATABASE_HOST: localhost
+      DATABASE_PORT: 5432
+      DATABASE_USER: postgres
+      DATABASE_PASSWORD: postgres
+      DATABASE_NAME: service_360
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
