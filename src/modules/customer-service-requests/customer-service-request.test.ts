@@ -3,16 +3,17 @@ import assert from 'node:assert/strict';
 import {
   customerServiceRequestSchemas,
   ALLOWED_STATUS_TRANSITIONS,
+  isValidCalendarDate,
 } from './customer-service-request.schema';
 import { customerOptionsQuerySchema } from '../customers/customers.schema';
 import type { ServiceRequestStatus } from '../../models/entities/customer-service-request';
 
 describe('Customer Service Request Test Suite', () => {
-  describe('Zod Validation Schemas', () => {
-    const validUuid = '11111111-1111-4111-8111-111111111111';
-    const validProductUuid = '22222222-2222-4222-8222-222222222222';
-    const validTechUuid = '33333333-3333-4333-8333-333333333333';
+  const validUuid = '11111111-1111-4111-8111-111111111111';
+  const validProductUuid = '22222222-2222-4222-8222-222222222222';
+  const validTechUuid = '33333333-3333-4333-8333-333333333333';
 
+  describe('Zod Validation Schemas', () => {
     it('should validate a valid service request creation payload', () => {
       const payload = {
         customerId: validUuid,
@@ -53,24 +54,6 @@ describe('Customer Service Request Test Suite', () => {
       }
     });
 
-    it('should reject invalid scheduledDate format', () => {
-      const payload = {
-        customerId: validUuid,
-        customerProductId: validProductUuid,
-        serviceCategory: 'Installation',
-        serviceType: 'Paid Service',
-        serviceLocation: 'Indiranagar',
-        scheduledDate: '20-11-2026', // invalid DD-MM-YYYY format
-        timeSlot: 'Afternoon (13:00 - 16:00)',
-      };
-
-      const result = customerServiceRequestSchemas.create.safeParse(payload);
-      assert.equal(result.success, false);
-      if (!result.success) {
-        assert.ok(result.error.issues.some((i) => i.path[0] === 'scheduledDate'));
-      }
-    });
-
     it('should enforce UUID format for route parameters', () => {
       const validParam = customerServiceRequestSchemas.params.safeParse({ id: validUuid });
       assert.equal(validParam.success, true);
@@ -83,6 +66,85 @@ describe('Customer Service Request Test Suite', () => {
 
       const invalidCust = customerServiceRequestSchemas.customerParams.safeParse({ customerId: 'CUS-1001' });
       assert.equal(invalidCust.success, false);
+    });
+  });
+
+  describe('Strict Calendar Date Validation (Actual Calendar Values)', () => {
+    it('should accept real calendar dates in YYYY-MM-DD format', () => {
+      assert.strictEqual(isValidCalendarDate('2026-11-20'), true);
+      assert.strictEqual(isValidCalendarDate('2026-12-31'), true);
+      assert.strictEqual(isValidCalendarDate('2026-01-01'), true);
+      assert.strictEqual(isValidCalendarDate('2024-02-29'), true); // 2024 is a leap year
+    });
+
+    it('should reject non-existent calendar dates', () => {
+      assert.strictEqual(isValidCalendarDate('2026-02-29'), false); // 2026 is NOT a leap year
+      assert.strictEqual(isValidCalendarDate('2026-02-31'), false); // Feb 31 does not exist
+      assert.strictEqual(isValidCalendarDate('2026-04-31'), false); // April has 30 days
+      assert.strictEqual(isValidCalendarDate('2026-13-01'), false); // Month 13 does not exist
+      assert.strictEqual(isValidCalendarDate('2026-00-10'), false); // Month 0 does not exist
+      assert.strictEqual(isValidCalendarDate('not-a-date'), false);
+      assert.strictEqual(isValidCalendarDate('20-11-2026'), false);
+    });
+
+    it('should reject payload with impossible calendar date like 2026-02-30', () => {
+      const payload = {
+        customerId: validUuid,
+        customerProductId: validProductUuid,
+        serviceCategory: 'Installation',
+        serviceType: 'Paid Service',
+        serviceLocation: 'Indiranagar',
+        scheduledDate: '2026-02-30', // Feb 30 does not exist
+        timeSlot: 'Afternoon (13:00 - 16:00)',
+      };
+
+      const result = customerServiceRequestSchemas.create.safeParse(payload);
+      assert.strictEqual(result.success, false);
+    });
+  });
+
+  describe('Strict Query Parameters Validation (Enums & UUIDs)', () => {
+    it('should accept valid query parameters', () => {
+      const validQuery = {
+        status: 'Assigned',
+        serviceType: 'Warranty',
+        priority: 'High',
+        customerId: validUuid,
+        search: 'AC filter',
+        page: '2',
+        limit: '25',
+      };
+
+      const result = customerServiceRequestSchemas.query.safeParse(validQuery);
+      assert.strictEqual(result.success, true);
+      if (result.success) {
+        assert.strictEqual(result.data.status, 'Assigned');
+        assert.strictEqual(result.data.serviceType, 'Warranty');
+        assert.strictEqual(result.data.priority, 'High');
+        assert.strictEqual(result.data.customerId, validUuid);
+        assert.strictEqual(result.data.page, 2);
+        assert.strictEqual(result.data.limit, 25);
+      }
+    });
+
+    it('should reject arbitrary string for status', () => {
+      const result = customerServiceRequestSchemas.query.safeParse({ status: 'InvalidStatusString' });
+      assert.strictEqual(result.success, false);
+    });
+
+    it('should reject arbitrary string for serviceType', () => {
+      const result = customerServiceRequestSchemas.query.safeParse({ serviceType: 'FreeService' });
+      assert.strictEqual(result.success, false);
+    });
+
+    it('should reject arbitrary string for priority', () => {
+      const result = customerServiceRequestSchemas.query.safeParse({ priority: 'Urgent' });
+      assert.strictEqual(result.success, false);
+    });
+
+    it('should reject non-UUID string for customerId query', () => {
+      const result = customerServiceRequestSchemas.query.safeParse({ customerId: 'non-uuid-customer-123' });
+      assert.strictEqual(result.success, false);
     });
   });
 
@@ -247,12 +309,10 @@ describe('Customer Service Request Test Suite', () => {
 
   describe('Transactional Sequence Allocation & Concurrency', () => {
     it('should generate monotonic, collision-free numbers under concurrent allocation', async () => {
-      // Simulate atomic pessimistic row locking on organization_code_sequences
       let sequenceState = 10000;
       let lockHeld = false;
 
       const atomicAllocate = async (): Promise<string> => {
-        // Spin-wait simulation of pessimistic write lock
         while (lockHeld) {
           await new Promise((r) => setTimeout(r, 2));
         }
@@ -266,15 +326,12 @@ describe('Customer Service Request Test Suite', () => {
         }
       };
 
-      // 50 concurrent requests
       const promises = Array.from({ length: 50 }, () => atomicAllocate());
       const results = await Promise.all(promises);
 
-      // Verify all 50 generated numbers are completely unique
       const uniqueSet = new Set(results);
       assert.strictEqual(uniqueSet.size, 50);
 
-      // Verify format and range
       for (let i = 1; i <= 50; i++) {
         assert.ok(uniqueSet.has(`SR-${10000 + i}`));
       }

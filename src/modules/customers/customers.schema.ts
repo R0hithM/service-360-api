@@ -47,6 +47,12 @@ export type CustomerListFilter = ListCustomersQuery & { organizationId: string }
 export interface CustomerOptionsQuery {
   /** Free-text search across name, code and phone. */
   search?: string;
+  /**
+   * Filter customers by active lifecycle status:
+   * - `true`: Returns only customers with status = 'Active'.
+   * - `false`: Returns non-active customers (status IN ('Inactive', 'Blocked')).
+   * - `undefined` / omitted: Returns all non-deleted customers regardless of active status.
+   */
   isActive?: boolean;
   orderBy?: CustomerOptionOrderBy;
   /** Max rows returned (1–100, default 20). */

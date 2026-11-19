@@ -3609,7 +3609,7 @@ CREATE TABLE IF NOT EXISTS customer_service_requests (
     customer_id          UUID NOT NULL,
     customer_product_id  UUID NOT NULL,
     service_category     VARCHAR(100) NOT NULL, -- Configured service type from masters / service-types
-    service_type         VARCHAR(50) NOT NULL,  -- 'Warranty' | 'Out-of-Warranty' | 'AMC'
+    service_type         VARCHAR(50) NOT NULL,  -- 'Warranty' | 'Out-of-Warranty' | 'AMC' | 'Paid Service'
     service_location     TEXT NOT NULL,
     scheduled_date       VARCHAR(30) NOT NULL,  -- YYYY-MM-DD
     time_slot            VARCHAR(50) NOT NULL,  -- e.g. 'Afternoon (13:00 - 16:00)'

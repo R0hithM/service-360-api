@@ -347,39 +347,43 @@ export class CustomerServiceRequestService {
     input: AssignTechnicianInput,
     userId?: string | null
   ): Promise<CustomerServiceRequestDto> {
-    const item = await this.reqRepo.findOne({
-      where: { organizationId, serviceRequestId, isDeleted: false },
+    const savedId = await dbConfig.transaction(async (manager: EntityManager) => {
+      const item = await manager.getRepository(CustomerServiceRequest).findOne({
+        where: { organizationId, serviceRequestId, isDeleted: false },
+      });
+      if (!item) {
+        throw new ApiError('ServiceRequest.assignTechnician', 'Service request not found');
+      }
+
+      const staff = await manager.getRepository(StaffMember).findOne({
+        where: {
+          organizationId,
+          staffMemberId: input.technicianId,
+          isActive: true,
+          isDeleted: false,
+        },
+      });
+      if (!staff) {
+        throw new ApiError(
+          'ServiceRequest.assignTechnician',
+          'Staff member / technician not found, inactive, or deleted'
+        );
+      }
+      const techName = input.technicianName || staff.name;
+
+      item.technicianId = input.technicianId;
+      item.technicianName = techName;
+      if (item.status === 'Scheduled') {
+        item.status = 'Assigned';
+      }
+      item.updatedBy = userId || null;
+      item.updatedDate = unixSeconds();
+
+      const saved = await manager.getRepository(CustomerServiceRequest).save(item);
+      return saved.serviceRequestId;
     });
-    if (!item) {
-      throw new ApiError('ServiceRequest.assignTechnician', 'Service request not found');
-    }
 
-    const staff = await this.staffRepo.findOne({
-      where: {
-        organizationId,
-        staffMemberId: input.technicianId,
-        isActive: true,
-        isDeleted: false,
-      },
-    });
-    if (!staff) {
-      throw new ApiError(
-        'ServiceRequest.assignTechnician',
-        'Staff member / technician not found, inactive, or deleted'
-      );
-    }
-    const techName = input.technicianName || staff.name;
-
-    item.technicianId = input.technicianId;
-    item.technicianName = techName;
-    if (item.status === 'Scheduled') {
-      item.status = 'Assigned';
-    }
-    item.updatedBy = userId || null;
-    item.updatedDate = unixSeconds();
-
-    const saved = await this.reqRepo.save(item);
-    return this.getById(organizationId, saved.serviceRequestId);
+    return this.getById(organizationId, savedId);
   }
 
   async updateStatus(
@@ -388,41 +392,45 @@ export class CustomerServiceRequestService {
     input: UpdateStatusInput,
     userId?: string | null
   ): Promise<CustomerServiceRequestDto> {
-    const item = await this.reqRepo.findOne({
-      where: { organizationId, serviceRequestId, isDeleted: false },
-    });
-    if (!item) {
-      throw new ApiError('ServiceRequest.updateStatus', 'Service request not found');
-    }
-
-    if (item.status !== input.status) {
-      const allowed = ALLOWED_STATUS_TRANSITIONS[item.status] || [];
-      if (!allowed.includes(input.status)) {
-        throw new ApiError(
-          'ServiceRequest.updateStatus',
-          `Invalid status transition from '${item.status}' to '${input.status}'. Allowed transitions: ${allowed.length > 0 ? allowed.join(', ') : 'none (terminal state)'}`
-        );
+    const savedId = await dbConfig.transaction(async (manager: EntityManager) => {
+      const item = await manager.getRepository(CustomerServiceRequest).findOne({
+        where: { organizationId, serviceRequestId, isDeleted: false },
+      });
+      if (!item) {
+        throw new ApiError('ServiceRequest.updateStatus', 'Service request not found');
       }
-    }
 
-    const todayStr = new Date().toISOString().slice(0, 10);
-    item.status = input.status;
+      if (item.status !== input.status) {
+        const allowed = ALLOWED_STATUS_TRANSITIONS[item.status] || [];
+        if (!allowed.includes(input.status)) {
+          throw new ApiError(
+            'ServiceRequest.updateStatus',
+            `Invalid status transition from '${item.status}' to '${input.status}'. Allowed transitions: ${allowed.length > 0 ? allowed.join(', ') : 'none (terminal state)'}`
+          );
+        }
+      }
 
-    if (input.status === 'In Progress') {
-      item.startedDate = input.startedDate || todayStr;
-    } else if (input.status === 'Completed') {
-      item.completedDate = input.completedDate || todayStr;
-      item.completedBy = input.completedBy || item.technicianName || 'Technician';
-      if (input.completionNotes) item.completionNotes = input.completionNotes;
-    } else if (input.status === 'Cancelled') {
-      item.cancellationReason = input.cancellationReason || 'Cancelled by agent';
-    }
+      const todayStr = new Date().toISOString().slice(0, 10);
+      item.status = input.status;
 
-    item.updatedBy = userId || null;
-    item.updatedDate = unixSeconds();
+      if (input.status === 'In Progress') {
+        item.startedDate = input.startedDate || todayStr;
+      } else if (input.status === 'Completed') {
+        item.completedDate = input.completedDate || todayStr;
+        item.completedBy = input.completedBy || item.technicianName || 'Technician';
+        if (input.completionNotes) item.completionNotes = input.completionNotes;
+      } else if (input.status === 'Cancelled') {
+        item.cancellationReason = input.cancellationReason || 'Cancelled by agent';
+      }
 
-    const saved = await this.reqRepo.save(item);
-    return this.getById(organizationId, saved.serviceRequestId);
+      item.updatedBy = userId || null;
+      item.updatedDate = unixSeconds();
+
+      const saved = await manager.getRepository(CustomerServiceRequest).save(item);
+      return saved.serviceRequestId;
+    });
+
+    return this.getById(organizationId, savedId);
   }
 
   async softDelete(
@@ -430,19 +438,21 @@ export class CustomerServiceRequestService {
     serviceRequestId: string,
     userId?: string | null
   ): Promise<{ success: boolean }> {
-    const item = await this.reqRepo.findOne({
-      where: { organizationId, serviceRequestId, isDeleted: false },
+    return dbConfig.transaction(async (manager: EntityManager) => {
+      const item = await manager.getRepository(CustomerServiceRequest).findOne({
+        where: { organizationId, serviceRequestId, isDeleted: false },
+      });
+      if (!item) {
+        throw new ApiError('ServiceRequest.delete', 'Service request not found');
+      }
+
+      item.isDeleted = true;
+      item.updatedBy = userId || null;
+      item.updatedDate = unixSeconds();
+      await manager.getRepository(CustomerServiceRequest).save(item);
+
+      return { success: true };
     });
-    if (!item) {
-      throw new ApiError('ServiceRequest.delete', 'Service request not found');
-    }
-
-    item.isDeleted = true;
-    item.updatedBy = userId || null;
-    item.updatedDate = unixSeconds();
-    await this.reqRepo.save(item);
-
-    return { success: true };
   }
 
   private toDto(
