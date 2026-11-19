@@ -73,6 +73,7 @@ export class CustomerController {
     @Query() search?: string,
     @Query() orderBy?: CustomerOptionOrderBy,
     @Query() limit?: number,
+    @Query() isActive?: boolean,
     @Hidden() @Query() organizationId = '',
   ): Promise<CustomerOption[]> {
     return this.customerService.listOptions(
@@ -80,6 +81,7 @@ export class CustomerController {
       limit ?? CUSTOMER_OPTIONS_DEFAULT_LIMIT,
       search,
       orderBy,
+      isActive,
     );
   }
 

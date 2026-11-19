@@ -184,14 +184,24 @@ export class CustomerRepository {
     limit: number,
     search?: string,
     orderBy?: CustomerOptionOrderBy,
+    isActive?: boolean,
   ): Promise<Customer[]> {
     const qb = dbConfig
       .getRepository(Customer)
       .createQueryBuilder('c')
       .select(['c.customerId', 'c.code', 'c.name', 'c.phone'])
       .where('c.organizationId = :organizationId', { organizationId })
-      .andWhere('c.isDeleted = false')
-      .andWhere('c.status = :status', { status: 'Active' });
+      .andWhere('c.isDeleted = false');
+
+    if (isActive !== undefined) {
+      if (isActive) {
+        qb.andWhere('c.status = :status', { status: 'Active' });
+      } else {
+        qb.andWhere('c.status != :status', { status: 'Active' });
+      }
+    } else {
+      qb.andWhere('c.status = :status', { status: 'Active' });
+    }
 
     if (search) {
       qb.andWhere('(c.name ILIKE :search OR c.code ILIKE :search OR c.phone ILIKE :search)', {

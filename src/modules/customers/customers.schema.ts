@@ -47,6 +47,13 @@ export type CustomerListFilter = ListCustomersQuery & { organizationId: string }
 export interface CustomerOptionsQuery {
   /** Free-text search across name, code and phone. */
   search?: string;
+  /**
+   * Filter customers by active lifecycle status:
+   * - `true`: Returns only customers with status = 'Active'.
+   * - `false`: Returns non-active customers (status IN ('Inactive', 'Blocked')).
+   * - `undefined` / omitted: Returns all non-deleted customers regardless of active status.
+   */
+  isActive?: boolean;
   orderBy?: CustomerOptionOrderBy;
   /** Max rows returned (1–100, default 20). */
   limit: number;
@@ -280,6 +287,12 @@ export const listCustomersQuerySchema = z
 export const customerOptionsQuerySchema = z
   .object({
     search: z.string().max(255).optional(),
+    isActive: z
+      .union([
+        z.boolean(),
+        z.enum(['true', 'false']).transform((val) => val === 'true'),
+      ])
+      .optional(),
     orderBy: z.enum(['name', 'createdDate']).optional(),
     limit: z.coerce
       .number()
@@ -288,7 +301,7 @@ export const customerOptionsQuerySchema = z
       .max(PAGINATION.MAX_LIMIT)
       .default(CUSTOMER_OPTIONS_DEFAULT_LIMIT),
   })
-  .strict();
+  .strip();
 
 export const createCustomerSchema: z.ZodType<CreateCustomerInput> = z
   .object({

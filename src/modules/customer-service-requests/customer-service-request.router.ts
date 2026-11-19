@@ -1,0 +1,182 @@
+import { NextFunction, Request, Response, Router } from 'express';
+import { Container } from 'typedi';
+import { JwtPayload } from '../../middlewares/auth';
+import { validate } from '../../middlewares/validation';
+import { ApiError } from '../../models/api-error';
+import { CustomerServiceRequestController } from './customer-service-request.controller';
+import { customerServiceRequestSchemas } from './customer-service-request.schema';
+
+const controller = Container.get(CustomerServiceRequestController);
+const customerServiceRequestsRouter = Router();
+
+function currentUser(res: Response): JwtPayload {
+  return res.locals.user as JwtPayload;
+}
+
+function wrapError(scope: string, error: unknown): ApiError {
+  return new ApiError(scope, error instanceof Error ? error.message : String(error));
+}
+
+// POST /api/customer-service-requests - Create service request
+customerServiceRequestsRouter.post(
+  '/',
+  validate({ body: customerServiceRequestSchemas.create }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const result = await controller.create(req.body, organizationId, userId);
+      res.status(201).json({
+        success: true,
+        message: 'Service request created successfully',
+        data: result,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('CustomerServiceRequests.create', error));
+    }
+  }
+);
+
+// GET /api/customer-service-requests - List service requests
+customerServiceRequestsRouter.get(
+  '/',
+  validate({ query: customerServiceRequestSchemas.query }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const { status, serviceType, priority, customerId, search, page, limit } = req.query as {
+        status?: string;
+        serviceType?: string;
+        priority?: string;
+        customerId?: string;
+        search?: string;
+        page?: number;
+        limit?: number;
+      };
+      const result = await controller.list(
+        status,
+        serviceType,
+        priority,
+        customerId,
+        search,
+        page ? Number(page) : undefined,
+        limit ? Number(limit) : undefined,
+        organizationId
+      );
+      res.json(result);
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('CustomerServiceRequests.list', error));
+    }
+  }
+);
+
+// GET /api/customer-service-requests/customer/:customerId - Customer's service history
+customerServiceRequestsRouter.get(
+  '/customer/:customerId',
+  validate({ params: customerServiceRequestSchemas.customerParams }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const result = await controller.listByCustomer(req.params.customerId, organizationId);
+      res.json(result);
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('CustomerServiceRequests.listByCustomer', error));
+    }
+  }
+);
+
+// GET /api/customer-service-requests/:id - Single service request
+customerServiceRequestsRouter.get(
+  '/:id',
+  validate({ params: customerServiceRequestSchemas.params }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const result = await controller.getById(req.params.id, organizationId);
+      res.json(result);
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('CustomerServiceRequests.getById', error));
+    }
+  }
+);
+
+// PUT /api/customer-service-requests/:id - Update service request
+customerServiceRequestsRouter.put(
+  '/:id',
+  validate({ params: customerServiceRequestSchemas.params, body: customerServiceRequestSchemas.update }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const result = await controller.update(req.params.id, req.body, organizationId, userId);
+      res.json({
+        success: true,
+        message: 'Service request updated successfully',
+        data: result,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('CustomerServiceRequests.update', error));
+    }
+  }
+);
+
+// PUT /api/customer-service-requests/:id/assign - Assign technician
+customerServiceRequestsRouter.put(
+  '/:id/assign',
+  validate({ params: customerServiceRequestSchemas.params, body: customerServiceRequestSchemas.assignTechnician }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const result = await controller.assignTechnician(req.params.id, req.body, organizationId, userId);
+      res.json({
+        success: true,
+        message: 'Technician assigned successfully',
+        data: result,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('CustomerServiceRequests.assignTechnician', error));
+    }
+  }
+);
+
+// PUT /api/customer-service-requests/:id/status - Update lifecycle status
+customerServiceRequestsRouter.put(
+  '/:id/status',
+  validate({ params: customerServiceRequestSchemas.params, body: customerServiceRequestSchemas.updateStatus }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const result = await controller.updateStatus(req.params.id, req.body, organizationId, userId);
+      res.json({
+        success: true,
+        message: 'Service request status updated successfully',
+        data: result,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('CustomerServiceRequests.updateStatus', error));
+    }
+  }
+);
+
+// DELETE /api/customer-service-requests/:id - Soft-delete
+customerServiceRequestsRouter.delete(
+  '/:id',
+  validate({ params: customerServiceRequestSchemas.params }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const result = await controller.delete(req.params.id, organizationId, userId);
+      res.json(result);
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('CustomerServiceRequests.delete', error));
+    }
+  }
+);
+
+export default customerServiceRequestsRouter;

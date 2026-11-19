@@ -69,7 +69,13 @@ customersRouter.get(
       const { organizationId } = currentUser(res);
       const query = req.query as unknown as CustomerOptionsQuery;
       res.json(
-        await customerController.options(query.search, query.orderBy, query.limit, organizationId),
+        await customerController.options(
+          query.search,
+          query.orderBy,
+          query.limit,
+          query.isActive,
+          organizationId
+        ),
       );
     } catch (error: unknown) {
       if (error instanceof ApiError) {

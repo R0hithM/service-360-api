@@ -38,14 +38,15 @@ export class CustomerService {
     };
   }
 
-  /** Capped dropdown options (Active, non-deleted customers only). */
+  /** Capped dropdown options (Active, non-deleted customers only, with optional isActive filter). */
   async listOptions(
     organizationId: string,
     limit: number,
     search?: string,
     orderBy?: CustomerOptionOrderBy,
+    isActive?: boolean,
   ): Promise<CustomerOption[]> {
-    const rows = await this.customerRepository.listOptions(organizationId, limit, search, orderBy);
+    const rows = await this.customerRepository.listOptions(organizationId, limit, search, orderBy, isActive);
     return rows.map((customer) => ({
       id: customer.customerId,
       code: customer.code,
