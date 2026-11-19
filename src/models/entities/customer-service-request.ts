@@ -8,7 +8,7 @@ export type ServiceRequestStatus =
   | 'Completed'
   | 'Cancelled';
 
-export type ServiceRequestType = 'Warranty' | 'Out-of-Warranty' | 'AMC';
+export type ServiceRequestType = 'Warranty' | 'Out-of-Warranty' | 'AMC' | 'Paid Service';
 
 export type ServiceRequestPriority = 'Low' | 'Medium' | 'High' | 'Critical';
 

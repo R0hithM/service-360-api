@@ -94,7 +94,7 @@ export const customerServiceRequestSchemas = {
     customerId: z.string().uuid(),
     customerProductId: z.string().uuid(),
     serviceCategory: z.string().min(1, 'Service category is required'),
-    serviceType: z.enum(['Warranty', 'Out-of-Warranty', 'AMC']),
+    serviceType: z.enum(['Warranty', 'Out-of-Warranty', 'AMC', 'Paid Service']),
     serviceLocation: z.string().min(1, 'Service location is required'),
     scheduledDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Scheduled date must be YYYY-MM-DD'),
     timeSlot: z.string().min(1, 'Time slot is required'),
@@ -107,7 +107,7 @@ export const customerServiceRequestSchemas = {
 
   update: z.object({
     serviceCategory: z.string().min(1).optional(),
-    serviceType: z.enum(['Warranty', 'Out-of-Warranty', 'AMC']).optional(),
+    serviceType: z.enum(['Warranty', 'Out-of-Warranty', 'AMC', 'Paid Service']).optional(),
     serviceLocation: z.string().min(1).optional(),
     scheduledDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
     timeSlot: z.string().min(1).optional(),
