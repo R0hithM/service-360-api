@@ -106,7 +106,11 @@ export class ComplaintService {
 
       // 1. Validate Existing Customer if customerType === 'Existing'
       let customer: Customer | null = null;
-      if (input.customerType === 'Existing' && input.customerId) {
+      const effectiveCustomerType = input.customerType || 'Existing';
+      if (effectiveCustomerType === 'Existing') {
+        if (!input.customerId) {
+          throw new ApiError('Complaint.create', 'Customer not found or not in this organization');
+        }
         customer = await manager.getRepository(Customer).findOne({
           where: { organizationId, customerId: input.customerId, isDeleted: false },
         });
@@ -253,90 +257,120 @@ export class ComplaintService {
       // Handle Agent Assignment & Service Request Sync
       const isAgentChanging = input.assignedAgentId !== undefined;
       const newAgentId = isAgentChanging ? input.assignedAgentId : complaint.assignedAgentId;
-      const newAgentName = input.assignedAgentName !== undefined ? input.assignedAgentName : complaint.assignedAgentName;
       const newScheduledDate = input.scheduledDate !== undefined ? input.scheduledDate : complaint.scheduledDate;
       const newTimeSlot = input.timeSlot !== undefined ? input.timeSlot : complaint.timeSlot;
 
       let serviceRequestNumber: string | null = null;
 
-      if (newAgentId && newAgentId.trim() !== '') {
-        // Verify staff exists if agent changed
-        if (isAgentChanging && newAgentId !== complaint.assignedAgentId) {
-          const staff = await manager.getRepository(StaffMember).findOne({
-            where: { organizationId, staffMemberId: newAgentId, isDeleted: false },
+      // 1. Agent Removal: assignedAgentId explicitly set to null or empty
+      if (isAgentChanging && (!newAgentId || newAgentId.trim() === '')) {
+        complaint.assignedAgentId = null;
+        complaint.assignedAgentName = null;
+        changes.push('Assigned agent removed');
+
+        // Update linked service request if one exists
+        if (complaint.serviceRequestId) {
+          const existingSr = await manager.getRepository(CustomerServiceRequest).findOne({
+            where: { organizationId, serviceRequestId: complaint.serviceRequestId, isDeleted: false },
           });
-          if (staff && !input.assignedAgentName) {
-            complaint.assignedAgentName = staff.name.trim();
-          } else {
-            complaint.assignedAgentName = newAgentName;
-          }
-          complaint.assignedAgentId = newAgentId;
-          changes.push(`Assigned agent set to ${complaint.assignedAgentName || 'Agent'}`);
-        }
-
-        if (newScheduledDate !== complaint.scheduledDate) {
-          complaint.scheduledDate = newScheduledDate;
-          if (newScheduledDate) changes.push(`Scheduled date set to ${newScheduledDate}`);
-        }
-        if (newTimeSlot !== complaint.timeSlot) {
-          complaint.timeSlot = newTimeSlot;
-          if (newTimeSlot) changes.push(`Time slot set to ${newTimeSlot}`);
-        }
-
-        // Automatic Service Request Creation or Update for Existing Customer
-        if (complaint.customerType === 'Existing' && complaint.customerId) {
-          if (complaint.serviceRequestId) {
-            // Service request already exists: UPDATE EXISTING without creating duplicate
-            const existingSr = await manager.getRepository(CustomerServiceRequest).findOne({
-              where: { organizationId, serviceRequestId: complaint.serviceRequestId, isDeleted: false },
-            });
-
-            if (existingSr) {
-              serviceRequestNumber = existingSr.requestNumber;
-              existingSr.technicianId = complaint.assignedAgentId;
-              existingSr.technicianName = complaint.assignedAgentName;
-              if (complaint.scheduledDate) existingSr.scheduledDate = complaint.scheduledDate;
-              if (complaint.timeSlot) existingSr.timeSlot = complaint.timeSlot;
-              if (complaint.priority) existingSr.priority = complaint.priority;
-              existingSr.updatedDate = now;
-              existingSr.updatedBy = userId || null;
-              await manager.save(existingSr);
-              changes.push(`Updated linked Service Request ${existingSr.requestNumber}`);
+          if (existingSr) {
+            existingSr.technicianId = null;
+            existingSr.technicianName = null;
+            if (existingSr.status === 'Assigned') {
+              existingSr.status = 'Scheduled';
             }
-          } else {
-            // First time agent is assigned: CREATE LINKED SERVICE REQUEST (Customer Complaint wise - no product attached)
-            serviceRequestNumber = await this.allocateNextServiceRequestNumber(manager, organizationId, now);
-            const todayStr = new Date().toISOString().split('T')[0];
-            const scheduledDate = complaint.scheduledDate || todayStr;
-            const timeSlot = complaint.timeSlot || 'Morning (09:00 - 12:00)';
-
-            let sr = manager.getRepository(CustomerServiceRequest).create({
-              organizationId,
-              requestNumber: serviceRequestNumber,
-              customerId: complaint.customerId,
-              customerProductId: null,
-              serviceCategory: 'Customer Complaint',
-              serviceType: 'Paid Service',
-              serviceLocation: complaint.customerAddress || 'Customer Site',
-              scheduledDate,
-              timeSlot,
-              priority: complaint.priority || 'Medium',
-              technicianId: complaint.assignedAgentId,
-              technicianName: complaint.assignedAgentName || null,
-              status: 'Assigned',
-              complaintRemarks: `${complaint.subject}\n\n${complaint.remarks}`,
-              internalNotes: `Linked from Complaint ticket ${complaint.complaintNumber}`,
-              isDeleted: false,
-              createdBy: userId || null,
-              updatedBy: userId || null,
-              createdDate: now,
-              updatedDate: now,
-            });
-
-            sr = await manager.save(sr);
-            complaint.serviceRequestId = sr.serviceRequestId;
-            changes.push(`Created linked Service Request ${serviceRequestNumber}`);
+            existingSr.updatedDate = now;
+            existingSr.updatedBy = userId || null;
+            await manager.save(existingSr);
+            changes.push(`Updated linked Service Request ${existingSr.requestNumber}: unassigned technician`);
           }
+        }
+      } else if (isAgentChanging && newAgentId && newAgentId.trim() !== '') {
+        // 2. Agent Assignment / Reassignment / Same-agent update:
+        // Always validate staff member exists in this organization and is not deleted
+        const staff = await manager.getRepository(StaffMember).findOne({
+          where: { organizationId, staffMemberId: newAgentId.trim(), isDeleted: false },
+        });
+
+        if (!staff) {
+          throw new ApiError('Complaint.update', 'Assigned staff member not found');
+        }
+
+        const isDifferentAgent = complaint.assignedAgentId !== newAgentId.trim();
+        complaint.assignedAgentId = newAgentId.trim();
+        complaint.assignedAgentName = input.assignedAgentName?.trim() || staff.name.trim();
+
+        if (isDifferentAgent) {
+          changes.push(`Assigned agent set to ${complaint.assignedAgentName || 'Agent'}`);
+        } else {
+          changes.push(`Verified assigned agent ${complaint.assignedAgentName || 'Agent'}`);
+        }
+      }
+
+      // Schedule updates
+      if (newScheduledDate !== complaint.scheduledDate) {
+        complaint.scheduledDate = newScheduledDate;
+        if (newScheduledDate) changes.push(`Scheduled date set to ${newScheduledDate}`);
+      }
+      if (newTimeSlot !== complaint.timeSlot) {
+        complaint.timeSlot = newTimeSlot;
+        if (newTimeSlot) changes.push(`Time slot set to ${newTimeSlot}`);
+      }
+
+      // 3. Sync or Provision Linked Service Request for Existing Customer
+      if (complaint.customerType === 'Existing' && complaint.customerId && complaint.assignedAgentId) {
+        if (complaint.serviceRequestId) {
+          // Service request already exists: UPDATE EXISTING without creating duplicate
+          const existingSr = await manager.getRepository(CustomerServiceRequest).findOne({
+            where: { organizationId, serviceRequestId: complaint.serviceRequestId, isDeleted: false },
+          });
+
+          if (existingSr) {
+            serviceRequestNumber = existingSr.requestNumber;
+            existingSr.technicianId = complaint.assignedAgentId;
+            existingSr.technicianName = complaint.assignedAgentName;
+            if (complaint.scheduledDate) existingSr.scheduledDate = complaint.scheduledDate;
+            if (complaint.timeSlot) existingSr.timeSlot = complaint.timeSlot;
+            if (complaint.priority) existingSr.priority = complaint.priority;
+            if (existingSr.status === 'Scheduled') existingSr.status = 'Assigned';
+            existingSr.updatedDate = now;
+            existingSr.updatedBy = userId || null;
+            await manager.save(existingSr);
+            changes.push(`Updated linked Service Request ${existingSr.requestNumber}`);
+          }
+        } else {
+          // First time agent is assigned: CREATE LINKED SERVICE REQUEST (Customer Complaint wise - no product attached)
+          serviceRequestNumber = await this.allocateNextServiceRequestNumber(manager, organizationId, now);
+          const todayStr = new Date().toISOString().split('T')[0];
+          const scheduledDate = complaint.scheduledDate || todayStr;
+          const timeSlot = complaint.timeSlot || 'Morning (09:00 - 12:00)';
+
+          let sr = manager.getRepository(CustomerServiceRequest).create({
+            organizationId,
+            requestNumber: serviceRequestNumber,
+            customerId: complaint.customerId,
+            customerProductId: null,
+            serviceCategory: 'Customer Complaint',
+            serviceType: 'Paid Service',
+            serviceLocation: complaint.customerAddress || 'Customer Site',
+            scheduledDate,
+            timeSlot,
+            priority: complaint.priority || 'Medium',
+            technicianId: complaint.assignedAgentId,
+            technicianName: complaint.assignedAgentName || null,
+            status: 'Assigned',
+            complaintRemarks: `${complaint.subject}\n\n${complaint.remarks}`,
+            internalNotes: `Linked from Complaint ticket ${complaint.complaintNumber}`,
+            isDeleted: false,
+            createdBy: userId || null,
+            updatedBy: userId || null,
+            createdDate: now,
+            updatedDate: now,
+          });
+
+          sr = await manager.save(sr);
+          complaint.serviceRequestId = sr.serviceRequestId;
+          changes.push(`Created linked Service Request ${serviceRequestNumber}`);
         }
       }
 
@@ -344,6 +378,9 @@ export class ComplaintService {
       if (input.status && input.status !== complaint.status) {
         changes.push(`Status changed from ${complaint.status} to ${input.status}`);
         complaint.status = input.status;
+      } else if (!complaint.assignedAgentId && complaint.status === 'Assigned') {
+        complaint.status = 'Open';
+        changes.push('Status automatically shifted back to Open');
       } else if (complaint.status === 'Open' && complaint.assignedAgentId) {
         complaint.status = 'Assigned';
         changes.push('Status automatically shifted to Assigned');
