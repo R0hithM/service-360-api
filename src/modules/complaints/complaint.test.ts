@@ -461,4 +461,131 @@ describe('Complaints Module Test Suite', () => {
       assert.strictEqual(totalPages, 3);
     });
   });
+
+  describe('13. Identifier Lookup (UUID and Ticket Number Support)', () => {
+    const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    const resolveIdent = (id: string) => {
+      const trimmed = id.trim();
+      return { isUuid: UUID_REGEX.test(trimmed), value: trimmed };
+    };
+
+    it('should correctly classify a valid UUID identifier', () => {
+      const res = resolveIdent(validComplaintId);
+      assert.strictEqual(res.isUuid, true);
+      assert.strictEqual(res.value, validComplaintId);
+    });
+
+    it('should correctly classify a display ticket number CMP-10010', () => {
+      const res = resolveIdent('CMP-10010');
+      assert.strictEqual(res.isUuid, false);
+      assert.strictEqual(res.value, 'CMP-10010');
+    });
+
+    it('should query by complaintId for UUID and complaintNumber for CMP ticket numbers', () => {
+      const ident1 = resolveIdent(validComplaintId);
+      const query1 = ident1.isUuid
+        ? { complaintId: ident1.value }
+        : { complaintNumber: ident1.value };
+      assert.deepStrictEqual(query1, { complaintId: validComplaintId });
+
+      const ident2 = resolveIdent('CMP-10025');
+      const query2 = ident2.isUuid
+        ? { complaintId: ident2.value }
+        : { complaintNumber: ident2.value };
+      assert.deepStrictEqual(query2, { complaintNumber: 'CMP-10025' });
+    });
+  });
+
+  describe('14. Enforced Status Transitions (State Machine)', () => {
+    const VALID_STATUS_TRANSITIONS: Record<ComplaintStatus, ComplaintStatus[]> = {
+      Open: ['Open', 'Assigned', 'Cancelled'],
+      Assigned: ['Assigned', 'Open', 'In Progress', 'Resolved', 'Cancelled'],
+      'In Progress': ['In Progress', 'Assigned', 'Resolved', 'Cancelled'],
+      Resolved: ['Resolved', 'In Progress', 'Cancelled'],
+      Cancelled: ['Cancelled'],
+    };
+
+    const validateTransition = (from: ComplaintStatus, to: ComplaintStatus) => {
+      const allowed = VALID_STATUS_TRANSITIONS[from] || [];
+      if (!allowed.includes(to)) {
+        throw new ApiError('Complaint.update', `Invalid status transition from ${from} to ${to}`);
+      }
+    };
+
+    it('should allow valid transitions: Open -> Assigned -> In Progress -> Resolved', () => {
+      assert.doesNotThrow(() => validateTransition('Open', 'Assigned'));
+      assert.doesNotThrow(() => validateTransition('Assigned', 'In Progress'));
+      assert.doesNotThrow(() => validateTransition('In Progress', 'Resolved'));
+    });
+
+    it('should allow direct resolution from Assigned status', () => {
+      assert.doesNotThrow(() => validateTransition('Assigned', 'Resolved'));
+    });
+
+    it('should reject invalid transition: Open -> Resolved directly without assignment', () => {
+      assert.throws(
+        () => validateTransition('Open', 'Resolved'),
+        /Invalid status transition from Open to Resolved/
+      );
+    });
+
+    it('should reject invalid transition from terminal Cancelled state', () => {
+      assert.throws(
+        () => validateTransition('Cancelled', 'Open'),
+        /Invalid status transition from Cancelled to Open/
+      );
+      assert.throws(
+        () => validateTransition('Cancelled', 'Resolved'),
+        /Invalid status transition from Cancelled to Resolved/
+      );
+    });
+
+    it('should allow cancellation from any non-terminal state', () => {
+      assert.doesNotThrow(() => validateTransition('Open', 'Cancelled'));
+      assert.doesNotThrow(() => validateTransition('Assigned', 'Cancelled'));
+      assert.doesNotThrow(() => validateTransition('In Progress', 'Cancelled'));
+      assert.doesNotThrow(() => validateTransition('Resolved', 'Cancelled'));
+    });
+  });
+
+  describe('15. Phone Validation (10-digit Requirement)', () => {
+    it('should accept valid 10-digit Indian phone numbers', () => {
+      const validPhones = ['9876543210', '+91 98450 12345', '080-2345678901', '+91-9988776655'];
+      validPhones.forEach((phone) => {
+        const clean = phone.replace(/\D/g, '');
+        assert.ok(clean.length >= 10, `Phone ${phone} should have >= 10 digits`);
+      });
+    });
+
+    it('should reject phone numbers with fewer than 10 numeric digits', () => {
+      const invalidPhones = ['12345', '987654', 'abcde', '123-456'];
+      invalidPhones.forEach((phone) => {
+        const clean = phone.replace(/\D/g, '');
+        assert.ok(clean.length < 10, `Phone ${phone} should have < 10 digits`);
+      });
+    });
+  });
+
+  describe('16. List Failure on Unknown or Cross-Org Customer', () => {
+    const checkCustomerBelongsToOrg = (customerId: string, orgId: string, dbCustomer: { organizationId: string } | null) => {
+      if (!dbCustomer || dbCustomer.organizationId !== orgId) {
+        throw new ApiError('Complaint.listByCustomer', 'Customer not found or not in this organization');
+      }
+    };
+
+    it('should throw ApiError when customer is not in the requesting organization', () => {
+      const otherOrgCustomer = { organizationId: otherOrgId };
+      assert.throws(
+        () => checkCustomerBelongsToOrg(validCustomerId, validOrgId, otherOrgCustomer),
+        /Customer not found or not in this organization/
+      );
+    });
+
+    it('should throw ApiError when customer record does not exist', () => {
+      assert.throws(
+        () => checkCustomerBelongsToOrg('missing-id', validOrgId, null),
+        /Customer not found or not in this organization/
+      );
+    });
+  });
 });

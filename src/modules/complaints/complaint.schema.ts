@@ -86,7 +86,13 @@ export const complaintSchemas = {
     customerType: z.enum(['Existing', 'Guest']).optional().default('Existing'),
     customerId: z.string().uuid().nullable().optional(),
     customerName: z.string().min(1, 'Customer name is required'),
-    customerPhone: z.string().min(1, 'Customer phone is required'),
+    customerPhone: z
+      .string()
+      .min(10, 'Customer phone must be at least 10 characters')
+      .refine(
+        (val) => val.replace(/\D/g, '').length >= 10,
+        'Customer phone must contain at least 10 numeric digits'
+      ),
     customerEmail: z.string().email().nullable().optional(),
     customerAddress: z.string().nullable().optional(),
     subject: z.string().min(1, 'Subject / issue is required'),

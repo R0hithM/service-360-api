@@ -4,7 +4,6 @@ import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { Complaint, ComplaintPriority, ComplaintStatus } from '../../models/entities/complaint';
 import { Customer } from '../../models/entities/customer';
-import { CustomerProduct } from '../../models/entities/customer-product';
 import { CustomerServiceRequest } from '../../models/entities/customer-service-request';
 import { StaffMember } from '../../models/entities/staff-member';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
@@ -16,6 +15,31 @@ import {
   ListComplaintsResponseDto,
   UpdateComplaintInput,
 } from './complaint.schema';
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function resolveComplaintIdentifier(id: string): { isUuid: boolean; value: string } {
+  const trimmed = id.trim();
+  const isUuid = UUID_REGEX.test(trimmed);
+  return { isUuid, value: trimmed };
+}
+
+/**
+ * Valid state transitions for Complaint lifecycle:
+ * - Open: Newly raised. Can transition to Assigned (agent assigned) or Cancelled.
+ * - Assigned: Agent assigned. Can transition back to Open (agent unassigned), In Progress, Resolved, or Cancelled.
+ * - In Progress: Work underway. Can transition to Assigned, Resolved, or Cancelled.
+ * - Resolved: Completed. Can transition to In Progress (reopened) or Cancelled.
+ * - Cancelled: Terminal state.
+ */
+const VALID_STATUS_TRANSITIONS: Record<ComplaintStatus, ComplaintStatus[]> = {
+  Open: ['Open', 'Assigned', 'Cancelled'],
+  Assigned: ['Assigned', 'Open', 'In Progress', 'Resolved', 'Cancelled'],
+  'In Progress': ['In Progress', 'Assigned', 'Resolved', 'Cancelled'],
+  Resolved: ['Resolved', 'In Progress', 'Cancelled'],
+  Cancelled: ['Cancelled'],
+};
 
 @Service()
 export class ComplaintService {
@@ -104,28 +128,34 @@ export class ComplaintService {
       const now = unixSeconds();
       const nowDisplay = new Date().toISOString().replace('T', ' ').substring(0, 16);
 
-      // 1. Validate Existing Customer if customerType === 'Existing'
-      let customer: Customer | null = null;
+      // 1. Validate customer details
+      const cleanPhone = input.customerPhone.replace(/\D/g, '');
+      if (cleanPhone.length < 10) {
+        throw new ApiError('Complaint.create', 'Customer phone must contain at least 10 numeric digits');
+      }
+
       const effectiveCustomerType = input.customerType || 'Existing';
+      let customer: Customer | null = null;
+
       if (effectiveCustomerType === 'Existing') {
-        if (!input.customerId) {
-          throw new ApiError('Complaint.create', 'Customer not found or not in this organization');
+        if (!input.customerId || !input.customerId.trim()) {
+          throw new ApiError('Complaint.create', 'Customer ID is required for existing customer complaints');
         }
         customer = await manager.getRepository(Customer).findOne({
-          where: { organizationId, customerId: input.customerId, isDeleted: false },
+          where: { organizationId, customerId: input.customerId.trim(), isDeleted: false },
         });
         if (!customer) {
           throw new ApiError('Complaint.create', 'Customer not found or not in this organization');
         }
       }
 
-      // 2. Validate Assigned Staff Agent if specified
-      if (input.assignedAgentId) {
+      // 2. Validate Assigned Staff Agent if specified (prevent cross-organization assignment)
+      if (input.assignedAgentId && input.assignedAgentId.trim() !== '') {
         const staff = await manager.getRepository(StaffMember).findOne({
-          where: { organizationId, staffMemberId: input.assignedAgentId, isDeleted: false },
+          where: { organizationId, staffMemberId: input.assignedAgentId.trim(), isDeleted: false },
         });
         if (!staff) {
-          throw new ApiError('Complaint.create', 'Assigned staff member not found');
+          throw new ApiError('Complaint.create', 'Assigned staff member not found in this organization');
         }
         if (!input.assignedAgentName) {
           input.assignedAgentName = staff.name.trim();
@@ -150,7 +180,7 @@ export class ComplaintService {
       let serviceRequestNumber: string | null = null;
 
       const hasAgent = Boolean(input.assignedAgentId && input.assignedAgentId.trim() !== '');
-      if (hasAgent && input.customerType === 'Existing' && input.customerId) {
+      if (hasAgent && effectiveCustomerType === 'Existing' && input.customerId) {
         serviceRequestNumber = await this.allocateNextServiceRequestNumber(manager, organizationId, now);
         const todayStr = new Date().toISOString().split('T')[0];
         const scheduledDate = input.scheduledDate?.trim() || todayStr;
@@ -159,16 +189,16 @@ export class ComplaintService {
         let sr = manager.getRepository(CustomerServiceRequest).create({
           organizationId,
           requestNumber: serviceRequestNumber,
-          customerId: input.customerId,
+          customerId: input.customerId.trim(),
           customerProductId: null,
           serviceCategory: 'Customer Complaint',
           serviceType: 'Paid Service',
-          serviceLocation: input.customerAddress || customer?.address || 'Customer Site',
+          serviceLocation: input.customerAddress?.trim() || customer?.address || 'Customer Site',
           scheduledDate,
           timeSlot,
           priority: input.priority || 'Medium',
-          technicianId: input.assignedAgentId,
-          technicianName: input.assignedAgentName || null,
+          technicianId: input.assignedAgentId!.trim(),
+          technicianName: input.assignedAgentName?.trim() || null,
           status: 'Assigned',
           complaintRemarks: `${input.subject.trim()}\n\n${input.remarks.trim()}`,
           internalNotes: `Linked from Complaint ticket ${complaintNumber}`,
@@ -194,8 +224,8 @@ export class ComplaintService {
       const complaint = manager.getRepository(Complaint).create({
         organizationId,
         complaintNumber,
-        customerType: input.customerType || 'Existing',
-        customerId: input.customerType === 'Guest' ? null : (input.customerId || null),
+        customerType: effectiveCustomerType,
+        customerId: effectiveCustomerType === 'Guest' ? null : (input.customerId?.trim() || null),
         customerName: input.customerName.trim(),
         customerPhone: input.customerPhone.trim(),
         customerEmail: input.customerEmail?.trim() || null,
@@ -203,10 +233,10 @@ export class ComplaintService {
         subject: input.subject.trim(),
         priority: input.priority || 'Medium',
         status: complaintStatus,
-        assignedAgentId: input.assignedAgentId || null,
-        assignedAgentName: input.assignedAgentName || null,
-        scheduledDate: input.scheduledDate || null,
-        timeSlot: input.timeSlot || null,
+        assignedAgentId: input.assignedAgentId?.trim() || null,
+        assignedAgentName: input.assignedAgentName?.trim() || null,
+        scheduledDate: input.scheduledDate?.trim() || null,
+        timeSlot: input.timeSlot?.trim() || null,
         remarks: input.remarks.trim(),
         serviceRequestId,
         history: initialHistory,
@@ -224,7 +254,7 @@ export class ComplaintService {
 
   async update(
     organizationId: string,
-    complaintId: string,
+    complaintIdOrNumber: string,
     input: UpdateComplaintInput,
     userId?: string | null
   ): Promise<ComplaintDto> {
@@ -232,8 +262,12 @@ export class ComplaintService {
       const now = unixSeconds();
       const nowDisplay = new Date().toISOString().replace('T', ' ').substring(0, 16);
 
+      // Support lookup by UUID or CMP-xxxx ticket number
+      const ident = resolveComplaintIdentifier(complaintIdOrNumber);
       const complaint = await manager.getRepository(Complaint).findOne({
-        where: { organizationId, complaintId, isDeleted: false },
+        where: ident.isUuid
+          ? { organizationId, complaintId: ident.value, isDeleted: false }
+          : { organizationId, complaintNumber: ident.value, isDeleted: false },
       });
 
       if (!complaint) {
@@ -241,6 +275,20 @@ export class ComplaintService {
       }
 
       const changes: string[] = [];
+
+      // Validate & enforce status transition rules
+      if (input.status && input.status !== complaint.status) {
+        const allowedTransitions = VALID_STATUS_TRANSITIONS[complaint.status] || [];
+        if (!allowedTransitions.includes(input.status)) {
+          throw new ApiError(
+            'Complaint.update',
+            `Invalid status transition from ${complaint.status} to ${input.status}. Allowed transitions: ${allowedTransitions.join(', ') || 'None'}`
+          );
+        }
+        changes.push(`Status changed from ${complaint.status} to ${input.status}`);
+        complaint.status = input.status;
+      }
+
       if (input.subject && input.subject.trim() !== complaint.subject) {
         complaint.subject = input.subject.trim();
         changes.push('Subject updated');
@@ -266,7 +314,10 @@ export class ComplaintService {
       if (isAgentChanging && (!newAgentId || newAgentId.trim() === '')) {
         complaint.assignedAgentId = null;
         complaint.assignedAgentName = null;
-        changes.push('Assigned agent removed');
+        if (complaint.status === 'Assigned') {
+          complaint.status = 'Open';
+        }
+        changes.push('Assigned agent removed; complaint status reverted to Open');
 
         // Update linked service request if one exists
         if (complaint.serviceRequestId) {
@@ -286,24 +337,27 @@ export class ComplaintService {
           }
         }
       } else if (isAgentChanging && newAgentId && newAgentId.trim() !== '') {
-        // 2. Agent Assignment / Reassignment / Same-agent update:
-        // Always validate staff member exists in this organization and is not deleted
+        // 2. Agent Assignment / Reassignment: Validate staff member exists in this organization
         const staff = await manager.getRepository(StaffMember).findOne({
           where: { organizationId, staffMemberId: newAgentId.trim(), isDeleted: false },
         });
 
         if (!staff) {
-          throw new ApiError('Complaint.update', 'Assigned staff member not found');
+          throw new ApiError('Complaint.update', 'Assigned staff member not found in this organization');
         }
 
         const isDifferentAgent = complaint.assignedAgentId !== newAgentId.trim();
         complaint.assignedAgentId = newAgentId.trim();
         complaint.assignedAgentName = input.assignedAgentName?.trim() || staff.name.trim();
 
+        if (complaint.status === 'Open') {
+          complaint.status = 'Assigned';
+        }
+
         if (isDifferentAgent) {
-          changes.push(`Assigned agent set to ${complaint.assignedAgentName || 'Agent'}`);
+          changes.push(`Assigned agent set to ${complaint.assignedAgentName}`);
         } else {
-          changes.push(`Verified assigned agent ${complaint.assignedAgentName || 'Agent'}`);
+          changes.push(`Verified assigned agent ${complaint.assignedAgentName}`);
         }
       }
 
@@ -339,7 +393,7 @@ export class ComplaintService {
             changes.push(`Updated linked Service Request ${existingSr.requestNumber}`);
           }
         } else {
-          // First time agent is assigned: CREATE LINKED SERVICE REQUEST (Customer Complaint wise - no product attached)
+          // First time agent is assigned: CREATE LINKED SERVICE REQUEST atomically
           serviceRequestNumber = await this.allocateNextServiceRequestNumber(manager, organizationId, now);
           const todayStr = new Date().toISOString().split('T')[0];
           const scheduledDate = complaint.scheduledDate || todayStr;
@@ -374,18 +428,6 @@ export class ComplaintService {
         }
       }
 
-      // Status updates
-      if (input.status && input.status !== complaint.status) {
-        changes.push(`Status changed from ${complaint.status} to ${input.status}`);
-        complaint.status = input.status;
-      } else if (!complaint.assignedAgentId && complaint.status === 'Assigned') {
-        complaint.status = 'Open';
-        changes.push('Status automatically shifted back to Open');
-      } else if (complaint.status === 'Open' && complaint.assignedAgentId) {
-        complaint.status = 'Assigned';
-        changes.push('Status automatically shifted to Assigned');
-      }
-
       // Append to history log
       const logNote =
         input.logNote ||
@@ -417,6 +459,19 @@ export class ComplaintService {
   }
 
   async list(organizationId: string, query: ListComplaintsQuery): Promise<ListComplaintsResponseDto> {
+    if (!organizationId || !UUID_REGEX.test(organizationId)) {
+      throw new ApiError('Complaint.list', 'Valid organization ID is required');
+    }
+
+    if (query.customerId) {
+      const customer = await dbConfig.getRepository(Customer).findOne({
+        where: { organizationId, customerId: query.customerId, isDeleted: false },
+      });
+      if (!customer) {
+        throw new ApiError('Complaint.list', 'Customer not found in this organization');
+      }
+    }
+
     const page = Math.max(1, query.page || 1);
     const limit = Math.min(100, Math.max(1, query.limit || 50));
     const skip = (page - 1) * limit;
@@ -479,6 +534,21 @@ export class ComplaintService {
   }
 
   async listByCustomer(organizationId: string, customerId: string): Promise<ComplaintDto[]> {
+    if (!organizationId || !UUID_REGEX.test(organizationId)) {
+      throw new ApiError('Complaint.listByCustomer', 'Valid organization ID is required');
+    }
+    if (!customerId || !UUID_REGEX.test(customerId)) {
+      throw new ApiError('Complaint.listByCustomer', 'Valid customer ID is required');
+    }
+
+    // Validate customer belongs to organization
+    const customer = await dbConfig.getRepository(Customer).findOne({
+      where: { organizationId, customerId, isDeleted: false },
+    });
+    if (!customer) {
+      throw new ApiError('Complaint.listByCustomer', 'Customer not found or not in this organization');
+    }
+
     const qb = this.complaintRepo
       .createQueryBuilder('c')
       .leftJoin(CustomerServiceRequest, 'sr', 'sr.service_request_id = c.service_request_id')
@@ -495,14 +565,21 @@ export class ComplaintService {
     });
   }
 
-  async getById(organizationId: string, complaintId: string): Promise<ComplaintDto> {
+  async getById(organizationId: string, complaintIdOrNumber: string): Promise<ComplaintDto> {
+    const ident = resolveComplaintIdentifier(complaintIdOrNumber);
+
     const qb = this.complaintRepo
       .createQueryBuilder('c')
       .leftJoin(CustomerServiceRequest, 'sr', 'sr.service_request_id = c.service_request_id')
       .addSelect('sr.request_number', 'serviceRequestNumber')
       .where('c.organization_id = :organizationId', { organizationId })
-      .andWhere('c.complaint_id = :complaintId', { complaintId })
       .andWhere('c.is_deleted = false');
+
+    if (ident.isUuid) {
+      qb.andWhere('c.complaint_id = :val', { val: ident.value });
+    } else {
+      qb.andWhere('c.complaint_number = :val', { val: ident.value });
+    }
 
     const rawAndEntities = await qb.getRawAndEntities();
     if (!rawAndEntities.entities[0]) {
@@ -512,17 +589,50 @@ export class ComplaintService {
     return this.toDto(rawAndEntities.entities[0], rawAndEntities.raw[0]?.serviceRequestNumber || null);
   }
 
-  async delete(organizationId: string, complaintId: string, userId?: string | null): Promise<void> {
-    const complaint = await this.complaintRepo.findOne({
-      where: { organizationId, complaintId, isDeleted: false },
+  async delete(organizationId: string, complaintIdOrNumber: string, userId?: string | null): Promise<void> {
+    return dbConfig.transaction(async (manager: EntityManager) => {
+      const now = unixSeconds();
+      const nowDisplay = new Date().toISOString().replace('T', ' ').substring(0, 16);
+
+      const ident = resolveComplaintIdentifier(complaintIdOrNumber);
+      const complaint = await manager.getRepository(Complaint).findOne({
+        where: ident.isUuid
+          ? { organizationId, complaintId: ident.value, isDeleted: false }
+          : { organizationId, complaintNumber: ident.value, isDeleted: false },
+      });
+
+      if (!complaint) {
+        throw new ApiError('Complaint.delete', 'Complaint ticket not found');
+      }
+
+      complaint.isDeleted = true;
+      complaint.status = 'Cancelled';
+      complaint.history = [
+        ...(complaint.history || []),
+        {
+          status: 'Cancelled',
+          note: 'Complaint ticket soft-deleted and closed',
+          date: nowDisplay,
+        },
+      ];
+      complaint.updatedDate = now;
+      complaint.updatedBy = userId || null;
+      await manager.save(complaint);
+
+      // If linked service request exists, update status to Cancelled as well
+      if (complaint.serviceRequestId) {
+        const sr = await manager.getRepository(CustomerServiceRequest).findOne({
+          where: { organizationId, serviceRequestId: complaint.serviceRequestId, isDeleted: false },
+        });
+        if (sr) {
+          sr.status = 'Cancelled';
+          sr.internalNotes = `${sr.internalNotes || ''}\nCancelled due to deletion of linked complaint ticket ${complaint.complaintNumber}`.trim();
+          sr.updatedDate = now;
+          sr.updatedBy = userId || null;
+          await manager.save(sr);
+        }
+      }
     });
-    if (!complaint) {
-      throw new ApiError('Complaint.delete', 'Complaint not found');
-    }
-    complaint.isDeleted = true;
-    complaint.updatedDate = unixSeconds();
-    complaint.updatedBy = userId || null;
-    await this.complaintRepo.save(complaint);
   }
 
   private toDto(c: Complaint, serviceRequestNumber?: string | null): ComplaintDto {
