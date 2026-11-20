@@ -12,7 +12,7 @@ export interface CustomerServiceRequestDto {
   customerId: string;
   customerName?: string;
   customerPhone?: string | null;
-  customerProductId: string;
+  customerProductId?: string | null;
   productName?: string;
   brand?: string | null;
   modelName?: string | null;
@@ -49,7 +49,7 @@ export interface ListCustomerServiceRequestsResponseDto {
 
 export interface CreateServiceRequestInput {
   customerId: string;
-  customerProductId: string;
+  customerProductId?: string | null;
   serviceCategory: string;
   serviceType: ServiceRequestType;
   serviceLocation: string;
@@ -109,7 +109,7 @@ export const isValidCalendarDate = (dateStr: string): boolean => {
 export const customerServiceRequestSchemas = {
   create: z.object({
     customerId: z.string().uuid(),
-    customerProductId: z.string().uuid(),
+    customerProductId: z.string().uuid().optional().nullable(),
     serviceCategory: z.string().min(1, 'Service category is required'),
     serviceType: z.enum(['Warranty', 'Out-of-Warranty', 'AMC', 'Paid Service']),
     serviceLocation: z.string().min(1, 'Service location is required'),

@@ -3558,7 +3558,7 @@ CREATE TABLE IF NOT EXISTS amc_service_visits (
     organization_id      UUID NOT NULL,
     amc_contract_id      UUID NOT NULL,
     customer_id          UUID NOT NULL,
-    customer_product_id  UUID NOT NULL,
+    customer_product_id  UUID,
     visit_number         VARCHAR(30) NOT NULL,
     sequence_number      INT NOT NULL,
     service_type         VARCHAR(50) NOT NULL DEFAULT 'AMC Routine Service',
@@ -3607,7 +3607,7 @@ CREATE TABLE IF NOT EXISTS customer_service_requests (
     organization_id      UUID NOT NULL,
     request_number       VARCHAR(50) NOT NULL, -- e.g. 'SR-10201'
     customer_id          UUID NOT NULL,
-    customer_product_id  UUID NOT NULL,
+    customer_product_id  UUID,
     service_category     VARCHAR(100) NOT NULL, -- Configured service type from masters / service-types
     service_type         VARCHAR(50) NOT NULL,  -- 'Warranty' | 'Out-of-Warranty' | 'AMC' | 'Paid Service'
     service_location     TEXT NOT NULL,
@@ -3635,13 +3635,14 @@ CREATE TABLE IF NOT EXISTS customer_service_requests (
     CONSTRAINT fk_csr_customer FOREIGN KEY (customer_id)
         REFERENCES customers (customer_id) ON DELETE CASCADE,
     CONSTRAINT fk_csr_customer_product FOREIGN KEY (customer_product_id)
-        REFERENCES customer_products (customer_product_id) ON DELETE CASCADE,
+        REFERENCES customer_products (customer_product_id) ON DELETE SET NULL,
     CONSTRAINT fk_csr_technician FOREIGN KEY (technician_id)
         REFERENCES staff_members (staff_member_id) ON DELETE SET NULL
 );
 
 -- Safe Migration for Existing Deployments
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS priority VARCHAR(30) NOT NULL DEFAULT 'Medium';
+ALTER TABLE customer_service_requests ALTER COLUMN customer_product_id DROP NOT NULL;
 
 -- Performance & Multi-Tenant Query Indexes
 CREATE INDEX IF NOT EXISTS idx_csr_org ON customer_service_requests (organization_id);
@@ -3654,3 +3655,59 @@ CREATE INDEX IF NOT EXISTS idx_csr_scheduled ON customer_service_requests (organ
 CREATE INDEX IF NOT EXISTS idx_csr_technician ON customer_service_requests (technician_id);
 CREATE INDEX IF NOT EXISTS idx_csr_created ON customer_service_requests (created_date DESC);
 
+
+-- ---------------------------------------------------------------------------
+-- complaints (Customer Support, Field Service Scheduling & Ticketing)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS complaints (
+    complaint_id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id      UUID NOT NULL,
+    complaint_number     VARCHAR(50) NOT NULL, -- e.g. 'CMP-10001'
+    customer_type        VARCHAR(20) NOT NULL DEFAULT 'Existing', -- 'Existing' | 'Guest'
+    customer_id          UUID,                 -- NULL for Guest customers
+    customer_name        VARCHAR(150) NOT NULL,
+    customer_phone       VARCHAR(50) NOT NULL,
+    customer_email       VARCHAR(150),
+    customer_address     TEXT,
+    subject              TEXT NOT NULL,
+    priority             VARCHAR(30) NOT NULL DEFAULT 'Medium', -- 'Low' | 'Medium' | 'High' | 'Critical'
+    status               VARCHAR(50) NOT NULL DEFAULT 'Open',   -- 'Open' | 'Assigned' | 'In Progress' | 'Resolved' | 'Cancelled'
+    assigned_agent_id    UUID,                 -- references staff_members(staff_member_id)
+    assigned_agent_name  VARCHAR(150),
+    scheduled_date       VARCHAR(30),
+    time_slot            VARCHAR(50),
+    remarks              TEXT NOT NULL,
+    service_request_id   UUID,                 -- references customer_service_requests(service_request_id)
+    history              JSONB NOT NULL DEFAULT '[]'::jsonb,
+    is_deleted           BOOLEAN NOT NULL DEFAULT FALSE,
+    created_by           UUID,
+    updated_by           UUID,
+    created_date         BIGINT NOT NULL,
+    updated_date         BIGINT NOT NULL,
+
+    CONSTRAINT fk_complaints_org FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_complaints_customer FOREIGN KEY (customer_id)
+        REFERENCES customers (customer_id) ON DELETE SET NULL,
+    CONSTRAINT fk_complaints_technician FOREIGN KEY (assigned_agent_id)
+        REFERENCES staff_members (staff_member_id) ON DELETE SET NULL,
+    CONSTRAINT fk_complaints_sr FOREIGN KEY (service_request_id)
+        REFERENCES customer_service_requests (service_request_id) ON DELETE SET NULL
+);
+
+-- Safe Migration for Existing Deployments
+ALTER TABLE complaints ADD COLUMN IF NOT EXISTS customer_type VARCHAR(20) NOT NULL DEFAULT 'Existing';
+ALTER TABLE complaints ADD COLUMN IF NOT EXISTS scheduled_date VARCHAR(30);
+ALTER TABLE complaints ADD COLUMN IF NOT EXISTS time_slot VARCHAR(50);
+ALTER TABLE complaints ADD COLUMN IF NOT EXISTS service_request_id UUID;
+ALTER TABLE complaints ADD COLUMN IF NOT EXISTS history JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+-- Performance & Multi-Tenant Query Indexes
+CREATE INDEX IF NOT EXISTS idx_complaints_org ON complaints (organization_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_complaints_org_num ON complaints (organization_id, complaint_number);
+CREATE INDEX IF NOT EXISTS idx_complaints_customer ON complaints (organization_id, customer_id);
+CREATE INDEX IF NOT EXISTS idx_complaints_status ON complaints (organization_id, status);
+CREATE INDEX IF NOT EXISTS idx_complaints_priority ON complaints (organization_id, priority);
+CREATE INDEX IF NOT EXISTS idx_complaints_cust_type ON complaints (organization_id, customer_type);
+CREATE INDEX IF NOT EXISTS idx_complaints_sr ON complaints (service_request_id);
+CREATE INDEX IF NOT EXISTS idx_complaints_created ON complaints (created_date DESC);

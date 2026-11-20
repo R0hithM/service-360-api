@@ -41,6 +41,7 @@ import { ExchangeTransaction } from '../models/entities/exchange-transaction';
 import { CustomerAmcContract } from '../models/entities/customer-amc-contract';
 import { AmcServiceVisit } from '../models/entities/amc-service-visit';
 import { CustomerServiceRequest } from '../models/entities/customer-service-request';
+import { Complaint } from '../models/entities/complaint';
 import {
   Brand,
   Color,
@@ -151,6 +152,7 @@ export const dbConfig = new DataSource({
     CustomerAmcContract,
     AmcServiceVisit,
     CustomerServiceRequest,
+    Complaint,
   ],
   logging: false,
 });
@@ -243,7 +245,7 @@ export async function initializeDatabase(): Promise<DataSource> {
           organization_id      UUID NOT NULL,
           request_number       VARCHAR(50) NOT NULL,
           customer_id          UUID NOT NULL,
-          customer_product_id  UUID NOT NULL,
+          customer_product_id  UUID,
           service_category     VARCHAR(100) NOT NULL,
           service_type         VARCHAR(50) NOT NULL,
           service_location     TEXT NOT NULL,
@@ -271,12 +273,13 @@ export async function initializeDatabase(): Promise<DataSource> {
           CONSTRAINT fk_csr_customer FOREIGN KEY (customer_id)
               REFERENCES customers (customer_id) ON DELETE CASCADE,
           CONSTRAINT fk_csr_customer_product FOREIGN KEY (customer_product_id)
-              REFERENCES customer_products (customer_product_id) ON DELETE CASCADE,
+              REFERENCES customer_products (customer_product_id) ON DELETE SET NULL,
           CONSTRAINT fk_csr_technician FOREIGN KEY (technician_id)
               REFERENCES staff_members (staff_member_id) ON DELETE SET NULL
       );
 
       ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS priority VARCHAR(30) NOT NULL DEFAULT 'Medium';
+ALTER TABLE customer_service_requests ALTER COLUMN customer_product_id DROP NOT NULL;
 
       CREATE INDEX IF NOT EXISTS idx_csr_org ON customer_service_requests (organization_id);
       CREATE UNIQUE INDEX IF NOT EXISTS uq_csr_org_reqno ON customer_service_requests (organization_id, request_number);
@@ -287,9 +290,54 @@ export async function initializeDatabase(): Promise<DataSource> {
       CREATE INDEX IF NOT EXISTS idx_csr_scheduled ON customer_service_requests (organization_id, scheduled_date);
       CREATE INDEX IF NOT EXISTS idx_csr_technician ON customer_service_requests (technician_id);
       CREATE INDEX IF NOT EXISTS idx_csr_created ON customer_service_requests (created_date DESC);
+
+      CREATE TABLE IF NOT EXISTS complaints (
+          complaint_id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          organization_id      UUID NOT NULL,
+          complaint_number     VARCHAR(50) NOT NULL,
+          customer_type        VARCHAR(20) NOT NULL DEFAULT 'Existing',
+          customer_id          UUID,
+          customer_name        VARCHAR(150) NOT NULL,
+          customer_phone       VARCHAR(50) NOT NULL,
+          customer_email       VARCHAR(150),
+          customer_address     TEXT,
+          subject              TEXT NOT NULL,
+          priority             VARCHAR(30) NOT NULL DEFAULT 'Medium',
+          status               VARCHAR(50) NOT NULL DEFAULT 'Open',
+          assigned_agent_id    UUID,
+          assigned_agent_name  VARCHAR(150),
+          scheduled_date       VARCHAR(30),
+          time_slot            VARCHAR(50),
+          remarks              TEXT NOT NULL,
+          service_request_id   UUID,
+          history              JSONB NOT NULL DEFAULT '[]'::jsonb,
+          is_deleted           BOOLEAN NOT NULL DEFAULT FALSE,
+          created_by           UUID,
+          updated_by           UUID,
+          created_date         BIGINT NOT NULL,
+          updated_date         BIGINT NOT NULL,
+
+          CONSTRAINT fk_complaints_org FOREIGN KEY (organization_id)
+              REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+          CONSTRAINT fk_complaints_customer FOREIGN KEY (customer_id)
+              REFERENCES customers (customer_id) ON DELETE SET NULL,
+          CONSTRAINT fk_complaints_technician FOREIGN KEY (assigned_agent_id)
+              REFERENCES staff_members (staff_member_id) ON DELETE SET NULL,
+          CONSTRAINT fk_complaints_sr FOREIGN KEY (service_request_id)
+              REFERENCES customer_service_requests (service_request_id) ON DELETE SET NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_complaints_org ON complaints (organization_id);
+      CREATE UNIQUE INDEX IF NOT EXISTS uq_complaints_org_num ON complaints (organization_id, complaint_number);
+      CREATE INDEX IF NOT EXISTS idx_complaints_customer ON complaints (organization_id, customer_id);
+      CREATE INDEX IF NOT EXISTS idx_complaints_status ON complaints (organization_id, status);
+      CREATE INDEX IF NOT EXISTS idx_complaints_priority ON complaints (organization_id, priority);
+      CREATE INDEX IF NOT EXISTS idx_complaints_cust_type ON complaints (organization_id, customer_type);
+      CREATE INDEX IF NOT EXISTS idx_complaints_sr ON complaints (service_request_id);
+      CREATE INDEX IF NOT EXISTS idx_complaints_created ON complaints (created_date DESC);
     `);
   } catch (schemaErr) {
-    console.warn('AMC / Service Requests schema bootstrap check:', schemaErr);
+    console.warn('AMC / Service Requests / Complaints schema bootstrap check:', schemaErr);
   }
 
   return dbConfig;
