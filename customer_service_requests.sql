@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS customer_service_requests (
     organization_id      UUID NOT NULL,
     request_number       VARCHAR(50) NOT NULL, -- e.g. 'SR-10201'
     customer_id          UUID NOT NULL,
-    customer_product_id  UUID NOT NULL,
+    customer_product_id  UUID,
     service_category     VARCHAR(100) NOT NULL, -- Configured service type from masters / service-types
     service_type         VARCHAR(50) NOT NULL,  -- 'Warranty' | 'Out-of-Warranty' | 'AMC' | 'Paid Service'
     service_location     TEXT NOT NULL,
@@ -39,13 +39,14 @@ CREATE TABLE IF NOT EXISTS customer_service_requests (
     CONSTRAINT fk_csr_customer FOREIGN KEY (customer_id)
         REFERENCES customers (customer_id) ON DELETE CASCADE,
     CONSTRAINT fk_csr_customer_product FOREIGN KEY (customer_product_id)
-        REFERENCES customer_products (customer_product_id) ON DELETE CASCADE,
+        REFERENCES customer_products (customer_product_id) ON DELETE SET NULL,
     CONSTRAINT fk_csr_technician FOREIGN KEY (technician_id)
         REFERENCES staff_members (staff_member_id) ON DELETE SET NULL
 );
 
 -- Safe Migration for Existing Deployments
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS priority VARCHAR(30) NOT NULL DEFAULT 'Medium';
+ALTER TABLE customer_service_requests ALTER COLUMN customer_product_id DROP NOT NULL;
 
 -- Performance & Multi-Tenant Query Indexes
 CREATE INDEX IF NOT EXISTS idx_csr_org ON customer_service_requests (organization_id);

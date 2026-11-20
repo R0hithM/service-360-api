@@ -35,8 +35,8 @@ export class CustomerServiceRequest {
   @Column({ type: 'uuid', name: 'customer_id' })
   customerId!: string;
 
-  @Column({ type: 'uuid', name: 'customer_product_id' })
-  customerProductId!: string;
+  @Column({ type: 'uuid', name: 'customer_product_id', nullable: true })
+  customerProductId!: string | null;
 
   @Column({ type: 'varchar', length: 100, name: 'service_category' })
   serviceCategory!: string;

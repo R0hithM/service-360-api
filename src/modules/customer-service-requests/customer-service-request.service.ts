@@ -91,18 +91,21 @@ export class CustomerServiceRequestService {
         throw new ApiError('ServiceRequest.create', 'Customer not found or not in this organization');
       }
 
-      // 2. Validate Customer Product & Verify Ownership Relationship
-      const product = await manager.getRepository(CustomerProduct).findOne({
-        where: { organizationId, customerProductId: input.customerProductId, isDeleted: false },
-      });
-      if (!product) {
-        throw new ApiError('ServiceRequest.create', 'Customer product not found');
-      }
-      if (product.customerId !== input.customerId) {
-        throw new ApiError(
-          'ServiceRequest.create',
-          'Customer product does not belong to the specified customer'
-        );
+      // 2. Validate Customer Product & Verify Ownership Relationship if provided
+      let product: CustomerProduct | null = null;
+      if (input.customerProductId) {
+        product = await manager.getRepository(CustomerProduct).findOne({
+          where: { organizationId, customerProductId: input.customerProductId, isDeleted: false },
+        });
+        if (!product) {
+          throw new ApiError('ServiceRequest.create', 'Customer product not found');
+        }
+        if (product.customerId !== input.customerId) {
+          throw new ApiError(
+            'ServiceRequest.create',
+            'Customer product does not belong to the specified customer'
+          );
+        }
       }
 
       // 3. Validate Technician & Resolve Name if technicianId provided
@@ -156,7 +159,7 @@ export class CustomerServiceRequestService {
 
       const saved = await manager.getRepository(CustomerServiceRequest).save(entity);
 
-      return this.toDto(saved, customer, product);
+      return this.toDto(saved, customer, product || undefined);
     });
   }
 
@@ -218,18 +221,20 @@ export class CustomerServiceRequestService {
 
     // Hydrate customer & product details
     const customerIds = Array.from(new Set(items.map((i) => i.customerId)));
-    const productIds = Array.from(new Set(items.map((i) => i.customerProductId)));
+    const productIds = Array.from(new Set(items.map((i) => i.customerProductId).filter((id): id is string => Boolean(id))));
 
     const [customers, products] = await Promise.all([
       this.customerRepo.find({ where: { organizationId, customerId: In(customerIds) } }),
-      this.productRepo.find({ where: { organizationId, customerProductId: In(productIds) } }),
+      productIds.length > 0
+        ? this.productRepo.find({ where: { organizationId, customerProductId: In(productIds) } })
+        : [],
     ]);
 
     const custMap = new Map(customers.map((c) => [c.customerId, c]));
     const prodMap = new Map(products.map((p) => [p.customerProductId, p]));
 
     const dtos = items.map((item) =>
-      this.toDto(item, custMap.get(item.customerId), prodMap.get(item.customerProductId))
+      this.toDto(item, custMap.get(item.customerId), item.customerProductId ? prodMap.get(item.customerProductId) : undefined)
     );
 
     return {
@@ -254,7 +259,7 @@ export class CustomerServiceRequestService {
 
     if (items.length === 0) return [];
 
-    const productIds = Array.from(new Set(items.map((i) => i.customerProductId)));
+    const productIds = Array.from(new Set(items.map((i) => i.customerProductId).filter((id): id is string => Boolean(id))));
     const [customer, products] = await Promise.all([
       this.customerRepo.findOne({ where: { organizationId, customerId } }),
       productIds.length > 0
@@ -264,7 +269,7 @@ export class CustomerServiceRequestService {
 
     const prodMap = new Map(products.map((p) => [p.customerProductId, p]));
 
-    return items.map((item) => this.toDto(item, customer || undefined, prodMap.get(item.customerProductId)));
+    return items.map((item) => this.toDto(item, customer || undefined, item.customerProductId ? prodMap.get(item.customerProductId) : undefined));
   }
 
   async getById(
@@ -280,7 +285,9 @@ export class CustomerServiceRequestService {
 
     const [customer, product] = await Promise.all([
       this.customerRepo.findOne({ where: { organizationId, customerId: item.customerId } }),
-      this.productRepo.findOne({ where: { organizationId, customerProductId: item.customerProductId } }),
+      item.customerProductId
+        ? this.productRepo.findOne({ where: { organizationId, customerProductId: item.customerProductId } })
+        : Promise.resolve(null),
     ]);
 
     return this.toDto(item, customer || undefined, product || undefined);
