@@ -1,17 +1,195 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { complaintSchemas } from './complaint.schema';
+import {
+  complaintSchemas,
+  normalizePhoneNumber,
+  isValidPhoneNumber,
+  isValidComplaintIdentifier,
+} from './complaint.schema';
+import {
+  parseComplaintIdentifier,
+  VALID_STATUS_TRANSITIONS,
+  ComplaintService,
+} from './complaint.service';
+import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
-import type { ComplaintStatus, ComplaintPriority, ComplaintCustomerType } from '../../models/entities/complaint';
+import { Complaint, ComplaintStatus } from '../../models/entities/complaint';
+import { StaffMember } from '../../models/entities/staff-member';
+import { Customer } from '../../models/entities/customer';
+import { CustomerServiceRequest } from '../../models/entities/customer-service-request';
 
-describe('Complaints Module Test Suite', () => {
+describe('Complaints Module Test Suite (PR #48 Review)', () => {
   const validOrgId = '11111111-1111-4111-8111-111111111111';
   const otherOrgId = '22222222-2222-4222-8222-222222222222';
   const validCustomerId = '33333333-3333-4333-8333-333333333333';
   const validAgentId = '44444444-4444-4444-8444-444444444444';
   const validAgentId2 = '55555555-5555-4555-8555-555555555555';
+  const crossOrgAgentId = '99999999-9999-4999-8999-999999999999';
   const validComplaintId = '66666666-6666-4666-8666-666666666666';
   const validSrId = '77777777-7777-4777-8777-777777777777';
+
+  function createMockManager(initialData: {
+    complaints?: Partial<Complaint>[];
+    staffMembers?: Partial<StaffMember>[];
+    serviceRequests?: Partial<CustomerServiceRequest>[];
+    customers?: Partial<Customer>[];
+  }) {
+    const complaints: Complaint[] = (initialData.complaints || []).map((c) => ({
+      complaintId: c.complaintId || validComplaintId,
+      organizationId: c.organizationId || validOrgId,
+      complaintNumber: c.complaintNumber || 'CMP-10001',
+      customerType: c.customerType || 'Existing',
+      customerId: c.customerId !== undefined ? c.customerId : validCustomerId,
+      customerName: c.customerName || 'Test Customer',
+      customerPhone: c.customerPhone || '9845012345',
+      customerEmail: c.customerEmail || null,
+      customerAddress: c.customerAddress || null,
+      subject: c.subject || 'Test Subject',
+      priority: c.priority || 'Medium',
+      status: c.status || 'Open',
+      assignedAgentId: c.assignedAgentId !== undefined ? c.assignedAgentId : null,
+      assignedAgentName: c.assignedAgentName !== undefined ? c.assignedAgentName : null,
+      scheduledDate: c.scheduledDate || null,
+      timeSlot: c.timeSlot || null,
+      remarks: c.remarks || 'Test Remarks',
+      serviceRequestId: c.serviceRequestId || null,
+      history: c.history || [],
+      isDeleted: c.isDeleted !== undefined ? c.isDeleted : false,
+      createdBy: null,
+      updatedBy: null,
+      createdDate: 1795132800,
+      updatedDate: 1795132800,
+    } as Complaint));
+
+    const staffMembers: StaffMember[] = (initialData.staffMembers || []).map((s) => ({
+      staffMemberId: s.staffMemberId || validAgentId,
+      organizationId: s.organizationId || validOrgId,
+      name: s.name || 'Rahul Sharma',
+      isDeleted: s.isDeleted !== undefined ? s.isDeleted : false,
+      isActive: s.isActive !== undefined ? s.isActive : true,
+    } as StaffMember));
+
+    const serviceRequests: CustomerServiceRequest[] = (initialData.serviceRequests || []).map((sr) => ({
+      serviceRequestId: sr.serviceRequestId || validSrId,
+      organizationId: sr.organizationId || validOrgId,
+      requestNumber: sr.requestNumber || 'SR-10001',
+      customerId: sr.customerId || validCustomerId,
+      customerProductId: null,
+      serviceCategory: 'Customer Complaint',
+      serviceType: 'Paid Service',
+      serviceLocation: 'Customer Site',
+      scheduledDate: sr.scheduledDate || '2026-11-25',
+      timeSlot: sr.timeSlot || 'Morning (09:00 - 12:00)',
+      priority: sr.priority || 'Medium',
+      technicianId: sr.technicianId !== undefined ? sr.technicianId : validAgentId,
+      technicianName: sr.technicianName !== undefined ? sr.technicianName : 'Rahul Sharma',
+      status: sr.status || 'Assigned',
+      complaintRemarks: 'Remarks',
+      internalNotes: sr.internalNotes !== undefined ? sr.internalNotes : '',
+      isDeleted: sr.isDeleted !== undefined ? sr.isDeleted : false,
+      createdBy: null,
+      updatedBy: null,
+      createdDate: 1795132800,
+      updatedDate: 1795132800,
+    } as CustomerServiceRequest));
+
+    const customers: Customer[] = (initialData.customers || []).map((cust) => ({
+      customerId: cust.customerId || validCustomerId,
+      organizationId: cust.organizationId || validOrgId,
+      name: cust.name || 'Test Customer',
+      phone: cust.phone || '9845012345',
+      isDeleted: cust.isDeleted !== undefined ? cust.isDeleted : false,
+    } as Customer));
+
+    const manager = {
+      getRepository(entityClass: any) {
+        if (entityClass === Complaint) {
+          return {
+            findOne: async ({ where }: any) => {
+              return complaints.find((c) => {
+                if (where.organizationId && c.organizationId !== where.organizationId) return false;
+                if (where.complaintId && c.complaintId !== where.complaintId) return false;
+                if (where.complaintNumber && c.complaintNumber !== where.complaintNumber) return false;
+                if (where.isDeleted !== undefined && c.isDeleted !== where.isDeleted) return false;
+                return true;
+              }) || null;
+            },
+            save: async (entity: Complaint) => {
+              const idx = complaints.findIndex((c) => c.complaintId === entity.complaintId);
+              if (idx >= 0) {
+                complaints[idx] = entity;
+              } else {
+                complaints.push(entity);
+              }
+              return entity;
+            },
+            create: (data: any) => ({ ...data, complaintId: data.complaintId || validComplaintId }),
+          };
+        }
+        if (entityClass === StaffMember) {
+          return {
+            findOne: async ({ where }: any) => {
+              return staffMembers.find((s) => {
+                if (where.organizationId && s.organizationId !== where.organizationId) return false;
+                if (where.staffMemberId && s.staffMemberId !== where.staffMemberId) return false;
+                if (where.isDeleted !== undefined && s.isDeleted !== where.isDeleted) return false;
+                return true;
+              }) || null;
+            },
+          };
+        }
+        if (entityClass === CustomerServiceRequest) {
+          return {
+            findOne: async ({ where }: any) => {
+              return serviceRequests.find((sr) => {
+                if (where.organizationId && sr.organizationId !== where.organizationId) return false;
+                if (where.serviceRequestId && sr.serviceRequestId !== where.serviceRequestId) return false;
+                if (where.isDeleted !== undefined && sr.isDeleted !== where.isDeleted) return false;
+                return true;
+              }) || null;
+            },
+            save: async (entity: CustomerServiceRequest) => {
+              const idx = serviceRequests.findIndex((sr) => sr.serviceRequestId === entity.serviceRequestId);
+              if (idx >= 0) {
+                serviceRequests[idx] = entity;
+              } else {
+                serviceRequests.push(entity);
+              }
+              return entity;
+            },
+            create: (data: any) => ({ ...data, serviceRequestId: data.serviceRequestId || validSrId }),
+          };
+        }
+        if (entityClass === Customer) {
+          return {
+            findOne: async ({ where }: any) => {
+              return customers.find((cust) => {
+                if (where.organizationId && cust.organizationId !== where.organizationId) return false;
+                if (where.customerId && cust.customerId !== where.customerId) return false;
+                if (where.isDeleted !== undefined && cust.isDeleted !== where.isDeleted) return false;
+                return true;
+              }) || null;
+            },
+          };
+        }
+        throw new Error(`Unmocked entity class: ${entityClass?.name}`);
+      },
+      save: async (entity: any) => {
+        if (entity.requestNumber || entity.serviceCategory) {
+          const idx = serviceRequests.findIndex((sr) => sr.serviceRequestId === entity.serviceRequestId);
+          if (idx >= 0) serviceRequests[idx] = entity;
+          else serviceRequests.push(entity);
+        } else if (entity.complaintNumber || entity.customerType) {
+          const idx = complaints.findIndex((c) => c.complaintId === entity.complaintId);
+          if (idx >= 0) complaints[idx] = entity;
+          else complaints.push(entity);
+        }
+        return entity;
+      },
+    };
+
+    return { manager, complaints, staffMembers, serviceRequests, customers };
+  }
 
   describe('1. Zod Validation Schemas', () => {
     it('should validate a valid existing customer complaint creation payload', () => {
@@ -33,6 +211,9 @@ describe('Complaints Module Test Suite', () => {
 
       const result = complaintSchemas.create.safeParse(payload);
       assert.strictEqual(result.success, true);
+      if (result.success) {
+        assert.strictEqual(result.data.customerPhone, '9876543210'); // Normalized!
+      }
     });
 
     it('should validate a guest customer complaint without customerId', () => {
@@ -50,6 +231,7 @@ describe('Complaints Module Test Suite', () => {
       if (result.success) {
         assert.strictEqual(result.data.customerType, 'Guest');
         assert.strictEqual(result.data.customerId, undefined);
+        assert.strictEqual(result.data.customerPhone, '9998887776');
       }
     });
 
@@ -75,7 +257,7 @@ describe('Complaints Module Test Suite', () => {
     it('should reject invalid UUID format for customerId and assignedAgentId', () => {
       const payload = {
         customerName: 'Alice',
-        customerPhone: '1234567890',
+        customerPhone: '9845012345',
         customerId: 'not-a-valid-uuid',
         assignedAgentId: 'also-not-a-uuid',
         subject: 'Filter replacement',
@@ -92,13 +274,14 @@ describe('Complaints Module Test Suite', () => {
     });
 
     it('should validate update schema with partial fields and nullable assignedAgentId', () => {
-      const unassignUpdate = {
+      const payload = {
         assignedAgentId: null,
         assignedAgentName: null,
         status: 'Open' as const,
+        remarks: 'Removing assigned technician and setting to Open queue',
       };
 
-      const result = complaintSchemas.update.safeParse(unassignUpdate);
+      const result = complaintSchemas.update.safeParse(payload);
       assert.strictEqual(result.success, true);
       if (result.success) {
         assert.strictEqual(result.data.assignedAgentId, null);
@@ -106,23 +289,46 @@ describe('Complaints Module Test Suite', () => {
       }
     });
 
+    it('should validate route params schema rejecting malformed identifier', () => {
+      assert.strictEqual(
+        complaintSchemas.params.safeParse({ id: validComplaintId }).success,
+        true
+      );
+      assert.strictEqual(
+        complaintSchemas.params.safeParse({ id: 'CMP-10005' }).success,
+        true
+      );
+      assert.strictEqual(
+        complaintSchemas.params.safeParse({ id: 'cmp-99999' }).success,
+        true
+      );
+      assert.strictEqual(
+        complaintSchemas.params.safeParse({ id: 'xyz123' }).success,
+        false
+      );
+      assert.strictEqual(
+        complaintSchemas.params.safeParse({ id: 'CMP-' }).success,
+        false
+      );
+      assert.strictEqual(
+        complaintSchemas.params.safeParse({ id: '' }).success,
+        false
+      );
+    });
+
     it('should validate query schema with pagination defaults and filters', () => {
-      const query = {
+      const result = complaintSchemas.query.safeParse({
         page: '2',
-        limit: '20',
+        limit: '25',
         status: 'Open',
         priority: 'High',
-        customerType: 'Existing',
         customerId: validCustomerId,
-        sortBy: 'priority' as const,
-        sortOrder: 'ASC' as const,
-      };
+      });
 
-      const result = complaintSchemas.query.safeParse(query);
       assert.strictEqual(result.success, true);
       if (result.success) {
         assert.strictEqual(result.data.page, 2);
-        assert.strictEqual(result.data.limit, 20);
+        assert.strictEqual(result.data.limit, 25);
         assert.strictEqual(result.data.status, 'Open');
         assert.strictEqual(result.data.priority, 'High');
         assert.strictEqual(result.data.customerId, validCustomerId);
@@ -130,461 +336,498 @@ describe('Complaints Module Test Suite', () => {
     });
   });
 
-  describe('2. Existing Customer Complaint Without Agent (Open Ticket)', () => {
-    it('should create Open complaint without linked service request when no agent is assigned', () => {
-      const mockComplaint = {
-        organizationId: validOrgId,
-        complaintNumber: 'CMP-10001',
-        customerType: 'Existing' as ComplaintCustomerType,
-        customerId: validCustomerId,
-        customerName: 'John Doe',
-        subject: 'Refrigerator noise',
-        status: 'Open' as ComplaintStatus,
+  describe('2. Identifier Validation (UUID & Ticket Number Parsing)', () => {
+    it('should correctly parse a standard lowercase and uppercase UUID', () => {
+      const parsed = parseComplaintIdentifier(validComplaintId);
+      assert.strictEqual(parsed.isUuid, true);
+      assert.strictEqual(parsed.value, validComplaintId);
+
+      const upperParsed = parseComplaintIdentifier(validComplaintId.toUpperCase());
+      assert.strictEqual(upperParsed.isUuid, true);
+    });
+
+    it('should correctly parse a CMP ticket number and normalize to uppercase', () => {
+      const parsed = parseComplaintIdentifier('cmp-10023');
+      assert.strictEqual(parsed.isUuid, false);
+      assert.strictEqual(parsed.value, 'CMP-10023');
+    });
+
+    it('should reject malformed identifiers with ApiError instead of fallback lookup', () => {
+      assert.throws(
+        () => parseComplaintIdentifier('xyz123'),
+        (err: unknown) => {
+          assert.ok(err instanceof ApiError);
+          assert.strictEqual(err.type, 'Complaint.identifier');
+          assert.ok(err.message.includes("Invalid complaint identifier 'xyz123'"));
+          return true;
+        }
+      );
+
+      assert.throws(
+        () => parseComplaintIdentifier('CMP-'),
+        (err: unknown) => {
+          assert.ok(err instanceof ApiError);
+          assert.strictEqual(err.type, 'Complaint.identifier');
+          return true;
+        }
+      );
+
+      assert.throws(
+        () => parseComplaintIdentifier(''),
+        (err: unknown) => {
+          assert.ok(err instanceof ApiError);
+          assert.strictEqual(err.type, 'Complaint.identifier');
+          return true;
+        }
+      );
+    });
+
+    it('should test isValidComplaintIdentifier boolean utility', () => {
+      assert.strictEqual(isValidComplaintIdentifier(validComplaintId), true);
+      assert.strictEqual(isValidComplaintIdentifier('CMP-99999'), true);
+      assert.strictEqual(isValidComplaintIdentifier('invalid-random-string'), false);
+    });
+  });
+
+  describe('3. Phone Normalization and Validation Edge Cases', () => {
+    it('should normalize +91 prefix and format characters into 10 digits', () => {
+      assert.strictEqual(normalizePhoneNumber('+91 98450 12345'), '9845012345');
+      assert.strictEqual(normalizePhoneNumber('+91-98450-12345'), '9845012345');
+      assert.strictEqual(normalizePhoneNumber('919845012345'), '9845012345');
+    });
+
+    it('should strip leading 0 from 11-digit mobile numbers', () => {
+      assert.strictEqual(normalizePhoneNumber('09845012345'), '9845012345');
+    });
+
+    it('should preserve STD landlines with 10-15 digits without mutilation', () => {
+      assert.strictEqual(normalizePhoneNumber('080-2345678901'), '0802345678901');
+      assert.strictEqual(isValidPhoneNumber('080-2345678901'), true);
+    });
+
+    it('should reject phone numbers with fewer than 10 digits or more than 15 digits', () => {
+      assert.strictEqual(isValidPhoneNumber('98450123'), false); // 8 digits
+      assert.strictEqual(isValidPhoneNumber('1234567890123456'), false); // 16 digits
+      assert.strictEqual(isValidPhoneNumber('9845012345'), true); // 10 digits
+    });
+  });
+
+  describe('4. ComplaintService.update — Service-Level Integration Tests', () => {
+    it('should execute unassignment: clears agent, reverts Assigned to Open, and unassigns linked SR', async () => {
+      const mock = createMockManager({
+        complaints: [
+          {
+            complaintId: validComplaintId,
+            complaintNumber: 'CMP-10001',
+            status: 'Assigned',
+            assignedAgentId: validAgentId,
+            assignedAgentName: 'Rahul Sharma',
+            serviceRequestId: validSrId,
+          },
+        ],
+        serviceRequests: [
+          {
+            serviceRequestId: validSrId,
+            requestNumber: 'SR-10001',
+            status: 'Assigned',
+            technicianId: validAgentId,
+            technicianName: 'Rahul Sharma',
+          },
+        ],
+      });
+
+      (dbConfig as any).transaction = async (cb: any) => cb(mock.manager);
+
+      const service = new ComplaintService();
+      const result = await service.update(validOrgId, validComplaintId, {
         assignedAgentId: null,
-        assignedAgentName: null,
-        serviceRequestId: null,
-      };
-
-      assert.strictEqual(mockComplaint.status, 'Open');
-      assert.strictEqual(mockComplaint.assignedAgentId, null);
-      assert.strictEqual(mockComplaint.serviceRequestId, null);
-    });
-  });
-
-  describe('3. Existing Customer Complaint With Valid Agent (Assigned & Linked SR)', () => {
-    it('should set status to Assigned and link a Service Request with customerProductId null', () => {
-      const hasAgent = Boolean(validAgentId);
-      const isExisting = true;
-
-      const complaintStatus: ComplaintStatus = hasAgent ? 'Assigned' : 'Open';
-      assert.strictEqual(complaintStatus, 'Assigned');
-
-      // Linked Service Request mock created for Existing customer with an agent
-      const linkedSr = {
-        serviceRequestId: validSrId,
-        requestNumber: 'SR-10001',
-        organizationId: validOrgId,
-        customerId: validCustomerId,
-        customerProductId: null, // Customer Complaint wise - no product attached!
-        serviceCategory: 'Customer Complaint',
-        serviceType: 'Paid Service',
-        technicianId: validAgentId,
-        technicianName: 'Rahul Sharma',
-        status: 'Assigned',
-      };
-
-      assert.strictEqual(linkedSr.customerProductId, null);
-      assert.strictEqual(linkedSr.technicianId, validAgentId);
-      assert.strictEqual(linkedSr.serviceCategory, 'Customer Complaint');
-    });
-  });
-
-  describe('4. Guest Customer Complaint Isolation', () => {
-    it('should save guest complaint in complaints table only and never link a customer profile or SR', () => {
-      const input = {
-        customerType: 'Guest' as ComplaintCustomerType,
-        customerId: validCustomerId, // Even if passed maliciously, must be sanitized to null
-        customerName: 'Guest User',
-        assignedAgentId: validAgentId,
-      };
-
-      const resolvedCustomerId = input.customerType === 'Guest' ? null : input.customerId;
-      assert.strictEqual(resolvedCustomerId, null);
-
-      // RULE: Only create linked Service Request when customerType is Existing AND customerId is present
-      const shouldCreateSr = Boolean(input.assignedAgentId && input.customerType === 'Existing' && resolvedCustomerId);
-      assert.strictEqual(shouldCreateSr, false);
-    });
-  });
-
-  describe('5. Customer Validation (Invalid Customer Rejection)', () => {
-    const validateExistingCustomer = (
-      customerType: string,
-      customerId: string | null | undefined,
-      existingCustomerInDb: { customerId: string; organizationId: string; isDeleted: boolean } | null,
-      requestOrgId: string
-    ) => {
-      if ((customerType || 'Existing') === 'Existing') {
-        if (!customerId) {
-          throw new ApiError('Complaint.create', 'Customer not found or not in this organization');
-        }
-        if (!existingCustomerInDb || existingCustomerInDb.organizationId !== requestOrgId || existingCustomerInDb.isDeleted) {
-          throw new ApiError('Complaint.create', 'Customer not found or not in this organization');
-        }
-      }
-    };
-
-    it('should throw ApiError when existing customer ID is missing', () => {
-      assert.throws(
-        () => validateExistingCustomer('Existing', null, null, validOrgId),
-        /Customer not found or not in this organization/
-      );
-    });
-
-    it('should throw ApiError when customer does not exist in the database', () => {
-      assert.throws(
-        () => validateExistingCustomer('Existing', validCustomerId, null, validOrgId),
-        /Customer not found or not in this organization/
-      );
-    });
-
-    it('should throw ApiError when customer belongs to a different organization', () => {
-      const customerInOrg2 = { customerId: validCustomerId, organizationId: otherOrgId, isDeleted: false };
-      assert.throws(
-        () => validateExistingCustomer('Existing', validCustomerId, customerInOrg2, validOrgId),
-        /Customer not found or not in this organization/
-      );
-    });
-
-    it('should throw ApiError when customer is soft-deleted', () => {
-      const deletedCustomer = { customerId: validCustomerId, organizationId: validOrgId, isDeleted: true };
-      assert.throws(
-        () => validateExistingCustomer('Existing', validCustomerId, deletedCustomer, validOrgId),
-        /Customer not found or not in this organization/
-      );
-    });
-
-    it('should accept active customer belonging to the correct organization', () => {
-      const validCustomer = { customerId: validCustomerId, organizationId: validOrgId, isDeleted: false };
-      assert.doesNotThrow(() => validateExistingCustomer('Existing', validCustomerId, validCustomer, validOrgId));
-    });
-  });
-
-  describe('6. Agent Validation & Cross-Organization Protection', () => {
-    const validateAgent = (
-      agentId: string | null | undefined,
-      staffRecord: { staffMemberId: string; organizationId: string; isDeleted: boolean } | null,
-      requestOrgId: string,
-      scope: 'create' | 'update'
-    ) => {
-      if (agentId && agentId.trim() !== '') {
-        if (!staffRecord || staffRecord.organizationId !== requestOrgId || staffRecord.isDeleted) {
-          throw new ApiError(scope === 'create' ? 'Complaint.create' : 'Complaint.update', 'Assigned staff member not found');
-        }
-      }
-    };
-
-    it('should reject invalid or non-existent agent on creation', () => {
-      assert.throws(
-        () => validateAgent('non-existent-agent-id', null, validOrgId, 'create'),
-        /Assigned staff member not found/
-      );
-    });
-
-    it('should reject agent from another organization (cross-organization protection)', () => {
-      const staffInOrg2 = { staffMemberId: validAgentId, organizationId: otherOrgId, isDeleted: false };
-      assert.throws(
-        () => validateAgent(validAgentId, staffInOrg2, validOrgId, 'create'),
-        /Assigned staff member not found/
-      );
-    });
-
-    it('should reject soft-deleted staff member on assignment', () => {
-      const deletedStaff = { staffMemberId: validAgentId, organizationId: validOrgId, isDeleted: true };
-      assert.throws(
-        () => validateAgent(validAgentId, deletedStaff, validOrgId, 'update'),
-        /Assigned staff member not found/
-      );
-    });
-
-    it('should successfully validate active agent from the same organization', () => {
-      const validStaff = { staffMemberId: validAgentId, organizationId: validOrgId, isDeleted: false };
-      assert.doesNotThrow(() => validateAgent(validAgentId, validStaff, validOrgId, 'update'));
-    });
-  });
-
-  describe('7. Complaint Reassignment & Linked SR Deduplication', () => {
-    it('should update existing linked service request instead of creating a duplicate request', () => {
-      const complaint = {
-        complaintId: validComplaintId,
-        complaintNumber: 'CMP-10001',
-        customerType: 'Existing' as ComplaintCustomerType,
-        customerId: validCustomerId,
-        assignedAgentId: validAgentId,
-        assignedAgentName: 'Agent One',
-        serviceRequestId: validSrId,
-        status: 'Assigned' as ComplaintStatus,
-      };
-
-      const existingSr = {
-        serviceRequestId: validSrId,
-        requestNumber: 'SR-10001',
-        technicianId: validAgentId,
-        technicianName: 'Agent One',
-        status: 'Assigned',
-      };
-
-      let srCreatedCount = 0;
-      let srUpdatedCount = 0;
-
-      // Reassign to Agent 2
-      const newAgentId = validAgentId2;
-      const newAgentName = 'Agent Two';
-
-      if (complaint.serviceRequestId) {
-        // Update existing SR
-        existingSr.technicianId = newAgentId;
-        existingSr.technicianName = newAgentName;
-        srUpdatedCount += 1;
-      } else {
-        srCreatedCount += 1;
-      }
-
-      complaint.assignedAgentId = newAgentId;
-      complaint.assignedAgentName = newAgentName;
-
-      assert.strictEqual(srCreatedCount, 0, 'No duplicate service request created');
-      assert.strictEqual(srUpdatedCount, 1, 'Existing service request was updated');
-      assert.strictEqual(existingSr.technicianId, validAgentId2);
-      assert.strictEqual(existingSr.technicianName, 'Agent Two');
-    });
-  });
-
-  describe('8. Same-Agent Updates Validation', () => {
-    it('should validate staff exists and consistently refresh assignedAgentName even when agent ID is unchanged', () => {
-      const complaint = {
-        assignedAgentId: validAgentId,
-        assignedAgentName: 'Old Name',
-      };
-
-      const staff = {
-        staffMemberId: validAgentId,
-        organizationId: validOrgId,
-        name: 'Updated Name in Staff Master',
-        isDeleted: false,
-      };
-
-      // Even when newAgentId === complaint.assignedAgentId, verify staff and update name
-      const targetAgentId = validAgentId;
-      assert.strictEqual(staff.isDeleted, false);
-      assert.strictEqual(staff.organizationId, validOrgId);
-
-      complaint.assignedAgentName = staff.name;
-      assert.strictEqual(complaint.assignedAgentName, 'Updated Name in Staff Master');
-    });
-  });
-
-  describe('9. Complaint Unassignment (Agent Removal)', () => {
-    it('should clear complaint agent fields, revert status to Open, and unassign linked service request', () => {
-      const complaint = {
-        assignedAgentId: validAgentId as string | null,
-        assignedAgentName: 'Rahul Sharma' as string | null,
-        status: 'Assigned' as ComplaintStatus,
-        serviceRequestId: validSrId as string | null,
-      };
-
-      const linkedSr = {
-        serviceRequestId: validSrId,
-        technicianId: validAgentId as string | null,
-        technicianName: 'Rahul Sharma' as string | null,
-        status: 'Assigned',
-      };
-
-      // Perform unassignment: assignedAgentId explicitly passed as null
-      const input = { assignedAgentId: null };
-
-      if (input.assignedAgentId === null) {
-        complaint.assignedAgentId = null;
-        complaint.assignedAgentName = null;
-
-        if (complaint.status === 'Assigned') {
-          complaint.status = 'Open';
-        }
-
-        if (complaint.serviceRequestId && linkedSr) {
-          linkedSr.technicianId = null;
-          linkedSr.technicianName = null;
-          if (linkedSr.status === 'Assigned') {
-            linkedSr.status = 'Scheduled';
-          }
-        }
-      }
-
-      assert.strictEqual(complaint.assignedAgentId, null);
-      assert.strictEqual(complaint.assignedAgentName, null);
-      assert.strictEqual(complaint.status, 'Open');
-      assert.strictEqual(linkedSr.technicianId, null);
-      assert.strictEqual(linkedSr.technicianName, null);
-      assert.strictEqual(linkedSr.status, 'Scheduled');
-    });
-  });
-
-  describe('10. Organization Isolation & Tenant Scoping', () => {
-    it('should strictly isolate complaints by organizationId', () => {
-      const complaintsDb = [
-        { complaintId: 'c1', organizationId: validOrgId, complaintNumber: 'CMP-10001' },
-        { complaintId: 'c2', organizationId: validOrgId, complaintNumber: 'CMP-10002' },
-        { complaintId: 'c3', organizationId: otherOrgId, complaintNumber: 'CMP-10003' },
-      ];
-
-      const org1Complaints = complaintsDb.filter((c) => c.organizationId === validOrgId);
-      const org2Complaints = complaintsDb.filter((c) => c.organizationId === otherOrgId);
-
-      assert.strictEqual(org1Complaints.length, 2);
-      assert.strictEqual(org2Complaints.length, 1);
-      assert.ok(org1Complaints.every((c) => c.organizationId === validOrgId));
-      assert.ok(!org1Complaints.some((c) => c.complaintNumber === 'CMP-10003'));
-    });
-  });
-
-  describe('11. Soft Deletion Logic', () => {
-    it('should mark complaint as isDeleted = true and exclude from active queries', () => {
-      const complaint = {
-        complaintId: validComplaintId,
-        organizationId: validOrgId,
-        isDeleted: false,
-        updatedDate: 1000,
-      };
-
-      // Delete action
-      complaint.isDeleted = true;
-      complaint.updatedDate = 2000;
-
-      assert.strictEqual(complaint.isDeleted, true);
-      assert.strictEqual(complaint.updatedDate, 2000);
-
-      const activeComplaints = [complaint].filter((c) => !c.isDeleted);
-      assert.strictEqual(activeComplaints.length, 0);
-    });
-  });
-
-  describe('12. Complaint Pagination and Filtering Math', () => {
-    it('should calculate offset and total pages accurately', () => {
-      const totalCount = 125;
-      const limit = 50;
-      const page = 3;
-
-      const skip = (page - 1) * limit;
-      const totalPages = Math.ceil(totalCount / limit);
-
-      assert.strictEqual(skip, 100);
-      assert.strictEqual(totalPages, 3);
-    });
-  });
-
-  describe('13. Identifier Lookup (UUID and Ticket Number Support)', () => {
-    const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-    const resolveIdent = (id: string) => {
-      const trimmed = id.trim();
-      return { isUuid: UUID_REGEX.test(trimmed), value: trimmed };
-    };
-
-    it('should correctly classify a valid UUID identifier', () => {
-      const res = resolveIdent(validComplaintId);
-      assert.strictEqual(res.isUuid, true);
-      assert.strictEqual(res.value, validComplaintId);
-    });
-
-    it('should correctly classify a display ticket number CMP-10010', () => {
-      const res = resolveIdent('CMP-10010');
-      assert.strictEqual(res.isUuid, false);
-      assert.strictEqual(res.value, 'CMP-10010');
-    });
-
-    it('should query by complaintId for UUID and complaintNumber for CMP ticket numbers', () => {
-      const ident1 = resolveIdent(validComplaintId);
-      const query1 = ident1.isUuid
-        ? { complaintId: ident1.value }
-        : { complaintNumber: ident1.value };
-      assert.deepStrictEqual(query1, { complaintId: validComplaintId });
-
-      const ident2 = resolveIdent('CMP-10025');
-      const query2 = ident2.isUuid
-        ? { complaintId: ident2.value }
-        : { complaintNumber: ident2.value };
-      assert.deepStrictEqual(query2, { complaintNumber: 'CMP-10025' });
-    });
-  });
-
-  describe('14. Enforced Status Transitions (State Machine)', () => {
-    const VALID_STATUS_TRANSITIONS: Record<ComplaintStatus, ComplaintStatus[]> = {
-      Open: ['Open', 'Assigned', 'Cancelled'],
-      Assigned: ['Assigned', 'Open', 'In Progress', 'Resolved', 'Cancelled'],
-      'In Progress': ['In Progress', 'Assigned', 'Resolved', 'Cancelled'],
-      Resolved: ['Resolved', 'In Progress', 'Cancelled'],
-      Cancelled: ['Cancelled'],
-    };
-
-    const validateTransition = (from: ComplaintStatus, to: ComplaintStatus) => {
-      const allowed = VALID_STATUS_TRANSITIONS[from] || [];
-      if (!allowed.includes(to)) {
-        throw new ApiError('Complaint.update', `Invalid status transition from ${from} to ${to}`);
-      }
-    };
-
-    it('should allow valid transitions: Open -> Assigned -> In Progress -> Resolved', () => {
-      assert.doesNotThrow(() => validateTransition('Open', 'Assigned'));
-      assert.doesNotThrow(() => validateTransition('Assigned', 'In Progress'));
-      assert.doesNotThrow(() => validateTransition('In Progress', 'Resolved'));
-    });
-
-    it('should allow direct resolution from Assigned status', () => {
-      assert.doesNotThrow(() => validateTransition('Assigned', 'Resolved'));
-    });
-
-    it('should reject invalid transition: Open -> Resolved directly without assignment', () => {
-      assert.throws(
-        () => validateTransition('Open', 'Resolved'),
-        /Invalid status transition from Open to Resolved/
-      );
-    });
-
-    it('should reject invalid transition from terminal Cancelled state', () => {
-      assert.throws(
-        () => validateTransition('Cancelled', 'Open'),
-        /Invalid status transition from Cancelled to Open/
-      );
-      assert.throws(
-        () => validateTransition('Cancelled', 'Resolved'),
-        /Invalid status transition from Cancelled to Resolved/
-      );
-    });
-
-    it('should allow cancellation from any non-terminal state', () => {
-      assert.doesNotThrow(() => validateTransition('Open', 'Cancelled'));
-      assert.doesNotThrow(() => validateTransition('Assigned', 'Cancelled'));
-      assert.doesNotThrow(() => validateTransition('In Progress', 'Cancelled'));
-      assert.doesNotThrow(() => validateTransition('Resolved', 'Cancelled'));
-    });
-  });
-
-  describe('15. Phone Validation (10-digit Requirement)', () => {
-    it('should accept valid 10-digit Indian phone numbers', () => {
-      const validPhones = ['9876543210', '+91 98450 12345', '080-2345678901', '+91-9988776655'];
-      validPhones.forEach((phone) => {
-        const clean = phone.replace(/\D/g, '');
-        assert.ok(clean.length >= 10, `Phone ${phone} should have >= 10 digits`);
       });
+
+      assert.strictEqual(result.assignedAgentId, null);
+      assert.strictEqual(result.assignedAgentName, null);
+      assert.strictEqual(result.status, 'Open');
+
+      // Verify linked service request in DB
+      const updatedSr = mock.serviceRequests[0];
+      assert.strictEqual(updatedSr.technicianId, null);
+      assert.strictEqual(updatedSr.technicianName, null);
+      assert.strictEqual(updatedSr.status, 'Scheduled');
+
+      // Verify history entry
+      const lastHistory = result.history[result.history.length - 1];
+      assert.ok(lastHistory.note.includes('Assigned agent removed'));
     });
 
-    it('should reject phone numbers with fewer than 10 numeric digits', () => {
-      const invalidPhones = ['12345', '987654', 'abcde', '123-456'];
-      invalidPhones.forEach((phone) => {
-        const clean = phone.replace(/\D/g, '');
-        assert.ok(clean.length < 10, `Phone ${phone} should have < 10 digits`);
+    it('should prevent cross-organization agent assignment', async () => {
+      const mock = createMockManager({
+        complaints: [
+          {
+            complaintId: validComplaintId,
+            status: 'Open',
+            assignedAgentId: null,
+          },
+        ],
+        staffMembers: [
+          {
+            staffMemberId: crossOrgAgentId,
+            organizationId: otherOrgId, // Belongs to different organization!
+            name: 'Cross Org Tech',
+            isDeleted: false,
+          },
+        ],
       });
-    });
-  });
 
-  describe('16. List Failure on Unknown or Cross-Org Customer', () => {
-    const checkCustomerBelongsToOrg = (customerId: string, orgId: string, dbCustomer: { organizationId: string } | null) => {
-      if (!dbCustomer || dbCustomer.organizationId !== orgId) {
-        throw new ApiError('Complaint.listByCustomer', 'Customer not found or not in this organization');
-      }
-    };
+      (dbConfig as any).transaction = async (cb: any) => cb(mock.manager);
 
-    it('should throw ApiError when customer is not in the requesting organization', () => {
-      const otherOrgCustomer = { organizationId: otherOrgId };
-      assert.throws(
-        () => checkCustomerBelongsToOrg(validCustomerId, validOrgId, otherOrgCustomer),
-        /Customer not found or not in this organization/
+      const service = new ComplaintService();
+      await assert.rejects(
+        async () => {
+          await service.update(validOrgId, validComplaintId, {
+            assignedAgentId: crossOrgAgentId,
+          });
+        },
+        (err: unknown) => {
+          assert.ok(err instanceof ApiError);
+          assert.strictEqual(err.type, 'Complaint.update');
+          assert.ok(err.message.includes('Assigned staff member not found in this organization'));
+          return true;
+        }
       );
     });
 
-    it('should throw ApiError when customer record does not exist', () => {
-      assert.throws(
-        () => checkCustomerBelongsToOrg('missing-id', validOrgId, null),
-        /Customer not found or not in this organization/
+    it('should resolve conflicts: reject setting Assigned status when agent is unassigned', async () => {
+      const mock = createMockManager({
+        complaints: [
+          {
+            complaintId: validComplaintId,
+            status: 'Open',
+            assignedAgentId: null,
+          },
+        ],
+      });
+
+      (dbConfig as any).transaction = async (cb: any) => cb(mock.manager);
+
+      const service = new ComplaintService();
+      await assert.rejects(
+        async () => {
+          await service.update(validOrgId, validComplaintId, {
+            status: 'Assigned',
+            assignedAgentId: null,
+          });
+        },
+        (err: unknown) => {
+          assert.ok(err instanceof ApiError);
+          assert.strictEqual(err.type, 'Complaint.update');
+          assert.ok(err.message.includes('Complaint cannot have Assigned status without an assigned agent'));
+          return true;
+        }
+      );
+    });
+
+    it('should preserve In Progress or Resolved status when agent is assigned/reassigned', async () => {
+      const mock = createMockManager({
+        complaints: [
+          {
+            complaintId: validComplaintId,
+            status: 'In Progress',
+            assignedAgentId: validAgentId,
+            assignedAgentName: 'Rahul Sharma',
+            serviceRequestId: validSrId,
+          },
+        ],
+        staffMembers: [
+          {
+            staffMemberId: validAgentId2,
+            organizationId: validOrgId,
+            name: 'Pooja Tech',
+            isDeleted: false,
+          },
+        ],
+        serviceRequests: [
+          {
+            serviceRequestId: validSrId,
+            status: 'Assigned',
+            technicianId: validAgentId,
+            technicianName: 'Rahul Sharma',
+          },
+        ],
+      });
+
+      (dbConfig as any).transaction = async (cb: any) => cb(mock.manager);
+
+      const service = new ComplaintService();
+      const result = await service.update(validOrgId, validComplaintId, {
+        assignedAgentId: validAgentId2,
+      });
+
+      // Asserts that status remains 'In Progress', NOT regressed to 'Assigned'!
+      assert.strictEqual(result.status, 'In Progress');
+      assert.strictEqual(result.assignedAgentId, validAgentId2);
+      assert.strictEqual(result.assignedAgentName, 'Pooja Tech');
+
+      // Verify linked service request updated technician
+      assert.strictEqual(mock.serviceRequests[0].technicianId, validAgentId2);
+    });
+
+    it('should reject invalid status transition from Resolved to Assigned', async () => {
+      const mock = createMockManager({
+        complaints: [
+          {
+            complaintId: validComplaintId,
+            status: 'Resolved',
+            assignedAgentId: validAgentId,
+          },
+        ],
+      });
+
+      (dbConfig as any).transaction = async (cb: any) => cb(mock.manager);
+
+      const service = new ComplaintService();
+      await assert.rejects(
+        async () => {
+          await service.update(validOrgId, validComplaintId, {
+            status: 'Assigned',
+          });
+        },
+        (err: unknown) => {
+          assert.ok(err instanceof ApiError);
+          assert.strictEqual(err.type, 'Complaint.update');
+          assert.ok(err.message.includes('Invalid status transition from Resolved to Assigned'));
+          return true;
+        }
+      );
+    });
+
+    it('should cancel active linked service request when complaint status is updated to Cancelled', async () => {
+      const mock = createMockManager({
+        complaints: [
+          {
+            complaintId: validComplaintId,
+            complaintNumber: 'CMP-10001',
+            status: 'Assigned',
+            assignedAgentId: validAgentId,
+            serviceRequestId: validSrId,
+          },
+        ],
+        serviceRequests: [
+          {
+            serviceRequestId: validSrId,
+            requestNumber: 'SR-10001',
+            status: 'Assigned',
+            technicianId: validAgentId,
+          },
+        ],
+      });
+
+      (dbConfig as any).transaction = async (cb: any) => cb(mock.manager);
+
+      const service = new ComplaintService();
+      const result = await service.update(validOrgId, validComplaintId, {
+        status: 'Cancelled',
+      });
+
+      assert.strictEqual(result.status, 'Cancelled');
+      assert.strictEqual(mock.serviceRequests[0].status, 'Cancelled');
+      assert.ok((mock.serviceRequests[0].internalNotes || '').includes('Cancelled due to complaint ticket'));
+    });
+  });
+
+  describe('5. ComplaintService.delete & Soft-Delete Semantics', () => {
+    it('should soft-delete complaint, set status to Cancelled, and cancel active linked SR', async () => {
+      const mock = createMockManager({
+        complaints: [
+          {
+            complaintId: validComplaintId,
+            complaintNumber: 'CMP-10001',
+            status: 'Assigned',
+            assignedAgentId: validAgentId,
+            serviceRequestId: validSrId,
+            isDeleted: false,
+          },
+        ],
+        serviceRequests: [
+          {
+            serviceRequestId: validSrId,
+            requestNumber: 'SR-10001',
+            status: 'Assigned',
+            technicianId: validAgentId,
+          },
+        ],
+      });
+
+      (dbConfig as any).transaction = async (cb: any) => cb(mock.manager);
+
+      const service = new ComplaintService();
+      await service.delete(validOrgId, validComplaintId);
+
+      const deletedComplaint = mock.complaints[0];
+      assert.strictEqual(deletedComplaint.isDeleted, true);
+      assert.strictEqual(deletedComplaint.status, 'Cancelled');
+
+      const cancelledSr = mock.serviceRequests[0];
+      assert.strictEqual(cancelledSr.status, 'Cancelled');
+      assert.ok((cancelledSr.internalNotes || '').includes('Cancelled due to deletion of linked complaint ticket'));
+    });
+
+    it('should preserve completed or closed linked service requests when complaint is deleted', async () => {
+      const mock = createMockManager({
+        complaints: [
+          {
+            complaintId: validComplaintId,
+            complaintNumber: 'CMP-10001',
+            status: 'Resolved',
+            serviceRequestId: validSrId,
+            isDeleted: false,
+          },
+        ],
+        serviceRequests: [
+          {
+            serviceRequestId: validSrId,
+            requestNumber: 'SR-10001',
+            status: 'Completed',
+            internalNotes: 'Customer signature captured on field visit',
+          },
+        ],
+      });
+
+      (dbConfig as any).transaction = async (cb: any) => cb(mock.manager);
+
+      const service = new ComplaintService();
+      await service.delete(validOrgId, validComplaintId);
+
+      // Completed request must remain Completed!
+      assert.strictEqual(mock.serviceRequests[0].status, 'Completed');
+      assert.strictEqual(mock.serviceRequests[0].internalNotes, 'Customer signature captured on field visit');
+    });
+  });
+
+  describe('6. ComplaintService.restore — Restoration Semantics', () => {
+    it('should restore soft-deleted complaint and reactivate cancelled linked SR', async () => {
+      const mock = createMockManager({
+        complaints: [
+          {
+            complaintId: validComplaintId,
+            complaintNumber: 'CMP-10001',
+            status: 'Cancelled',
+            assignedAgentId: validAgentId,
+            assignedAgentName: 'Rahul Sharma',
+            serviceRequestId: validSrId,
+            isDeleted: true,
+          },
+        ],
+        serviceRequests: [
+          {
+            serviceRequestId: validSrId,
+            requestNumber: 'SR-10001',
+            status: 'Cancelled',
+            technicianId: validAgentId,
+          },
+        ],
+      });
+
+      (dbConfig as any).transaction = async (cb: any) => cb(mock.manager);
+
+      const service = new ComplaintService();
+      const restored = await service.restore(validOrgId, validComplaintId);
+
+      assert.strictEqual(restored.status, 'Assigned');
+      assert.strictEqual(mock.complaints[0].isDeleted, false);
+
+      // Reactivated linked service request
+      assert.strictEqual(mock.serviceRequests[0].status, 'Assigned');
+      assert.ok((mock.serviceRequests[0].internalNotes || '').includes('Restored alongside complaint ticket'));
+    });
+  });
+
+  describe('7. ComplaintService.create — Guest vs Existing Semantics', () => {
+    it('should create a guest complaint with customerId null and no linked SR', async () => {
+      const mock = createMockManager({
+        complaints: [],
+      });
+
+      (dbConfig as any).transaction = async (cb: any) => cb(mock.manager);
+
+      const service = new ComplaintService();
+      service['allocateNextComplaintNumber'] = async () => 'CMP-10015';
+
+      const result = await service.create(validOrgId, {
+        customerType: 'Guest',
+        customerName: 'Walk-in Visitor',
+        customerPhone: '9845012345',
+        subject: 'Inquiry on broken seal',
+        remarks: 'Direct visit to desk',
+      });
+
+      assert.strictEqual(result.customerType, 'Guest');
+      assert.strictEqual(result.customerId, null);
+      assert.strictEqual(result.serviceRequestId, null);
+      assert.strictEqual(result.serviceRequestNumber, null);
+      assert.strictEqual(result.status, 'Open');
+    });
+
+    it('should create an existing customer complaint with agent and atomically create linked SR', async () => {
+      const mock = createMockManager({
+        complaints: [],
+        customers: [
+          {
+            customerId: validCustomerId,
+            organizationId: validOrgId,
+            name: 'Priya Verma',
+          },
+        ],
+        staffMembers: [
+          {
+            staffMemberId: validAgentId,
+            organizationId: validOrgId,
+            name: 'Rahul Sharma',
+          },
+        ],
+      });
+
+      (dbConfig as any).transaction = async (cb: any) => cb(mock.manager);
+
+      const service = new ComplaintService();
+      service['allocateNextComplaintNumber'] = async () => 'CMP-10016';
+      service['allocateNextServiceRequestNumber'] = async () => 'SR-10016';
+
+      const result = await service.create(validOrgId, {
+        customerType: 'Existing',
+        customerId: validCustomerId,
+        customerName: 'Priya Verma',
+        customerPhone: '9845012345',
+        assignedAgentId: validAgentId,
+        assignedAgentName: 'Rahul Sharma',
+        scheduledDate: '2026-11-28',
+        timeSlot: 'Morning (09:00 - 12:00)',
+        subject: 'Purifier leaking',
+        remarks: 'Water pooling on floor',
+      });
+
+      assert.strictEqual(result.customerType, 'Existing');
+      assert.strictEqual(result.customerId, validCustomerId);
+      assert.strictEqual(result.assignedAgentId, validAgentId);
+      assert.strictEqual(result.status, 'Assigned');
+      assert.strictEqual(result.serviceRequestNumber, 'SR-10016');
+      assert.strictEqual(mock.serviceRequests.length, 1);
+      assert.strictEqual(mock.serviceRequests[0].status, 'Assigned');
+    });
+  });
+
+  describe('8. ComplaintService.getById — Malformed Identifier Guard', () => {
+    it('should reject malformed identifiers before database query execution', async () => {
+      const service = new ComplaintService();
+
+      await assert.rejects(
+        async () => {
+          await service.getById(validOrgId, 'invalid-non-uuid-and-non-cmp');
+        },
+        (err: unknown) => {
+          assert.ok(err instanceof ApiError);
+          assert.strictEqual(err.type, 'Complaint.identifier');
+          assert.ok(err.message.includes('Invalid complaint identifier'));
+          return true;
+        }
       );
     });
   });

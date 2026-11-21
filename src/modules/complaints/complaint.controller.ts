@@ -57,4 +57,12 @@ export class ComplaintController {
   ): Promise<void> {
     return this.service.delete(organizationId, complaintId, userId);
   }
+
+  async restore(
+    organizationId: string,
+    complaintId: string,
+    userId?: string | null
+  ): Promise<ComplaintDto> {
+    return this.service.restore(organizationId, complaintId, userId);
+  }
 }

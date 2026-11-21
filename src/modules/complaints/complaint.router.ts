@@ -79,6 +79,7 @@ complaintRouter.get(
 // GET /api/complaints/:id - Get complaint details
 complaintRouter.get(
   '/:id',
+  validate({ params: complaintSchemas.params }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { organizationId } = currentUser(res);
@@ -98,7 +99,7 @@ complaintRouter.get(
 // PUT /api/complaints/:id - Update complaint / assign technician
 complaintRouter.put(
   '/:id',
-  validate({ body: complaintSchemas.update }),
+  validate({ params: complaintSchemas.params, body: complaintSchemas.update }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { organizationId, userId } = currentUser(res);
@@ -119,6 +120,7 @@ complaintRouter.put(
 // DELETE /api/complaints/:id - Delete complaint
 complaintRouter.delete(
   '/:id',
+  validate({ params: complaintSchemas.params }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { organizationId, userId } = currentUser(res);
@@ -131,6 +133,27 @@ complaintRouter.delete(
     } catch (error: unknown) {
       if (error instanceof ApiError) return next(error);
       next(wrapError('Complaints.delete', error));
+    }
+  }
+);
+
+// POST /api/complaints/:id/restore - Restore soft-deleted complaint
+complaintRouter.post(
+  '/:id/restore',
+  validate({ params: complaintSchemas.params }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const { id } = req.params;
+      const result = await controller.restore(organizationId, id, userId);
+      res.json({
+        success: true,
+        message: 'Complaint restored successfully',
+        data: result,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('Complaints.restore', error));
     }
   }
 );
