@@ -4,7 +4,6 @@ import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { Complaint, ComplaintPriority, ComplaintStatus } from '../../models/entities/complaint';
 import { Customer } from '../../models/entities/customer';
-import { CustomerProduct } from '../../models/entities/customer-product';
 import { CustomerServiceRequest } from '../../models/entities/customer-service-request';
 import { StaffMember } from '../../models/entities/staff-member';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
@@ -15,7 +14,51 @@ import {
   ListComplaintsQuery,
   ListComplaintsResponseDto,
   UpdateComplaintInput,
+  normalizePhoneNumber,
+  isValidPhoneNumber,
 } from './complaint.schema';
+
+export const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export const TICKET_NUMBER_REGEX = /^CMP-\d+$/i;
+
+/**
+ * Validates and parses complaint identifier.
+ * Accepts only UUID or CMP-xxxxx ticket number.
+ * Rejects any malformed strings with an ApiError.
+ */
+export function parseComplaintIdentifier(id: string): { isUuid: boolean; value: string } {
+  if (!id || typeof id !== 'string') {
+    throw new ApiError('Complaint.identifier', 'Complaint identifier is required');
+  }
+  const trimmed = id.trim();
+  if (UUID_REGEX.test(trimmed)) {
+    return { isUuid: true, value: trimmed };
+  }
+  if (TICKET_NUMBER_REGEX.test(trimmed)) {
+    return { isUuid: false, value: trimmed.toUpperCase() };
+  }
+  throw new ApiError(
+    'Complaint.identifier',
+    `Invalid complaint identifier '${trimmed}'. Must be a valid UUID or ticket number in CMP-xxxxx format.`
+  );
+}
+
+/**
+ * Valid state transitions for Complaint lifecycle:
+ * - Open: Newly raised. Can transition to Assigned (agent assigned) or Cancelled.
+ * - Assigned: Agent assigned. Can transition back to Open (agent unassigned), In Progress, Resolved, or Cancelled.
+ * - In Progress: Work underway. Can transition to Assigned, Resolved, or Cancelled.
+ * - Resolved: Completed. Can transition to In Progress (reopened) or Cancelled.
+ * - Cancelled: Terminal state, or can be reopened to Open via restore.
+ */
+export const VALID_STATUS_TRANSITIONS: Record<ComplaintStatus, ComplaintStatus[]> = {
+  Open: ['Open', 'Assigned', 'Cancelled'],
+  Assigned: ['Assigned', 'Open', 'In Progress', 'Resolved', 'Cancelled'],
+  'In Progress': ['In Progress', 'Assigned', 'Resolved', 'Cancelled'],
+  Resolved: ['Resolved', 'In Progress', 'Cancelled'],
+  Cancelled: ['Cancelled', 'Open'],
+};
 
 @Service()
 export class ComplaintService {
@@ -104,28 +147,37 @@ export class ComplaintService {
       const now = unixSeconds();
       const nowDisplay = new Date().toISOString().replace('T', ' ').substring(0, 16);
 
-      // 1. Validate Existing Customer if customerType === 'Existing'
-      let customer: Customer | null = null;
+      // 1. Validate customer phone number (10-15 digits normalized)
+      if (!isValidPhoneNumber(input.customerPhone)) {
+        throw new ApiError(
+          'Complaint.create',
+          'Customer phone must contain a valid 10-digit mobile or landline number'
+        );
+      }
+      const normalizedPhone = normalizePhoneNumber(input.customerPhone);
+
       const effectiveCustomerType = input.customerType || 'Existing';
+      let customer: Customer | null = null;
+
       if (effectiveCustomerType === 'Existing') {
-        if (!input.customerId) {
-          throw new ApiError('Complaint.create', 'Customer not found or not in this organization');
+        if (!input.customerId || !input.customerId.trim()) {
+          throw new ApiError('Complaint.create', 'Customer ID is required for existing customer complaints');
         }
         customer = await manager.getRepository(Customer).findOne({
-          where: { organizationId, customerId: input.customerId, isDeleted: false },
+          where: { organizationId, customerId: input.customerId.trim(), isDeleted: false },
         });
         if (!customer) {
           throw new ApiError('Complaint.create', 'Customer not found or not in this organization');
         }
       }
 
-      // 2. Validate Assigned Staff Agent if specified
-      if (input.assignedAgentId) {
+      // 2. Validate Assigned Staff Agent if specified (prevent cross-organization assignment)
+      if (input.assignedAgentId && input.assignedAgentId.trim() !== '') {
         const staff = await manager.getRepository(StaffMember).findOne({
-          where: { organizationId, staffMemberId: input.assignedAgentId, isDeleted: false },
+          where: { organizationId, staffMemberId: input.assignedAgentId.trim(), isDeleted: false },
         });
         if (!staff) {
-          throw new ApiError('Complaint.create', 'Assigned staff member not found');
+          throw new ApiError('Complaint.create', 'Assigned staff member not found in this organization');
         }
         if (!input.assignedAgentName) {
           input.assignedAgentName = staff.name.trim();
@@ -150,7 +202,7 @@ export class ComplaintService {
       let serviceRequestNumber: string | null = null;
 
       const hasAgent = Boolean(input.assignedAgentId && input.assignedAgentId.trim() !== '');
-      if (hasAgent && input.customerType === 'Existing' && input.customerId) {
+      if (hasAgent && effectiveCustomerType === 'Existing' && input.customerId) {
         serviceRequestNumber = await this.allocateNextServiceRequestNumber(manager, organizationId, now);
         const todayStr = new Date().toISOString().split('T')[0];
         const scheduledDate = input.scheduledDate?.trim() || todayStr;
@@ -159,16 +211,16 @@ export class ComplaintService {
         let sr = manager.getRepository(CustomerServiceRequest).create({
           organizationId,
           requestNumber: serviceRequestNumber,
-          customerId: input.customerId,
+          customerId: input.customerId.trim(),
           customerProductId: null,
           serviceCategory: 'Customer Complaint',
           serviceType: 'Paid Service',
-          serviceLocation: input.customerAddress || customer?.address || 'Customer Site',
+          serviceLocation: input.customerAddress?.trim() || customer?.address || 'Customer Site',
           scheduledDate,
           timeSlot,
           priority: input.priority || 'Medium',
-          technicianId: input.assignedAgentId,
-          technicianName: input.assignedAgentName || null,
+          technicianId: input.assignedAgentId!.trim(),
+          technicianName: input.assignedAgentName?.trim() || null,
           status: 'Assigned',
           complaintRemarks: `${input.subject.trim()}\n\n${input.remarks.trim()}`,
           internalNotes: `Linked from Complaint ticket ${complaintNumber}`,
@@ -194,19 +246,19 @@ export class ComplaintService {
       const complaint = manager.getRepository(Complaint).create({
         organizationId,
         complaintNumber,
-        customerType: input.customerType || 'Existing',
-        customerId: input.customerType === 'Guest' ? null : (input.customerId || null),
+        customerType: effectiveCustomerType,
+        customerId: effectiveCustomerType === 'Guest' ? null : (input.customerId?.trim() || null),
         customerName: input.customerName.trim(),
-        customerPhone: input.customerPhone.trim(),
+        customerPhone: normalizedPhone,
         customerEmail: input.customerEmail?.trim() || null,
         customerAddress: input.customerAddress?.trim() || null,
         subject: input.subject.trim(),
         priority: input.priority || 'Medium',
         status: complaintStatus,
-        assignedAgentId: input.assignedAgentId || null,
-        assignedAgentName: input.assignedAgentName || null,
-        scheduledDate: input.scheduledDate || null,
-        timeSlot: input.timeSlot || null,
+        assignedAgentId: input.assignedAgentId?.trim() || null,
+        assignedAgentName: input.assignedAgentName?.trim() || null,
+        scheduledDate: input.scheduledDate?.trim() || null,
+        timeSlot: input.timeSlot?.trim() || null,
         remarks: input.remarks.trim(),
         serviceRequestId,
         history: initialHistory,
@@ -224,7 +276,7 @@ export class ComplaintService {
 
   async update(
     organizationId: string,
-    complaintId: string,
+    complaintIdOrNumber: string,
     input: UpdateComplaintInput,
     userId?: string | null
   ): Promise<ComplaintDto> {
@@ -232,8 +284,12 @@ export class ComplaintService {
       const now = unixSeconds();
       const nowDisplay = new Date().toISOString().replace('T', ' ').substring(0, 16);
 
+      // Support lookup by UUID or CMP-xxxx ticket number with strict validation
+      const ident = parseComplaintIdentifier(complaintIdOrNumber);
       const complaint = await manager.getRepository(Complaint).findOne({
-        where: { organizationId, complaintId, isDeleted: false },
+        where: ident.isUuid
+          ? { organizationId, complaintId: ident.value, isDeleted: false }
+          : { organizationId, complaintNumber: ident.value, isDeleted: false },
       });
 
       if (!complaint) {
@@ -241,6 +297,88 @@ export class ComplaintService {
       }
 
       const changes: string[] = [];
+
+      // 1. Resolve agent assignment & validate staff
+      const isAgentChanging = input.assignedAgentId !== undefined;
+      let effectiveAgentId: string | null = complaint.assignedAgentId;
+      let effectiveAgentName: string | null = complaint.assignedAgentName;
+
+      if (isAgentChanging) {
+        if (!input.assignedAgentId || input.assignedAgentId.trim() === '') {
+          effectiveAgentId = null;
+          effectiveAgentName = null;
+          changes.push('Assigned agent removed');
+        } else {
+          const trimmedAgentId = input.assignedAgentId.trim();
+          const staff = await manager.getRepository(StaffMember).findOne({
+            where: { organizationId, staffMemberId: trimmedAgentId, isDeleted: false },
+          });
+          if (!staff) {
+            throw new ApiError('Complaint.update', 'Assigned staff member not found in this organization');
+          }
+          const isDifferentAgent = complaint.assignedAgentId !== trimmedAgentId;
+          effectiveAgentId = trimmedAgentId;
+          effectiveAgentName = input.assignedAgentName?.trim() || staff.name.trim();
+
+          if (isDifferentAgent) {
+            changes.push(`Assigned agent set to ${effectiveAgentName}`);
+          } else {
+            changes.push(`Verified assigned agent ${effectiveAgentName}`);
+          }
+        }
+      }
+
+      // 2. Resolve Status Consistency & Transition Invariants
+      // Automatic transitions when status is not explicitly provided:
+      // - If agent removed from Assigned -> revert to Open (preserve In Progress / Resolved)
+      // - If agent added to Open -> advance to Assigned (preserve In Progress / Resolved)
+      let targetStatus: ComplaintStatus = complaint.status;
+
+      if (input.status) {
+        targetStatus = input.status;
+        if (targetStatus === 'Assigned' && !effectiveAgentId) {
+          throw new ApiError(
+            'Complaint.update',
+            'Complaint cannot have Assigned status without an assigned agent'
+          );
+        }
+        if (targetStatus === 'Open' && effectiveAgentId) {
+          targetStatus = 'Assigned';
+        }
+      } else if (isAgentChanging) {
+        if (!effectiveAgentId && complaint.status === 'Assigned') {
+          targetStatus = 'Open';
+        } else if (effectiveAgentId && complaint.status === 'Open') {
+          targetStatus = 'Assigned';
+        }
+      }
+
+      // INVARIANT: An unassigned complaint cannot be in Assigned status
+      if (targetStatus === 'Assigned' && !effectiveAgentId) {
+        throw new ApiError(
+          'Complaint.update',
+          'Complaint cannot have Assigned status without an assigned agent'
+        );
+      }
+
+      // Enforce status transition state machine ONCE after resolving conflict
+      if (targetStatus !== complaint.status) {
+        const allowedTransitions = VALID_STATUS_TRANSITIONS[complaint.status] || [];
+        if (!allowedTransitions.includes(targetStatus)) {
+          throw new ApiError(
+            'Complaint.update',
+            `Invalid status transition from ${complaint.status} to ${targetStatus}. Allowed transitions: ${allowedTransitions.join(', ') || 'None'}`
+          );
+        }
+        changes.push(`Status changed from ${complaint.status} to ${targetStatus}`);
+        complaint.status = targetStatus;
+      }
+
+      // Apply resolved agent fields
+      complaint.assignedAgentId = effectiveAgentId;
+      complaint.assignedAgentName = effectiveAgentName;
+
+      // 3. Handle scalar field updates
       if (input.subject && input.subject.trim() !== complaint.subject) {
         complaint.subject = input.subject.trim();
         changes.push('Subject updated');
@@ -254,22 +392,38 @@ export class ComplaintService {
         changes.push('Remarks updated');
       }
 
-      // Handle Agent Assignment & Service Request Sync
-      const isAgentChanging = input.assignedAgentId !== undefined;
-      const newAgentId = isAgentChanging ? input.assignedAgentId : complaint.assignedAgentId;
       const newScheduledDate = input.scheduledDate !== undefined ? input.scheduledDate : complaint.scheduledDate;
       const newTimeSlot = input.timeSlot !== undefined ? input.timeSlot : complaint.timeSlot;
 
+      if (newScheduledDate !== complaint.scheduledDate) {
+        complaint.scheduledDate = newScheduledDate;
+        if (newScheduledDate) changes.push(`Scheduled date set to ${newScheduledDate}`);
+      }
+      if (newTimeSlot !== complaint.timeSlot) {
+        complaint.timeSlot = newTimeSlot;
+        if (newTimeSlot) changes.push(`Time slot set to ${newTimeSlot}`);
+      }
+
+      // 4. Linked Service Request Synchronization
       let serviceRequestNumber: string | null = null;
 
-      // 1. Agent Removal: assignedAgentId explicitly set to null or empty
-      if (isAgentChanging && (!newAgentId || newAgentId.trim() === '')) {
-        complaint.assignedAgentId = null;
-        complaint.assignedAgentName = null;
-        changes.push('Assigned agent removed');
-
-        // Update linked service request if one exists
-        if (complaint.serviceRequestId) {
+      if (complaint.customerType === 'Existing' && complaint.customerId) {
+        if (complaint.status === 'Cancelled' && complaint.serviceRequestId) {
+          // If complaint cancelled: cancel active linked service request (Scheduled/Assigned)
+          const existingSr = await manager.getRepository(CustomerServiceRequest).findOne({
+            where: { organizationId, serviceRequestId: complaint.serviceRequestId, isDeleted: false },
+          });
+          if (existingSr && (existingSr.status === 'Scheduled' || existingSr.status === 'Assigned')) {
+            existingSr.status = 'Cancelled';
+            existingSr.internalNotes = `${existingSr.internalNotes || ''}\nCancelled due to complaint ticket ${complaint.complaintNumber} cancellation`.trim();
+            existingSr.updatedDate = now;
+            existingSr.updatedBy = userId || null;
+            await manager.save(existingSr);
+            changes.push(`Cancelled linked Service Request ${existingSr.requestNumber}`);
+            serviceRequestNumber = existingSr.requestNumber;
+          }
+        } else if (!effectiveAgentId && complaint.serviceRequestId) {
+          // Agent was removed: unassign linked service request
           const existingSr = await manager.getRepository(CustomerServiceRequest).findOne({
             where: { organizationId, serviceRequestId: complaint.serviceRequestId, isDeleted: false },
           });
@@ -283,107 +437,65 @@ export class ComplaintService {
             existingSr.updatedBy = userId || null;
             await manager.save(existingSr);
             changes.push(`Updated linked Service Request ${existingSr.requestNumber}: unassigned technician`);
-          }
-        }
-      } else if (isAgentChanging && newAgentId && newAgentId.trim() !== '') {
-        // 2. Agent Assignment / Reassignment / Same-agent update:
-        // Always validate staff member exists in this organization and is not deleted
-        const staff = await manager.getRepository(StaffMember).findOne({
-          where: { organizationId, staffMemberId: newAgentId.trim(), isDeleted: false },
-        });
-
-        if (!staff) {
-          throw new ApiError('Complaint.update', 'Assigned staff member not found');
-        }
-
-        const isDifferentAgent = complaint.assignedAgentId !== newAgentId.trim();
-        complaint.assignedAgentId = newAgentId.trim();
-        complaint.assignedAgentName = input.assignedAgentName?.trim() || staff.name.trim();
-
-        if (isDifferentAgent) {
-          changes.push(`Assigned agent set to ${complaint.assignedAgentName || 'Agent'}`);
-        } else {
-          changes.push(`Verified assigned agent ${complaint.assignedAgentName || 'Agent'}`);
-        }
-      }
-
-      // Schedule updates
-      if (newScheduledDate !== complaint.scheduledDate) {
-        complaint.scheduledDate = newScheduledDate;
-        if (newScheduledDate) changes.push(`Scheduled date set to ${newScheduledDate}`);
-      }
-      if (newTimeSlot !== complaint.timeSlot) {
-        complaint.timeSlot = newTimeSlot;
-        if (newTimeSlot) changes.push(`Time slot set to ${newTimeSlot}`);
-      }
-
-      // 3. Sync or Provision Linked Service Request for Existing Customer
-      if (complaint.customerType === 'Existing' && complaint.customerId && complaint.assignedAgentId) {
-        if (complaint.serviceRequestId) {
-          // Service request already exists: UPDATE EXISTING without creating duplicate
-          const existingSr = await manager.getRepository(CustomerServiceRequest).findOne({
-            where: { organizationId, serviceRequestId: complaint.serviceRequestId, isDeleted: false },
-          });
-
-          if (existingSr) {
             serviceRequestNumber = existingSr.requestNumber;
-            existingSr.technicianId = complaint.assignedAgentId;
-            existingSr.technicianName = complaint.assignedAgentName;
-            if (complaint.scheduledDate) existingSr.scheduledDate = complaint.scheduledDate;
-            if (complaint.timeSlot) existingSr.timeSlot = complaint.timeSlot;
-            if (complaint.priority) existingSr.priority = complaint.priority;
-            if (existingSr.status === 'Scheduled') existingSr.status = 'Assigned';
-            existingSr.updatedDate = now;
-            existingSr.updatedBy = userId || null;
-            await manager.save(existingSr);
-            changes.push(`Updated linked Service Request ${existingSr.requestNumber}`);
           }
-        } else {
-          // First time agent is assigned: CREATE LINKED SERVICE REQUEST (Customer Complaint wise - no product attached)
-          serviceRequestNumber = await this.allocateNextServiceRequestNumber(manager, organizationId, now);
-          const todayStr = new Date().toISOString().split('T')[0];
-          const scheduledDate = complaint.scheduledDate || todayStr;
-          const timeSlot = complaint.timeSlot || 'Morning (09:00 - 12:00)';
+        } else if (effectiveAgentId) {
+          if (complaint.serviceRequestId) {
+            // Service request already exists: UPDATE EXISTING without creating duplicate
+            const existingSr = await manager.getRepository(CustomerServiceRequest).findOne({
+              where: { organizationId, serviceRequestId: complaint.serviceRequestId, isDeleted: false },
+            });
 
-          let sr = manager.getRepository(CustomerServiceRequest).create({
-            organizationId,
-            requestNumber: serviceRequestNumber,
-            customerId: complaint.customerId,
-            customerProductId: null,
-            serviceCategory: 'Customer Complaint',
-            serviceType: 'Paid Service',
-            serviceLocation: complaint.customerAddress || 'Customer Site',
-            scheduledDate,
-            timeSlot,
-            priority: complaint.priority || 'Medium',
-            technicianId: complaint.assignedAgentId,
-            technicianName: complaint.assignedAgentName || null,
-            status: 'Assigned',
-            complaintRemarks: `${complaint.subject}\n\n${complaint.remarks}`,
-            internalNotes: `Linked from Complaint ticket ${complaint.complaintNumber}`,
-            isDeleted: false,
-            createdBy: userId || null,
-            updatedBy: userId || null,
-            createdDate: now,
-            updatedDate: now,
-          });
+            if (existingSr) {
+              serviceRequestNumber = existingSr.requestNumber;
+              existingSr.technicianId = effectiveAgentId;
+              existingSr.technicianName = effectiveAgentName;
+              if (complaint.scheduledDate) existingSr.scheduledDate = complaint.scheduledDate;
+              if (complaint.timeSlot) existingSr.timeSlot = complaint.timeSlot;
+              if (complaint.priority) existingSr.priority = complaint.priority;
+              if (existingSr.status === 'Scheduled' || existingSr.status === 'Cancelled') {
+                existingSr.status = 'Assigned';
+              }
+              existingSr.updatedDate = now;
+              existingSr.updatedBy = userId || null;
+              await manager.save(existingSr);
+              changes.push(`Updated linked Service Request ${existingSr.requestNumber}`);
+            }
+          } else {
+            // First time agent is assigned: CREATE LINKED SERVICE REQUEST atomically
+            serviceRequestNumber = await this.allocateNextServiceRequestNumber(manager, organizationId, now);
+            const todayStr = new Date().toISOString().split('T')[0];
+            const scheduledDate = complaint.scheduledDate || todayStr;
+            const timeSlot = complaint.timeSlot || 'Morning (09:00 - 12:00)';
 
-          sr = await manager.save(sr);
-          complaint.serviceRequestId = sr.serviceRequestId;
-          changes.push(`Created linked Service Request ${serviceRequestNumber}`);
+            let sr = manager.getRepository(CustomerServiceRequest).create({
+              organizationId,
+              requestNumber: serviceRequestNumber,
+              customerId: complaint.customerId,
+              customerProductId: null,
+              serviceCategory: 'Customer Complaint',
+              serviceType: 'Paid Service',
+              serviceLocation: complaint.customerAddress || 'Customer Site',
+              scheduledDate,
+              timeSlot,
+              priority: complaint.priority || 'Medium',
+              technicianId: effectiveAgentId,
+              technicianName: effectiveAgentName || null,
+              status: 'Assigned',
+              complaintRemarks: `${complaint.subject}\n\n${complaint.remarks}`,
+              internalNotes: `Linked from Complaint ticket ${complaint.complaintNumber}`,
+              isDeleted: false,
+              createdBy: userId || null,
+              updatedBy: userId || null,
+              createdDate: now,
+              updatedDate: now,
+            });
+
+            sr = await manager.save(sr);
+            complaint.serviceRequestId = sr.serviceRequestId;
+            changes.push(`Created linked Service Request ${serviceRequestNumber}`);
+          }
         }
-      }
-
-      // Status updates
-      if (input.status && input.status !== complaint.status) {
-        changes.push(`Status changed from ${complaint.status} to ${input.status}`);
-        complaint.status = input.status;
-      } else if (!complaint.assignedAgentId && complaint.status === 'Assigned') {
-        complaint.status = 'Open';
-        changes.push('Status automatically shifted back to Open');
-      } else if (complaint.status === 'Open' && complaint.assignedAgentId) {
-        complaint.status = 'Assigned';
-        changes.push('Status automatically shifted to Assigned');
       }
 
       // Append to history log
@@ -417,6 +529,19 @@ export class ComplaintService {
   }
 
   async list(organizationId: string, query: ListComplaintsQuery): Promise<ListComplaintsResponseDto> {
+    if (!organizationId || !UUID_REGEX.test(organizationId)) {
+      throw new ApiError('Complaint.list', 'Valid organization ID is required');
+    }
+
+    if (query.customerId) {
+      const customer = await dbConfig.getRepository(Customer).findOne({
+        where: { organizationId, customerId: query.customerId, isDeleted: false },
+      });
+      if (!customer) {
+        throw new ApiError('Complaint.list', 'Customer not found in this organization');
+      }
+    }
+
     const page = Math.max(1, query.page || 1);
     const limit = Math.min(100, Math.max(1, query.limit || 50));
     const skip = (page - 1) * limit;
@@ -479,6 +604,21 @@ export class ComplaintService {
   }
 
   async listByCustomer(organizationId: string, customerId: string): Promise<ComplaintDto[]> {
+    if (!organizationId || !UUID_REGEX.test(organizationId)) {
+      throw new ApiError('Complaint.listByCustomer', 'Valid organization ID is required');
+    }
+    if (!customerId || !UUID_REGEX.test(customerId)) {
+      throw new ApiError('Complaint.listByCustomer', 'Valid customer ID is required');
+    }
+
+    // Validate customer belongs to organization
+    const customer = await dbConfig.getRepository(Customer).findOne({
+      where: { organizationId, customerId, isDeleted: false },
+    });
+    if (!customer) {
+      throw new ApiError('Complaint.listByCustomer', 'Customer not found or not in this organization');
+    }
+
     const qb = this.complaintRepo
       .createQueryBuilder('c')
       .leftJoin(CustomerServiceRequest, 'sr', 'sr.service_request_id = c.service_request_id')
@@ -495,14 +635,21 @@ export class ComplaintService {
     });
   }
 
-  async getById(organizationId: string, complaintId: string): Promise<ComplaintDto> {
+  async getById(organizationId: string, complaintIdOrNumber: string): Promise<ComplaintDto> {
+    const ident = parseComplaintIdentifier(complaintIdOrNumber);
+
     const qb = this.complaintRepo
       .createQueryBuilder('c')
       .leftJoin(CustomerServiceRequest, 'sr', 'sr.service_request_id = c.service_request_id')
       .addSelect('sr.request_number', 'serviceRequestNumber')
       .where('c.organization_id = :organizationId', { organizationId })
-      .andWhere('c.complaint_id = :complaintId', { complaintId })
       .andWhere('c.is_deleted = false');
+
+    if (ident.isUuid) {
+      qb.andWhere('c.complaint_id = :val', { val: ident.value });
+    } else {
+      qb.andWhere('c.complaint_number = :val', { val: ident.value });
+    }
 
     const rawAndEntities = await qb.getRawAndEntities();
     if (!rawAndEntities.entities[0]) {
@@ -512,17 +659,108 @@ export class ComplaintService {
     return this.toDto(rawAndEntities.entities[0], rawAndEntities.raw[0]?.serviceRequestNumber || null);
   }
 
-  async delete(organizationId: string, complaintId: string, userId?: string | null): Promise<void> {
-    const complaint = await this.complaintRepo.findOne({
-      where: { organizationId, complaintId, isDeleted: false },
+  async delete(organizationId: string, complaintIdOrNumber: string, userId?: string | null): Promise<void> {
+    return dbConfig.transaction(async (manager: EntityManager) => {
+      const now = unixSeconds();
+      const nowDisplay = new Date().toISOString().replace('T', ' ').substring(0, 16);
+
+      const ident = parseComplaintIdentifier(complaintIdOrNumber);
+      const complaint = await manager.getRepository(Complaint).findOne({
+        where: ident.isUuid
+          ? { organizationId, complaintId: ident.value, isDeleted: false }
+          : { organizationId, complaintNumber: ident.value, isDeleted: false },
+      });
+
+      if (!complaint) {
+        throw new ApiError('Complaint.delete', 'Complaint ticket not found');
+      }
+
+      complaint.isDeleted = true;
+      complaint.status = 'Cancelled';
+      complaint.history = [
+        ...(complaint.history || []),
+        {
+          status: 'Cancelled',
+          note: 'Complaint ticket soft-deleted and closed',
+          date: nowDisplay,
+        },
+      ];
+      complaint.updatedDate = now;
+      complaint.updatedBy = userId || null;
+      await manager.save(complaint);
+
+      // Soft-delete semantics for linked service request:
+      // Cancel active/in-flight SR (Scheduled or Assigned), but PRESERVE completed/closed requests
+      if (complaint.serviceRequestId) {
+        const sr = await manager.getRepository(CustomerServiceRequest).findOne({
+          where: { organizationId, serviceRequestId: complaint.serviceRequestId, isDeleted: false },
+        });
+        if (sr && (sr.status === 'Scheduled' || sr.status === 'Assigned')) {
+          sr.status = 'Cancelled';
+          sr.internalNotes = `${sr.internalNotes || ''}\nCancelled due to deletion of linked complaint ticket ${complaint.complaintNumber}`.trim();
+          sr.updatedDate = now;
+          sr.updatedBy = userId || null;
+          await manager.save(sr);
+        }
+      }
     });
-    if (!complaint) {
-      throw new ApiError('Complaint.delete', 'Complaint not found');
-    }
-    complaint.isDeleted = true;
-    complaint.updatedDate = unixSeconds();
-    complaint.updatedBy = userId || null;
-    await this.complaintRepo.save(complaint);
+  }
+
+  async restore(
+    organizationId: string,
+    complaintIdOrNumber: string,
+    userId?: string | null
+  ): Promise<ComplaintDto> {
+    return dbConfig.transaction(async (manager: EntityManager) => {
+      const now = unixSeconds();
+      const nowDisplay = new Date().toISOString().replace('T', ' ').substring(0, 16);
+
+      const ident = parseComplaintIdentifier(complaintIdOrNumber);
+      const complaint = await manager.getRepository(Complaint).findOne({
+        where: ident.isUuid
+          ? { organizationId, complaintId: ident.value, isDeleted: true }
+          : { organizationId, complaintNumber: ident.value, isDeleted: true },
+      });
+
+      if (!complaint) {
+        throw new ApiError('Complaint.restore', 'Soft-deleted complaint ticket not found');
+      }
+
+      complaint.isDeleted = false;
+      const restoredStatus: ComplaintStatus = complaint.assignedAgentId ? 'Assigned' : 'Open';
+      complaint.status = restoredStatus;
+      complaint.history = [
+        ...(complaint.history || []),
+        {
+          status: restoredStatus,
+          note: 'Complaint ticket restored from deletion',
+          date: nowDisplay,
+        },
+      ];
+      complaint.updatedDate = now;
+      complaint.updatedBy = userId || null;
+      const saved = await manager.save(complaint);
+
+      // Restore linked service request if it was cancelled
+      let serviceRequestNumber: string | null = null;
+      if (complaint.serviceRequestId) {
+        const sr = await manager.getRepository(CustomerServiceRequest).findOne({
+          where: { organizationId, serviceRequestId: complaint.serviceRequestId },
+        });
+        if (sr) {
+          serviceRequestNumber = sr.requestNumber;
+          if (sr.status === 'Cancelled') {
+            sr.status = complaint.assignedAgentId ? 'Assigned' : 'Scheduled';
+            sr.internalNotes = `${sr.internalNotes || ''}\nRestored alongside complaint ticket ${complaint.complaintNumber}`.trim();
+            sr.updatedDate = now;
+            sr.updatedBy = userId || null;
+            await manager.save(sr);
+          }
+        }
+      }
+
+      return this.toDto(saved, serviceRequestNumber);
+    });
   }
 
   private toDto(c: Complaint, serviceRequestNumber?: string | null): ComplaintDto {

@@ -10,7 +10,7 @@ if (!envFound) {
 // Zod schema – single source of truth for all environment variables
 // ---------------------------------------------------------------------------
 const envSchema = z.object({
-  NODE_ENV: z.enum(['development', 'production']).default('development'),
+  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().int().positive().default(8000),
   UI_URL: z.string().url().default('https://service360-nine.vercel.app'),
 
@@ -42,3 +42,4 @@ export const env = parsed.data;
 // ---------------------------------------------------------------------------
 export const isDevelopment = (): boolean => env.NODE_ENV === 'development';
 export const isProduction = (): boolean => env.NODE_ENV === 'production';
+export const isTest = (): boolean => env.NODE_ENV === 'test';
