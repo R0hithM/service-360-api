@@ -13,7 +13,7 @@ export interface StaffTrunkItemDto {
   cost: number;
   storeStock: number;
   negativeStockAllowed?: boolean;
-  isSparePart?: boolean;
+  isSparePart: boolean;
   updatedDate: number;
 }
 
