@@ -23,7 +23,7 @@ export interface ItemSearchQuery {
    * Optional: empty q returns top active items up to limit.
    */
   q: string;
-  context: ItemSearchContext;
+  context?: ItemSearchContext;
   /** Filter to restrict result to products, spare parts, or both (default: 'all') */
   type?: ItemSearchTypeFilter;
   /** Max rows returned per item type (default 10, max 100). */
@@ -60,6 +60,7 @@ export interface ItemSearchStockOption {
   storeStock?: number;
   fieldStock?: number;
   totalStock?: number;
+  isSparePart?: boolean;
   negativeStockAllowed: boolean;
   unit: ItemSearchUnitRef | null;
   tax: ItemSearchTaxRef | null;
@@ -90,7 +91,7 @@ export interface ItemSearchResult {
 export const itemSearchQuerySchema = z
   .object({
     q: z.string().trim().max(100).optional().default(''),
-    context: z.enum(['purchase', 'sales']),
+    context: z.enum(['purchase', 'sales']).optional().default('sales'),
     type: z.enum(['all', 'spare_parts', 'products']).optional().default('all'),
     limit: z.coerce
       .number()

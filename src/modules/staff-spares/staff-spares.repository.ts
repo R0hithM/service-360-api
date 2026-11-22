@@ -49,6 +49,8 @@ export class StaffSparesRepository {
         sellPrice: Number(spare?.sellPrice) || 0,
         cost: Number(spare?.cost) || 0,
         storeStock: Number(spare?.stock) || 0,
+        negativeStockAllowed: Boolean(spare?.negativeStockAllowed),
+        isSparePart: true,
         updatedDate: r.updatedDate,
       };
     });

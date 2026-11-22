@@ -38,6 +38,7 @@ function toSparePartOption(row: StockItemSearchRow, fieldStock = 0): ItemSearchS
     storeStock,
     fieldStock,
     totalStock,
+    isSparePart: true,
   };
 }
 
@@ -95,6 +96,7 @@ function toProductOption(row: ProductSearchRow): ItemSearchProductOption {
 
   return {
     ...base,
+    isSparePart: false,
     warrantyMonths: months,
     warrantyName,
   };
