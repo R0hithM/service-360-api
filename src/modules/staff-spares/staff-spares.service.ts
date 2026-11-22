@@ -13,41 +13,57 @@ import {
 export class StaffSparesService {
   constructor(private readonly repository: StaffSparesRepository) {}
 
-  async getStaffTrunk(organizationId: string, staffMemberId: string): Promise<StaffTrunkItemDto[]> {
+  /**
+   * Retrieves all spare parts currently held in a staff member's handheld trunk.
+   * Signature aligns with controller and Express route conventions: (staffMemberId, organizationId).
+   */
+  async getStaffTrunk(staffMemberId: string, organizationId: string): Promise<StaffTrunkItemDto[]> {
     if (!staffMemberId) {
       throw new Error('staffMemberId is required');
     }
-    return this.repository.getStaffTrunk(organizationId, staffMemberId);
+    return this.repository.getStaffTrunk(staffMemberId, organizationId);
   }
 
+  /**
+   * Issues/assigns spare parts from main store to technician's handheld trunk.
+   * Signature aligns with controller: (body, organizationId, userId).
+   */
   async assignSparePart(
-    organizationId: string,
-    userId: string,
     input: AssignStaffSpareInput,
+    organizationId: string,
+    userId?: string | null,
   ): Promise<StaffTrunkItemDto[]> {
     const validated = assignStaffSpareSchema.parse(input);
     const now = Date.now();
-    return this.repository.assignSparePart(organizationId, userId, now, validated);
+    return this.repository.assignSparePart(validated, organizationId, userId, now);
   }
 
+  /**
+   * Returns unused spare parts from technician's trunk back to main store inventory.
+   * Signature aligns with controller: (body, organizationId, userId).
+   */
   async returnSparePart(
-    organizationId: string,
-    userId: string,
     input: ReturnStaffSpareInput,
+    organizationId: string,
+    userId?: string | null,
   ): Promise<StaffTrunkItemDto[]> {
     const validated = returnStaffSpareSchema.parse(input);
     const now = Date.now();
-    return this.repository.returnSparePart(organizationId, userId, now, validated);
+    return this.repository.returnSparePart(validated, organizationId, userId, now);
   }
 
+  /**
+   * Retrieves transfer history (issues, returns, consumption) for a staff member.
+   * Signature aligns with controller: (staffMemberId, limit, organizationId).
+   */
   async getTransfers(
-    organizationId: string,
     staffMemberId: string,
     limit?: number,
+    organizationId?: string,
   ): Promise<StaffSpareTransferDto[]> {
     if (!staffMemberId) {
       throw new Error('staffMemberId is required');
     }
-    return this.repository.getTransfers(organizationId, staffMemberId, limit);
+    return this.repository.getTransfers(staffMemberId, limit, organizationId);
   }
 }

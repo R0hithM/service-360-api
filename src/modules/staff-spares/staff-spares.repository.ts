@@ -1,5 +1,5 @@
 import { Service } from 'typedi';
-import { In } from 'typeorm';
+import { EntityManager, In } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { StaffSparePart } from '../../models/entities/staff-spare-part';
 import { StaffSpareTransfer } from '../../models/entities/staff-spare-transfer';
@@ -22,11 +22,13 @@ export class StaffSparesRepository {
   private async formatTrunkRows(
     organizationId: string,
     rows: StaffSparePart[],
+    manager?: EntityManager,
   ): Promise<StaffTrunkItemDto[]> {
     const unitIds = [...new Set(rows.map((r) => r.sparePart?.unitId).filter(Boolean))] as string[];
     const unitMap = new Map<string, string>();
     if (unitIds.length > 0) {
-      const units = await dbConfig.getRepository(Unit).find({
+      const repo = manager ? manager.getRepository(Unit) : dbConfig.getRepository(Unit);
+      const units = await repo.find({
         where: { organizationId, unitId: In(unitIds) },
         select: { unitId: true, name: true },
       });
@@ -39,14 +41,14 @@ export class StaffSparesRepository {
         staffSparePartId: r.staffSparePartId,
         staffMemberId: r.staffMemberId,
         sparePartId: r.sparePartId,
-        name: spare.name,
-        sku: spare.sku || spare.code,
-        code: spare.code,
+        name: spare?.name ?? '',
+        sku: spare?.sku || spare?.code || '',
+        code: spare?.code ?? '',
         quantity: r.quantity,
-        uom: (spare.unitId && unitMap.get(spare.unitId)) || 'PCS',
-        sellPrice: Number(spare.sellPrice) || 0,
-        cost: Number(spare.cost) || 0,
-        storeStock: Number(spare.stock) || 0,
+        uom: (spare?.unitId && unitMap.get(spare.unitId)) || 'PCS',
+        sellPrice: Number(spare?.sellPrice) || 0,
+        cost: Number(spare?.cost) || 0,
+        storeStock: Number(spare?.stock) || 0,
         updatedDate: r.updatedDate,
       };
     });
@@ -55,7 +57,10 @@ export class StaffSparesRepository {
   /**
    * Retrieves all spare parts currently held in a staff member's handheld trunk.
    */
-  async getStaffTrunk(organizationId: string, staffMemberId: string): Promise<StaffTrunkItemDto[]> {
+  async getStaffTrunk(
+    staffMemberId: string,
+    organizationId: string,
+  ): Promise<StaffTrunkItemDto[]> {
     const sspRepo = dbConfig.getRepository(StaffSparePart);
     const rows = await sspRepo
       .createQueryBuilder('ssp')
@@ -74,13 +79,13 @@ export class StaffSparesRepository {
    * Decrements store stock, increments trunk stock, and records audit ledger entries.
    */
   async assignSparePart(
-    organizationId: string,
-    userId: string,
-    now: number,
     input: AssignStaffSpareInput,
+    organizationId: string,
+    userId: string | null | undefined,
+    now: number,
   ): Promise<StaffTrunkItemDto[]> {
     return dbConfig.transaction(async (manager) => {
-      // 1. Verify staff exists and is active
+      // 1. Verify staff exists and is active within this organization
       const staffRepo = manager.getRepository(StaffMember);
       const staff = await staffRepo.findOne({
         where: { organizationId, staffMemberId: input.staffMemberId, isDeleted: false },
@@ -88,8 +93,11 @@ export class StaffSparesRepository {
       if (!staff) {
         throw new Error(`Staff member not found or inactive: ${input.staffMemberId}`);
       }
+      if (!staff.isActive) {
+        throw new Error(`Staff member is inactive: ${staff.name}`);
+      }
 
-      // 2. Verify spare part exists and check stock
+      // 2. Verify spare part exists within this organization and check stock
       const spareRepo = manager.getRepository(SparePart);
       const spare = await spareRepo.findOne({
         where: { organizationId, sparePartId: input.sparePartId },
@@ -170,7 +178,7 @@ export class StaffSparesRepository {
         quantityOut: input.quantity,
         previousBalance: sourceStoreBefore,
         newBalance: newStoreStock,
-        remarks: input.notes || `Stock issued to technician trunk (${staff.name})`,
+        remarks: input.notes || `Stock transferred to technician trunk (${staff.name})`,
         createdBy: userId || null,
         transactionDate: now,
       });
@@ -186,31 +194,33 @@ export class StaffSparesRepository {
         .orderBy('ssp.updatedDate', 'DESC')
         .getMany();
 
-      return this.formatTrunkRows(organizationId, rows);
+      return this.formatTrunkRows(organizationId, rows, manager);
     });
   }
 
   /**
-   * Returns spare parts from technician's trunk back to main store in an atomic ACID transaction.
-   * Decrements trunk stock, increments store stock, and records audit ledger entries.
+   * Returns unused spare parts from a technician's trunk back to main store inventory.
    */
   async returnSparePart(
-    organizationId: string,
-    userId: string,
-    now: number,
     input: ReturnStaffSpareInput,
+    organizationId: string,
+    userId: string | null | undefined,
+    now: number,
   ): Promise<StaffTrunkItemDto[]> {
     return dbConfig.transaction(async (manager) => {
-      // 1. Verify staff exists
+      // 1. Verify staff exists and is active within this organization
       const staffRepo = manager.getRepository(StaffMember);
       const staff = await staffRepo.findOne({
         where: { organizationId, staffMemberId: input.staffMemberId, isDeleted: false },
       });
       if (!staff) {
-        throw new Error(`Staff member not found: ${input.staffMemberId}`);
+        throw new Error(`Staff member not found or inactive: ${input.staffMemberId}`);
+      }
+      if (!staff.isActive) {
+        throw new Error(`Staff member is inactive: ${staff.name}`);
       }
 
-      // 2. Verify staff trunk record exists with sufficient quantity
+      // 2. Find StaffSparePart record
       const sspRepo = manager.getRepository(StaffSparePart);
       const ssp = await sspRepo.findOne({
         where: {
@@ -219,13 +229,14 @@ export class StaffSparesRepository {
           sparePartId: input.sparePartId,
         },
       });
+
       if (!ssp || ssp.quantity < input.quantity) {
         throw new Error(
           `Cannot return ${input.quantity} unit(s). Technician currently holds only ${ssp?.quantity ?? 0} unit(s).`,
         );
       }
 
-      // 3. Verify spare part
+      // 3. Verify spare part exists within this organization
       const spareRepo = manager.getRepository(SparePart);
       const spare = await spareRepo.findOne({
         where: { organizationId, sparePartId: input.sparePartId },
@@ -292,7 +303,7 @@ export class StaffSparesRepository {
         .orderBy('ssp.updatedDate', 'DESC')
         .getMany();
 
-      return this.formatTrunkRows(organizationId, rows);
+      return this.formatTrunkRows(organizationId, rows, manager);
     });
   }
 
@@ -300,17 +311,22 @@ export class StaffSparesRepository {
    * Retrieves transfer movement history for a staff member.
    */
   async getTransfers(
-    organizationId: string,
     staffMemberId: string,
     limit = 50,
+    organizationId = '',
   ): Promise<StaffSpareTransferDto[]> {
     const transferRepo = dbConfig.getRepository(StaffSpareTransfer);
-    const rows = await transferRepo
+    const qb = transferRepo
       .createQueryBuilder('t')
       .innerJoinAndSelect('t.sparePart', 'spare')
       .innerJoinAndSelect('t.staffMember', 'staff')
-      .where('t.organizationId = :organizationId', { organizationId })
-      .andWhere('t.staffMemberId = :staffMemberId', { staffMemberId })
+      .where('t.staffMemberId = :staffMemberId', { staffMemberId });
+
+    if (organizationId) {
+      qb.andWhere('t.organizationId = :organizationId', { organizationId });
+    }
+
+    const rows = await qb
       .orderBy('t.transferDate', 'DESC')
       .take(limit)
       .getMany();

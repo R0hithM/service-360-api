@@ -42,3 +42,4 @@ export const env = parsed.data;
 // ---------------------------------------------------------------------------
 export const isDevelopment = (): boolean => env.NODE_ENV === 'development';
 export const isProduction = (): boolean => env.NODE_ENV === 'production';
+export const isTest = (): boolean => env.NODE_ENV === 'test';

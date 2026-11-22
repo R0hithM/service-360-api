@@ -17,17 +17,19 @@ export class StaffSparesController {
 
   /**
    * Retrieves all spare parts currently held in a staff member's handheld trunk.
+   * Parameter order: (staffMemberId, organizationId).
    */
   @Get('/staff/{staffMemberId}')
   public async getStaffTrunk(
     @Path() staffMemberId: string,
     @Hidden() @Query() organizationId = '',
   ): Promise<StaffTrunkItemDto[]> {
-    return this.staffSparesService.getStaffTrunk(organizationId, staffMemberId);
+    return this.staffSparesService.getStaffTrunk(staffMemberId, organizationId);
   }
 
   /**
    * Issues/assigns spare parts from main store to technician's handheld trunk.
+   * Parameter order: (body, organizationId, userId).
    */
   @Post('/assign')
   public async assignSparePart(
@@ -35,11 +37,12 @@ export class StaffSparesController {
     @Hidden() @Query() organizationId = '',
     @Hidden() @Query() userId = '',
   ): Promise<StaffTrunkItemDto[]> {
-    return this.staffSparesService.assignSparePart(organizationId, userId, body);
+    return this.staffSparesService.assignSparePart(body, organizationId, userId);
   }
 
   /**
    * Returns unused spare parts from technician's trunk back to main store inventory.
+   * Parameter order: (body, organizationId, userId).
    */
   @Post('/return')
   public async returnSparePart(
@@ -47,11 +50,12 @@ export class StaffSparesController {
     @Hidden() @Query() organizationId = '',
     @Hidden() @Query() userId = '',
   ): Promise<StaffTrunkItemDto[]> {
-    return this.staffSparesService.returnSparePart(organizationId, userId, body);
+    return this.staffSparesService.returnSparePart(body, organizationId, userId);
   }
 
   /**
    * Retrieves transfer history (issues, returns, consumption) for a staff member.
+   * Parameter order: (staffMemberId, limit, organizationId).
    */
   @Get('/transfers/{staffMemberId}')
   public async getTransfers(
@@ -59,6 +63,6 @@ export class StaffSparesController {
     @Query() limit?: number,
     @Hidden() @Query() organizationId = '',
   ): Promise<StaffSpareTransferDto[]> {
-    return this.staffSparesService.getTransfers(organizationId, staffMemberId, limit);
+    return this.staffSparesService.getTransfers(staffMemberId, limit, organizationId);
   }
 }
