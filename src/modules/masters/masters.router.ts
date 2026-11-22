@@ -54,7 +54,7 @@ mastersRouter.get(
       const { organizationId } = currentUser(res);
       const query = req.query as unknown as ItemSearchQuery;
       res.json(
-        await itemSearchController.search(query.q, query.context, query.limit, organizationId),
+        await itemSearchController.search(query.q, query.context, query.limit, query.type, organizationId),
       );
     } catch (error: unknown) {
       if (error instanceof ApiError) {

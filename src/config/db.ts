@@ -68,6 +68,8 @@ import {
 } from '../models/entities/simple-masters';
 import { SparePart } from '../models/entities/spare-part';
 import { StaffMember } from '../models/entities/staff-member';
+import { StaffSparePart } from '../models/entities/staff-spare-part';
+import { StaffSpareTransfer } from '../models/entities/staff-spare-transfer';
 import { Supplier } from '../models/entities/supplier';
 import { Tax } from '../models/entities/tax';
 import { User } from '../models/entities/user';
@@ -153,6 +155,8 @@ export const dbConfig = new DataSource({
     AmcServiceVisit,
     CustomerServiceRequest,
     Complaint,
+    StaffSparePart,
+    StaffSpareTransfer,
   ],
   logging: false,
 });

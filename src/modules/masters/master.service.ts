@@ -95,6 +95,7 @@ function toSparePartRecord(
     colorsById: Map<string, ColorRef>;
     unitsById: Map<string, UnitRef>;
     taxesById: Map<string, TaxRef>;
+    fieldStockBySparePartId?: Map<string, number>;
   },
 ): SparePartRecord {
   const record = row as unknown as SparePartRecord;
@@ -105,6 +106,10 @@ function toSparePartRecord(
   const unitRef = row.unitId ? refs.unitsById.get(row.unitId) : undefined;
   record.unit = unitRef ?? ({ id: row.unitId, code: '', name: '' } as UnitRef);
   record.tax = row.taxId ? (refs.taxesById.get(row.taxId) ?? null) : null;
+  const fieldUnits = refs.fieldStockBySparePartId?.get(row.sparePartId) ?? 0;
+  record.storeStock = Number(row.stock) || 0;
+  record.fieldStock = fieldUnits;
+  record.totalStock = (Number(row.stock) || 0) + fieldUnits;
   return record;
 }
 

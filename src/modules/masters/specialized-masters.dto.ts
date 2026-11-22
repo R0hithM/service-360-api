@@ -301,6 +301,9 @@ export interface SparePartRecord {
   sellPrice: number;
   cost: number;
   stock: number;
+  storeStock?: number;
+  fieldStock?: number;
+  totalStock?: number;
   reorderLevel: number;
   negativeStockAllowed: boolean;
   unitId: string;
