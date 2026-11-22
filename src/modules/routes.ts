@@ -21,6 +21,7 @@ import amcContractsRouter from './amc-contracts/amc-contract.router';
 import customerServiceRequestsRouter from './customer-service-requests/customer-service-request.router';
 import complaintRouter from './complaints/complaint.router';
 import uploadsRouter from './uploads/uploads.router';
+import staffSparesRouter from './staff-spares/staff-spares.router';
 
 const mainRouter = express.Router();
 mainRouter.use('/users', userRouter);
@@ -45,5 +46,6 @@ mainRouter.use('/sales-orders', salesOrdersRouter);
 mainRouter.use('/inventory', inventoryRouter);
 mainRouter.use('/expenses', expenseRouter);
 mainRouter.use('/order-requests', orderRequestsRouter);
+mainRouter.use('/staff-spares', staffSparesRouter);
 
 export default mainRouter;

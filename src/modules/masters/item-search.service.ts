@@ -1,4 +1,5 @@
 import { Service } from 'typedi';
+import { dbConfig } from '../../config/db';
 import {
   ItemSearchRepository,
   ProductSearchRow,
@@ -26,6 +27,17 @@ function toStockOption(row: StockItemSearchRow): ItemSearchStockOption {
     negativeStockAllowed: row.negativeStockAllowed,
     unit: row.unitId ? { id: row.unitId, name: row.unitName ?? '' } : null,
     tax: row.taxId ? { id: row.taxId, name: row.taxName ?? '', rate: Number(row.taxRate ?? 0) } : null,
+  };
+}
+
+function toSparePartOption(row: StockItemSearchRow, fieldStock = 0): ItemSearchStockOption {
+  const storeStock = Number(row.stock);
+  const totalStock = storeStock + fieldStock;
+  return {
+    ...toStockOption(row),
+    storeStock,
+    fieldStock,
+    totalStock,
   };
 }
 
@@ -92,18 +104,73 @@ function toProductOption(row: ProductSearchRow): ItemSearchProductOption {
 export class ItemSearchService {
   constructor(private readonly itemSearchRepository: ItemSearchRepository) {}
 
+  private async resolveFieldStockMap(
+    organizationId: string,
+    sparePartIds: string[],
+  ): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    if (sparePartIds.length === 0) return map;
+
+    try {
+      const fieldRows: Array<{ spare_part_id: string; total_field: string | number }> =
+        await dbConfig.query(
+          `SELECT spare_part_id, COALESCE(SUM(quantity), 0) AS total_field
+           FROM staff_spare_parts
+           WHERE organization_id = $1 AND spare_part_id = ANY($2) AND quantity > 0
+           GROUP BY spare_part_id`,
+          [organizationId, sparePartIds],
+        );
+      fieldRows.forEach((r) => map.set(r.spare_part_id, Number(r.total_field) || 0));
+    } catch {
+      // If table does not exist or query fails, default to 0
+    }
+    return map;
+  }
+
   /**
-   * Searches active products and spare parts in parallel, returning the top
-   * `limit` matches per type plus total counts. Service types are omitted.
-   * Empty search text (`q=''`) returns top active items without term filtering.
+   * Searches active products and spare parts, returning the top
+   * limit matches per type plus total counts. Service types are omitted.
+   * Empty search text (q='') returns top active items without term filtering.
+   * When filter.type === 'spare_parts', only spare parts are queried.
    */
   async search(filter: ItemSearchFilter): Promise<ItemSearchResult> {
     const q = (filter.q || '').trim();
     const termFilter = { ...filter, q };
+
+    if (filter.type === 'spare_parts') {
+      const spareParts = await this.itemSearchRepository.searchSpareParts(termFilter);
+      const sparePartIds = spareParts.rows.map((r) => r.id);
+      const fieldStockMap = await this.resolveFieldStockMap(filter.organizationId, sparePartIds);
+
+      return {
+        meta: {
+          products: 0,
+          spareParts: spareParts.total,
+        },
+        products: [],
+        spareParts: spareParts.rows.map((r) => toSparePartOption(r, fieldStockMap.get(r.id) ?? 0)),
+      };
+    }
+
+    if (filter.type === 'products') {
+      const products = await this.itemSearchRepository.searchProducts(termFilter);
+      return {
+        meta: {
+          products: products.total,
+          spareParts: 0,
+        },
+        products: products.rows.map(toProductOption),
+        spareParts: [],
+      };
+    }
+
     const [products, spareParts] = await Promise.all([
       this.itemSearchRepository.searchProducts(termFilter),
       this.itemSearchRepository.searchSpareParts(termFilter),
     ]);
+
+    const sparePartIds = spareParts.rows.map((r) => r.id);
+    const fieldStockMap = await this.resolveFieldStockMap(filter.organizationId, sparePartIds);
 
     return {
       meta: {
@@ -111,7 +178,7 @@ export class ItemSearchService {
         spareParts: spareParts.total,
       },
       products: products.rows.map(toProductOption),
-      spareParts: spareParts.rows.map(toStockOption),
+      spareParts: spareParts.rows.map((r) => toSparePartOption(r, fieldStockMap.get(r.id) ?? 0)),
     };
   }
 }

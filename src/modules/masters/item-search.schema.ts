@@ -9,6 +9,7 @@ import { z } from 'zod';
 
 /** 'purchase' → products + spare parts; 'sales' → also service types. */
 export type ItemSearchContext = 'purchase' | 'sales';
+export type ItemSearchTypeFilter = 'all' | 'spare_parts' | 'products';
 
 export const ITEM_SEARCH = {
   DEFAULT_LIMIT: 10,
@@ -19,17 +20,18 @@ export const ITEM_SEARCH = {
 export interface ItemSearchQuery {
   /**
    * Free text: matches name, code, sku or barcode (scanner input works too).
-   * Optional: empty `q` returns top active items up to limit.
+   * Optional: empty q returns top active items up to limit.
    */
   q: string;
   context: ItemSearchContext;
+  /** Filter to restrict result to products, spare parts, or both (default: 'all') */
+  type?: ItemSearchTypeFilter;
   /** Max rows returned per item type (default 10, max 100). */
   limit: number;
 }
 
 /** Tenant-scoped filter handed to the repository. */
 export type ItemSearchFilter = ItemSearchQuery & { organizationId: string };
-
 
 export interface ItemSearchUnitRef {
   id: string;
@@ -55,6 +57,9 @@ export interface ItemSearchStockOption {
   sellPrice: number;
   cost: number;
   stock: number;
+  storeStock?: number;
+  fieldStock?: number;
+  totalStock?: number;
   negativeStockAllowed: boolean;
   unit: ItemSearchUnitRef | null;
   tax: ItemSearchTaxRef | null;
@@ -86,6 +91,7 @@ export const itemSearchQuerySchema = z
   .object({
     q: z.string().trim().max(100).optional().default(''),
     context: z.enum(['purchase', 'sales']),
+    type: z.enum(['all', 'spare_parts', 'products']).optional().default('all'),
     limit: z.coerce
       .number()
       .int()

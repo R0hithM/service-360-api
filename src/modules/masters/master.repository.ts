@@ -207,6 +207,30 @@ export class MasterRepository {
    * as `null`. `unit_id` is NOT NULL, so every spare-part id is expected to be
    * present in `unitsById` for a consistent database state.
    */
+  async findFieldStockMap(
+    organizationId: string,
+    sparePartIds: string[],
+  ): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    if (!sparePartIds || sparePartIds.length === 0) return map;
+    try {
+      const raw: Array<{ spare_part_id: string; total_field_stock: string | number }> =
+        await dbConfig.query(
+          `SELECT spare_part_id, COALESCE(SUM(quantity), 0) AS total_field_stock
+           FROM staff_spare_parts
+           WHERE organization_id = $1 AND spare_part_id = ANY($2) AND quantity > 0
+           GROUP BY spare_part_id`,
+          [organizationId, sparePartIds],
+        );
+      raw.forEach((r) => {
+        map.set(r.spare_part_id, Number(r.total_field_stock) || 0);
+      });
+    } catch {
+      // Table might be unseeded or empty
+    }
+    return map;
+  }
+
   async findSparePartRelations(
     organizationId: string,
     spareParts: SparePart[],
@@ -215,24 +239,27 @@ export class MasterRepository {
     colorsById: Map<string, ColorRef>;
     unitsById: Map<string, UnitRef>;
     taxesById: Map<string, TaxRef>;
+    fieldStockBySparePartId: Map<string, number>;
   }> {
     const brandIds = new Set<string>();
     const colorIds = new Set<string>();
     const unitIds = new Set<string>();
     const taxIds = new Set<string>();
+    const sparePartIds = spareParts.map((sp) => sp.sparePartId).filter(Boolean);
     for (const sp of spareParts) {
       if (sp.brandId) brandIds.add(sp.brandId);
       if (sp.colorId) colorIds.add(sp.colorId);
       if (sp.unitId) unitIds.add(sp.unitId);
       if (sp.taxId) taxIds.add(sp.taxId);
     }
-    const [brandsById, colorsById, unitsById, taxesById] = await Promise.all([
+    const [brandsById, colorsById, unitsById, taxesById, fieldStockBySparePartId] = await Promise.all([
       this.findBrandRefs(organizationId, brandIds),
       this.findColorRefs(organizationId, colorIds),
       this.findUnitRefs(organizationId, unitIds),
       this.findTaxRefs(organizationId, taxIds),
+      this.findFieldStockMap(organizationId, sparePartIds),
     ]);
-    return { brandsById, colorsById, unitsById, taxesById };
+    return { brandsById, colorsById, unitsById, taxesById, fieldStockBySparePartId };
   }
 
   /**
