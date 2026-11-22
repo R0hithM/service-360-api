@@ -21,7 +21,7 @@ export class ItemSearchController {
   @Get('item-search')
   public async search(
     @Query() q: string,
-    @Query() context: ItemSearchContext,
+    @Query() context: ItemSearchContext = 'sales',
     @Query() limit?: number,
     @Query() type?: ItemSearchTypeFilter,
     @Hidden() @Query() organizationId = '',
