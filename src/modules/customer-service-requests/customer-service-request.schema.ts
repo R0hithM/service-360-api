@@ -33,6 +33,23 @@ export interface CustomerServiceRequestDto {
   completedBy?: string | null;
   completionNotes?: string | null;
   cancellationReason?: string | null;
+  customerType?: 'Existing' | 'Guest';
+  invoiceId?: string | null;
+  manualBillNumber?: string | null;
+  billDate?: string | null;
+  billScanUrl?: string | null;
+  totalCharges?: number | null;
+  customerPaidAmount?: number | null;
+  customerBalanceDue?: number | null;
+  paymentMode?: string | null;
+  paymentReference?: string | null;
+  cashHandedOver?: number | null;
+  officeVerifiedCash?: number | null;
+  cashShortfall?: number | null;
+  shortfallReason?: string | null;
+  shortfallSettlementNotes?: string | null;
+  closedBy?: string | null;
+  closureTimestamp?: number | null;
   createdDate: number;
   updatedDate: number;
 }
@@ -48,7 +65,11 @@ export interface ListCustomerServiceRequestsResponseDto {
 }
 
 export interface CreateServiceRequestInput {
-  customerId: string;
+  customerId?: string;
+  customerType?: 'Existing' | 'Guest';
+  customerName?: string;
+  customerPhone?: string;
+  customerAddress?: string;
   customerProductId?: string | null;
   serviceCategory: string;
   serviceType: ServiceRequestType;
@@ -106,26 +127,146 @@ export const isValidCalendarDate = (dateStr: string): boolean => {
   );
 };
 
+export const completeAndCloseServiceRequestSchema = z.object({
+  workVerified: z.boolean().default(true),
+  verificationRemarks: z.string().optional().nullable(),
+  customerProductId: z.string().uuid().optional().nullable(),
+  guestEquipmentName: z.string().optional().nullable(),
+
+  usedParts: z
+    .array(
+      z.object({
+        sparePartId: z.string().uuid('Invalid spare part ID format'),
+        name: z.string().optional().nullable(),
+        sku: z.string().optional().nullable(),
+        source: z.enum(['trunk', 'store']),
+        quantity: z.number().int().positive('Quantity must be greater than zero'),
+        unitPrice: z.number().min(0, 'Unit price cannot be negative'),
+        isCovered: z.boolean().default(false),
+      })
+    )
+    .optional()
+    .default([]),
+
+  labourFee: z.number().min(0).default(0),
+  diagnosticFee: z.number().min(0).default(0),
+  conveyanceFee: z.number().min(0).default(0),
+  discountAmount: z.number().min(0).default(0),
+
+  isFullCoverage: z.boolean().optional().default(false),
+  taxMode: z.enum(['included', 'excluded']).optional().default('included'),
+  coverageWaiverAmount: z.number().min(0).optional().default(0),
+
+  billType: z.enum(['manual', 'system']).default('manual'),
+  manualBillNumber: z.string().min(1).optional().nullable(),
+  billDate: z
+    .string()
+    .refine(isValidCalendarDate, 'Bill date must be a valid calendar date in YYYY-MM-DD format')
+    .optional()
+    .nullable(),
+  billScanUrl: z.string().optional().nullable(),
+
+  customerPaidAmount: z.number().min(0).default(0),
+  customerPaymentMode: z
+    .enum(['Cash', 'Direct Company UPI / QR', 'Card / POS', 'Bank Transfer'])
+    .default('Cash'),
+  paymentTransactionRef: z.string().optional().nullable(),
+  expectedClearanceDate: z
+    .string()
+    .refine(
+      isValidCalendarDate,
+      'Expected clearance date must be a valid calendar date in YYYY-MM-DD format'
+    )
+    .optional()
+    .nullable(),
+  customerDueNotes: z.string().optional().nullable(),
+
+  cashHandedOver: z.number().min(0).optional().nullable(),
+  officeVerifiedCash: z.number().min(0).optional().nullable(),
+  shortfallReason: z.string().optional().nullable(),
+  settlementRemarks: z.string().optional().nullable(),
+
+  verifiedBy: z.string().min(1, 'Verified by staff name is required'),
+  officeNotes: z.string().optional().nullable(),
+});
+
+export interface CompleteAndCloseUsedPartInput {
+  sparePartId: string;
+  name?: string | null;
+  sku?: string | null;
+  source: 'trunk' | 'store';
+  quantity: number;
+  unitPrice: number;
+  isCovered?: boolean;
+}
+
+export interface CompleteAndCloseServiceRequestInput {
+  workVerified?: boolean;
+  verificationRemarks?: string | null;
+  customerProductId?: string | null;
+  guestEquipmentName?: string | null;
+  usedParts?: CompleteAndCloseUsedPartInput[];
+  labourFee?: number;
+  diagnosticFee?: number;
+  conveyanceFee?: number;
+  discountAmount?: number;
+  isFullCoverage?: boolean;
+  taxMode?: 'included' | 'excluded';
+  coverageWaiverAmount?: number;
+  billType?: 'manual' | 'system';
+  manualBillNumber?: string | null;
+  billDate?: string | null;
+  billScanUrl?: string | null;
+  customerPaidAmount?: number;
+  customerPaymentMode?: 'Cash' | 'Direct Company UPI / QR' | 'Card / POS' | 'Bank Transfer';
+  paymentTransactionRef?: string | null;
+  expectedClearanceDate?: string | null;
+  customerDueNotes?: string | null;
+  cashHandedOver?: number | null;
+  officeVerifiedCash?: number | null;
+  shortfallReason?: string | null;
+  settlementRemarks?: string | null;
+  verifiedBy: string;
+  officeNotes?: string | null;
+}
+
 export const customerServiceRequestSchemas = {
-  create: z.object({
-    customerId: z.string().uuid(),
-    customerProductId: z.string().uuid().optional().nullable(),
-    serviceCategory: z.string().min(1, 'Service category is required'),
-    serviceType: z.enum(['Warranty', 'Out-of-Warranty', 'AMC', 'Paid Service']),
-    serviceLocation: z.string().min(1, 'Service location is required'),
-    scheduledDate: z
-      .string()
-      .refine(
-        isValidCalendarDate,
-        'Scheduled date must be a valid calendar date in YYYY-MM-DD format'
-      ),
-    timeSlot: z.string().min(1, 'Time slot is required'),
-    priority: z.enum(['Low', 'Medium', 'High', 'Critical']).optional().default('Medium'),
-    technicianId: z.string().uuid().optional().nullable(),
-    technicianName: z.string().optional().nullable(),
-    complaintRemarks: z.string().optional().nullable(),
-    internalNotes: z.string().optional().nullable(),
-  }),
+  create: z
+    .object({
+      customerId: z.string().uuid().optional().nullable(),
+      customerType: z.enum(['Existing', 'Guest']).optional().default('Existing'),
+      customerName: z.string().optional().nullable(),
+      customerPhone: z.string().optional().nullable(),
+      customerAddress: z.string().optional().nullable(),
+      customerProductId: z.string().uuid().optional().nullable(),
+      serviceCategory: z.string().min(1, 'Service category is required'),
+      serviceType: z.enum(['Warranty', 'Out-of-Warranty', 'AMC', 'Paid Service']),
+      serviceLocation: z.string().min(1, 'Service location is required'),
+      scheduledDate: z
+        .string()
+        .refine(
+          isValidCalendarDate,
+          'Scheduled date must be a valid calendar date in YYYY-MM-DD format'
+        ),
+      timeSlot: z.string().min(1, 'Time slot is required'),
+      priority: z.enum(['Low', 'Medium', 'High', 'Critical']).optional().default('Medium'),
+      technicianId: z.string().uuid().optional().nullable(),
+      technicianName: z.string().optional().nullable(),
+      complaintRemarks: z.string().optional().nullable(),
+      internalNotes: z.string().optional().nullable(),
+    })
+    .refine(
+      (data) => {
+        if (data.customerType === 'Existing') {
+          return Boolean(data.customerId && data.customerId.trim().length > 0);
+        }
+        return true;
+      },
+      {
+        message: 'customerId is required when customerType is Existing',
+        path: ['customerId'],
+      }
+    ),
 
   update: z.object({
     serviceCategory: z.string().min(1).optional(),
@@ -195,6 +336,8 @@ export const customerServiceRequestSchemas = {
   customerParams: z.object({
     customerId: z.string().uuid('Invalid customer ID format'),
   }),
+
+  completeAndClose: completeAndCloseServiceRequestSchema,
 };
 
 export const ALLOWED_STATUS_TRANSITIONS: Record<ServiceRequestStatus, ServiceRequestStatus[]> = {

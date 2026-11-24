@@ -73,6 +73,7 @@ ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS sales_order_item_id UU
 ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS warranty_months INT;
 ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS mapping_type VARCHAR(50) DEFAULT 'DIRECT_SALE';
 ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS parent_product_name VARCHAR(255);
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS replacement_due_date VARCHAR(30);
 
 -- ===========================================================================
 -- Useful Production Queries for Customer Spare Parts

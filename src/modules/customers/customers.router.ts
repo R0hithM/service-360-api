@@ -32,6 +32,7 @@ customersRouter.get('/', validate({ query: customersSchemas.list }), async (req,
       query.tagId,
       query.zoneId,
       query.sourceId,
+      query.isGuest,
       query.sortBy,
       query.sortOrder,
       organizationId,
@@ -134,6 +135,26 @@ customersRouter.put(
         return;
       }
       next(wrapError('Customers.update', error));
+    }
+  },
+);
+
+// POST /api/customers/:id/convert-guest — Convert guest to permanent customer
+customersRouter.post(
+  '/:id/convert-guest',
+  validate({ params: customersSchemas.idParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const result = await customerController.convertGuest(req.params.id, organizationId);
+      res.json({
+        success: true,
+        message: 'Guest customer converted to registered customer successfully',
+        data: result,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('Customers.convertGuest', error));
     }
   },
 );

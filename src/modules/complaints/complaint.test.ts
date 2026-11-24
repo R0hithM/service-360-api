@@ -166,10 +166,18 @@ describe('Complaints Module Test Suite (PR #48 Review)', () => {
               return customers.find((cust) => {
                 if (where.organizationId && cust.organizationId !== where.organizationId) return false;
                 if (where.customerId && cust.customerId !== where.customerId) return false;
+                if (where.phone && cust.phone !== where.phone) return false;
                 if (where.isDeleted !== undefined && cust.isDeleted !== where.isDeleted) return false;
                 return true;
               }) || null;
             },
+            save: async (entity: Customer) => {
+              const idx = customers.findIndex((c) => c.customerId === entity.customerId);
+              if (idx >= 0) customers[idx] = entity;
+              else customers.push(entity);
+              return entity;
+            },
+            create: (data: any) => ({ ...data, customerId: data.customerId || 'cust-shadow-guest-1' }),
           };
         }
         throw new Error(`Unmocked entity class: ${entityClass?.name}`);
@@ -179,6 +187,10 @@ describe('Complaints Module Test Suite (PR #48 Review)', () => {
           const idx = serviceRequests.findIndex((sr) => sr.serviceRequestId === entity.serviceRequestId);
           if (idx >= 0) serviceRequests[idx] = entity;
           else serviceRequests.push(entity);
+        } else if (entity.code || entity.customerSegment || entity.isGuest !== undefined) {
+          const idx = customers.findIndex((c) => c.customerId === entity.customerId);
+          if (idx >= 0) customers[idx] = entity;
+          else customers.push(entity);
         } else if (entity.complaintNumber || entity.customerType) {
           const idx = complaints.findIndex((c) => c.complaintId === entity.complaintId);
           if (idx >= 0) complaints[idx] = entity;
@@ -811,6 +823,102 @@ describe('Complaints Module Test Suite (PR #48 Review)', () => {
       assert.strictEqual(result.serviceRequestNumber, 'SR-10016');
       assert.strictEqual(mock.serviceRequests.length, 1);
       assert.strictEqual(mock.serviceRequests[0].status, 'Assigned');
+    });
+
+    it('should create a guest customer complaint with agent and atomically create linked SR with shadow customer', async () => {
+      const mock = createMockManager({
+        complaints: [],
+        customers: [],
+        staffMembers: [
+          {
+            staffMemberId: validAgentId,
+            organizationId: validOrgId,
+            name: 'Rahul Sharma',
+          },
+        ],
+      });
+
+      (dbConfig as any).transaction = async (cb: any) => cb(mock.manager);
+
+      const service = new ComplaintService();
+      service['allocateNextComplaintNumber'] = async () => 'CMP-10020';
+      service['allocateNextServiceRequestNumber'] = async () => 'SR-10020';
+      service['allocateNextSequence'] = async () => 'CUS-1020';
+
+      const result = await service.create(validOrgId, {
+        customerType: 'Guest',
+        customerName: 'Sunil Kumar',
+        customerPhone: '9876543210',
+        customerAddress: 'Madhapur, Hyderabad',
+        assignedAgentId: validAgentId,
+        assignedAgentName: 'Rahul Sharma',
+        scheduledDate: '2026-11-28',
+        timeSlot: 'Morning (09:00 - 12:00)',
+        subject: 'No water output from RO',
+        remarks: 'Sudden stoppage',
+      });
+
+      assert.strictEqual(result.customerType, 'Guest');
+      assert.ok(result.customerId);
+      assert.strictEqual(result.assignedAgentId, validAgentId);
+      assert.strictEqual(result.status, 'Assigned');
+      assert.strictEqual(result.serviceRequestNumber, 'SR-10020');
+      assert.strictEqual(mock.serviceRequests.length, 1);
+      assert.strictEqual(mock.serviceRequests[0].status, 'Assigned');
+      assert.strictEqual(mock.serviceRequests[0].customerType, 'Guest');
+      assert.strictEqual(mock.serviceRequests[0].serviceCategory, 'Customer Complaint');
+      assert.strictEqual(mock.serviceRequests[0].serviceType, 'Paid Service');
+    });
+
+    it('should update an unassigned guest complaint to assign agent and create linked SR with shadow customer', async () => {
+      const mock = createMockManager({
+        complaints: [
+          {
+            complaintId: validComplaintId,
+            complaintNumber: 'CMP-10021',
+            customerType: 'Guest',
+            customerId: null,
+            customerName: 'Kavita Reddy',
+            customerPhone: '9845012345',
+            customerAddress: 'Jubilee Hills, Hyderabad',
+            status: 'Open',
+            assignedAgentId: null,
+            assignedAgentName: null,
+            serviceRequestId: null,
+          },
+        ],
+        customers: [],
+        staffMembers: [
+          {
+            staffMemberId: validAgentId,
+            organizationId: validOrgId,
+            name: 'Rahul Sharma',
+          },
+        ],
+      });
+
+      (dbConfig as any).transaction = async (cb: any) => cb(mock.manager);
+
+      const service = new ComplaintService();
+      service['allocateNextServiceRequestNumber'] = async () => 'SR-10021';
+      service['allocateNextSequence'] = async () => 'CUS-1021';
+
+      const result = await service.update(validOrgId, validComplaintId, {
+        assignedAgentId: validAgentId,
+        assignedAgentName: 'Rahul Sharma',
+        scheduledDate: '2026-11-29',
+        timeSlot: 'Afternoon (12:00 - 15:00)',
+      });
+
+      assert.strictEqual(result.assignedAgentId, validAgentId);
+      assert.strictEqual(result.status, 'Assigned');
+      assert.strictEqual(result.serviceRequestNumber, 'SR-10021');
+      assert.ok(result.serviceRequestId);
+      assert.strictEqual(mock.serviceRequests.length, 1);
+      assert.strictEqual(mock.serviceRequests[0].requestNumber, 'SR-10021');
+      assert.strictEqual(mock.serviceRequests[0].technicianId, validAgentId);
+      assert.strictEqual(mock.serviceRequests[0].status, 'Assigned');
+      assert.strictEqual(mock.serviceRequests[0].customerType, 'Guest');
     });
   });
 

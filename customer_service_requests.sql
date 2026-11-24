@@ -28,6 +28,23 @@ CREATE TABLE IF NOT EXISTS customer_service_requests (
     completed_by         VARCHAR(150),
     completion_notes     TEXT,
     cancellation_reason  TEXT,
+    customer_type        VARCHAR(20) NOT NULL DEFAULT 'Existing',
+    invoice_id           UUID,
+    manual_bill_number   VARCHAR(50),
+    bill_date            VARCHAR(30),
+    bill_scan_url        TEXT,
+    total_charges        NUMERIC(12, 2),
+    customer_paid_amount NUMERIC(12, 2),
+    customer_balance_due NUMERIC(12, 2),
+    payment_mode         VARCHAR(50),
+    payment_reference    VARCHAR(150),
+    cash_handed_over     NUMERIC(12, 2),
+    office_verified_cash NUMERIC(12, 2),
+    cash_shortfall       NUMERIC(12, 2),
+    shortfall_reason     VARCHAR(100),
+    shortfall_settlement_notes TEXT,
+    closed_by            VARCHAR(150),
+    closure_timestamp    BIGINT,
     is_deleted           BOOLEAN NOT NULL DEFAULT FALSE,
     created_by           UUID,
     updated_by           UUID,
@@ -47,6 +64,23 @@ CREATE TABLE IF NOT EXISTS customer_service_requests (
 -- Safe Migration for Existing Deployments
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS priority VARCHAR(30) NOT NULL DEFAULT 'Medium';
 ALTER TABLE customer_service_requests ALTER COLUMN customer_product_id DROP NOT NULL;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS customer_type VARCHAR(20) NOT NULL DEFAULT 'Existing';
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS invoice_id UUID;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS manual_bill_number VARCHAR(50);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS bill_date VARCHAR(30);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS bill_scan_url TEXT;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS total_charges NUMERIC(12, 2);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS customer_paid_amount NUMERIC(12, 2);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS customer_balance_due NUMERIC(12, 2);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(50);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS payment_reference VARCHAR(150);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS cash_handed_over NUMERIC(12, 2);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS office_verified_cash NUMERIC(12, 2);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS cash_shortfall NUMERIC(12, 2);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS shortfall_reason VARCHAR(100);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS shortfall_settlement_notes TEXT;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS closed_by VARCHAR(150);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS closure_timestamp BIGINT;
 
 -- Performance & Multi-Tenant Query Indexes
 CREATE INDEX IF NOT EXISTS idx_csr_org ON customer_service_requests (organization_id);

@@ -76,6 +76,7 @@ export interface CreateCustomerRow {
 /** Raw aggregates for GET /api/customers/stats. */
 export interface CustomerStatsRaw {
   total: number;
+  guestTotal: number;
   totalSpent: number;
   productsSold: number;
   newThisMonth: number;
@@ -94,9 +95,11 @@ export class CustomerRepository {
       return this.listWithSearch(filter);
     }
 
+    const isGuest = filter.isGuest !== undefined ? filter.isGuest : false;
     const where: FindOptionsWhere<Customer> = {
       organizationId: filter.organizationId,
       isDeleted: false,
+      isGuest,
     };
     if (filter.status) where.status = filter.status;
     if (filter.typeId) where.customerTypeId = filter.typeId;
@@ -128,6 +131,7 @@ export class CustomerRepository {
   private async listWithSearch(
     filter: CustomerListFilter,
   ): Promise<{ rows: Customer[]; total: number }> {
+    const isGuest = filter.isGuest !== undefined ? filter.isGuest : false;
     const qb = dbConfig
       .getRepository(Customer)
       .createQueryBuilder('c')
@@ -138,6 +142,7 @@ export class CustomerRepository {
       .leftJoinAndSelect('c.customerSource', 'customerSource')
       .where('c.organizationId = :organizationId', { organizationId: filter.organizationId })
       .andWhere('c.isDeleted = false')
+      .andWhere('c.isGuest = :isGuest', { isGuest })
       .andWhere(
         `(
           c.name ILIKE :search
@@ -191,7 +196,8 @@ export class CustomerRepository {
       .createQueryBuilder('c')
       .select(['c.customerId', 'c.code', 'c.name', 'c.phone'])
       .where('c.organizationId = :organizationId', { organizationId })
-      .andWhere('c.isDeleted = false');
+      .andWhere('c.isDeleted = false')
+      .andWhere('c.isGuest = false');
 
     if (isActive !== undefined) {
       if (isActive) {
@@ -226,10 +232,11 @@ export class CustomerRepository {
     const totals = (await dbConfig
       .getRepository(Customer)
       .createQueryBuilder('c')
-      .select('COUNT(*)', 'total')
-      .addSelect('COALESCE(SUM(c.totalSpent), 0)', 'totalSpent')
+      .select('COUNT(*) FILTER (WHERE c.isGuest = false)', 'total')
+      .addSelect('COUNT(*) FILTER (WHERE c.isGuest = true)', 'guestTotal')
+      .addSelect('COALESCE(SUM(CASE WHEN c.isGuest = false THEN c.totalSpent ELSE 0 END), 0)', 'totalSpent')
       .addSelect('COALESCE(SUM(c.productsCount), 0)', 'productsSold')
-      .addSelect('COUNT(*) FILTER (WHERE c.createdDate >= :monthStart)', 'newThisMonth')
+      .addSelect('COUNT(*) FILTER (WHERE c.createdDate >= :monthStart AND c.isGuest = false)', 'newThisMonth')
       .where('c.organizationId = :organizationId', { organizationId })
       .andWhere('c.isDeleted = false')
       .setParameters({ monthStart })
@@ -268,6 +275,7 @@ export class CustomerRepository {
 
     return {
       total: Number(totals?.total ?? 0),
+      guestTotal: Number(totals?.guestTotal ?? 0),
       totalSpent: Number(totals?.totalSpent ?? 0),
       productsSold: Number(totals?.productsSold ?? 0),
       newThisMonth: Number(totals?.newThisMonth ?? 0),
@@ -278,6 +286,19 @@ export class CustomerRepository {
         count: Number(row.count),
       })),
     };
+  }
+
+  /** Converts a shadow guest customer to a regular registered customer */
+  async convertGuestToRegular(organizationId: string, customerId: string): Promise<Customer | null> {
+    const repo = dbConfig.getRepository(Customer);
+    const customer = await repo.findOne({
+      where: { customerId, organizationId, isDeleted: false },
+      relations: CUSTOMER_RELATIONS,
+    });
+    if (!customer) return null;
+    customer.isGuest = false;
+    customer.updatedDate = Math.floor(Date.now() / 1000);
+    return repo.save(customer);
   }
 
   // ------------------------------------------------------------------ lookups

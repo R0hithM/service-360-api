@@ -2,6 +2,7 @@ import { Body, Delete, Get, Hidden, Path, Post, Put, Query, Route, Security, Tag
 import { Service } from 'typedi';
 import {
   AssignServiceRequestTechnicianInput,
+  CompleteAndCloseServiceRequestInput,
   CreateServiceRequestInput,
   CustomerServiceRequestDto,
   ListCustomerServiceRequestsResponseDto,
@@ -113,6 +114,19 @@ export class CustomerServiceRequestController {
     @Hidden() @Query() userId = ''
   ): Promise<CustomerServiceRequestDto> {
     return this.service.updateStatus(organizationId, id, input, userId);
+  }
+
+  /**
+   * Completes and closes a service call with spare parts consumption, billing invoice creation, due payment tracking, and technician cash reconciliation.
+   */
+  @Post('/{id}/closure')
+  public async completeAndClose(
+    @Path() id: string,
+    @Body() input: CompleteAndCloseServiceRequestInput,
+    @Hidden() @Query() organizationId = '',
+    @Hidden() @Query() userId = ''
+  ): Promise<CustomerServiceRequestDto> {
+    return this.service.completeAndClose(organizationId, id, input, userId);
   }
 
   /**

@@ -86,6 +86,57 @@ export class CustomerServiceRequest {
   @Column({ type: 'text', name: 'cancellation_reason', nullable: true })
   cancellationReason!: string | null;
 
+  @Column({ type: 'varchar', length: 20, name: 'customer_type', default: 'Existing' })
+  customerType!: 'Existing' | 'Guest';
+
+  @Column({ type: 'uuid', name: 'invoice_id', nullable: true })
+  invoiceId!: string | null;
+
+  @Column({ type: 'varchar', length: 50, name: 'manual_bill_number', nullable: true })
+  manualBillNumber!: string | null;
+
+  @Column({ type: 'varchar', length: 30, name: 'bill_date', nullable: true })
+  billDate!: string | null;
+
+  @Column({ type: 'text', name: 'bill_scan_url', nullable: true })
+  billScanUrl!: string | null;
+
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'total_charges', nullable: true })
+  totalCharges!: number | null;
+
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'customer_paid_amount', nullable: true })
+  customerPaidAmount!: number | null;
+
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'customer_balance_due', nullable: true })
+  customerBalanceDue!: number | null;
+
+  @Column({ type: 'varchar', length: 50, name: 'payment_mode', nullable: true })
+  paymentMode!: string | null;
+
+  @Column({ type: 'varchar', length: 150, name: 'payment_reference', nullable: true })
+  paymentReference!: string | null;
+
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'cash_handed_over', nullable: true })
+  cashHandedOver!: number | null;
+
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'office_verified_cash', nullable: true })
+  officeVerifiedCash!: number | null;
+
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'cash_shortfall', nullable: true })
+  cashShortfall!: number | null;
+
+  @Column({ type: 'varchar', length: 100, name: 'shortfall_reason', nullable: true })
+  shortfallReason!: string | null;
+
+  @Column({ type: 'text', name: 'shortfall_settlement_notes', nullable: true })
+  shortfallSettlementNotes!: string | null;
+
+  @Column({ type: 'varchar', length: 150, name: 'closed_by', nullable: true })
+  closedBy!: string | null;
+
+  @Column({ type: 'bigint', name: 'closure_timestamp', nullable: true })
+  closureTimestamp!: number | null;
+
   @Column({ type: 'boolean', name: 'is_deleted', default: false })
   isDeleted!: boolean;
 
