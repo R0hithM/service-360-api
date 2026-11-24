@@ -229,6 +229,7 @@ export class CustomerServiceRequestService {
       search?: string;
       tab?: string;
       scheduledDate?: string;
+      schedulePeriod?: string;
       page: number;
       limit: number;
     }
@@ -261,6 +262,38 @@ export class CustomerServiceRequestService {
     const dTomorrow = new Date();
     dTomorrow.setDate(dTomorrow.getDate() + 1);
     const tomorrowStr = dTomorrow.toISOString().slice(0, 10);
+    const dNextWeek = new Date();
+    dNextWeek.setDate(dNextWeek.getDate() + 7);
+    const nextWeekStr = dNextWeek.toISOString().slice(0, 10);
+
+    const dEndOfWeek = new Date();
+    const dayOfWeek = dEndOfWeek.getDay();
+    const daysUntilSunday = dayOfWeek === 0 ? 0 : 7 - dayOfWeek;
+    dEndOfWeek.setDate(dEndOfWeek.getDate() + daysUntilSunday);
+    const endOfWeekStr = dEndOfWeek.toISOString().slice(0, 10);
+
+    if (opts.schedulePeriod && opts.schedulePeriod !== 'all') {
+      if (opts.schedulePeriod === 'today') {
+        qb.andWhere('csr.scheduledDate = :todayStr', { todayStr });
+      } else if (opts.schedulePeriod === 'tomorrow') {
+        qb.andWhere('csr.scheduledDate = :tomorrowStr', { tomorrowStr });
+      } else if (opts.schedulePeriod === 'this_week') {
+        qb.andWhere('csr.scheduledDate >= :todayStr AND csr.scheduledDate <= :endOfWeekStr', {
+          todayStr,
+          endOfWeekStr,
+        });
+      } else if (opts.schedulePeriod === 'next_week') {
+        qb.andWhere('csr.scheduledDate > :tomorrowStr AND csr.scheduledDate <= :nextWeekStr', {
+          tomorrowStr,
+          nextWeekStr,
+        });
+      } else if (opts.schedulePeriod === 'overdue') {
+        qb.andWhere('csr.scheduledDate < :todayStr AND csr.status NOT IN (:...nonOverdue)', {
+          todayStr,
+          nonOverdue: ['Completed', 'Cancelled'],
+        });
+      }
+    }
 
     if (opts.tab === 'unassigned') {
       qb.andWhere('(csr.technicianId IS NULL OR csr.status = :schedStatus)', { schedStatus: 'Scheduled' });
@@ -363,6 +396,7 @@ export class CustomerServiceRequestService {
         "COUNT(CASE WHEN csr.scheduledDate = :tomorrowStr THEN 1 END)::int AS tomorrow_count",
         "COUNT(CASE WHEN csr.scheduledDate > :tomorrowStr AND csr.scheduledDate <= :nextWeekStr THEN 1 END)::int AS next_week_count",
         "COUNT(CASE WHEN csr.scheduledDate < :todayStr AND csr.status NOT IN ('Completed', 'Cancelled') THEN 1 END)::int AS overdue_count",
+        "COUNT(CASE WHEN csr.status = 'Cancelled' AND csr.scheduledDate = :tomorrowStr THEN 1 END)::int AS next_day_cancelled_count",
       ])
       .getRawOne();
 
@@ -384,6 +418,7 @@ export class CustomerServiceRequestService {
       tomorrowCount: Number(raw?.tomorrow_count || 0),
       nextWeekCount: Number(raw?.next_week_count || 0),
       overdueCount: Number(raw?.overdue_count || 0),
+      nextDayCancelledCount: Number(raw?.next_day_cancelled_count || 0),
     };
   }
 

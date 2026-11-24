@@ -43,6 +43,7 @@ export class CustomerServiceRequestController {
     @Query() search?: string,
     @Query() tab?: string,
     @Query() scheduledDate?: string,
+    @Query() schedulePeriod?: string,
     @Query() page?: number,
     @Query() limit?: number,
     @Hidden() @Query() organizationId = ''
@@ -55,6 +56,7 @@ export class CustomerServiceRequestController {
       search,
       tab,
       scheduledDate,
+      schedulePeriod,
       page: page || 1,
       limit: limit || 50,
     });

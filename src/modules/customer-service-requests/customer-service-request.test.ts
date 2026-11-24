@@ -149,13 +149,20 @@ describe('Customer Service Request Test Suite', () => {
       const tabQuery = {
         tab: 'unassigned',
         scheduledDate: '2026-11-25',
+        schedulePeriod: 'this_week',
       };
       const result = customerServiceRequestSchemas.query.safeParse(tabQuery);
       assert.strictEqual(result.success, true);
       if (result.success) {
         assert.strictEqual(result.data.tab, 'unassigned');
         assert.strictEqual(result.data.scheduledDate, '2026-11-25');
+        assert.strictEqual(result.data.schedulePeriod, 'this_week');
       }
+    });
+
+    it('should reject invalid schedulePeriod value', () => {
+      const result = customerServiceRequestSchemas.query.safeParse({ schedulePeriod: 'last_month' });
+      assert.strictEqual(result.success, false);
     });
 
     it('should reject invalid tab filter string', () => {
