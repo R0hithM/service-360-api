@@ -18,6 +18,7 @@ import { Expense } from '../../models/entities/expense';
 import { Complaint } from '../../models/entities/complaint';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { unixSeconds } from '../../utils/unix-time';
+import { getSchedulePeriodDates } from '../../utils/date';
 import {
   AssignTechnicianInput,
   CompleteAndCloseServiceRequestInput,
@@ -258,19 +259,13 @@ export class CustomerServiceRequestService {
       qb.andWhere('csr.scheduledDate = :scheduledDate', { scheduledDate: opts.scheduledDate });
     }
 
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const dTomorrow = new Date();
-    dTomorrow.setDate(dTomorrow.getDate() + 1);
-    const tomorrowStr = dTomorrow.toISOString().slice(0, 10);
-    const dNextWeek = new Date();
-    dNextWeek.setDate(dNextWeek.getDate() + 7);
-    const nextWeekStr = dNextWeek.toISOString().slice(0, 10);
-
-    const dEndOfWeek = new Date();
-    const dayOfWeek = dEndOfWeek.getDay();
-    const daysUntilSunday = dayOfWeek === 0 ? 0 : 7 - dayOfWeek;
-    dEndOfWeek.setDate(dEndOfWeek.getDate() + daysUntilSunday);
-    const endOfWeekStr = dEndOfWeek.toISOString().slice(0, 10);
+    const {
+      todayStr,
+      tomorrowStr,
+      endOfWeekStr,
+      nextWeekStartStr,
+      nextWeekEndStr,
+    } = getSchedulePeriodDates();
 
     if (opts.schedulePeriod && opts.schedulePeriod !== 'all') {
       if (opts.schedulePeriod === 'today') {
@@ -283,9 +278,9 @@ export class CustomerServiceRequestService {
           endOfWeekStr,
         });
       } else if (opts.schedulePeriod === 'next_week') {
-        qb.andWhere('csr.scheduledDate > :tomorrowStr AND csr.scheduledDate <= :nextWeekStr', {
-          tomorrowStr,
-          nextWeekStr,
+        qb.andWhere('csr.scheduledDate >= :nextWeekStartStr AND csr.scheduledDate <= :nextWeekEndStr', {
+          nextWeekStartStr,
+          nextWeekEndStr,
         });
       } else if (opts.schedulePeriod === 'overdue') {
         qb.andWhere('csr.scheduledDate < :todayStr AND csr.status NOT IN (:...nonOverdue)', {
@@ -365,19 +360,19 @@ export class CustomerServiceRequestService {
   }
 
   async stats(organizationId: string): Promise<CustomerServiceRequestStats> {
-    const todayStr = new Date().toISOString().slice(0, 10);
-    const dTomorrow = new Date();
-    dTomorrow.setDate(dTomorrow.getDate() + 1);
-    const tomorrowStr = dTomorrow.toISOString().slice(0, 10);
-    const dNextWeek = new Date();
-    dNextWeek.setDate(dNextWeek.getDate() + 7);
-    const nextWeekStr = dNextWeek.toISOString().slice(0, 10);
+    const {
+      todayStr,
+      tomorrowStr,
+      endOfWeekStr,
+      nextWeekStartStr,
+      nextWeekEndStr,
+    } = getSchedulePeriodDates();
 
     const qb = this.reqRepo
       .createQueryBuilder('csr')
       .where('csr.organizationId = :organizationId', { organizationId })
       .andWhere('csr.isDeleted = false')
-      .setParameters({ todayStr, tomorrowStr, nextWeekStr });
+      .setParameters({ todayStr, tomorrowStr, nextWeekStartStr, nextWeekEndStr });
 
     const raw = await qb
       .select([
@@ -394,7 +389,7 @@ export class CustomerServiceRequestService {
         "COUNT(CASE WHEN csr.serviceType = 'Paid Service' THEN 1 END)::int AS paid_service",
         "COUNT(CASE WHEN csr.scheduledDate = :todayStr THEN 1 END)::int AS today_count",
         "COUNT(CASE WHEN csr.scheduledDate = :tomorrowStr THEN 1 END)::int AS tomorrow_count",
-        "COUNT(CASE WHEN csr.scheduledDate > :tomorrowStr AND csr.scheduledDate <= :nextWeekStr THEN 1 END)::int AS next_week_count",
+        "COUNT(CASE WHEN csr.scheduledDate >= :nextWeekStartStr AND csr.scheduledDate <= :nextWeekEndStr THEN 1 END)::int AS next_week_count",
         "COUNT(CASE WHEN csr.scheduledDate < :todayStr AND csr.status NOT IN ('Completed', 'Cancelled') THEN 1 END)::int AS overdue_count",
         "COUNT(CASE WHEN csr.status = 'Cancelled' AND csr.scheduledDate = :tomorrowStr THEN 1 END)::int AS next_day_cancelled_count",
       ])
