@@ -3295,7 +3295,23 @@ CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_status ON customer_spare_par
 CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_due ON customer_spare_parts (replacement_due_date);
 CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_order ON customer_spare_parts (sales_order_id);
 CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_cp ON customer_spare_parts (customer_product_id);
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_mapping ON customer_spare_parts (mapping_type);
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_created ON customer_spare_parts (created_date DESC);
+
+-- Safe Migration for Existing Deployments
+ALTER TABLE customer_spare_parts ALTER COLUMN unit_price DROP NOT NULL;
+ALTER TABLE customer_spare_parts ALTER COLUMN unit_price DROP DEFAULT;
+ALTER TABLE customer_spare_parts ALTER COLUMN total_price DROP NOT NULL;
+ALTER TABLE customer_spare_parts ALTER COLUMN total_price DROP DEFAULT;
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_product_id UUID;
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS sales_order_item_id UUID;
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS warranty_months INT;
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS mapping_type VARCHAR(50) DEFAULT 'DIRECT_SALE';
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS parent_product_name VARCHAR(255);
 ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS replacement_due_date VARCHAR(30);
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS technician_id UUID;
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS technician_name VARCHAR(150);
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS notes TEXT;
 CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_due ON customer_spare_parts (replacement_due_date);
 
 -- ---------------------------------------------------------------------------
