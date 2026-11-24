@@ -21,6 +21,7 @@ import { unixSeconds } from '../../utils/unix-time';
 import {
   AssignTechnicianInput,
   CompleteAndCloseServiceRequestInput,
+  CompleteAndCloseUsedPartInput,
   CreateServiceRequestInput,
   CustomerServiceRequestDto,
   ListCustomerServiceRequestsResponseDto,
@@ -504,9 +505,10 @@ export class CustomerServiceRequestService {
       const now = unixSeconds();
       const todayStr = new Date().toISOString().slice(0, 10);
 
-      // 1. Lock and load the service request
+      // 1. Lock and load the service request row using pessimistic write lock (FOR UPDATE)
       const item = await manager.getRepository(CustomerServiceRequest).findOne({
         where: { organizationId, serviceRequestId, isDeleted: false },
+        lock: { mode: 'pessimistic_write' },
       });
       if (!item) {
         throw new ApiError('ServiceRequest.completeAndClose', 'Service request not found');
@@ -616,10 +618,45 @@ export class CustomerServiceRequestService {
         input.manualBillNumber?.trim() ||
         (await this.allocateNextSequence(manager, organizationId, 'manual_bills', 'MB-', 10000, now));
 
+      // 4. Two-Phase Spare Parts Processing
+      // Phase 1: Pure Validation & Pessimistic Lock Acquisition (Zero Entity Mutations)
+      interface ValidatedPartAllocation {
+        part: CompleteAndCloseUsedPartInput;
+        spare: SparePart;
+        trunkItem: StaffSparePart | null;
+        trunkBefore: number;
+        trunkDeduct: number;
+        storeDeduct: number;
+        renewalMonths: number;
+        computedDueDate: string;
+      }
+
+      const validatedAllocations: ValidatedPartAllocation[] = [];
+      const requiredStoreQtyBySpareId = new Map<string, number>();
+
       if (input.usedParts && input.usedParts.length > 0) {
+        // Pre-validate technician assignment if any part uses trunk
+        const hasTrunkParts = input.usedParts.some((p) => p.source === 'trunk');
+        if (hasTrunkParts && !item.technicianId) {
+          throw new ApiError(
+            'ServiceRequest.completeAndClose',
+            'Cannot consume parts from technician trunk because no technician is assigned to this service request.'
+          );
+        }
+
+        // Lock & validate each spare part and trunk stock
         for (const part of input.usedParts) {
+          if (part.quantity <= 0) {
+            throw new ApiError(
+              'ServiceRequest.completeAndClose',
+              `Part quantity must be greater than zero for part: ${part.sparePartId}`
+            );
+          }
+
+          // Lock the central SparePart row with pessimistic write lock (FOR UPDATE)
           const spare = await spareRepo.findOne({
             where: { organizationId, sparePartId: part.sparePartId },
+            lock: { mode: 'pessimistic_write' },
           });
           if (!spare) {
             throw new ApiError(
@@ -628,139 +665,144 @@ export class CustomerServiceRequestService {
             );
           }
 
-          if (part.source === 'trunk') {
-            if (!item.technicianId) {
-              throw new ApiError(
-                'ServiceRequest.completeAndClose',
-                `Cannot consume parts from technician trunk because no technician is assigned to this service request.`
-              );
-            }
+          let trunkItem: StaffSparePart | null = null;
+          let trunkBefore = 0;
+          let trunkDeduct = 0;
+          let storeDeduct = 0;
 
-            const trunkItem = await sspRepo.findOne({
+          if (part.source === 'trunk') {
+            // Lock the technician trunk stock row with pessimistic write lock (FOR UPDATE)
+            trunkItem = await sspRepo.findOne({
               where: {
                 organizationId,
-                staffMemberId: item.technicianId,
+                staffMemberId: item.technicianId!,
                 sparePartId: part.sparePartId,
               },
+              lock: { mode: 'pessimistic_write' },
             });
 
-            const trunkBefore = trunkItem ? trunkItem.quantity : 0;
-            const trunkDeduct = Math.min(trunkBefore, part.quantity);
-            const excessStoreDeduct = part.quantity - trunkDeduct;
-
-            // Deduct available trunk stock
-            if (trunkDeduct > 0 && trunkItem) {
-              trunkItem.quantity -= trunkDeduct;
-              trunkItem.updatedDate = now;
-              trunkItem.updatedBy = userId || null;
-              await sspRepo.save(trunkItem);
-
-              // Record StaffSpareTransfer CONSUME log
-              const transfer = sstRepo.create({
-                organizationId,
-                staffMemberId: item.technicianId,
-                sparePartId: part.sparePartId,
-                transferType: 'CONSUME',
-                quantity: trunkDeduct,
-                sourceBalance: trunkBefore,
-                targetBalance: trunkItem.quantity,
-                referenceId: item.serviceRequestId,
-                notes: `Installed during Service ${item.requestNumber} (Bill #${effectiveBillNo})`,
-                transferDate: now,
-                createdBy: userId || null,
-              });
-              await sstRepo.save(transfer);
-
-              // Record InventoryTransaction
-              const invTx = invTxRepo.create({
-                organizationId,
-                sparePartId: part.sparePartId,
-                referenceId: item.serviceRequestId,
-                referenceType: 'customer_service_request',
-                transactionType: 'TRUNK_CONSUME',
-                quantityIn: 0,
-                quantityOut: trunkDeduct,
-                previousBalance: trunkBefore,
-                newBalance: trunkItem.quantity,
-                remarks: `Trunk part installed for Service ${item.requestNumber}`,
-                createdBy: userId || null,
-                transactionDate: now,
-              });
-              await invTxRepo.save(invTx);
-            }
-
-            // If technician trunk had insufficient stock, deduct remainder from main store
-            if (excessStoreDeduct > 0) {
-              const storeBefore = spare.stock;
-              if (storeBefore < excessStoreDeduct && !spare.negativeStockAllowed) {
-                throw new ApiError(
-                  'ServiceRequest.completeAndClose',
-                  `Insufficient store stock for ${spare.name}. Required: ${excessStoreDeduct}, available in store: ${storeBefore}.`
-                );
-              }
-
-              spare.stock -= excessStoreDeduct;
-              spare.updatedDate = now;
-              spare.updatedBy = userId || null;
-              await spareRepo.save(spare);
-
-              const invTx = invTxRepo.create({
-                organizationId,
-                sparePartId: part.sparePartId,
-                referenceId: item.serviceRequestId,
-                referenceType: 'customer_service_request',
-                transactionType: 'SERVICE_CONSUME',
-                quantityIn: 0,
-                quantityOut: excessStoreDeduct,
-                previousBalance: storeBefore,
-                newBalance: spare.stock,
-                remarks: `Store replenishment for service ${item.requestNumber} (excess of trunk)`,
-                createdBy: userId || null,
-                transactionDate: now,
-              });
-              await invTxRepo.save(invTx);
-            }
+            trunkBefore = trunkItem ? trunkItem.quantity : 0;
+            trunkDeduct = Math.min(trunkBefore, part.quantity);
+            storeDeduct = part.quantity - trunkDeduct;
           } else {
-            // Sourced directly from Store Warehouse
-            const storeBefore = spare.stock;
-            if (storeBefore < part.quantity && !spare.negativeStockAllowed) {
-              throw new ApiError(
-                'ServiceRequest.completeAndClose',
-                `Insufficient store inventory for ${spare.name}. Required: ${part.quantity}, available: ${storeBefore}.`
-              );
-            }
-
-            spare.stock -= part.quantity;
-            spare.updatedDate = now;
-            spare.updatedBy = userId || null;
-            await spareRepo.save(spare);
-
-            const invTx = invTxRepo.create({
-              organizationId,
-              sparePartId: part.sparePartId,
-              referenceId: item.serviceRequestId,
-              referenceType: 'customer_service_request',
-              transactionType: 'SERVICE_CONSUME',
-              quantityIn: 0,
-              quantityOut: part.quantity,
-              previousBalance: storeBefore,
-              newBalance: spare.stock,
-              remarks: `Direct store part installed for Service ${item.requestNumber}`,
-              createdBy: userId || null,
-              transactionDate: now,
-            });
-            await invTxRepo.save(invTx);
+            storeDeduct = part.quantity;
           }
 
-          // Lookup spare part for renewal interval & calculate replacement due date
+          // Track cumulative store deduction per sparePartId (to handle duplicate parts or trunk excess)
+          const currentStoreRequired = requiredStoreQtyBySpareId.get(part.sparePartId) || 0;
+          requiredStoreQtyBySpareId.set(part.sparePartId, currentStoreRequired + storeDeduct);
+
+          // Compute replacement due date upfront
           const renewalMonths = spare.renewalMonths && spare.renewalMonths > 0 ? spare.renewalMonths : 6;
           const saleDateStr = input.billDate || todayStr;
           const saleDateObj = new Date(saleDateStr);
           saleDateObj.setMonth(saleDateObj.getMonth() + renewalMonths);
           const computedDueDate = saleDateObj.toISOString().split('T')[0];
 
-          // Register in customer_spare_parts for customer equipment history
+          validatedAllocations.push({
+            part,
+            spare,
+            trunkItem,
+            trunkBefore,
+            trunkDeduct,
+            storeDeduct,
+            renewalMonths,
+            computedDueDate,
+          });
+        }
+
+        // Validate that store stock is sufficient for ALL cumulative store deductions before mutating any entity
+        for (const allocation of validatedAllocations) {
+          const totalStoreRequired = requiredStoreQtyBySpareId.get(allocation.spare.sparePartId) || 0;
+          if (totalStoreRequired > allocation.spare.stock && !allocation.spare.negativeStockAllowed) {
+            throw new ApiError(
+              'ServiceRequest.completeAndClose',
+              `Insufficient store stock for ${allocation.spare.name}. Required: ${totalStoreRequired}, available in store: ${allocation.spare.stock}.`
+            );
+          }
+        }
+      }
+
+      // Phase 2: Mutation & Recording (executed only after 100% of validations pass)
+      if (validatedAllocations.length > 0) {
+        for (const allocation of validatedAllocations) {
+          const { part, spare, trunkItem, trunkBefore, trunkDeduct, storeDeduct, renewalMonths, computedDueDate } = allocation;
+
+          // 1. Mutate and save Trunk Stock if consumed
+          if (trunkDeduct > 0 && trunkItem) {
+            trunkItem.quantity -= trunkDeduct;
+            trunkItem.updatedDate = now;
+            trunkItem.updatedBy = userId || null;
+            await sspRepo.save(trunkItem);
+
+            // Record StaffSpareTransfer CONSUME log
+            const transfer = sstRepo.create({
+              organizationId,
+              staffMemberId: item.technicianId!,
+              sparePartId: part.sparePartId,
+              transferType: 'CONSUME',
+              quantity: trunkDeduct,
+              sourceBalance: trunkBefore,
+              targetBalance: trunkItem.quantity,
+              referenceId: item.serviceRequestId,
+              notes: `Installed during Service ${item.requestNumber} (Bill #${effectiveBillNo})`,
+              transferDate: now,
+              createdBy: userId || null,
+            });
+            await sstRepo.save(transfer);
+
+            // Record InventoryTransaction for trunk consumption
+            const invTx = invTxRepo.create({
+              organizationId,
+              sparePartId: part.sparePartId,
+              referenceId: item.serviceRequestId,
+              referenceType: 'customer_service_request',
+              transactionType: 'TRUNK_CONSUME',
+              quantityIn: 0,
+              quantityOut: trunkDeduct,
+              previousBalance: trunkBefore,
+              newBalance: trunkItem.quantity,
+              remarks: `Trunk part installed for Service ${item.requestNumber}`,
+              createdBy: userId || null,
+              transactionDate: now,
+            });
+            await invTxRepo.save(invTx);
+          }
+
+          // 2. Mutate and save Store Stock if consumed (either direct store or trunk excess)
+          if (storeDeduct > 0) {
+            const currentStockBefore = spare.stock;
+            spare.stock -= storeDeduct;
+            spare.updatedDate = now;
+            spare.updatedBy = userId || null;
+            await spareRepo.save(spare);
+
+            const txType = part.source === 'trunk' ? 'SERVICE_CONSUME' : 'SERVICE_CONSUME';
+            const remarks =
+              part.source === 'trunk'
+                ? `Store replenishment for service ${item.requestNumber} (excess of trunk)`
+                : `Direct store part installed for Service ${item.requestNumber}`;
+
+            const invTx = invTxRepo.create({
+              organizationId,
+              sparePartId: part.sparePartId,
+              referenceId: item.serviceRequestId,
+              referenceType: 'customer_service_request',
+              transactionType: txType,
+              quantityIn: 0,
+              quantityOut: storeDeduct,
+              previousBalance: currentStockBefore,
+              newBalance: spare.stock,
+              remarks,
+              createdBy: userId || null,
+              transactionDate: now,
+            });
+            await invTxRepo.save(invTx);
+          }
+
+          // 3. Register in customer_spare_parts for customer equipment history
           const isCoveredPart = isFullCoverage || Boolean(part.isCovered);
+          const saleDateStr = input.billDate || todayStr;
           const custSpare = custSpareRepo.create({
             organizationId,
             customerId: item.customerId,

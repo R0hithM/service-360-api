@@ -673,6 +673,7 @@ describe('Customer Service Request Test Suite', () => {
       const invoicePayments: InvoicePayment[] = [];
       const duePayments: DuePayment[] = [];
       const expenses: Expense[] = [];
+      const locksAcquired: Array<{ entity: string; lock: any; id?: string }> = [];
 
       const complaints: Complaint[] = initial.complaint ? [
         {
@@ -738,7 +739,10 @@ describe('Customer Service Request Test Suite', () => {
         getRepository(entityClass: any) {
           if (entityClass === CustomerServiceRequest) {
             return {
-              findOne: async ({ where }: any) => {
+              findOne: async ({ where, lock }: any) => {
+                if (lock) {
+                  locksAcquired.push({ entity: 'CustomerServiceRequest', lock, id: where?.serviceRequestId });
+                }
                 return serviceRequests.find((sr) => {
                   if (where.organizationId && sr.organizationId !== where.organizationId) return false;
                   if (where.serviceRequestId && sr.serviceRequestId !== where.serviceRequestId) return false;
@@ -803,7 +807,10 @@ describe('Customer Service Request Test Suite', () => {
           }
           if (entityClass === StaffSparePart) {
             return {
-              findOne: async ({ where }: any) => {
+              findOne: async ({ where, lock }: any) => {
+                if (lock) {
+                  locksAcquired.push({ entity: 'StaffSparePart', lock, id: where?.sparePartId });
+                }
                 return staffSpares.find((sp) => {
                   if (where.organizationId && sp.organizationId !== where.organizationId) return false;
                   if (where.staffMemberId && sp.staffMemberId !== where.staffMemberId) return false;
@@ -833,7 +840,10 @@ describe('Customer Service Request Test Suite', () => {
           }
           if (entityClass === SparePart) {
             return {
-              findOne: async ({ where }: any) => {
+              findOne: async ({ where, lock }: any) => {
+                if (lock) {
+                  locksAcquired.push({ entity: 'SparePart', lock, id: where?.sparePartId });
+                }
                 return spareParts.find((sp) => {
                   if (where.organizationId && sp.organizationId !== where.organizationId) return false;
                   if (where.sparePartId && sp.sparePartId !== where.sparePartId) return false;
@@ -1031,6 +1041,7 @@ describe('Customer Service Request Test Suite', () => {
         expenses,
         complaints,
         sequences,
+        locksAcquired,
       };
     }
 
@@ -1134,7 +1145,7 @@ describe('Customer Service Request Test Suite', () => {
           },
           (err: any) => {
             assert.ok(err instanceof ApiError);
-            assert.ok(err.message.includes('Insufficient store inventory'));
+            assert.ok(err.message.includes('Insufficient store stock'));
             return true;
           }
         );
@@ -1358,6 +1369,100 @@ describe('Customer Service Request Test Suite', () => {
         assert.strictEqual(shadow?.name, 'Guest Customer');
         assert.strictEqual(shadow?.phone, '0000000000');
         assert.strictEqual(result.customerId, shadow?.customerId);
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('should acquire pessimistic_write lock on service request, spare parts, and trunk stock rows during closure', async () => {
+      const harness = setupClosureHarness({
+        staffSpares: [{ sparePartId: testPartId1, quantity: 5 }],
+      });
+
+      try {
+        await harness.service.completeAndClose(orgId, testSrId, {
+          workVerified: true,
+          labourFee: 200,
+          usedParts: [
+            {
+              sparePartId: testPartId1,
+              source: 'trunk',
+              quantity: 1,
+              unitPrice: 450,
+            },
+          ],
+          verifiedBy: 'Cashier',
+        });
+
+        const srLock = harness.locksAcquired.find(
+          (l) => l.entity === 'CustomerServiceRequest' && l.id === testSrId
+        );
+        assert.ok(srLock, 'CustomerServiceRequest must be locked with pessimistic lock');
+        assert.strictEqual(srLock?.lock?.mode, 'pessimistic_write');
+
+        const spareLock = harness.locksAcquired.find(
+          (l) => l.entity === 'SparePart' && l.id === testPartId1
+        );
+        assert.ok(spareLock, 'SparePart row must be locked with pessimistic lock');
+        assert.strictEqual(spareLock?.lock?.mode, 'pessimistic_write');
+
+        const trunkLock = harness.locksAcquired.find(
+          (l) => l.entity === 'StaffSparePart' && l.id === testPartId1
+        );
+        assert.ok(trunkLock, 'StaffSparePart row must be locked with pessimistic lock');
+        assert.strictEqual(trunkLock?.lock?.mode, 'pessimistic_write');
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('should validate all trunk and store inventory before mutating or saving any stock entities (two-phase validation)', async () => {
+      const harness = setupClosureHarness({
+        staffSpares: [{ sparePartId: testPartId1, quantity: 5 }], // 5 available in trunk
+        spareParts: [{ sparePartId: testPartId2, stock: 2, negativeStockAllowed: false }], // only 2 in store
+      });
+
+      try {
+        await assert.rejects(
+          async () => {
+            await harness.service.completeAndClose(orgId, testSrId, {
+              workVerified: true,
+              labourFee: 300,
+              usedParts: [
+                {
+                  sparePartId: testPartId1,
+                  source: 'trunk',
+                  quantity: 2, // Valid: trunk has 5
+                  unitPrice: 450,
+                },
+                {
+                  sparePartId: testPartId2,
+                  source: 'store',
+                  quantity: 10, // Invalid: requires 10, but store has 2
+                  unitPrice: 350,
+                },
+              ],
+              verifiedBy: 'Office Staff',
+            });
+          },
+          (err: any) => {
+            assert.ok(err instanceof ApiError);
+            assert.ok(err.message.includes('Insufficient store stock'));
+            return true;
+          }
+        );
+
+        // Crucial Pre-Mutation Invariant Checks:
+        // Even though Part 1 came before Part 2 in usedParts, Part 1's trunk stock MUST NOT be decremented!
+        const trunkItem = harness.staffSpares.find((s) => s.sparePartId === testPartId1);
+        assert.strictEqual(trunkItem?.quantity, 5, 'Trunk stock must remain untouched when validation fails');
+
+        // Zero transfers, transactions, customer spares, or invoices should have been recorded
+        assert.strictEqual(harness.staffTransfers.length, 0, 'Zero staff transfers must be recorded');
+        assert.strictEqual(harness.invTransactions.length, 0, 'Zero inventory transactions must be recorded');
+        assert.strictEqual(harness.customerSpares.length, 0, 'Zero customer spare records must be created');
+        assert.strictEqual(harness.invoices.length, 0, 'Zero invoices must be created');
+        assert.strictEqual(harness.serviceRequests[0].status, 'Assigned', 'Service request must remain in Assigned status');
       } finally {
         harness.restore();
       }
