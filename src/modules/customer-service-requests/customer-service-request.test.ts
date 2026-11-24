@@ -18,6 +18,7 @@ import { Complaint } from '../../models/entities/complaint';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { getSchedulePeriodDates } from '../../utils/date';
 import {
   customerServiceRequestSchemas,
   ALLOWED_STATUS_TRANSITIONS,
@@ -149,13 +150,20 @@ describe('Customer Service Request Test Suite', () => {
       const tabQuery = {
         tab: 'unassigned',
         scheduledDate: '2026-11-25',
+        schedulePeriod: 'this_week',
       };
       const result = customerServiceRequestSchemas.query.safeParse(tabQuery);
       assert.strictEqual(result.success, true);
       if (result.success) {
         assert.strictEqual(result.data.tab, 'unassigned');
         assert.strictEqual(result.data.scheduledDate, '2026-11-25');
+        assert.strictEqual(result.data.schedulePeriod, 'this_week');
       }
+    });
+
+    it('should reject invalid schedulePeriod value', () => {
+      const result = customerServiceRequestSchemas.query.safeParse({ schedulePeriod: 'last_month' });
+      assert.strictEqual(result.success, false);
     });
 
     it('should reject invalid tab filter string', () => {
@@ -188,6 +196,121 @@ describe('Customer Service Request Test Suite', () => {
     it('should reject non-UUID string for customerId query', () => {
       const result = customerServiceRequestSchemas.query.safeParse({ customerId: 'non-uuid-customer-123' });
       assert.strictEqual(result.success, false);
+    });
+  });
+
+  describe('Calendar Schedule Periods & Boundary Invariants (PR #53)', () => {
+    it('should compute exact calendar week boundaries for Sunday/Monday transitions', () => {
+      // Reference date: Sunday, 2026-11-29
+      const sundayDates = getSchedulePeriodDates(new Date('2026-11-29T12:00:00Z'), 'UTC');
+      assert.strictEqual(sundayDates.todayStr, '2026-11-29');
+      assert.strictEqual(sundayDates.tomorrowStr, '2026-11-30');
+      // Sunday is the end of the current week
+      assert.strictEqual(sundayDates.endOfWeekStr, '2026-11-29');
+      // Next week starts on Monday, 2026-11-30
+      assert.strictEqual(sundayDates.nextWeekStartStr, '2026-11-30');
+      // Next week ends on Sunday, 2026-12-06
+      assert.strictEqual(sundayDates.nextWeekEndStr, '2026-12-06');
+      // Sunday must not fall within the next_week range
+      assert.ok(sundayDates.todayStr < sundayDates.nextWeekStartStr);
+
+      // Reference date: Monday, 2026-11-30
+      const mondayDates = getSchedulePeriodDates(new Date('2026-11-30T12:00:00Z'), 'UTC');
+      assert.strictEqual(mondayDates.todayStr, '2026-11-30');
+      assert.strictEqual(mondayDates.tomorrowStr, '2026-12-01');
+      assert.strictEqual(mondayDates.endOfWeekStr, '2026-12-06');
+      assert.strictEqual(mondayDates.nextWeekStartStr, '2026-12-07');
+      assert.strictEqual(mondayDates.nextWeekEndStr, '2026-12-13');
+    });
+
+    it('should guarantee Sunday near end-of-week belongs to this_week and is never included in next_week', () => {
+      // Reference date: Friday, 2026-11-27
+      const fridayDates = getSchedulePeriodDates(new Date('2026-11-27T12:00:00Z'), 'UTC');
+      assert.strictEqual(fridayDates.todayStr, '2026-11-27');
+      assert.strictEqual(fridayDates.tomorrowStr, '2026-11-28');
+      assert.strictEqual(fridayDates.endOfWeekStr, '2026-11-29'); // Sunday of this week
+      assert.strictEqual(fridayDates.nextWeekStartStr, '2026-11-30'); // Monday of next week
+      assert.strictEqual(fridayDates.nextWeekEndStr, '2026-12-06'); // Sunday of next week
+
+      // Target Sunday 2026-11-29 must belong to this_week:
+      const targetSunday = '2026-11-29';
+      const isInThisWeek =
+        targetSunday >= fridayDates.todayStr && targetSunday <= fridayDates.endOfWeekStr;
+      assert.strictEqual(isInThisWeek, true, 'Sunday must be in this_week on Friday');
+
+      // Target Sunday 2026-11-29 must NOT belong to next_week:
+      const isInNextWeek =
+        targetSunday >= fridayDates.nextWeekStartStr && targetSunday <= fridayDates.nextWeekEndStr;
+      assert.strictEqual(isInNextWeek, false, 'Sunday must NOT be in next_week on Friday');
+    });
+
+    it('should handle month boundaries seamlessly across calendar weeks', () => {
+      // Reference date: Tuesday, 2026-03-31 (End of March)
+      const marchEnd = getSchedulePeriodDates(new Date('2026-03-31T12:00:00Z'), 'UTC');
+      assert.strictEqual(marchEnd.todayStr, '2026-03-31');
+      assert.strictEqual(marchEnd.tomorrowStr, '2026-04-01');
+      assert.strictEqual(marchEnd.endOfWeekStr, '2026-04-05'); // Sunday in April
+      assert.strictEqual(marchEnd.nextWeekStartStr, '2026-04-06'); // Monday in April
+      assert.strictEqual(marchEnd.nextWeekEndStr, '2026-04-12'); // Sunday in April
+    });
+
+    it('should handle leap years (Feb 28/29) without calendar drift', () => {
+      // Leap year 2024: Feb 28 is Wednesday, Feb 29 is Thursday
+      const leapFeb28 = getSchedulePeriodDates(new Date('2024-02-28T12:00:00Z'), 'UTC');
+      assert.strictEqual(leapFeb28.todayStr, '2024-02-28');
+      assert.strictEqual(leapFeb28.tomorrowStr, '2024-02-29'); // Leap day
+      assert.strictEqual(leapFeb28.endOfWeekStr, '2024-03-03'); // Sunday in March
+      assert.strictEqual(leapFeb28.nextWeekStartStr, '2024-03-04'); // Monday in March
+      assert.strictEqual(leapFeb28.nextWeekEndStr, '2024-03-10'); // Sunday in March
+
+      // Non-leap year 2025: Feb 28 is Friday
+      const nonLeapFeb28 = getSchedulePeriodDates(new Date('2025-02-28T12:00:00Z'), 'UTC');
+      assert.strictEqual(nonLeapFeb28.todayStr, '2025-02-28');
+      assert.strictEqual(nonLeapFeb28.tomorrowStr, '2025-03-01'); // Advances to March 1
+      assert.strictEqual(nonLeapFeb28.endOfWeekStr, '2025-03-02'); // Sunday in March
+      assert.strictEqual(nonLeapFeb28.nextWeekStartStr, '2025-03-03'); // Monday in March
+      assert.strictEqual(nonLeapFeb28.nextWeekEndStr, '2025-03-09'); // Sunday in March
+    });
+
+    it('should handle year transitions (Dec 31 to Jan 1) cleanly', () => {
+      // New Year's Eve: Tuesday, 2024-12-31
+      const yearEnd = getSchedulePeriodDates(new Date('2024-12-31T12:00:00Z'), 'UTC');
+      assert.strictEqual(yearEnd.todayStr, '2024-12-31');
+      assert.strictEqual(yearEnd.tomorrowStr, '2025-01-01');
+      assert.strictEqual(yearEnd.endOfWeekStr, '2025-01-05'); // Sunday in 2025
+      assert.strictEqual(yearEnd.nextWeekStartStr, '2025-01-06'); // Monday in 2025
+      assert.strictEqual(yearEnd.nextWeekEndStr, '2025-01-12'); // Sunday in 2025
+    });
+
+    it('should prevent local vs UTC midnight boundary drift using unified timezone anchoring', () => {
+      // Reference timestamp: 2026-11-24 22:30:00 UTC (which is 2026-11-25 04:00:00 in Asia/Kolkata)
+      const nearMidnightUtc = new Date('2026-11-24T22:30:00Z');
+
+      const kolkataDates = getSchedulePeriodDates(nearMidnightUtc, 'Asia/Kolkata');
+      assert.strictEqual(kolkataDates.todayStr, '2026-11-25');
+      assert.strictEqual(kolkataDates.tomorrowStr, '2026-11-26');
+      assert.strictEqual(kolkataDates.endOfWeekStr, '2026-11-29');
+      assert.strictEqual(kolkataDates.nextWeekStartStr, '2026-11-30');
+      assert.strictEqual(kolkataDates.nextWeekEndStr, '2026-12-06');
+
+      const utcDates = getSchedulePeriodDates(nearMidnightUtc, 'UTC');
+      assert.strictEqual(utcDates.todayStr, '2026-11-24');
+      assert.strictEqual(utcDates.tomorrowStr, '2026-11-25');
+      assert.strictEqual(utcDates.endOfWeekStr, '2026-11-29');
+      assert.strictEqual(utcDates.nextWeekStartStr, '2026-11-30');
+      assert.strictEqual(utcDates.nextWeekEndStr, '2026-12-06');
+
+      // Both configurations produce strictly valid, non-overlapping Monday-to-Sunday intervals
+      assert.strictEqual(
+        new Date(kolkataDates.nextWeekStartStr).getUTCDay(),
+        1,
+        'nextWeekStart must be Monday'
+      );
+      assert.strictEqual(
+        new Date(kolkataDates.nextWeekEndStr).getUTCDay(),
+        0,
+        'nextWeekEnd must be Sunday'
+      );
     });
   });
 

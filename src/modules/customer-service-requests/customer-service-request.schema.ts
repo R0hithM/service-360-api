@@ -82,6 +82,7 @@ export interface CustomerServiceRequestStats {
   tomorrowCount: number;
   nextWeekCount: number;
   overdueCount: number;
+  nextDayCancelledCount: number;
 }
 
 export interface CreateServiceRequestInput {
@@ -321,6 +322,9 @@ export const customerServiceRequestSchemas = {
     search: z.string().max(255).optional(),
     tab: z
       .enum(['all', 'unassigned', 'assigned', 'cancelled', 'next_day_cancelled'])
+      .optional(),
+    schedulePeriod: z
+      .enum(['all', 'today', 'tomorrow', 'this_week', 'next_week', 'overdue'])
       .optional(),
     scheduledDate: z
       .string()
