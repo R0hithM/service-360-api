@@ -322,7 +322,13 @@ export const customerServiceRequestSchemas = {
     tab: z
       .enum(['all', 'unassigned', 'assigned', 'cancelled', 'next_day_cancelled'])
       .optional(),
-    scheduledDate: z.string().max(30).optional(),
+    scheduledDate: z
+      .string()
+      .refine(
+        isValidCalendarDate,
+        { message: 'Invalid scheduledDate. Expected YYYY-MM-DD representing an actual calendar date' }
+      )
+      .optional(),
     page: z.coerce.number().int().min(1).optional().default(1),
     limit: z.coerce.number().int().min(1).max(200).optional().default(50),
   }),

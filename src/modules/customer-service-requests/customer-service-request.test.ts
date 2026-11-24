@@ -163,6 +163,13 @@ describe('Customer Service Request Test Suite', () => {
       assert.strictEqual(result.success, false);
     });
 
+    it('should reject invalid calendar date for scheduledDate in query', () => {
+      const result = customerServiceRequestSchemas.query.safeParse({ scheduledDate: '2026-02-30' });
+      assert.strictEqual(result.success, false);
+      const invalidFormat = customerServiceRequestSchemas.query.safeParse({ scheduledDate: 'not-a-date' });
+      assert.strictEqual(invalidFormat.success, false);
+    });
+
     it('should reject arbitrary string for status', () => {
       const result = customerServiceRequestSchemas.query.safeParse({ status: 'InvalidStatusString' });
       assert.strictEqual(result.success, false);

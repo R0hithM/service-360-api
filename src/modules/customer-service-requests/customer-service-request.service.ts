@@ -342,8 +342,9 @@ export class CustomerServiceRequestService {
 
     const qb = this.reqRepo
       .createQueryBuilder('csr')
-      .where('csr.organization_id = :organizationId', { organizationId })
-      .andWhere('csr.is_deleted = false');
+      .where('csr.organizationId = :organizationId', { organizationId })
+      .andWhere('csr.isDeleted = false')
+      .setParameters({ todayStr, tomorrowStr, nextWeekStr });
 
     const raw = await qb
       .select([
@@ -353,15 +354,15 @@ export class CustomerServiceRequestService {
         "COUNT(CASE WHEN csr.status = 'In Progress' THEN 1 END)::int AS in_progress",
         "COUNT(CASE WHEN csr.status = 'Completed' THEN 1 END)::int AS completed",
         "COUNT(CASE WHEN csr.status = 'Cancelled' THEN 1 END)::int AS cancelled",
-        "COUNT(CASE WHEN csr.technician_id IS NULL OR csr.status = 'Scheduled' THEN 1 END)::int AS unassigned",
-        "COUNT(CASE WHEN csr.service_type = 'Warranty' THEN 1 END)::int AS warranty",
-        "COUNT(CASE WHEN csr.service_type = 'Out-of-Warranty' THEN 1 END)::int AS out_of_warranty",
-        "COUNT(CASE WHEN csr.service_type = 'AMC' THEN 1 END)::int AS amc",
-        "COUNT(CASE WHEN csr.service_type = 'Paid Service' THEN 1 END)::int AS paid_service",
-        `COUNT(CASE WHEN csr.scheduled_date = '${todayStr}' THEN 1 END)::int AS today_count`,
-        `COUNT(CASE WHEN csr.scheduled_date = '${tomorrowStr}' THEN 1 END)::int AS tomorrow_count`,
-        `COUNT(CASE WHEN csr.scheduled_date > '${tomorrowStr}' AND csr.scheduled_date <= '${nextWeekStr}' THEN 1 END)::int AS next_week_count`,
-        `COUNT(CASE WHEN csr.scheduled_date < '${todayStr}' AND csr.status NOT IN ('Completed', 'Cancelled') THEN 1 END)::int AS overdue_count`,
+        "COUNT(CASE WHEN csr.technicianId IS NULL OR csr.status = 'Scheduled' THEN 1 END)::int AS unassigned",
+        "COUNT(CASE WHEN csr.serviceType = 'Warranty' THEN 1 END)::int AS warranty",
+        "COUNT(CASE WHEN csr.serviceType = 'Out-of-Warranty' THEN 1 END)::int AS out_of_warranty",
+        "COUNT(CASE WHEN csr.serviceType = 'AMC' THEN 1 END)::int AS amc",
+        "COUNT(CASE WHEN csr.serviceType = 'Paid Service' THEN 1 END)::int AS paid_service",
+        "COUNT(CASE WHEN csr.scheduledDate = :todayStr THEN 1 END)::int AS today_count",
+        "COUNT(CASE WHEN csr.scheduledDate = :tomorrowStr THEN 1 END)::int AS tomorrow_count",
+        "COUNT(CASE WHEN csr.scheduledDate > :tomorrowStr AND csr.scheduledDate <= :nextWeekStr THEN 1 END)::int AS next_week_count",
+        "COUNT(CASE WHEN csr.scheduledDate < :todayStr AND csr.status NOT IN ('Completed', 'Cancelled') THEN 1 END)::int AS overdue_count",
       ])
       .getRawOne();
 
