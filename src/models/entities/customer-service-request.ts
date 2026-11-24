@@ -119,6 +119,9 @@ export class CustomerServiceRequest {
   @Column({ type: 'numeric', precision: 12, scale: 2, name: 'cash_handed_over', nullable: true })
   cashHandedOver!: number | null;
 
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'office_verified_cash', nullable: true })
+  officeVerifiedCash!: number | null;
+
   @Column({ type: 'numeric', precision: 12, scale: 2, name: 'cash_shortfall', nullable: true })
   cashShortfall!: number | null;
 

@@ -44,6 +44,7 @@ export interface CustomerServiceRequestDto {
   paymentMode?: string | null;
   paymentReference?: string | null;
   cashHandedOver?: number | null;
+  officeVerifiedCash?: number | null;
   cashShortfall?: number | null;
   shortfallReason?: string | null;
   shortfallSettlementNotes?: string | null;

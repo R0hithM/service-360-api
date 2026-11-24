@@ -593,6 +593,16 @@ export class CustomerServiceRequestService {
       const customerDue = Math.max(0, grandTotal - customerPaid);
       const isCashMode = input.customerPaymentMode === 'Cash';
       const cashHandedOver = isCashMode ? (isFullCoverage ? 0 : Math.max(0, input.cashHandedOver || 0)) : 0;
+      const officeVerifiedCash = isCashMode
+        ? isFullCoverage
+          ? 0
+          : input.officeVerifiedCash !== undefined && input.officeVerifiedCash !== null
+            ? Math.max(0, input.officeVerifiedCash)
+            : cashHandedOver
+        : 0;
+      // Total cash shortfall between what customer paid and what office actually received
+      const totalCashShortfall = isCashMode ? Math.max(0, customerPaid - officeVerifiedCash) : 0;
+      // Technician retention shortfall (e.g. advance taken before office handover)
       const technicianShortfall = isCashMode ? Math.max(0, customerPaid - cashHandedOver) : 0;
 
       // 4. Process Spare Parts Inventory Deductions
@@ -603,7 +613,8 @@ export class CustomerServiceRequestService {
       const custSpareRepo = manager.getRepository(CustomerSparePart);
 
       const effectiveBillNo =
-        input.manualBillNumber?.trim() || `MB-${Math.floor(10000 + Math.random() * 90000)}`;
+        input.manualBillNumber?.trim() ||
+        (await this.allocateNextSequence(manager, organizationId, 'manual_bills', 'MB-', 10000, now));
 
       if (input.usedParts && input.usedParts.length > 0) {
         for (const part of input.usedParts) {
@@ -922,9 +933,9 @@ export class CustomerServiceRequestService {
           ? `Customer Outstanding Due: ₹${customerDue.toLocaleString('en-IN')} (Expected: ${input.expectedClearanceDate || 'N/A'}). Notes: ${input.customerDueNotes || 'None'}.`
           : 'Customer Account: Settled in Full.',
         isCashMode
-          ? technicianShortfall > 0
-            ? `Technician Cash Handover: ₹${cashHandedOver.toLocaleString('en-IN')} (Shortfall: ₹${technicianShortfall.toLocaleString('en-IN')}, Reason: ${input.shortfallReason || 'Unspecified'}, Remarks: ${input.settlementRemarks || 'None'}).`
-            : `Technician Cash Handover: 100% matched (₹${cashHandedOver.toLocaleString('en-IN')} received & verified in office cash drawer).`
+          ? totalCashShortfall > 0
+            ? `Cash Handover: Handed over ₹${cashHandedOver.toLocaleString('en-IN')}, Office Verified: ₹${officeVerifiedCash.toLocaleString('en-IN')} (Total Shortfall: ₹${totalCashShortfall.toLocaleString('en-IN')}, Reason: ${input.shortfallReason || 'Unspecified'}, Remarks: ${input.settlementRemarks || 'None'}).`
+            : `Cash Handover: 100% matched (₹${officeVerifiedCash.toLocaleString('en-IN')} verified & received in office cash drawer).`
           : `Digital Payment Direct to Bank/UPI (Zero technician cash involvement).`,
         input.officeNotes ? `Office Remarks: ${input.officeNotes}` : '',
       ]
@@ -946,9 +957,10 @@ export class CustomerServiceRequestService {
       item.paymentMode = input.customerPaymentMode || null;
       item.paymentReference = input.paymentTransactionRef || null;
       item.cashHandedOver = isCashMode ? cashHandedOver : null;
-      item.cashShortfall = isCashMode ? technicianShortfall : null;
-      item.shortfallReason = isCashMode && technicianShortfall > 0 ? input.shortfallReason || null : null;
-      item.shortfallSettlementNotes = isCashMode && technicianShortfall > 0 ? input.settlementRemarks || null : null;
+      item.officeVerifiedCash = isCashMode ? officeVerifiedCash : null;
+      item.cashShortfall = isCashMode ? totalCashShortfall : null;
+      item.shortfallReason = isCashMode && totalCashShortfall > 0 ? input.shortfallReason || null : null;
+      item.shortfallSettlementNotes = isCashMode && totalCashShortfall > 0 ? input.settlementRemarks || null : null;
       item.closedBy = input.verifiedBy;
       item.closureTimestamp = now;
       item.updatedBy = userId || null;
@@ -1038,6 +1050,23 @@ export class CustomerServiceRequestService {
       completedBy: entity.completedBy,
       completionNotes: entity.completionNotes,
       cancellationReason: entity.cancellationReason,
+      customerType: entity.customerType,
+      invoiceId: entity.invoiceId,
+      manualBillNumber: entity.manualBillNumber,
+      billDate: entity.billDate,
+      billScanUrl: entity.billScanUrl,
+      totalCharges: entity.totalCharges !== null && entity.totalCharges !== undefined ? Number(entity.totalCharges) : null,
+      customerPaidAmount: entity.customerPaidAmount !== null && entity.customerPaidAmount !== undefined ? Number(entity.customerPaidAmount) : null,
+      customerBalanceDue: entity.customerBalanceDue !== null && entity.customerBalanceDue !== undefined ? Number(entity.customerBalanceDue) : null,
+      paymentMode: entity.paymentMode,
+      paymentReference: entity.paymentReference,
+      cashHandedOver: entity.cashHandedOver !== null && entity.cashHandedOver !== undefined ? Number(entity.cashHandedOver) : null,
+      officeVerifiedCash: entity.officeVerifiedCash !== null && entity.officeVerifiedCash !== undefined ? Number(entity.officeVerifiedCash) : null,
+      cashShortfall: entity.cashShortfall !== null && entity.cashShortfall !== undefined ? Number(entity.cashShortfall) : null,
+      shortfallReason: entity.shortfallReason,
+      shortfallSettlementNotes: entity.shortfallSettlementNotes,
+      closedBy: entity.closedBy,
+      closureTimestamp: entity.closureTimestamp !== null && entity.closureTimestamp !== undefined ? Number(entity.closureTimestamp) : null,
       createdDate: Number(entity.createdDate),
       updatedDate: Number(entity.updatedDate),
     };

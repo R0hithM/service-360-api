@@ -1,3 +1,21 @@
+import { CustomerServiceRequestService } from './customer-service-request.service';
+import { dbConfig } from '../../config/db';
+import { ApiError } from '../../models/api-error';
+import { CustomerServiceRequest } from '../../models/entities/customer-service-request';
+import { Customer } from '../../models/entities/customer';
+import { CustomerProduct } from '../../models/entities/customer-product';
+import { StaffMember } from '../../models/entities/staff-member';
+import { StaffSparePart } from '../../models/entities/staff-spare-part';
+import { StaffSpareTransfer } from '../../models/entities/staff-spare-transfer';
+import { SparePart } from '../../models/entities/spare-part';
+import { InventoryTransaction } from '../../models/entities/inventory-transaction';
+import { CustomerSparePart } from '../../models/entities/customer-spare-part';
+import { Invoice } from '../../models/entities/invoice';
+import { InvoicePayment } from '../../models/entities/invoice-payment';
+import { DuePayment } from '../../models/entities/due-payment';
+import { Expense } from '../../models/entities/expense';
+import { Complaint } from '../../models/entities/complaint';
+import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -492,6 +510,856 @@ describe('Customer Service Request Test Suite', () => {
 
       for (let i = 1; i <= 50; i++) {
         assert.ok(uniqueSet.has(`SR-${10000 + i}`));
+      }
+    });
+  });
+
+  describe('Service Completion & Office Closure - Transactional Service Integration Tests', () => {
+    const orgId = '11111111-1111-4111-8111-111111111111';
+    const testCustomerId = '33333333-3333-4333-8333-333333333333';
+    const testTechId = '44444444-4444-4444-8444-444444444444';
+    const testProductId = '55555555-5555-4555-8555-555555555555';
+    const testSrId = '66666666-6666-4666-8666-666666666666';
+    const testPartId1 = '77777777-7777-4777-8777-777777777777';
+    const testPartId2 = '88888888-8888-4888-8888-888888888888';
+    const testComplaintId = '99999999-9999-4999-8999-999999999999';
+
+    function setupClosureHarness(initial: {
+      serviceRequest?: Partial<CustomerServiceRequest>;
+      customer?: Partial<Customer>;
+      product?: Partial<CustomerProduct>;
+      staffMember?: Partial<StaffMember>;
+      staffSpares?: Partial<StaffSparePart>[];
+      spareParts?: Partial<SparePart>[];
+      complaint?: Partial<Complaint>;
+      sequences?: Partial<OrganizationCodeSequence>[];
+    }) {
+      const serviceRequests: CustomerServiceRequest[] = [
+        {
+          serviceRequestId: testSrId,
+          organizationId: orgId,
+          requestNumber: 'SR-10201',
+          customerId: testCustomerId,
+          customerProductId: testProductId,
+          serviceCategory: 'Appliance Repair',
+          serviceType: 'Paid Service',
+          serviceLocation: 'MG Road, Bangalore',
+          scheduledDate: '2026-11-24',
+          timeSlot: 'Morning (09:00 - 12:00)',
+          priority: 'High',
+          technicianId: testTechId,
+          technicianName: 'Rahul Sharma',
+          status: 'Assigned',
+          complaintRemarks: 'Cooling coil not functioning',
+          internalNotes: 'Customer VIP',
+          isDeleted: false,
+          createdDate: 1795132800,
+          updatedDate: 1795132800,
+          ...initial.serviceRequest,
+        } as CustomerServiceRequest,
+      ];
+
+      const customers: Customer[] = [
+        {
+          customerId: testCustomerId,
+          organizationId: orgId,
+          code: 'CUS-1001',
+          name: 'Sunil Kumar',
+          phone: '9845012345',
+          address: 'MG Road, Bangalore',
+          customerSegment: 'B2C',
+          isGuest: false,
+          status: 'Active',
+          isDeleted: false,
+          createdDate: 1795132800,
+          updatedDate: 1795132800,
+          ...initial.customer,
+        } as Customer,
+      ];
+
+      const products: CustomerProduct[] = [
+        {
+          customerProductId: testProductId,
+          organizationId: orgId,
+          customerId: testCustomerId,
+          productName: 'Commercial Refrigerator 450L',
+          brand: 'CoolMaster',
+          modelName: 'CM-450X',
+          serialNumber: 'SN-450-9921',
+          isDeleted: false,
+          ...initial.product,
+        } as CustomerProduct,
+      ];
+
+      const staffMembers: StaffMember[] = [
+        {
+          staffMemberId: testTechId,
+          organizationId: orgId,
+          name: 'Rahul Sharma',
+          phone: '9876543210',
+          isActive: true,
+          isDeleted: false,
+          ...initial.staffMember,
+        } as StaffMember,
+      ];
+
+      const staffSpares: StaffSparePart[] = (initial.staffSpares || []).map((sp) => ({
+        staffSparePartId: sp.staffSparePartId || 'ssp-1',
+        organizationId: orgId,
+        staffMemberId: testTechId,
+        sparePartId: sp.sparePartId || testPartId1,
+        quantity: sp.quantity !== undefined ? sp.quantity : 5,
+        createdDate: 1795132800,
+        updatedDate: 1795132800,
+      } as StaffSparePart));
+
+      const staffTransfers: StaffSpareTransfer[] = [];
+
+      const defaultSpares: SparePart[] = [
+        {
+          sparePartId: testPartId1,
+          organizationId: orgId,
+          name: 'Compressor Relay 1/4HP',
+          code: 'REL-001',
+          sku: 'REL-001',
+          stock: 10,
+          sellPrice: 450,
+          negativeStockAllowed: false,
+          renewalMonths: 12,
+          isActive: true,
+          isDeleted: false,
+        } as unknown as SparePart,
+        {
+          sparePartId: testPartId2,
+          organizationId: orgId,
+          name: 'Copper Filter Drier',
+          code: 'FLT-002',
+          sku: 'FLT-002',
+          stock: 20,
+          sellPrice: 350,
+          negativeStockAllowed: false,
+          renewalMonths: 6,
+          isActive: true,
+          isDeleted: false,
+        } as unknown as SparePart,
+      ];
+
+      const spareParts: SparePart[] = defaultSpares.map((def) => {
+        const override = (initial.spareParts || []).find((sp) => sp.sparePartId === def.sparePartId);
+        return override ? ({ ...def, ...override } as unknown as SparePart) : def;
+      });
+      for (const custom of initial.spareParts || []) {
+        if (!spareParts.some((sp) => sp.sparePartId === custom.sparePartId)) {
+          spareParts.push({
+            sparePartId: custom.sparePartId || 'sp-custom',
+            organizationId: orgId,
+            name: custom.name || 'Custom Part',
+            code: custom.code || 'CP-01',
+            sku: custom.sku || 'CP-01',
+            stock: custom.stock !== undefined ? custom.stock : 10,
+            sellPrice: custom.sellPrice || 100,
+            negativeStockAllowed: Boolean(custom.negativeStockAllowed),
+            renewalMonths: custom.renewalMonths || 6,
+            isActive: true,
+            isDeleted: false,
+            ...custom,
+          } as unknown as SparePart);
+        }
+      }
+
+      const invTransactions: InventoryTransaction[] = [];
+      const customerSpares: CustomerSparePart[] = [];
+      const invoices: Invoice[] = [];
+      const invoicePayments: InvoicePayment[] = [];
+      const duePayments: DuePayment[] = [];
+      const expenses: Expense[] = [];
+
+      const complaints: Complaint[] = initial.complaint ? [
+        {
+          complaintId: testComplaintId,
+          organizationId: orgId,
+          complaintNumber: 'CMP-10025',
+          customerType: 'Existing',
+          customerId: testCustomerId,
+          customerName: 'Sunil Kumar',
+          customerPhone: '9845012345',
+          subject: 'Appliance Breakdown',
+          priority: 'High',
+          status: 'Assigned',
+          assignedAgentId: testTechId,
+          assignedAgentName: 'Rahul Sharma',
+          remarks: 'Needs urgent repair',
+          serviceRequestId: testSrId,
+          history: [],
+          isDeleted: false,
+          createdDate: 1795132800,
+          updatedDate: 1795132800,
+          ...initial.complaint,
+        } as Complaint,
+      ] : [];
+
+      const sequences: OrganizationCodeSequence[] = [
+        {
+          organizationId: orgId,
+          masterTable: 'manual_bills',
+          codePrefix: 'MB-',
+          lastNumber: 10000,
+          createdDate: 1795132800,
+          updatedDate: 1795132800,
+        } as OrganizationCodeSequence,
+        {
+          organizationId: orgId,
+          masterTable: 'expenses',
+          codePrefix: 'EXP-',
+          lastNumber: 1000,
+          createdDate: 1795132800,
+          updatedDate: 1795132800,
+        } as OrganizationCodeSequence,
+        {
+          organizationId: orgId,
+          masterTable: 'customers',
+          codePrefix: 'CUS-',
+          lastNumber: 1000,
+          createdDate: 1795132800,
+          updatedDate: 1795132800,
+        } as OrganizationCodeSequence,
+        ...(initial.sequences || []).map((s) => ({
+          organizationId: orgId,
+          masterTable: s.masterTable,
+          codePrefix: s.codePrefix,
+          lastNumber: s.lastNumber || 1000,
+          createdDate: 1795132800,
+          updatedDate: 1795132800,
+          ...s,
+        } as OrganizationCodeSequence)),
+      ];
+
+      const mockManager: any = {
+        getRepository(entityClass: any) {
+          if (entityClass === CustomerServiceRequest) {
+            return {
+              findOne: async ({ where }: any) => {
+                return serviceRequests.find((sr) => {
+                  if (where.organizationId && sr.organizationId !== where.organizationId) return false;
+                  if (where.serviceRequestId && sr.serviceRequestId !== where.serviceRequestId) return false;
+                  if (where.isDeleted !== undefined && sr.isDeleted !== where.isDeleted) return false;
+                  return true;
+                }) || null;
+              },
+              save: async (entity: CustomerServiceRequest) => {
+                const idx = serviceRequests.findIndex((sr) => sr.serviceRequestId === entity.serviceRequestId);
+                if (idx >= 0) serviceRequests[idx] = entity;
+                else serviceRequests.push(entity);
+                return entity;
+              },
+            };
+          }
+          if (entityClass === Customer) {
+            return {
+              findOne: async ({ where }: any) => {
+                return customers.find((c) => {
+                  if (where.organizationId && c.organizationId !== where.organizationId) return false;
+                  if (where.customerId && c.customerId !== where.customerId) return false;
+                  if (where.phone && c.phone !== where.phone) return false;
+                  if (where.isDeleted !== undefined && c.isDeleted !== where.isDeleted) return false;
+                  return true;
+                }) || null;
+              },
+              save: async (entity: Customer) => {
+                const idx = customers.findIndex((c) => c.customerId === entity.customerId);
+                if (idx >= 0) customers[idx] = entity;
+                else customers.push(entity);
+                return entity;
+              },
+              create: (data: any) => ({
+                customerId: data.customerId || 'cust-shadow-' + Math.random().toString(36).slice(2, 8),
+                ...data,
+              }),
+            };
+          }
+          if (entityClass === CustomerProduct) {
+            return {
+              findOne: async ({ where }: any) => {
+                return products.find((p) => {
+                  if (where.organizationId && p.organizationId !== where.organizationId) return false;
+                  if (where.customerProductId && p.customerProductId !== where.customerProductId) return false;
+                  if (where.isDeleted !== undefined && p.isDeleted !== where.isDeleted) return false;
+                  return true;
+                }) || null;
+              },
+            };
+          }
+          if (entityClass === StaffMember) {
+            return {
+              findOne: async ({ where }: any) => {
+                return staffMembers.find((s) => {
+                  if (where.organizationId && s.organizationId !== where.organizationId) return false;
+                  if (where.staffMemberId && s.staffMemberId !== where.staffMemberId) return false;
+                  if (where.isDeleted !== undefined && s.isDeleted !== where.isDeleted) return false;
+                  return true;
+                }) || null;
+              },
+            };
+          }
+          if (entityClass === StaffSparePart) {
+            return {
+              findOne: async ({ where }: any) => {
+                return staffSpares.find((sp) => {
+                  if (where.organizationId && sp.organizationId !== where.organizationId) return false;
+                  if (where.staffMemberId && sp.staffMemberId !== where.staffMemberId) return false;
+                  if (where.sparePartId && sp.sparePartId !== where.sparePartId) return false;
+                  return true;
+                }) || null;
+              },
+              save: async (entity: StaffSparePart) => {
+                const idx = staffSpares.findIndex((sp) => sp.staffSparePartId === entity.staffSparePartId);
+                if (idx >= 0) staffSpares[idx] = entity;
+                else staffSpares.push(entity);
+                return entity;
+              },
+            };
+          }
+          if (entityClass === StaffSpareTransfer) {
+            return {
+              create: (data: any) => ({
+                transferId: 'sst-' + Math.random().toString(36).slice(2, 8),
+                ...data,
+              }),
+              save: async (entity: StaffSpareTransfer) => {
+                staffTransfers.push(entity);
+                return entity;
+              },
+            };
+          }
+          if (entityClass === SparePart) {
+            return {
+              findOne: async ({ where }: any) => {
+                return spareParts.find((sp) => {
+                  if (where.organizationId && sp.organizationId !== where.organizationId) return false;
+                  if (where.sparePartId && sp.sparePartId !== where.sparePartId) return false;
+                  return true;
+                }) || null;
+              },
+              save: async (entity: SparePart) => {
+                const idx = spareParts.findIndex((sp) => sp.sparePartId === entity.sparePartId);
+                if (idx >= 0) spareParts[idx] = entity;
+                else spareParts.push(entity);
+                return entity;
+              },
+            };
+          }
+          if (entityClass === InventoryTransaction) {
+            return {
+              create: (data: any) => ({
+                transactionId: 'invtx-' + Math.random().toString(36).slice(2, 8),
+                ...data,
+              }),
+              save: async (entity: InventoryTransaction) => {
+                invTransactions.push(entity);
+                return entity;
+              },
+            };
+          }
+          if (entityClass === CustomerSparePart) {
+            return {
+              create: (data: any) => ({
+                customerSparePartId: 'csp-' + Math.random().toString(36).slice(2, 8),
+                ...data,
+              }),
+              save: async (entity: CustomerSparePart) => {
+                customerSpares.push(entity);
+                return entity;
+              },
+            };
+          }
+          if (entityClass === Invoice) {
+            return {
+              findOne: async ({ where }: any) => {
+                return invoices.find((inv) => {
+                  if (where.organizationId && inv.organizationId !== where.organizationId) return false;
+                  if (where.invoiceId && inv.invoiceId !== where.invoiceId) return false;
+                  if (where.invoiceNumber && inv.invoiceNumber !== where.invoiceNumber) return false;
+                  return true;
+                }) || null;
+              },
+              create: (data: any) => ({
+                invoiceId: 'inv-' + Math.random().toString(36).slice(2, 8),
+                ...data,
+              }),
+              save: async (entity: Invoice) => {
+                const idx = invoices.findIndex((i) => i.invoiceId === entity.invoiceId);
+                if (idx >= 0) invoices[idx] = entity;
+                else invoices.push(entity);
+                return entity;
+              },
+            };
+          }
+          if (entityClass === InvoicePayment) {
+            return {
+              create: (data: any) => ({
+                paymentId: 'pmt-' + Math.random().toString(36).slice(2, 8),
+                ...data,
+              }),
+              save: async (entity: InvoicePayment) => {
+                invoicePayments.push(entity);
+                return entity;
+              },
+            };
+          }
+          if (entityClass === DuePayment) {
+            return {
+              create: (data: any) => ({
+                duePaymentId: 'due-' + Math.random().toString(36).slice(2, 8),
+                ...data,
+              }),
+              save: async (entity: DuePayment) => {
+                duePayments.push(entity);
+                return entity;
+              },
+            };
+          }
+          if (entityClass === Expense) {
+            return {
+              create: (data: any) => ({
+                expenseId: 'exp-' + Math.random().toString(36).slice(2, 8),
+                ...data,
+              }),
+              save: async (entity: Expense) => {
+                expenses.push(entity);
+                return entity;
+              },
+            };
+          }
+          if (entityClass === Complaint) {
+            return {
+              findOne: async ({ where }: any) => {
+                return complaints.find((c) => {
+                  if (where.organizationId && c.organizationId !== where.organizationId) return false;
+                  if (where.serviceRequestId && c.serviceRequestId !== where.serviceRequestId) return false;
+                  if (where.isDeleted !== undefined && c.isDeleted !== where.isDeleted) return false;
+                  return true;
+                }) || null;
+              },
+              save: async (entity: Complaint) => {
+                const idx = complaints.findIndex((c) => c.complaintId === entity.complaintId);
+                if (idx >= 0) complaints[idx] = entity;
+                else complaints.push(entity);
+                return entity;
+              },
+            };
+          }
+          if (entityClass === OrganizationCodeSequence) {
+            return {
+              createQueryBuilder: () => {
+                let whereOrg: string;
+                let whereTbl: string;
+                const builder: any = {
+                  setLock: () => builder,
+                  where: (clause: string, params: any) => {
+                    whereOrg = params?.organizationId;
+                    return builder;
+                  },
+                  andWhere: (clause: string, params: any) => {
+                    whereTbl = params?.masterTable;
+                    return builder;
+                  },
+                  getOneOrFail: async () => {
+                    let seq = sequences.find(
+                      (s) => s.organizationId === whereOrg && s.masterTable === whereTbl
+                    );
+                    if (!seq) {
+                      seq = {
+                        organizationId: whereOrg,
+                        masterTable: whereTbl,
+                        codePrefix: 'MB-',
+                        lastNumber: 10000,
+                        createdDate: 1795132800,
+                        updatedDate: 1795132800,
+                      } as OrganizationCodeSequence;
+                      sequences.push(seq);
+                    }
+                    return seq;
+                  },
+                };
+                return builder;
+              },
+            };
+          }
+          throw new Error('Unmocked entity in closure test: ' + entityClass?.name);
+        },
+        createQueryBuilder: () => ({
+          insert: () => ({
+            into: () => ({
+              values: () => ({
+                orIgnore: () => ({
+                  execute: async () => {},
+                }),
+              }),
+            }),
+          }),
+        }),
+        save: async (entity: any) => entity,
+      };
+
+      const originalTransaction = (dbConfig as any).transaction;
+      const originalGetRepository = (dbConfig as any).getRepository;
+      (dbConfig as any).transaction = async (cb: (manager: any) => Promise<any>) => cb(mockManager);
+      (dbConfig as any).getRepository = (cls: any) => mockManager.getRepository(cls);
+
+      const restore = () => {
+        (dbConfig as any).transaction = originalTransaction;
+        (dbConfig as any).getRepository = originalGetRepository;
+      };
+
+      const service = new CustomerServiceRequestService();
+
+      return {
+        service,
+        restore,
+        serviceRequests,
+        customers,
+        products,
+        staffMembers,
+        staffSpares,
+        staffTransfers,
+        spareParts,
+        invTransactions,
+        customerSpares,
+        invoices,
+        invoicePayments,
+        duePayments,
+        expenses,
+        complaints,
+        sequences,
+      };
+    }
+
+    it('should deduct spare parts from technician trunk stock and record audit transfer ledger', async () => {
+      const harness = setupClosureHarness({
+        staffSpares: [{ sparePartId: testPartId1, quantity: 5 }],
+      });
+
+      try {
+        const result = await harness.service.completeAndClose(orgId, testSrId, {
+          workVerified: true,
+          verificationRemarks: 'Relay replaced successfully',
+          usedParts: [
+            {
+              sparePartId: testPartId1,
+              source: 'trunk',
+              quantity: 2,
+              unitPrice: 450,
+            },
+          ],
+          labourFee: 500,
+          diagnosticFee: 100,
+          customerPaidAmount: 1500,
+          customerPaymentMode: 'Cash',
+          cashHandedOver: 1500,
+          officeVerifiedCash: 1500,
+          verifiedBy: 'Office Admin Sunita',
+        });
+
+        assert.strictEqual(result.status, 'Completed');
+        assert.strictEqual(harness.staffSpares[0].quantity, 3); // 5 - 2 = 3
+        assert.strictEqual(harness.staffTransfers.length, 1);
+        assert.strictEqual(harness.staffTransfers[0].transferType, 'CONSUME');
+        assert.strictEqual(harness.staffTransfers[0].quantity, 2);
+        assert.strictEqual(harness.staffTransfers[0].sourceBalance, 5);
+        assert.strictEqual(harness.staffTransfers[0].targetBalance, 3);
+        assert.ok(harness.invTransactions.some((tx) => tx.transactionType === 'TRUNK_CONSUME' && tx.quantityOut === 2));
+        assert.strictEqual(harness.customerSpares.length, 1);
+        assert.strictEqual(harness.customerSpares[0].status, 'Installed');
+        assert.strictEqual(harness.customerSpares[0].mappingType, 'REPLACEMENT');
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('should deduct spare parts from store warehouse and record store inventory ledger', async () => {
+      const harness = setupClosureHarness({
+        spareParts: [{ sparePartId: testPartId2, stock: 20 }],
+      });
+
+      try {
+        const result = await harness.service.completeAndClose(orgId, testSrId, {
+          workVerified: true,
+          usedParts: [
+            {
+              sparePartId: testPartId2,
+              source: 'store',
+              quantity: 4,
+              unitPrice: 350,
+            },
+          ],
+          labourFee: 300,
+          customerPaidAmount: 1700,
+          customerPaymentMode: 'Direct Company UPI / QR',
+          paymentTransactionRef: 'UPI-STORE-991',
+          verifiedBy: 'Accountant Ramesh',
+        });
+
+        assert.strictEqual(result.status, 'Completed');
+        const spare = harness.spareParts.find((sp) => sp.sparePartId === testPartId2);
+        assert.strictEqual(spare?.stock, 16); // 20 - 4 = 16
+        assert.ok(harness.invTransactions.some((tx) => tx.transactionType === 'SERVICE_CONSUME' && tx.quantityOut === 4));
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('should reject when store inventory is insufficient and negative stock disallowed', async () => {
+      const harness = setupClosureHarness({
+        spareParts: [{ sparePartId: testPartId2, stock: 2, negativeStockAllowed: false }],
+      });
+
+      try {
+        await assert.rejects(
+          async () => {
+            await harness.service.completeAndClose(orgId, testSrId, {
+              workVerified: true,
+              usedParts: [
+                {
+                  sparePartId: testPartId2,
+                  source: 'store',
+                  quantity: 5, // Requires 5, but stock is only 2
+                  unitPrice: 350,
+                },
+              ],
+              labourFee: 300,
+              customerPaidAmount: 500,
+              customerPaymentMode: 'Cash',
+              verifiedBy: 'Admin',
+            });
+          },
+          (err: any) => {
+            assert.ok(err instanceof ApiError);
+            assert.ok(err.message.includes('Insufficient store inventory'));
+            return true;
+          }
+        );
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('should close 100% AMC/Warranty full-coverage with zero charges, paid invoice and zero due', async () => {
+      const harness = setupClosureHarness({
+        staffSpares: [{ sparePartId: testPartId1, quantity: 10 }],
+      });
+
+      try {
+        const result = await harness.service.completeAndClose(orgId, testSrId, {
+          workVerified: true,
+          isFullCoverage: true,
+          taxMode: 'included',
+          usedParts: [
+            {
+              sparePartId: testPartId1,
+              source: 'trunk',
+              quantity: 1,
+              unitPrice: 450,
+              isCovered: true,
+            },
+          ],
+          labourFee: 500,
+          diagnosticFee: 150,
+          customerPaidAmount: 0,
+          customerPaymentMode: 'Cash',
+          verifiedBy: 'Office Admin Sunita',
+          officeNotes: '100% AMC Covered Visit',
+        });
+
+        assert.strictEqual(result.totalCharges, 0);
+        assert.strictEqual(result.customerPaidAmount, 0);
+        assert.strictEqual(result.customerBalanceDue, 0);
+        assert.strictEqual(harness.invoices.length, 1);
+        assert.strictEqual(harness.invoices[0].grandTotal, 0);
+        assert.strictEqual(harness.invoices[0].balanceDue, 0);
+        assert.strictEqual(harness.invoices[0].status, 'Paid');
+        assert.strictEqual(harness.duePayments.length, 0);
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('should record customer due balance and create DuePayment entry on partial payment', async () => {
+      const harness = setupClosureHarness({});
+
+      try {
+        const result = await harness.service.completeAndClose(orgId, testSrId, {
+          workVerified: true,
+          usedParts: [],
+          labourFee: 2000,
+          taxMode: 'included',
+          customerPaidAmount: 1200,
+          customerPaymentMode: 'Direct Company UPI / QR',
+          paymentTransactionRef: 'UPI-PART-102',
+          expectedClearanceDate: '2026-11-30',
+          customerDueNotes: 'Remaining 800 promised at month end',
+          verifiedBy: 'Cashier Vikram',
+        });
+
+        assert.strictEqual(result.customerPaidAmount, 1200);
+        assert.strictEqual(result.customerBalanceDue, 800);
+        assert.strictEqual(harness.invoices[0].status, 'Partially Paid');
+        assert.strictEqual(harness.invoices[0].balanceDue, 800);
+        assert.strictEqual(harness.duePayments.length, 1);
+        assert.strictEqual(harness.duePayments[0].outstandingAmount, 800);
+        assert.strictEqual(harness.duePayments[0].status, 'Partially Paid');
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('should detect cash shortfall when office verified cash is less than technician handover', async () => {
+      const harness = setupClosureHarness({});
+
+      try {
+        const result = await harness.service.completeAndClose(orgId, testSrId, {
+          workVerified: true,
+          usedParts: [],
+          labourFee: 1000,
+          taxMode: 'included',
+          customerPaidAmount: 1000,
+          customerPaymentMode: 'Cash',
+          cashHandedOver: 900, // Tech handed over 900
+          officeVerifiedCash: 850, // Office physical count was 850 (50 shortfall at office)
+          shortfallReason: 'Emergency Fuel & Travel Advance',
+          settlementRemarks: 'Tech took 100 advance, office drawer counted 850',
+          verifiedBy: 'Office Accountant Anita',
+        });
+
+        assert.strictEqual(result.cashHandedOver, 900);
+        assert.strictEqual(result.officeVerifiedCash, 850);
+        assert.strictEqual(result.cashShortfall, 150); // 1000 - 850 = 150 total shortfall
+        assert.strictEqual(result.shortfallReason, 'Emergency Fuel & Travel Advance');
+        assert.strictEqual(harness.expenses.length, 1);
+        assert.strictEqual(harness.expenses[0].amount, 100); // 1000 - 900 = 100 advance
+        assert.strictEqual(harness.expenses[0].expenseCategory, 'Travel & Conveyance');
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('should allocate sequential bill numbers (MB-10001, MB-10002) using transactional sequence without Math.random', async () => {
+      const harness = setupClosureHarness({});
+
+      try {
+        const result = await harness.service.completeAndClose(orgId, testSrId, {
+          workVerified: true,
+          labourFee: 500,
+          customerPaidAmount: 500,
+          customerPaymentMode: 'Cash',
+          cashHandedOver: 500,
+          officeVerifiedCash: 500,
+          verifiedBy: 'Office Admin',
+          manualBillNumber: null, // Omitted to trigger sequence allocation!
+        });
+
+        assert.ok(result.manualBillNumber?.startsWith('MB-'));
+        assert.strictEqual(result.manualBillNumber, 'MB-10001');
+        const seq = harness.sequences.find((s) => s.masterTable === 'manual_bills');
+        assert.strictEqual(seq?.lastNumber, 10001);
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('should reject closure on already Completed service request', async () => {
+      const harness = setupClosureHarness({
+        serviceRequest: { status: 'Completed' },
+      });
+
+      try {
+        await assert.rejects(
+          async () => {
+            await harness.service.completeAndClose(orgId, testSrId, {
+              workVerified: true,
+              verifiedBy: 'Admin',
+            });
+          },
+          (err: any) => {
+            assert.ok(err instanceof ApiError);
+            assert.ok(err.message.includes('Service request is already marked Completed'));
+            return true;
+          }
+        );
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('should reject closure on Cancelled service request', async () => {
+      const harness = setupClosureHarness({
+        serviceRequest: { status: 'Cancelled' },
+      });
+
+      try {
+        await assert.rejects(
+          async () => {
+            await harness.service.completeAndClose(orgId, testSrId, {
+              workVerified: true,
+              verifiedBy: 'Admin',
+            });
+          },
+          (err: any) => {
+            assert.ok(err instanceof ApiError);
+            assert.ok(err.message.includes('Cannot complete a cancelled service request'));
+            return true;
+          }
+        );
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('should auto-resolve linked complaint when service request is completed', async () => {
+      const harness = setupClosureHarness({
+        complaint: { status: 'Assigned' },
+      });
+
+      try {
+        await harness.service.completeAndClose(orgId, testSrId, {
+          workVerified: true,
+          labourFee: 500,
+          customerPaidAmount: 500,
+          customerPaymentMode: 'Cash',
+          verifiedBy: 'Admin Anita',
+        });
+
+        assert.strictEqual(harness.complaints[0].status, 'Resolved');
+        assert.strictEqual(harness.complaints[0].history.length, 1);
+        assert.strictEqual(harness.complaints[0].history[0].status, 'Resolved');
+        assert.ok(harness.complaints[0].history[0].note.includes('Auto-resolved via Service Office Closure'));
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('should auto-provision shadow guest customer when closing guest service request', async () => {
+      const harness = setupClosureHarness({
+        serviceRequest: { customerId: 'non-existent-cust-id' },
+        customer: { customerId: 'different-cust-id' },
+      });
+
+      try {
+        const result = await harness.service.completeAndClose(orgId, testSrId, {
+          workVerified: true,
+          labourFee: 400,
+          customerPaidAmount: 400,
+          customerPaymentMode: 'Cash',
+          verifiedBy: 'Admin',
+        });
+
+        assert.strictEqual(result.status, 'Completed');
+        const shadow = harness.customers.find((c) => c.isGuest === true);
+        assert.ok(shadow);
+        assert.strictEqual(shadow?.name, 'Guest Customer');
+        assert.strictEqual(shadow?.phone, '0000000000');
+        assert.strictEqual(result.customerId, shadow?.customerId);
+      } finally {
+        harness.restore();
       }
     });
   });
