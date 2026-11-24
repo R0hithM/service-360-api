@@ -2,17 +2,25 @@ import { Service } from 'typedi';
 import { EntityManager, In, Repository } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
-import {
-  CustomerServiceRequest,
-  ServiceRequestStatus,
-} from '../../models/entities/customer-service-request';
+import { CustomerServiceRequest } from '../../models/entities/customer-service-request';
 import { Customer } from '../../models/entities/customer';
 import { CustomerProduct } from '../../models/entities/customer-product';
 import { StaffMember } from '../../models/entities/staff-member';
+import { StaffSparePart } from '../../models/entities/staff-spare-part';
+import { StaffSpareTransfer } from '../../models/entities/staff-spare-transfer';
+import { SparePart } from '../../models/entities/spare-part';
+import { InventoryTransaction } from '../../models/entities/inventory-transaction';
+import { CustomerSparePart } from '../../models/entities/customer-spare-part';
+import { Invoice } from '../../models/entities/invoice';
+import { InvoicePayment } from '../../models/entities/invoice-payment';
+import { DuePayment } from '../../models/entities/due-payment';
+import { Expense } from '../../models/entities/expense';
+import { Complaint } from '../../models/entities/complaint';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { unixSeconds } from '../../utils/unix-time';
 import {
   AssignTechnicianInput,
+  CompleteAndCloseServiceRequestInput,
   CreateServiceRequestInput,
   CustomerServiceRequestDto,
   ListCustomerServiceRequestsResponseDto,
@@ -41,9 +49,12 @@ export class CustomerServiceRequestService {
     return dbConfig.getRepository(StaffMember);
   }
 
-  private async allocateNextRequestNumber(
+  private async allocateNextSequence(
     manager: EntityManager,
     organizationId: string,
+    masterTable: string,
+    codePrefix: string,
+    startNumber: number,
     now: number
   ): Promise<string> {
     await manager
@@ -52,9 +63,9 @@ export class CustomerServiceRequestService {
       .into(OrganizationCodeSequence)
       .values({
         organizationId,
-        masterTable: 'customer_service_requests',
-        codePrefix: 'SR-',
-        lastNumber: 10000,
+        masterTable,
+        codePrefix,
+        lastNumber: startNumber,
         createdDate: now,
         updatedDate: now,
       })
@@ -66,7 +77,7 @@ export class CustomerServiceRequestService {
       .createQueryBuilder('s')
       .setLock('pessimistic_write')
       .where('s.organizationId = :organizationId', { organizationId })
-      .andWhere('s.masterTable = :masterTable', { masterTable: 'customer_service_requests' })
+      .andWhere('s.masterTable = :masterTable', { masterTable })
       .getOneOrFail();
 
     const nextNumber = seq.lastNumber + 1;
@@ -74,7 +85,15 @@ export class CustomerServiceRequestService {
     seq.updatedDate = now;
     await manager.save(seq);
 
-    return `SR-${nextNumber}`;
+    return `${codePrefix}${nextNumber}`;
+  }
+
+  private async allocateNextRequestNumber(
+    manager: EntityManager,
+    organizationId: string,
+    now: number
+  ): Promise<string> {
+    return this.allocateNextSequence(manager, organizationId, 'customer_service_requests', 'SR-', 10000, now);
   }
 
   async create(
@@ -83,12 +102,47 @@ export class CustomerServiceRequestService {
     userId?: string | null
   ): Promise<CustomerServiceRequestDto> {
     return dbConfig.transaction(async (manager: EntityManager) => {
-      // 1. Validate Customer
-      const customer = await manager.getRepository(Customer).findOne({
-        where: { organizationId, customerId: input.customerId, isDeleted: false },
-      });
-      if (!customer) {
-        throw new ApiError('ServiceRequest.create', 'Customer not found or not in this organization');
+      const now = unixSeconds();
+
+      // 1. Resolve / Validate Customer (Existing vs Shadow Guest)
+      let customer: Customer | null = null;
+      let effectiveCustomerId = input.customerId;
+
+      if (input.customerType === 'Guest' || !input.customerId) {
+        const customerRepo = manager.getRepository(Customer);
+        const phone = (input.customerPhone || '').trim();
+        if (phone) {
+          customer = await customerRepo.findOne({
+            where: { organizationId, phone, isDeleted: false },
+          });
+        }
+        if (!customer) {
+          const custCode = await this.allocateNextSequence(manager, organizationId, 'customers', 'CUS', 1000, now);
+          customer = customerRepo.create({
+            organizationId,
+            code: custCode,
+            name: input.customerName?.trim() || 'Guest Customer',
+            phone: phone || '0000000000',
+            address: input.customerAddress?.trim() || input.serviceLocation,
+            customerSegment: 'B2C',
+            isGuest: true,
+            status: 'Active',
+            notes: 'Shadow Guest profile auto-created for Service Request',
+            createdDate: now,
+            updatedDate: now,
+            createdBy: userId || null,
+            updatedBy: userId || null,
+          });
+          customer = await customerRepo.save(customer);
+        }
+        effectiveCustomerId = customer.customerId;
+      } else {
+        customer = await manager.getRepository(Customer).findOne({
+          where: { organizationId, customerId: input.customerId, isDeleted: false },
+        });
+        if (!customer) {
+          throw new ApiError('ServiceRequest.create', 'Customer not found or not in this organization');
+        }
       }
 
       // 2. Validate Customer Product & Verify Ownership Relationship if provided
@@ -100,7 +154,7 @@ export class CustomerServiceRequestService {
         if (!product) {
           throw new ApiError('ServiceRequest.create', 'Customer product not found');
         }
-        if (product.customerId !== input.customerId) {
+        if (product.customerId !== effectiveCustomerId) {
           throw new ApiError(
             'ServiceRequest.create',
             'Customer product does not belong to the specified customer'
@@ -129,7 +183,6 @@ export class CustomerServiceRequestService {
       }
 
       // 4. Allocate atomic sequence number inside the active transaction with pessimistic lock
-      const now = unixSeconds();
       const requestNumber = await this.allocateNextRequestNumber(manager, organizationId, now);
 
       const initialStatus = input.technicianId ? 'Assigned' : 'Scheduled';
@@ -137,8 +190,9 @@ export class CustomerServiceRequestService {
       const entity = manager.getRepository(CustomerServiceRequest).create({
         organizationId,
         requestNumber,
-        customerId: input.customerId,
-        customerProductId: input.customerProductId,
+        customerId: effectiveCustomerId!,
+        customerType: input.customerType || 'Existing',
+        customerProductId: input.customerProductId || null,
         serviceCategory: input.serviceCategory,
         serviceType: input.serviceType,
         serviceLocation: input.serviceLocation,
@@ -435,6 +489,495 @@ export class CustomerServiceRequestService {
 
       const saved = await manager.getRepository(CustomerServiceRequest).save(item);
       return saved.serviceRequestId;
+    });
+
+    return this.getById(organizationId, savedId);
+  }
+
+  async completeAndClose(
+    organizationId: string,
+    serviceRequestId: string,
+    input: CompleteAndCloseServiceRequestInput,
+    userId?: string | null
+  ): Promise<CustomerServiceRequestDto> {
+    const savedId = await dbConfig.transaction(async (manager: EntityManager) => {
+      const now = unixSeconds();
+      const todayStr = new Date().toISOString().slice(0, 10);
+
+      // 1. Lock and load the service request
+      const item = await manager.getRepository(CustomerServiceRequest).findOne({
+        where: { organizationId, serviceRequestId, isDeleted: false },
+      });
+      if (!item) {
+        throw new ApiError('ServiceRequest.completeAndClose', 'Service request not found');
+      }
+
+      if (item.status === 'Completed') {
+        throw new ApiError('ServiceRequest.completeAndClose', 'Service request is already marked Completed');
+      }
+      if (item.status === 'Cancelled') {
+        throw new ApiError('ServiceRequest.completeAndClose', 'Cannot complete a cancelled service request');
+      }
+
+      // 2. Validate/Resolve Customer (including Shadow Guest support)
+      let customer = await manager.getRepository(Customer).findOne({
+        where: { organizationId, customerId: item.customerId, isDeleted: false },
+      });
+
+      if (!customer) {
+        const customerRepo = manager.getRepository(Customer);
+        const custCode = await this.allocateNextSequence(manager, organizationId, 'customers', 'CUS', 1000, now);
+        customer = customerRepo.create({
+          organizationId,
+          code: custCode,
+          name: 'Guest Customer',
+          phone: '0000000000',
+          address: item.serviceLocation || 'Customer Site',
+          customerSegment: 'B2C',
+          isGuest: true,
+          status: 'Active',
+          notes: `Shadow Guest customer auto-created for Service ${item.requestNumber}`,
+          createdDate: now,
+          updatedDate: now,
+          createdBy: userId || null,
+          updatedBy: userId || null,
+        });
+        customer = await customerRepo.save(customer);
+        item.customerId = customer.customerId;
+      }
+
+      // Link selected product or guest equipment name if provided
+      if (input.customerProductId && !item.customerProductId) {
+        item.customerProductId = input.customerProductId;
+      }
+      if (input.guestEquipmentName?.trim()) {
+        item.internalNotes = [item.internalNotes, `Equipment: ${input.guestEquipmentName.trim()}`]
+          .filter(Boolean)
+          .join(' • ');
+      }
+
+      // 3. Compute Financial Breakdown
+      const isFullCoverage = Boolean(input.isFullCoverage);
+      const partsGrossSubtotal = (input.usedParts || []).reduce(
+        (sum, p) => sum + p.quantity * p.unitPrice,
+        0
+      );
+      const serviceGrossSubtotal =
+        Math.max(0, input.labourFee || 0) +
+        Math.max(0, input.diagnosticFee || 0) +
+        Math.max(0, input.conveyanceFee || 0);
+
+      const partsSubtotal = isFullCoverage
+        ? 0
+        : (input.usedParts || []).reduce(
+          (sum, p) => sum + (p.isCovered ? 0 : p.quantity * p.unitPrice),
+          0
+        );
+      const serviceSubtotal = isFullCoverage ? 0 : serviceGrossSubtotal;
+      const grossTotal = partsSubtotal + serviceSubtotal;
+      const netTaxable = Math.max(0, grossTotal - Math.max(0, input.discountAmount || 0));
+
+      const taxAmount = isFullCoverage
+        ? 0
+        : input.taxMode === 'included'
+          ? Math.round((netTaxable - netTaxable / 1.18) * 100) / 100
+          : Math.round(netTaxable * 0.18 * 100) / 100;
+
+      const grandTotal = isFullCoverage
+        ? 0
+        : input.taxMode === 'included'
+          ? Math.round(netTaxable)
+          : Math.round(netTaxable + taxAmount);
+
+      const customerPaid = isFullCoverage ? 0 : Math.max(0, input.customerPaidAmount || 0);
+      const customerDue = Math.max(0, grandTotal - customerPaid);
+      const isCashMode = input.customerPaymentMode === 'Cash';
+      const cashHandedOver = isCashMode ? (isFullCoverage ? 0 : Math.max(0, input.cashHandedOver || 0)) : 0;
+      const technicianShortfall = isCashMode ? Math.max(0, customerPaid - cashHandedOver) : 0;
+
+      // 4. Process Spare Parts Inventory Deductions
+      const sspRepo = manager.getRepository(StaffSparePart);
+      const sstRepo = manager.getRepository(StaffSpareTransfer);
+      const spareRepo = manager.getRepository(SparePart);
+      const invTxRepo = manager.getRepository(InventoryTransaction);
+      const custSpareRepo = manager.getRepository(CustomerSparePart);
+
+      const effectiveBillNo =
+        input.manualBillNumber?.trim() || `MB-${Math.floor(10000 + Math.random() * 90000)}`;
+
+      if (input.usedParts && input.usedParts.length > 0) {
+        for (const part of input.usedParts) {
+          const spare = await spareRepo.findOne({
+            where: { organizationId, sparePartId: part.sparePartId },
+          });
+          if (!spare) {
+            throw new ApiError(
+              'ServiceRequest.completeAndClose',
+              `Spare part not found: ${part.sparePartId}`
+            );
+          }
+
+          if (part.source === 'trunk') {
+            if (!item.technicianId) {
+              throw new ApiError(
+                'ServiceRequest.completeAndClose',
+                `Cannot consume parts from technician trunk because no technician is assigned to this service request.`
+              );
+            }
+
+            const trunkItem = await sspRepo.findOne({
+              where: {
+                organizationId,
+                staffMemberId: item.technicianId,
+                sparePartId: part.sparePartId,
+              },
+            });
+
+            const trunkBefore = trunkItem ? trunkItem.quantity : 0;
+            const trunkDeduct = Math.min(trunkBefore, part.quantity);
+            const excessStoreDeduct = part.quantity - trunkDeduct;
+
+            // Deduct available trunk stock
+            if (trunkDeduct > 0 && trunkItem) {
+              trunkItem.quantity -= trunkDeduct;
+              trunkItem.updatedDate = now;
+              trunkItem.updatedBy = userId || null;
+              await sspRepo.save(trunkItem);
+
+              // Record StaffSpareTransfer CONSUME log
+              const transfer = sstRepo.create({
+                organizationId,
+                staffMemberId: item.technicianId,
+                sparePartId: part.sparePartId,
+                transferType: 'CONSUME',
+                quantity: trunkDeduct,
+                sourceBalance: trunkBefore,
+                targetBalance: trunkItem.quantity,
+                referenceId: item.serviceRequestId,
+                notes: `Installed during Service ${item.requestNumber} (Bill #${effectiveBillNo})`,
+                transferDate: now,
+                createdBy: userId || null,
+              });
+              await sstRepo.save(transfer);
+
+              // Record InventoryTransaction
+              const invTx = invTxRepo.create({
+                organizationId,
+                sparePartId: part.sparePartId,
+                referenceId: item.serviceRequestId,
+                referenceType: 'customer_service_request',
+                transactionType: 'TRUNK_CONSUME',
+                quantityIn: 0,
+                quantityOut: trunkDeduct,
+                previousBalance: trunkBefore,
+                newBalance: trunkItem.quantity,
+                remarks: `Trunk part installed for Service ${item.requestNumber}`,
+                createdBy: userId || null,
+                transactionDate: now,
+              });
+              await invTxRepo.save(invTx);
+            }
+
+            // If technician trunk had insufficient stock, deduct remainder from main store
+            if (excessStoreDeduct > 0) {
+              const storeBefore = spare.stock;
+              if (storeBefore < excessStoreDeduct && !spare.negativeStockAllowed) {
+                throw new ApiError(
+                  'ServiceRequest.completeAndClose',
+                  `Insufficient store stock for ${spare.name}. Required: ${excessStoreDeduct}, available in store: ${storeBefore}.`
+                );
+              }
+
+              spare.stock -= excessStoreDeduct;
+              spare.updatedDate = now;
+              spare.updatedBy = userId || null;
+              await spareRepo.save(spare);
+
+              const invTx = invTxRepo.create({
+                organizationId,
+                sparePartId: part.sparePartId,
+                referenceId: item.serviceRequestId,
+                referenceType: 'customer_service_request',
+                transactionType: 'SERVICE_CONSUME',
+                quantityIn: 0,
+                quantityOut: excessStoreDeduct,
+                previousBalance: storeBefore,
+                newBalance: spare.stock,
+                remarks: `Store replenishment for service ${item.requestNumber} (excess of trunk)`,
+                createdBy: userId || null,
+                transactionDate: now,
+              });
+              await invTxRepo.save(invTx);
+            }
+          } else {
+            // Sourced directly from Store Warehouse
+            const storeBefore = spare.stock;
+            if (storeBefore < part.quantity && !spare.negativeStockAllowed) {
+              throw new ApiError(
+                'ServiceRequest.completeAndClose',
+                `Insufficient store inventory for ${spare.name}. Required: ${part.quantity}, available: ${storeBefore}.`
+              );
+            }
+
+            spare.stock -= part.quantity;
+            spare.updatedDate = now;
+            spare.updatedBy = userId || null;
+            await spareRepo.save(spare);
+
+            const invTx = invTxRepo.create({
+              organizationId,
+              sparePartId: part.sparePartId,
+              referenceId: item.serviceRequestId,
+              referenceType: 'customer_service_request',
+              transactionType: 'SERVICE_CONSUME',
+              quantityIn: 0,
+              quantityOut: part.quantity,
+              previousBalance: storeBefore,
+              newBalance: spare.stock,
+              remarks: `Direct store part installed for Service ${item.requestNumber}`,
+              createdBy: userId || null,
+              transactionDate: now,
+            });
+            await invTxRepo.save(invTx);
+          }
+
+          // Lookup spare part for renewal interval & calculate replacement due date
+          const renewalMonths = spare.renewalMonths && spare.renewalMonths > 0 ? spare.renewalMonths : 6;
+          const saleDateStr = input.billDate || todayStr;
+          const saleDateObj = new Date(saleDateStr);
+          saleDateObj.setMonth(saleDateObj.getMonth() + renewalMonths);
+          const computedDueDate = saleDateObj.toISOString().split('T')[0];
+
+          // Register in customer_spare_parts for customer equipment history
+          const isCoveredPart = isFullCoverage || Boolean(part.isCovered);
+          const custSpare = custSpareRepo.create({
+            organizationId,
+            customerId: item.customerId,
+            customerProductId: item.customerProductId || null,
+            sparePartId: part.sparePartId,
+            partName: part.name || spare.name,
+            partCode: spare.code || null,
+            sku: part.sku || spare.sku || null,
+            partCategory: 'Service Replacement',
+            quantity: part.quantity,
+            unitPrice: isCoveredPart ? 0 : part.unitPrice,
+            totalPrice: isCoveredPart ? 0 : part.quantity * part.unitPrice,
+            saleDate: saleDateStr,
+            replacementDueDate: computedDueDate,
+            warrantyMonths: renewalMonths,
+            status: 'Installed',
+            invoiceNumber: effectiveBillNo,
+            technicianId: item.technicianId || null,
+            technicianName: item.technicianName || null,
+            mappingType: 'REPLACEMENT',
+            notes: isCoveredPart
+              ? `Replaced 100% free under ${item.serviceType || 'AMC / Warranty'}`
+              : `Chargeable part for Service ${item.requestNumber}`,
+            isDeleted: false,
+            createdDate: now,
+            updatedDate: now,
+            createdBy: userId || null,
+            updatedBy: userId || null,
+          });
+          await custSpareRepo.save(custSpare);
+        }
+      }
+
+      // 5. Generate / Link Unified Invoice
+      const invoiceRepo = manager.getRepository(Invoice);
+      const paymentRepo = manager.getRepository(InvoicePayment);
+      const dueRepo = manager.getRepository(DuePayment);
+
+      let invoice = await invoiceRepo.findOne({
+        where: { organizationId, invoiceNumber: effectiveBillNo, isDeleted: false },
+      });
+
+      if (!invoice) {
+        let invoiceStatus = 'Pending';
+        if (grandTotal === 0 || customerDue === 0) invoiceStatus = 'Paid';
+        else if (customerPaid > 0 && customerDue > 0) invoiceStatus = 'Partially Paid';
+
+        const dueDateEpoch = input.expectedClearanceDate
+          ? Math.floor(new Date(input.expectedClearanceDate).getTime() / 1000)
+          : input.billDate
+            ? Math.floor(new Date(input.billDate).getTime() / 1000)
+            : now;
+
+        invoice = invoiceRepo.create({
+          organizationId,
+          invoiceNumber: effectiveBillNo,
+          customerId: item.customerId,
+          customerName: customer.name,
+          customerPhone: customer.phone || null,
+          customerAddress: customer.address || item.serviceLocation || null,
+          invoiceCategory: 'Service Booking',
+          sourceType: 'service_booking',
+          sourceId: item.serviceRequestId,
+          invoiceDate: input.billDate ? Math.floor(new Date(input.billDate).getTime() / 1000) : now,
+          dueDate: dueDateEpoch,
+          subtotal: isFullCoverage ? (partsGrossSubtotal + serviceGrossSubtotal) : (partsSubtotal + serviceSubtotal),
+          taxAmount,
+          discountAmount: input.discountAmount || 0,
+          grandTotal,
+          amountPaid: customerPaid,
+          balanceDue: customerDue,
+          status: invoiceStatus,
+          notes: [
+            `Service Request #${item.requestNumber}`,
+            `Verified by: ${input.verifiedBy}`,
+            input.paymentTransactionRef ? `Ref: ${input.paymentTransactionRef}` : '',
+            input.customerDueNotes ? `Due Notes: ${input.customerDueNotes}` : '',
+          ]
+            .filter(Boolean)
+            .join(' • '),
+          createdDate: now,
+          updatedDate: now,
+          createdBy: userId || null,
+          updatedBy: userId || null,
+        });
+
+        invoice = await invoiceRepo.save(invoice);
+
+        // Record Initial Payment entry if collected
+        if (customerPaid > 0) {
+          const invPayment = paymentRepo.create({
+            organizationId,
+            invoiceId: invoice.invoiceId,
+            customerId: item.customerId,
+            amount: customerPaid,
+            paymentDate: now,
+            paymentMode: input.customerPaymentMode,
+            referenceNo: input.paymentTransactionRef || null,
+            notes: `Initial on-site payment for Service ${item.requestNumber}`,
+            createdDate: now,
+            updatedDate: now,
+            createdBy: userId || null,
+            updatedBy: userId || null,
+          });
+          await paymentRepo.save(invPayment);
+        }
+
+        // Record in Due Payments table if outstanding balance exists
+        if (customerDue > 0) {
+          const duePayment = dueRepo.create({
+            organizationId,
+            invoiceId: invoice.invoiceId,
+            customerId: item.customerId,
+            customerName: customer.name,
+            customerPhone: customer.phone || null,
+            invoiceCategory: 'Service Booking',
+            originalAmount: grandTotal,
+            paidAmount: customerPaid,
+            outstandingAmount: customerDue,
+            dueDate: dueDateEpoch,
+            status: customerPaid > 0 ? 'Partially Paid' : 'Pending',
+            notes: input.customerDueNotes || `Outstanding balance for Service ${item.requestNumber}`,
+            isDeleted: false,
+            createdDate: now,
+            updatedDate: now,
+            createdBy: userId || null,
+            updatedBy: userId || null,
+          });
+          await dueRepo.save(duePayment);
+        }
+      }
+
+      // 6. Technician Cash Handover & Staff Settlement
+      if (isCashMode && technicianShortfall > 0) {
+        if (input.shortfallReason === 'Emergency Fuel & Travel Advance') {
+          const expenseRepo = manager.getRepository(Expense);
+          const expSeq = await this.allocateNextSequence(manager, organizationId, 'expenses', 'EXP-', 1000, now);
+          const exp = expenseRepo.create({
+            organizationId,
+            expenseNumber: expSeq,
+            code: expSeq,
+            expenseDate: input.billDate || todayStr,
+            expenseCategory: 'Travel & Conveyance',
+            expenseFor: 'Staff',
+            technicianId: item.technicianId || null,
+            technicianName: item.technicianName || null,
+            paidTo: item.technicianName || 'Technician',
+            paymentMode: 'Cash',
+            amount: technicianShortfall,
+            paidBy: 'Cash Collected Retention',
+            description: input.settlementRemarks || `Emergency travel advance for Service ${item.requestNumber}`,
+            notes: `Auto-recorded from Service ${item.requestNumber} cash handover shortfall`,
+            createdBy: userId || null,
+            createdDate: now,
+            updatedDate: now,
+          });
+          await expenseRepo.save(exp);
+        }
+      }
+
+      // 7. Prepare Complete Audit Narrative
+      const closureNarrative = [
+        `Service verified and closed by ${input.verifiedBy}.`,
+        `Bill #${effectiveBillNo} (${input.billType === 'manual' ? 'Manual Paper Bill' : 'System Invoice'}), Total: ₹${grandTotal.toLocaleString('en-IN')}.`,
+        input.usedParts && input.usedParts.length > 0
+          ? `Parts Used: ${input.usedParts.map((p) => `${p.name || p.sku} x${p.quantity} (${p.source})`).join(', ')}.`
+          : 'No replacement parts used.',
+        `Customer Paid: ₹${customerPaid.toLocaleString('en-IN')} via ${input.customerPaymentMode}${input.paymentTransactionRef ? ` (Ref: ${input.paymentTransactionRef})` : ''}.`,
+        customerDue > 0
+          ? `Customer Outstanding Due: ₹${customerDue.toLocaleString('en-IN')} (Expected: ${input.expectedClearanceDate || 'N/A'}). Notes: ${input.customerDueNotes || 'None'}.`
+          : 'Customer Account: Settled in Full.',
+        isCashMode
+          ? technicianShortfall > 0
+            ? `Technician Cash Handover: ₹${cashHandedOver.toLocaleString('en-IN')} (Shortfall: ₹${technicianShortfall.toLocaleString('en-IN')}, Reason: ${input.shortfallReason || 'Unspecified'}, Remarks: ${input.settlementRemarks || 'None'}).`
+            : `Technician Cash Handover: 100% matched (₹${cashHandedOver.toLocaleString('en-IN')} received & verified in office cash drawer).`
+          : `Digital Payment Direct to Bank/UPI (Zero technician cash involvement).`,
+        input.officeNotes ? `Office Remarks: ${input.officeNotes}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      // 8. Update Customer Service Request Status and Fields
+      item.status = 'Completed';
+      item.completedDate = input.billDate || todayStr;
+      item.completedBy = input.verifiedBy;
+      item.completionNotes = closureNarrative;
+      item.invoiceId = invoice ? invoice.invoiceId : null;
+      item.manualBillNumber = effectiveBillNo;
+      item.billDate = input.billDate || todayStr;
+      item.billScanUrl = input.billScanUrl || null;
+      item.totalCharges = grandTotal;
+      item.customerPaidAmount = customerPaid;
+      item.customerBalanceDue = customerDue;
+      item.paymentMode = input.customerPaymentMode || null;
+      item.paymentReference = input.paymentTransactionRef || null;
+      item.cashHandedOver = isCashMode ? cashHandedOver : null;
+      item.cashShortfall = isCashMode ? technicianShortfall : null;
+      item.shortfallReason = isCashMode && technicianShortfall > 0 ? input.shortfallReason || null : null;
+      item.shortfallSettlementNotes = isCashMode && technicianShortfall > 0 ? input.settlementRemarks || null : null;
+      item.closedBy = input.verifiedBy;
+      item.closureTimestamp = now;
+      item.updatedBy = userId || null;
+      item.updatedDate = now;
+
+      const savedItem = await manager.getRepository(CustomerServiceRequest).save(item);
+
+      // 9. If a complaint is linked to this service request, resolve it automatically
+      const complaintRepo = manager.getRepository(Complaint);
+      const linkedComplaint = await complaintRepo.findOne({
+        where: { organizationId, serviceRequestId: item.serviceRequestId, isDeleted: false },
+      });
+      if (linkedComplaint && linkedComplaint.status !== 'Resolved' && linkedComplaint.status !== 'Cancelled') {
+        linkedComplaint.status = 'Resolved';
+        linkedComplaint.updatedDate = now;
+        linkedComplaint.updatedBy = userId || null;
+        const currentHistory = Array.isArray(linkedComplaint.history) ? linkedComplaint.history : [];
+        linkedComplaint.history = [
+          ...currentHistory,
+          {
+            status: 'Resolved',
+            note: `Auto-resolved via Service Office Closure (${item.requestNumber}, Bill: ${effectiveBillNo})`,
+            date: new Date().toISOString(),
+          },
+        ];
+        await complaintRepo.save(linkedComplaint);
+      }
+
+      return savedItem.serviceRequestId;
     });
 
     return this.getById(organizationId, savedId);

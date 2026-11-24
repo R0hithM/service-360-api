@@ -60,6 +60,7 @@ export class CustomerService {
     const raw = await this.customerRepository.statsRaw(organizationId);
     return {
       total: raw.total,
+      guestTotal: raw.guestTotal,
       byStatus: CUSTOMER_STATUSES.map((status) => ({
         status,
         count: raw.statusCounts.get(status) ?? 0,
@@ -69,6 +70,20 @@ export class CustomerService {
       productsSold: raw.productsSold,
       newThisMonth: raw.newThisMonth,
     };
+  }
+
+  /** Converts a guest customer into a permanent registered customer profile. */
+  async convertGuestToRegular(organizationId: string, customerId: string): Promise<CustomerDetailDto> {
+    const scope = 'Customers.convertGuestToRegular';
+    const customer = await this.customerRepository.findById(organizationId, customerId);
+    if (!customer || customer.isDeleted) {
+      throw new ApiError(scope, 'Customer not found or deleted');
+    }
+    const updated = await this.customerRepository.convertGuestToRegular(organizationId, customerId);
+    if (!updated) {
+      throw new ApiError(scope, 'Failed to convert guest customer');
+    }
+    return this.toDetailDto(updated);
   }
 
   /** Retrieves single customer profile by ID. */
@@ -395,6 +410,7 @@ export class CustomerService {
       sourceLeadId: customer.sourceLeadId,
       totalSpent: customer.totalSpent,
       productsCount: customer.productsCount,
+      isGuest: Boolean(customer.isGuest),
       createdAt: customer.createdDate,
       updatedAt: customer.updatedDate,
     };

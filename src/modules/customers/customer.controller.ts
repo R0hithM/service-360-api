@@ -38,6 +38,7 @@ export class CustomerController {
     @Query() tagId?: string,
     @Query() zoneId?: string,
     @Query() sourceId?: string,
+    @Query() isGuest?: boolean,
     @Query() sortBy?: CustomerSortBy,
     @Query() sortOrder?: CustomerSortOrder,
     @Hidden() @Query() organizationId = '',
@@ -53,6 +54,7 @@ export class CustomerController {
       tagId,
       zoneId,
       sourceId,
+      isGuest,
       sortBy: sortBy ?? 'createdAt',
       sortOrder: sortOrder ?? 'desc',
     });
@@ -113,6 +115,17 @@ export class CustomerController {
     @Hidden() @Query() userId = '',
   ): Promise<CustomerDetailDto> {
     return this.customerService.update(id, body, organizationId, userId);
+  }
+
+  /**
+   * Converts a shadow guest customer into a permanent registered customer.
+   */
+  @Post('/{id}/convert-guest')
+  public async convertGuest(
+    @Path() id: string,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<CustomerDetailDto> {
+    return this.customerService.convertGuestToRegular(organizationId, id);
   }
 
   /** Soft delete — hides the customer from all list endpoints. */

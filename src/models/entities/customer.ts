@@ -173,6 +173,9 @@ export class Customer {
   @Column({ type: 'boolean', name: 'is_deleted', default: false })
   isDeleted!: boolean;
 
+  @Column({ type: 'boolean', name: 'is_guest', default: false })
+  isGuest!: boolean;
+
   @Column({ type: 'bigint', name: 'created_date', transformer: unixTimestampTransformer })
   createdDate!: number;
 

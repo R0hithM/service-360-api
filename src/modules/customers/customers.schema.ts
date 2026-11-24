@@ -36,6 +36,8 @@ export interface ListCustomersQuery {
   zoneId?: string;
   /** Filter by customer source (lead_sources master). */
   sourceId?: string;
+  /** Filter by guest customer flag (true = guest only, false = regular only). Default is false. */
+  isGuest?: boolean;
   sortBy: CustomerSortBy;
   sortOrder: CustomerSortOrder;
 }
@@ -225,6 +227,7 @@ export interface CustomerDetailDto {
   sourceLeadId: string | null;
   totalSpent: number;
   productsCount: number;
+  isGuest?: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -244,6 +247,8 @@ export interface CustomerTypeCount {
 export interface CustomerStats {
   /** Non-deleted customers in the organization. */
   total: number;
+  /** Total guest customers in the organization. */
+  guestTotal?: number;
   byStatus: CustomerStatusCount[];
   byType: CustomerTypeCount[];
   /** SUM(customers.total_spent) across non-deleted customers. */
@@ -279,6 +284,12 @@ export const listCustomersQuerySchema = z
     tagId: z.string().uuid().optional(),
     zoneId: z.string().uuid().optional(),
     sourceId: z.string().uuid().optional(),
+    isGuest: z
+      .union([
+        z.boolean(),
+        z.enum(['true', 'false']).transform((val) => val === 'true'),
+      ])
+      .optional(),
     sortBy: z.enum(['createdAt', 'name', 'code', 'totalSpent']).default('createdAt'),
     sortOrder: z.enum(['asc', 'desc']).default('desc'),
   })

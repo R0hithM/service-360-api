@@ -66,9 +66,12 @@ export class ComplaintService {
     return dbConfig.getRepository(Complaint);
   }
 
-  private async allocateNextComplaintNumber(
+  private async allocateNextSequence(
     manager: EntityManager,
     organizationId: string,
+    masterTable: string,
+    codePrefix: string,
+    lastNumber: number,
     now: number
   ): Promise<string> {
     await manager
@@ -77,9 +80,9 @@ export class ComplaintService {
       .into(OrganizationCodeSequence)
       .values({
         organizationId,
-        masterTable: 'complaints',
-        codePrefix: 'CMP-',
-        lastNumber: 10000,
+        masterTable,
+        codePrefix,
+        lastNumber,
         createdDate: now,
         updatedDate: now,
       })
@@ -91,7 +94,7 @@ export class ComplaintService {
       .createQueryBuilder('s')
       .setLock('pessimistic_write')
       .where('s.organizationId = :organizationId', { organizationId })
-      .andWhere('s.masterTable = :masterTable', { masterTable: 'complaints' })
+      .andWhere('s.masterTable = :masterTable', { masterTable })
       .getOneOrFail();
 
     const nextNumber = seq.lastNumber + 1;
@@ -99,7 +102,15 @@ export class ComplaintService {
     seq.updatedDate = now;
     await manager.save(seq);
 
-    return `CMP-${nextNumber}`;
+    return `${codePrefix}${nextNumber}`;
+  }
+
+  private async allocateNextComplaintNumber(
+    manager: EntityManager,
+    organizationId: string,
+    now: number
+  ): Promise<string> {
+    return this.allocateNextSequence(manager, organizationId, 'complaints', 'CMP-', 10000, now);
   }
 
   private async allocateNextServiceRequestNumber(
@@ -107,35 +118,7 @@ export class ComplaintService {
     organizationId: string,
     now: number
   ): Promise<string> {
-    await manager
-      .createQueryBuilder()
-      .insert()
-      .into(OrganizationCodeSequence)
-      .values({
-        organizationId,
-        masterTable: 'customer_service_requests',
-        codePrefix: 'SR-',
-        lastNumber: 10000,
-        createdDate: now,
-        updatedDate: now,
-      })
-      .orIgnore()
-      .execute();
-
-    const seq = await manager
-      .getRepository(OrganizationCodeSequence)
-      .createQueryBuilder('s')
-      .setLock('pessimistic_write')
-      .where('s.organizationId = :organizationId', { organizationId })
-      .andWhere('s.masterTable = :masterTable', { masterTable: 'customer_service_requests' })
-      .getOneOrFail();
-
-    const nextNumber = seq.lastNumber + 1;
-    seq.lastNumber = nextNumber;
-    seq.updatedDate = now;
-    await manager.save(seq);
-
-    return `SR-${nextNumber}`;
+    return this.allocateNextSequence(manager, organizationId, 'customer_service_requests', 'SR-', 10000, now);
   }
 
   async create(
@@ -197,12 +180,43 @@ export class ComplaintService {
       ];
 
       // 5. Check if we must create a linked Service Request
-      // RULE: Only when an agent is assigned AND customerType is Existing
+      // Any complaint with an assigned agent (Existing or Guest) generates an active Service Request
       let serviceRequestId: string | null = null;
       let serviceRequestNumber: string | null = null;
+      let effectiveCustomerId: string | null = input.customerId?.trim() || null;
 
       const hasAgent = Boolean(input.assignedAgentId && input.assignedAgentId.trim() !== '');
-      if (hasAgent && effectiveCustomerType === 'Existing' && input.customerId) {
+      if (hasAgent) {
+        if (effectiveCustomerType === 'Guest' || !effectiveCustomerId) {
+          // Find or provision shadow guest customer profile
+          let guestCust: Customer | null = null;
+          if (normalizedPhone) {
+            guestCust = await manager.getRepository(Customer).findOne({
+              where: { organizationId, phone: normalizedPhone, isDeleted: false },
+            });
+          }
+          if (!guestCust) {
+            const custCode = await this.allocateNextSequence(manager, organizationId, 'customers', 'CUS', 1000, now);
+            guestCust = manager.getRepository(Customer).create({
+              organizationId,
+              code: custCode,
+              name: input.customerName.trim() || 'Guest Customer',
+              phone: normalizedPhone,
+              address: input.customerAddress?.trim() || 'Customer Site',
+              customerSegment: 'B2C',
+              isGuest: true,
+              status: 'Active',
+              notes: 'Shadow Guest profile auto-created for Guest Complaint',
+              createdDate: now,
+              updatedDate: now,
+              createdBy: userId || null,
+              updatedBy: userId || null,
+            });
+            guestCust = await manager.save(guestCust);
+          }
+          effectiveCustomerId = guestCust.customerId;
+        }
+
         serviceRequestNumber = await this.allocateNextServiceRequestNumber(manager, organizationId, now);
         const todayStr = new Date().toISOString().split('T')[0];
         const scheduledDate = input.scheduledDate?.trim() || todayStr;
@@ -211,8 +225,9 @@ export class ComplaintService {
         let sr = manager.getRepository(CustomerServiceRequest).create({
           organizationId,
           requestNumber: serviceRequestNumber,
-          customerId: input.customerId.trim(),
+          customerId: effectiveCustomerId!,
           customerProductId: null,
+          customerType: effectiveCustomerType,
           serviceCategory: 'Customer Complaint',
           serviceType: 'Paid Service',
           serviceLocation: input.customerAddress?.trim() || customer?.address || 'Customer Site',
@@ -247,7 +262,7 @@ export class ComplaintService {
         organizationId,
         complaintNumber,
         customerType: effectiveCustomerType,
-        customerId: effectiveCustomerType === 'Guest' ? null : (input.customerId?.trim() || null),
+        customerId: effectiveCustomerId,
         customerName: input.customerName.trim(),
         customerPhone: normalizedPhone,
         customerEmail: input.customerEmail?.trim() || null,
@@ -404,97 +419,127 @@ export class ComplaintService {
         if (newTimeSlot) changes.push(`Time slot set to ${newTimeSlot}`);
       }
 
-      // 4. Linked Service Request Synchronization
+      // 4. Linked Service Request Synchronization (Existing and Guest Complaints)
       let serviceRequestNumber: string | null = null;
 
-      if (complaint.customerType === 'Existing' && complaint.customerId) {
-        if (complaint.status === 'Cancelled' && complaint.serviceRequestId) {
-          // If complaint cancelled: cancel active linked service request (Scheduled/Assigned)
-          const existingSr = await manager.getRepository(CustomerServiceRequest).findOne({
-            where: { organizationId, serviceRequestId: complaint.serviceRequestId, isDeleted: false },
-          });
-          if (existingSr && (existingSr.status === 'Scheduled' || existingSr.status === 'Assigned')) {
-            existingSr.status = 'Cancelled';
-            existingSr.internalNotes = `${existingSr.internalNotes || ''}\nCancelled due to complaint ticket ${complaint.complaintNumber} cancellation`.trim();
-            existingSr.updatedDate = now;
-            existingSr.updatedBy = userId || null;
-            await manager.save(existingSr);
-            changes.push(`Cancelled linked Service Request ${existingSr.requestNumber}`);
-            serviceRequestNumber = existingSr.requestNumber;
+      if (complaint.status === 'Cancelled' && complaint.serviceRequestId) {
+        // If complaint cancelled: cancel active linked service request (Scheduled/Assigned)
+        const existingSr = await manager.getRepository(CustomerServiceRequest).findOne({
+          where: { organizationId, serviceRequestId: complaint.serviceRequestId, isDeleted: false },
+        });
+        if (existingSr && (existingSr.status === 'Scheduled' || existingSr.status === 'Assigned')) {
+          existingSr.status = 'Cancelled';
+          existingSr.internalNotes = `${existingSr.internalNotes || ''}\nCancelled due to complaint ticket ${complaint.complaintNumber} cancellation`.trim();
+          existingSr.updatedDate = now;
+          existingSr.updatedBy = userId || null;
+          await manager.save(existingSr);
+          changes.push(`Cancelled linked Service Request ${existingSr.requestNumber}`);
+          serviceRequestNumber = existingSr.requestNumber;
+        }
+      } else if (!effectiveAgentId && complaint.serviceRequestId) {
+        // Agent was removed: unassign linked service request
+        const existingSr = await manager.getRepository(CustomerServiceRequest).findOne({
+          where: { organizationId, serviceRequestId: complaint.serviceRequestId, isDeleted: false },
+        });
+        if (existingSr) {
+          existingSr.technicianId = null;
+          existingSr.technicianName = null;
+          if (existingSr.status === 'Assigned') {
+            existingSr.status = 'Scheduled';
           }
-        } else if (!effectiveAgentId && complaint.serviceRequestId) {
-          // Agent was removed: unassign linked service request
+          existingSr.updatedDate = now;
+          existingSr.updatedBy = userId || null;
+          await manager.save(existingSr);
+          changes.push(`Updated linked Service Request ${existingSr.requestNumber}: unassigned technician`);
+          serviceRequestNumber = existingSr.requestNumber;
+        }
+      } else if (effectiveAgentId) {
+        if (complaint.serviceRequestId) {
+          // Service request already exists: UPDATE EXISTING without creating duplicate
           const existingSr = await manager.getRepository(CustomerServiceRequest).findOne({
             where: { organizationId, serviceRequestId: complaint.serviceRequestId, isDeleted: false },
           });
+
           if (existingSr) {
-            existingSr.technicianId = null;
-            existingSr.technicianName = null;
-            if (existingSr.status === 'Assigned') {
-              existingSr.status = 'Scheduled';
+            serviceRequestNumber = existingSr.requestNumber;
+            existingSr.technicianId = effectiveAgentId;
+            existingSr.technicianName = effectiveAgentName;
+            if (complaint.scheduledDate) existingSr.scheduledDate = complaint.scheduledDate;
+            if (complaint.timeSlot) existingSr.timeSlot = complaint.timeSlot;
+            if (complaint.priority) existingSr.priority = complaint.priority;
+            if (existingSr.status === 'Scheduled' || existingSr.status === 'Cancelled') {
+              existingSr.status = 'Assigned';
             }
             existingSr.updatedDate = now;
             existingSr.updatedBy = userId || null;
             await manager.save(existingSr);
-            changes.push(`Updated linked Service Request ${existingSr.requestNumber}: unassigned technician`);
-            serviceRequestNumber = existingSr.requestNumber;
+            changes.push(`Updated linked Service Request ${existingSr.requestNumber}`);
           }
-        } else if (effectiveAgentId) {
-          if (complaint.serviceRequestId) {
-            // Service request already exists: UPDATE EXISTING without creating duplicate
-            const existingSr = await manager.getRepository(CustomerServiceRequest).findOne({
-              where: { organizationId, serviceRequestId: complaint.serviceRequestId, isDeleted: false },
-            });
-
-            if (existingSr) {
-              serviceRequestNumber = existingSr.requestNumber;
-              existingSr.technicianId = effectiveAgentId;
-              existingSr.technicianName = effectiveAgentName;
-              if (complaint.scheduledDate) existingSr.scheduledDate = complaint.scheduledDate;
-              if (complaint.timeSlot) existingSr.timeSlot = complaint.timeSlot;
-              if (complaint.priority) existingSr.priority = complaint.priority;
-              if (existingSr.status === 'Scheduled' || existingSr.status === 'Cancelled') {
-                existingSr.status = 'Assigned';
-              }
-              existingSr.updatedDate = now;
-              existingSr.updatedBy = userId || null;
-              await manager.save(existingSr);
-              changes.push(`Updated linked Service Request ${existingSr.requestNumber}`);
+        } else {
+          // First time agent is assigned: CREATE LINKED SERVICE REQUEST atomically
+          let effectiveCustomerId = complaint.customerId;
+          if (!effectiveCustomerId) {
+            let guestCust: Customer | null = null;
+            if (complaint.customerPhone) {
+              guestCust = await manager.getRepository(Customer).findOne({
+                where: { organizationId, phone: complaint.customerPhone, isDeleted: false },
+              });
             }
-          } else {
-            // First time agent is assigned: CREATE LINKED SERVICE REQUEST atomically
-            serviceRequestNumber = await this.allocateNextServiceRequestNumber(manager, organizationId, now);
-            const todayStr = new Date().toISOString().split('T')[0];
-            const scheduledDate = complaint.scheduledDate || todayStr;
-            const timeSlot = complaint.timeSlot || 'Morning (09:00 - 12:00)';
-
-            let sr = manager.getRepository(CustomerServiceRequest).create({
-              organizationId,
-              requestNumber: serviceRequestNumber,
-              customerId: complaint.customerId,
-              customerProductId: null,
-              serviceCategory: 'Customer Complaint',
-              serviceType: 'Paid Service',
-              serviceLocation: complaint.customerAddress || 'Customer Site',
-              scheduledDate,
-              timeSlot,
-              priority: complaint.priority || 'Medium',
-              technicianId: effectiveAgentId,
-              technicianName: effectiveAgentName || null,
-              status: 'Assigned',
-              complaintRemarks: `${complaint.subject}\n\n${complaint.remarks}`,
-              internalNotes: `Linked from Complaint ticket ${complaint.complaintNumber}`,
-              isDeleted: false,
-              createdBy: userId || null,
-              updatedBy: userId || null,
-              createdDate: now,
-              updatedDate: now,
-            });
-
-            sr = await manager.save(sr);
-            complaint.serviceRequestId = sr.serviceRequestId;
-            changes.push(`Created linked Service Request ${serviceRequestNumber}`);
+            if (!guestCust) {
+              const custCode = await this.allocateNextSequence(manager, organizationId, 'customers', 'CUS', 1000, now);
+              guestCust = manager.getRepository(Customer).create({
+                organizationId,
+                code: custCode,
+                name: complaint.customerName || 'Guest Customer',
+                phone: complaint.customerPhone,
+                address: complaint.customerAddress || 'Customer Site',
+                customerSegment: 'B2C',
+                isGuest: true,
+                status: 'Active',
+                notes: 'Shadow Guest profile auto-created for Guest Complaint',
+                createdDate: now,
+                updatedDate: now,
+                createdBy: userId || null,
+                updatedBy: userId || null,
+              });
+              guestCust = await manager.save(guestCust);
+            }
+            effectiveCustomerId = guestCust.customerId;
+            complaint.customerId = effectiveCustomerId;
           }
+
+          serviceRequestNumber = await this.allocateNextServiceRequestNumber(manager, organizationId, now);
+          const todayStr = new Date().toISOString().split('T')[0];
+          const scheduledDate = complaint.scheduledDate || todayStr;
+          const timeSlot = complaint.timeSlot || 'Morning (09:00 - 12:00)';
+
+          let sr = manager.getRepository(CustomerServiceRequest).create({
+            organizationId,
+            requestNumber: serviceRequestNumber,
+            customerId: effectiveCustomerId,
+            customerProductId: null,
+            customerType: complaint.customerType || 'Guest',
+            serviceCategory: 'Customer Complaint',
+            serviceType: 'Paid Service',
+            serviceLocation: complaint.customerAddress || 'Customer Site',
+            scheduledDate,
+            timeSlot,
+            priority: complaint.priority || 'Medium',
+            technicianId: effectiveAgentId,
+            technicianName: effectiveAgentName || null,
+            status: 'Assigned',
+            complaintRemarks: `${complaint.subject}\n\n${complaint.remarks}`,
+            internalNotes: `Linked from Complaint ticket ${complaint.complaintNumber}`,
+            isDeleted: false,
+            createdBy: userId || null,
+            updatedBy: userId || null,
+            createdDate: now,
+            updatedDate: now,
+          });
+
+          sr = await manager.save(sr);
+          complaint.serviceRequestId = sr.serviceRequestId;
+          changes.push(`Created linked Service Request ${serviceRequestNumber}`);
         }
       }
 

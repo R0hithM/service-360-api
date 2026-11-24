@@ -307,6 +307,164 @@ describe('Customer Service Request Test Suite', () => {
     });
   });
 
+  describe('Guest Customer Validation', () => {
+    it('should validate guest customer creation without customerId', () => {
+      const guestPayload = {
+        customerType: 'Guest' as const,
+        customerName: 'Suresh Patel',
+        customerPhone: '9876543210',
+        customerAddress: 'Koramangala, Bangalore',
+        serviceCategory: 'Appliance Repair',
+        serviceType: 'Paid Service' as const,
+        serviceLocation: 'Koramangala 4th Block',
+        scheduledDate: '2026-11-25',
+        timeSlot: 'Morning (09:00 - 12:00)',
+        priority: 'Medium' as const,
+      };
+
+      const result = customerServiceRequestSchemas.create.safeParse(guestPayload);
+      assert.strictEqual(result.success, true);
+    });
+
+    it('should reject Existing customer without customerId', () => {
+      const invalidExistingPayload = {
+        customerType: 'Existing' as const,
+        serviceCategory: 'Appliance Repair',
+        serviceType: 'Paid Service' as const,
+        serviceLocation: 'Koramangala 4th Block',
+        scheduledDate: '2026-11-25',
+        timeSlot: 'Morning (09:00 - 12:00)',
+      };
+
+      const result = customerServiceRequestSchemas.create.safeParse(invalidExistingPayload);
+      assert.strictEqual(result.success, false);
+      if (!result.success) {
+        const issues = result.error.issues.map((i) => i.path[0]);
+        assert.ok(issues.includes('customerId'));
+      }
+    });
+  });
+
+  describe('Service Completion & Office Closure Schema Validation', () => {
+    it('should validate complete closure input with spare parts, bill and technician handover', () => {
+      const closurePayload = {
+        workVerified: true,
+        verificationRemarks: 'Compressor relay replaced and gas level recharged to 65 PSI',
+        usedParts: [
+          {
+            sparePartId: validProductUuid,
+            name: 'Compressor Relay 1/4HP',
+            sku: 'REL-001',
+            source: 'trunk' as const,
+            quantity: 1,
+            unitPrice: 450,
+            isCovered: false,
+          },
+        ],
+        labourFee: 600,
+        diagnosticFee: 150,
+        conveyanceFee: 50,
+        discountAmount: 50,
+        billType: 'manual' as const,
+        manualBillNumber: 'MB-8921',
+        billDate: '2026-11-22',
+        billScanUrl: 'https://example.com/uploads/mb-8921.pdf',
+        customerPaidAmount: 1000,
+        customerPaymentMode: 'Cash' as const,
+        paymentTransactionRef: 'CASH-REC-01',
+        expectedClearanceDate: '2026-11-30',
+        customerDueNotes: 'Customer will clear remaining balance on salary day',
+        cashHandedOver: 900,
+        officeVerifiedCash: 900,
+        shortfallReason: 'Emergency Fuel & Travel Advance',
+        settlementRemarks: 'Technician took 100 for urgent petrol expense between jobs',
+        verifiedBy: 'Office Admin Sunita',
+        officeNotes: 'All work confirmed with customer over phone call',
+      };
+
+      const result = customerServiceRequestSchemas.completeAndClose.safeParse(closurePayload);
+      assert.strictEqual(result.success, true);
+    });
+
+    it('should validate closure input when customer paid via UPI and no technician cash handover occurs', () => {
+      const upiPayload = {
+        workVerified: true,
+        verificationRemarks: 'Filter cleaned and wiring checked',
+        usedParts: [],
+        labourFee: 500,
+        diagnosticFee: 0,
+        conveyanceFee: 0,
+        discountAmount: 0,
+        billType: 'manual' as const,
+        manualBillNumber: 'MB-9901',
+        billDate: '2026-11-22',
+        customerPaidAmount: 500,
+        customerPaymentMode: 'Direct Company UPI / QR' as const,
+        paymentTransactionRef: 'UPI/20261122/88271190',
+        cashHandedOver: 0,
+        officeVerifiedCash: 0,
+        verifiedBy: 'Accountant Ramesh',
+        officeNotes: 'Direct bank UPI credit verified in HDFC portal',
+      };
+
+      const result = customerServiceRequestSchemas.completeAndClose.safeParse(upiPayload);
+      assert.strictEqual(result.success, true);
+    });
+
+    it('should reject invalid billDate format', () => {
+      const invalidDatePayload = {
+        workVerified: true,
+        usedParts: [],
+        labourFee: 200,
+        manualBillNumber: 'MB-001',
+        billDate: '22-11-2026', // wrong format
+        customerPaidAmount: 200,
+        customerPaymentMode: 'Cash' as const,
+        verifiedBy: 'Staff',
+      };
+
+      const result = customerServiceRequestSchemas.completeAndClose.safeParse(invalidDatePayload);
+      assert.strictEqual(result.success, false);
+    });
+
+    it('should validate closure input with 100% AMC/Warranty coverage, tax mode and customerProductId', () => {
+      const amcPayload = {
+        workVerified: true,
+        verificationRemarks: 'Filter replaced under AMC contract',
+        customerProductId: '11111111-2222-3333-4444-555555555555',
+        isFullCoverage: true,
+        taxMode: 'included' as const,
+        coverageWaiverAmount: 1550,
+        usedParts: [
+          {
+            sparePartId: '22222222-3333-4444-5555-666666666666',
+            name: 'Sediment Filter',
+            sku: 'SP-SF-01',
+            source: 'trunk' as const,
+            quantity: 1,
+            unitPrice: 350,
+            isCovered: true,
+          },
+        ],
+        labourFee: 0,
+        diagnosticFee: 0,
+        conveyanceFee: 0,
+        discountAmount: 0,
+        billType: 'manual' as const,
+        manualBillNumber: 'MB-AMC-101',
+        billDate: '2026-11-24',
+        customerPaidAmount: 0,
+        customerPaymentMode: 'Cash' as const,
+        cashHandedOver: 0,
+        verifiedBy: 'Office Admin Sunita',
+        officeNotes: '100% Covered under AMC. Zero charges collected.',
+      };
+
+      const result = customerServiceRequestSchemas.completeAndClose.safeParse(amcPayload);
+      assert.strictEqual(result.success, true);
+    });
+  });
+
   describe('Transactional Sequence Allocation & Concurrency', () => {
     it('should generate monotonic, collision-free numbers under concurrent allocation', async () => {
       let sequenceState = 10000;
