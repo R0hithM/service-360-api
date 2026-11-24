@@ -44,12 +44,14 @@ customerServiceRequestsRouter.get(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { organizationId } = currentUser(res);
-      const { status, serviceType, priority, customerId, search, page, limit } = req.query as {
+      const { status, serviceType, priority, customerId, search, tab, scheduledDate, page, limit } = req.query as {
         status?: string;
         serviceType?: string;
         priority?: string;
         customerId?: string;
         search?: string;
+        tab?: string;
+        scheduledDate?: string;
         page?: number;
         limit?: number;
       };
@@ -59,6 +61,8 @@ customerServiceRequestsRouter.get(
         priority,
         customerId,
         search,
+        tab,
+        scheduledDate,
         page ? Number(page) : undefined,
         limit ? Number(limit) : undefined,
         organizationId
@@ -70,6 +74,18 @@ customerServiceRequestsRouter.get(
     }
   }
 );
+
+// GET /api/customer-service-requests/stats - Aggregate service KPIs
+customerServiceRequestsRouter.get('/stats', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const result = await controller.stats(organizationId);
+    res.json(result);
+  } catch (error: unknown) {
+    if (error instanceof ApiError) return next(error);
+    next(wrapError('CustomerServiceRequests.stats', error));
+  }
+});
 
 // GET /api/customer-service-requests/customer/:customerId - Customer's service history
 customerServiceRequestsRouter.get(

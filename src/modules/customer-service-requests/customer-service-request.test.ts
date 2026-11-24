@@ -145,6 +145,24 @@ describe('Customer Service Request Test Suite', () => {
       }
     });
 
+    it('should validate query with tab filter and scheduledDate filter', () => {
+      const tabQuery = {
+        tab: 'unassigned',
+        scheduledDate: '2026-11-25',
+      };
+      const result = customerServiceRequestSchemas.query.safeParse(tabQuery);
+      assert.strictEqual(result.success, true);
+      if (result.success) {
+        assert.strictEqual(result.data.tab, 'unassigned');
+        assert.strictEqual(result.data.scheduledDate, '2026-11-25');
+      }
+    });
+
+    it('should reject invalid tab filter string', () => {
+      const result = customerServiceRequestSchemas.query.safeParse({ tab: 'invalid_tab' });
+      assert.strictEqual(result.success, false);
+    });
+
     it('should reject arbitrary string for status', () => {
       const result = customerServiceRequestSchemas.query.safeParse({ status: 'InvalidStatusString' });
       assert.strictEqual(result.success, false);

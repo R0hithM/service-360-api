@@ -24,6 +24,7 @@ import {
   CompleteAndCloseUsedPartInput,
   CreateServiceRequestInput,
   CustomerServiceRequestDto,
+  CustomerServiceRequestStats,
   ListCustomerServiceRequestsResponseDto,
   UpdateServiceRequestInput,
   UpdateStatusInput,
@@ -226,16 +227,18 @@ export class CustomerServiceRequestService {
       priority?: string;
       customerId?: string;
       search?: string;
+      tab?: string;
+      scheduledDate?: string;
       page: number;
       limit: number;
     }
   ): Promise<ListCustomerServiceRequestsResponseDto> {
     const qb = this.reqRepo.createQueryBuilder('csr')
-      .where('csr.organization_id = :organizationId', { organizationId })
-      .andWhere('csr.is_deleted = false');
+      .where('csr.organizationId = :organizationId', { organizationId })
+      .andWhere('csr.isDeleted = false');
 
     if (opts.customerId) {
-      qb.andWhere('csr.customer_id = :customerId', { customerId: opts.customerId });
+      qb.andWhere('csr.customerId = :customerId', { customerId: opts.customerId });
     }
 
     if (opts.status && opts.status !== 'All') {
@@ -243,21 +246,46 @@ export class CustomerServiceRequestService {
     }
 
     if (opts.serviceType && opts.serviceType !== 'All') {
-      qb.andWhere('csr.service_type = :serviceType', { serviceType: opts.serviceType });
+      qb.andWhere('csr.serviceType = :serviceType', { serviceType: opts.serviceType });
     }
 
     if (opts.priority && opts.priority !== 'All') {
       qb.andWhere('csr.priority = :priority', { priority: opts.priority });
     }
 
+    if (opts.scheduledDate) {
+      qb.andWhere('csr.scheduledDate = :scheduledDate', { scheduledDate: opts.scheduledDate });
+    }
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const dTomorrow = new Date();
+    dTomorrow.setDate(dTomorrow.getDate() + 1);
+    const tomorrowStr = dTomorrow.toISOString().slice(0, 10);
+
+    if (opts.tab === 'unassigned') {
+      qb.andWhere('(csr.technicianId IS NULL OR csr.status = :schedStatus)', { schedStatus: 'Scheduled' });
+    } else if (opts.tab === 'assigned') {
+      qb.andWhere('(csr.technicianId IS NOT NULL AND csr.status NOT IN (:...nonAssigned))', {
+        nonAssigned: ['Scheduled', 'Cancelled'],
+      });
+    } else if (opts.tab === 'cancelled') {
+      qb.andWhere('csr.status = :cancelledStatus', { cancelledStatus: 'Cancelled' });
+    } else if (opts.tab === 'next_day_cancelled') {
+      qb.andWhere('csr.status = :cancelledStatus AND csr.scheduledDate = :tomorrowDate', {
+        cancelledStatus: 'Cancelled',
+        tomorrowDate: tomorrowStr,
+      });
+    }
+
     if (opts.search?.trim()) {
+      qb.leftJoin(Customer, 'c', 'c.customerId = csr.customerId');
       qb.andWhere(
-        '(csr.request_number ILIKE :search OR csr.service_category ILIKE :search OR csr.technician_name ILIKE :search OR csr.complaint_remarks ILIKE :search OR csr.priority ILIKE :search)',
+        '(csr.requestNumber ILIKE :search OR csr.serviceCategory ILIKE :search OR csr.technicianName ILIKE :search OR csr.complaintRemarks ILIKE :search OR csr.priority ILIKE :search OR c.name ILIKE :search OR c.phone ILIKE :search)',
         { search: `%${opts.search.trim()}%` }
       );
     }
 
-    qb.orderBy('csr.created_date', 'DESC');
+    qb.orderBy('csr.createdDate', 'DESC');
     qb.skip((opts.page - 1) * opts.limit).take(opts.limit);
 
     const [items, totalCount] = await qb.getManyAndCount();
@@ -300,6 +328,61 @@ export class CustomerServiceRequestService {
         totalCount,
         totalPages: Math.ceil(totalCount / opts.limit) || 1,
       },
+    };
+  }
+
+  async stats(organizationId: string): Promise<CustomerServiceRequestStats> {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const dTomorrow = new Date();
+    dTomorrow.setDate(dTomorrow.getDate() + 1);
+    const tomorrowStr = dTomorrow.toISOString().slice(0, 10);
+    const dNextWeek = new Date();
+    dNextWeek.setDate(dNextWeek.getDate() + 7);
+    const nextWeekStr = dNextWeek.toISOString().slice(0, 10);
+
+    const qb = this.reqRepo
+      .createQueryBuilder('csr')
+      .where('csr.organization_id = :organizationId', { organizationId })
+      .andWhere('csr.is_deleted = false');
+
+    const raw = await qb
+      .select([
+        'COUNT(*)::int AS total',
+        "COUNT(CASE WHEN csr.status = 'Scheduled' THEN 1 END)::int AS scheduled",
+        "COUNT(CASE WHEN csr.status = 'Assigned' THEN 1 END)::int AS assigned",
+        "COUNT(CASE WHEN csr.status = 'In Progress' THEN 1 END)::int AS in_progress",
+        "COUNT(CASE WHEN csr.status = 'Completed' THEN 1 END)::int AS completed",
+        "COUNT(CASE WHEN csr.status = 'Cancelled' THEN 1 END)::int AS cancelled",
+        "COUNT(CASE WHEN csr.technician_id IS NULL OR csr.status = 'Scheduled' THEN 1 END)::int AS unassigned",
+        "COUNT(CASE WHEN csr.service_type = 'Warranty' THEN 1 END)::int AS warranty",
+        "COUNT(CASE WHEN csr.service_type = 'Out-of-Warranty' THEN 1 END)::int AS out_of_warranty",
+        "COUNT(CASE WHEN csr.service_type = 'AMC' THEN 1 END)::int AS amc",
+        "COUNT(CASE WHEN csr.service_type = 'Paid Service' THEN 1 END)::int AS paid_service",
+        `COUNT(CASE WHEN csr.scheduled_date = '${todayStr}' THEN 1 END)::int AS today_count`,
+        `COUNT(CASE WHEN csr.scheduled_date = '${tomorrowStr}' THEN 1 END)::int AS tomorrow_count`,
+        `COUNT(CASE WHEN csr.scheduled_date > '${tomorrowStr}' AND csr.scheduled_date <= '${nextWeekStr}' THEN 1 END)::int AS next_week_count`,
+        `COUNT(CASE WHEN csr.scheduled_date < '${todayStr}' AND csr.status NOT IN ('Completed', 'Cancelled') THEN 1 END)::int AS overdue_count`,
+      ])
+      .getRawOne();
+
+    return {
+      total: Number(raw?.total || 0),
+      scheduled: Number(raw?.scheduled || 0),
+      assigned: Number(raw?.assigned || 0),
+      inProgress: Number(raw?.in_progress || 0),
+      completed: Number(raw?.completed || 0),
+      cancelled: Number(raw?.cancelled || 0),
+      unassigned: Number(raw?.unassigned || 0),
+      byType: {
+        warranty: Number(raw?.warranty || 0),
+        outOfWarranty: Number(raw?.out_of_warranty || 0),
+        amc: Number(raw?.amc || 0),
+        paidService: Number(raw?.paid_service || 0),
+      },
+      todayCount: Number(raw?.today_count || 0),
+      tomorrowCount: Number(raw?.tomorrow_count || 0),
+      nextWeekCount: Number(raw?.next_week_count || 0),
+      overdueCount: Number(raw?.overdue_count || 0),
     };
   }
 

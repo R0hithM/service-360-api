@@ -64,6 +64,26 @@ export interface ListCustomerServiceRequestsResponseDto {
   };
 }
 
+export interface CustomerServiceRequestStats {
+  total: number;
+  scheduled: number;
+  assigned: number;
+  inProgress: number;
+  completed: number;
+  cancelled: number;
+  unassigned: number;
+  byType: {
+    warranty: number;
+    outOfWarranty: number;
+    amc: number;
+    paidService: number;
+  };
+  todayCount: number;
+  tomorrowCount: number;
+  nextWeekCount: number;
+  overdueCount: number;
+}
+
 export interface CreateServiceRequestInput {
   customerId?: string;
   customerType?: 'Existing' | 'Guest';
@@ -299,6 +319,10 @@ export const customerServiceRequestSchemas = {
       .optional(),
     customerId: z.string().uuid('Invalid customer ID format').optional(),
     search: z.string().max(255).optional(),
+    tab: z
+      .enum(['all', 'unassigned', 'assigned', 'cancelled', 'next_day_cancelled'])
+      .optional(),
+    scheduledDate: z.string().max(30).optional(),
     page: z.coerce.number().int().min(1).optional().default(1),
     limit: z.coerce.number().int().min(1).max(200).optional().default(50),
   }),

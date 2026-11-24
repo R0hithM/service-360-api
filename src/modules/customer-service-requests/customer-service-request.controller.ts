@@ -5,6 +5,7 @@ import {
   CompleteAndCloseServiceRequestInput,
   CreateServiceRequestInput,
   CustomerServiceRequestDto,
+  CustomerServiceRequestStats,
   ListCustomerServiceRequestsResponseDto,
   UpdateServiceRequestInput,
   UpdateServiceRequestStatusInput,
@@ -40,6 +41,8 @@ export class CustomerServiceRequestController {
     @Query() priority?: string,
     @Query() customerId?: string,
     @Query() search?: string,
+    @Query() tab?: string,
+    @Query() scheduledDate?: string,
     @Query() page?: number,
     @Query() limit?: number,
     @Hidden() @Query() organizationId = ''
@@ -50,9 +53,21 @@ export class CustomerServiceRequestController {
       priority,
       customerId,
       search,
+      tab,
+      scheduledDate,
       page: page || 1,
       limit: limit || 50,
     });
+  }
+
+  /**
+   * Retrieves organization-wide aggregate service request KPIs.
+   */
+  @Get('/stats')
+  public async stats(
+    @Hidden() @Query() organizationId = ''
+  ): Promise<CustomerServiceRequestStats> {
+    return this.service.stats(organizationId);
   }
 
   /**
