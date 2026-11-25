@@ -12,8 +12,26 @@ export class CustomerSparePart {
   @Column({ type: 'uuid', name: 'organization_id' })
   organizationId!: string;
 
-  @Column({ type: 'uuid', name: 'customer_id' })
-  customerId!: string;
+  @Column({ type: 'uuid', name: 'customer_id', nullable: true })
+  customerId!: string | null;
+
+  @Column({ type: 'varchar', length: 255, name: 'customer_name', nullable: true })
+  customerName!: string | null;
+
+  @Column({ type: 'varchar', length: 30, name: 'customer_phone', nullable: true })
+  customerPhone!: string | null;
+
+  @Column({ type: 'text', name: 'customer_address', nullable: true })
+  customerAddress!: string | null;
+
+  @Column({ type: 'varchar', length: 30, name: 'customer_type', default: 'Onboarded' })
+  customerType!: 'Onboarded' | 'Service Guest' | 'Walk-in';
+
+  @Column({ type: 'varchar', length: 50, name: 'source_type', default: 'direct_sale' })
+  sourceType!: 'product_install' | 'sales_billing' | 'service_closure' | 'customer_billing' | 'direct_sale';
+
+  @Column({ type: 'uuid', name: 'service_request_id', nullable: true })
+  serviceRequestId!: string | null;
 
   @Column({ type: 'uuid', name: 'spare_part_id', nullable: true })
   sparePartId!: string | null;

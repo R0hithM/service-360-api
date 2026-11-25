@@ -626,7 +626,10 @@ export class SalesOrderRepository {
   private async applyCompletion(
     manager: EntityManager,
     organizationId: string,
-    header: Pick<SalesOrder, 'salesOrderId' | 'customerId' | 'grandTotal' | 'code' | 'orderDate'>,
+    header: Pick<
+      SalesOrder,
+      'salesOrderId' | 'customerId' | 'customerName' | 'customerPhone' | 'grandTotal' | 'code' | 'orderDate'
+    >,
     items: StockLine[],
     now: number,
     userId?: string | null,
@@ -655,10 +658,12 @@ export class SalesOrderRepository {
       userId,
     );
 
+    let resolvedCustomer: Customer | null = null;
     if (header.customerId) {
       const where = { organizationId, customerId: header.customerId };
       const cust = await manager.getRepository(Customer).findOne({ where });
       if (cust) {
+        resolvedCustomer = cust;
         if (header.grandTotal > 0) {
           cust.totalSpent = Number(cust.totalSpent || 0) + Number(header.grandTotal || 0);
         }
@@ -672,6 +677,129 @@ export class SalesOrderRepository {
         }
         await manager.save(cust);
       }
+    }
+
+    // Always track sold spare parts (for Onboarded, Service Guest, and Walk-in buyers)
+    await this.autoCreateTrackedSpareParts(
+      manager,
+      organizationId,
+      header,
+      resolvedCustomer,
+      now,
+      userId,
+    );
+  }
+
+  /**
+   * Idempotently records CustomerSparePart rows for every spare_part line item on a
+   * Completed sales order (covering Onboarded, Service Guest, and Walk-in buyers).
+   */
+  private async autoCreateTrackedSpareParts(
+    manager: EntityManager,
+    organizationId: string,
+    header: Pick<
+      SalesOrder,
+      'salesOrderId' | 'customerId' | 'customerName' | 'customerPhone' | 'code' | 'orderDate'
+    >,
+    customer: Customer | null,
+    now: number,
+    userId?: string | null,
+  ): Promise<void> {
+    const savedItems = await manager.getRepository(SalesOrderItem).find({
+      where: { organizationId, salesOrderId: header.salesOrderId, itemType: 'spare_part' },
+      order: { lineNo: 'ASC' },
+    });
+
+    if (savedItems.length === 0) return;
+
+    const cspRepo = manager.getRepository(CustomerSparePart);
+    const existingRows = await cspRepo.find({
+      where: { organizationId, salesOrderId: header.salesOrderId, isDeleted: false },
+      select: ['salesOrderItemId'],
+    });
+    const existingItemIds = new Set(
+      existingRows.map((r) => r.salesOrderItemId).filter((id): id is string => Boolean(id))
+    );
+
+    const spareIds = Array.from(
+      new Set(savedItems.map((i) => i.sparePartId).filter((id): id is string => Boolean(id)))
+    );
+    const masterSpares =
+      spareIds.length > 0
+        ? await manager.getRepository(SparePart).find({ where: { organizationId, sparePartId: In(spareIds) } })
+        : [];
+    const spareMap = new Map(masterSpares.map((s) => [s.sparePartId, s]));
+
+    const saleDateStr = this.parseToIsoDateStr(header.orderDate);
+    const customerType: 'Onboarded' | 'Service Guest' | 'Walk-in' = !header.customerId
+      ? 'Walk-in'
+      : customer?.isGuest
+        ? 'Service Guest'
+        : 'Onboarded';
+
+    const toInsert: CustomerSparePart[] = [];
+    for (const line of savedItems) {
+      if (existingItemIds.has(line.salesOrderItemId)) continue;
+
+      const master = line.sparePartId ? spareMap.get(line.sparePartId) : undefined;
+      const renewalMonths =
+        master?.renewalType === 'None'
+          ? null
+          : master?.renewalMonths && master.renewalMonths > 0
+            ? master.renewalMonths
+            : null;
+
+      let replacementDueDate: string | null = null;
+      if (renewalMonths && renewalMonths > 0) {
+        const d = new Date(saleDateStr);
+        if (!isNaN(d.getTime())) {
+          d.setMonth(d.getMonth() + renewalMonths);
+          replacementDueDate = !isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : null;
+        }
+      }
+
+      const qty = Math.max(1, Number(line.quantity || 1));
+      const unitPrice = Number(line.unitPrice || 0);
+      const totalPrice = Number(line.taxableAmount || unitPrice * qty);
+
+      toInsert.push(
+        cspRepo.create({
+          organizationId,
+          customerId: header.customerId || null,
+          customerName: customer?.name || header.customerName || 'Walk-in Customer',
+          customerPhone: customer?.phone || header.customerPhone || null,
+          customerAddress: customer?.address || customer?.addressArea || null,
+          customerType,
+          sourceType: 'sales_billing',
+          sparePartId: line.sparePartId || null,
+          salesOrderId: header.salesOrderId,
+          salesOrderItemId: line.salesOrderItemId,
+          invoiceNumber: header.code || null,
+          partName: line.itemName || master?.name || 'Spare Part',
+          partCode: master?.code || line.sku || null,
+          sku: line.sku || master?.sku || null,
+          partCategory: 'Spare Part',
+          quantity: qty,
+          unitPrice,
+          totalPrice,
+          warrantyMonths: renewalMonths,
+          mappingType: 'DIRECT_SALE',
+          parentProductName: null,
+          saleDate: saleDateStr,
+          replacementDueDate,
+          status: 'Installed',
+          notes: `Sold via Invoice ${header.code || header.salesOrderId}`,
+          isDeleted: false,
+          createdDate: now,
+          updatedDate: now,
+          createdBy: userId ?? null,
+          updatedBy: userId ?? null,
+        })
+      );
+    }
+
+    if (toInsert.length > 0) {
+      await cspRepo.save(toInsert);
     }
   }
 

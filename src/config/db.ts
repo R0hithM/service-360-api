@@ -331,9 +331,21 @@ export async function initializeDatabase(): Promise<DataSource> {
       ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS closed_by VARCHAR(150);
       ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS closure_timestamp BIGINT;
 
-      -- Customer Spare Parts Replacement Due Date & Renewal Support
+      -- Customer Spare Parts Replacement Due Date, Walk-in & Source Tracking Support
       ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS replacement_due_date VARCHAR(30);
+      ALTER TABLE customer_spare_parts ALTER COLUMN customer_id DROP NOT NULL;
+      ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_name VARCHAR(255);
+      ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_phone VARCHAR(30);
+      ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_address TEXT;
+      ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_type VARCHAR(30) NOT NULL DEFAULT 'Onboarded';
+      ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS source_type VARCHAR(50) NOT NULL DEFAULT 'direct_sale';
+      ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS service_request_id UUID;
+      ALTER TABLE customer_spare_parts DROP CONSTRAINT IF EXISTS fk_customer_spare_parts_customer;
+      ALTER TABLE customer_spare_parts ADD CONSTRAINT fk_customer_spare_parts_customer
+        FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
       CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_due ON customer_spare_parts (replacement_due_date);
+      CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_cust_type ON customer_spare_parts (organization_id, customer_type);
+      CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_source ON customer_spare_parts (organization_id, source_type);
 
       CREATE INDEX IF NOT EXISTS idx_csr_org ON customer_service_requests (organization_id);
       CREATE UNIQUE INDEX IF NOT EXISTS uq_csr_org_reqno ON customer_service_requests (organization_id, request_number);

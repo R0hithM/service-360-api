@@ -406,6 +406,8 @@ export class CustomerProductService {
             spareRowsToInsert.push({
               organizationId,
               customerId: input.customerId,
+              customerType: 'Onboarded',
+              sourceType: 'product_install',
               customerProductId: created.customerProductId,
               sparePartId: sparePartId ?? null,
               salesOrderId: created.salesOrderId ?? null,

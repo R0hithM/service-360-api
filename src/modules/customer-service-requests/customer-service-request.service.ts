@@ -741,8 +741,8 @@ export class CustomerServiceRequestService {
         trunkBefore: number;
         trunkDeduct: number;
         storeDeduct: number;
-        renewalMonths: number;
-        computedDueDate: string;
+        renewalMonths: number | null;
+        computedDueDate: string | null;
       }
 
       const validatedAllocations: ValidatedPartAllocation[] = [];
@@ -806,12 +806,22 @@ export class CustomerServiceRequestService {
           const currentStoreRequired = requiredStoreQtyBySpareId.get(part.sparePartId) || 0;
           requiredStoreQtyBySpareId.set(part.sparePartId, currentStoreRequired + storeDeduct);
 
-          // Compute replacement due date upfront
-          const renewalMonths = spare.renewalMonths && spare.renewalMonths > 0 ? spare.renewalMonths : 6;
-          const saleDateStr = input.billDate || todayStr;
-          const saleDateObj = new Date(saleDateStr);
-          saleDateObj.setMonth(saleDateObj.getMonth() + renewalMonths);
-          const computedDueDate = saleDateObj.toISOString().split('T')[0];
+          // Compute replacement due date upfront only when spare part defines a renewal interval
+          const renewalMonths =
+            spare.renewalType === 'None'
+              ? null
+              : spare.renewalMonths && spare.renewalMonths > 0
+                ? spare.renewalMonths
+                : null;
+          let computedDueDate: string | null = null;
+          if (renewalMonths && renewalMonths > 0) {
+            const saleDateStr = input.billDate || todayStr;
+            const saleDateObj = new Date(saleDateStr);
+            if (!isNaN(saleDateObj.getTime())) {
+              saleDateObj.setMonth(saleDateObj.getMonth() + renewalMonths);
+              computedDueDate = saleDateObj.toISOString().split('T')[0];
+            }
+          }
 
           validatedAllocations.push({
             part,
@@ -920,6 +930,9 @@ export class CustomerServiceRequestService {
           const custSpare = custSpareRepo.create({
             organizationId,
             customerId: item.customerId,
+            customerType: item.customerType === 'Guest' ? 'Service Guest' : 'Onboarded',
+            sourceType: 'service_closure',
+            serviceRequestId: item.serviceRequestId,
             customerProductId: item.customerProductId || null,
             sparePartId: part.sparePartId,
             partName: part.name || spare.name,

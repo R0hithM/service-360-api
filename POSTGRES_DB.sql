@@ -3299,7 +3299,13 @@ CREATE INDEX IF NOT EXISTS idx_cust_warranty_srv_created ON customer_warranty_se
 CREATE TABLE IF NOT EXISTS customer_spare_parts (
     customer_spare_part_id      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id             UUID NOT NULL,
-    customer_id                 UUID NOT NULL,
+    customer_id                 UUID,
+    customer_name               VARCHAR(255),
+    customer_phone              VARCHAR(30),
+    customer_address            TEXT,
+    customer_type               VARCHAR(30) NOT NULL DEFAULT 'Onboarded',
+    source_type                 VARCHAR(50) NOT NULL DEFAULT 'direct_sale',
+    service_request_id          UUID,
     spare_part_id               UUID,
     customer_product_id         UUID,
     sales_order_id              UUID,
@@ -3330,7 +3336,7 @@ CREATE TABLE IF NOT EXISTS customer_spare_parts (
     CONSTRAINT fk_customer_spare_parts_org FOREIGN KEY (organization_id)
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT fk_customer_spare_parts_customer FOREIGN KEY (customer_id)
-        REFERENCES customers (customer_id) ON DELETE CASCADE,
+        REFERENCES customers (customer_id) ON DELETE SET NULL,
     CONSTRAINT fk_customer_spare_parts_spare FOREIGN KEY (spare_part_id)
         REFERENCES spare_parts (spare_part_id) ON DELETE SET NULL,
     CONSTRAINT fk_customer_spare_parts_product FOREIGN KEY (customer_product_id)
@@ -3342,13 +3348,47 @@ CREATE TABLE IF NOT EXISTS customer_spare_parts (
 CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_org ON customer_spare_parts (organization_id);
 CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_cust ON customer_spare_parts (customer_id);
 CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_status ON customer_spare_parts (status);
+ALTER TABLE customer_spare_parts ALTER COLUMN customer_id DROP NOT NULL;
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_name VARCHAR(255);
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_phone VARCHAR(30);
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_address TEXT;
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_type VARCHAR(30) NOT NULL DEFAULT 'Onboarded';
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS source_type VARCHAR(50) NOT NULL DEFAULT 'direct_sale';
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS service_request_id UUID;
+ALTER TABLE customer_spare_parts DROP CONSTRAINT IF EXISTS fk_customer_spare_parts_customer;
+ALTER TABLE customer_spare_parts ADD CONSTRAINT fk_customer_spare_parts_customer
+    FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_due ON customer_spare_parts (replacement_due_date);
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_cust_type ON customer_spare_parts (organization_id, customer_type);
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_source ON customer_spare_parts (organization_id, source_type);
 CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_order ON customer_spare_parts (sales_order_id);
 CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_cp ON customer_spare_parts (customer_product_id);
 CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_mapping ON customer_spare_parts (mapping_type);
 CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_created ON customer_spare_parts (created_date DESC);
 
 -- Safe Migration for Existing Deployments
+ALTER TABLE customer_spare_parts ALTER COLUMN customer_id DROP NOT NULL;
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_name VARCHAR(255);
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_phone VARCHAR(30);
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_address TEXT;
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_type VARCHAR(30) NOT NULL DEFAULT 'Onboarded';
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS source_type VARCHAR(50) NOT NULL DEFAULT 'direct_sale';
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS service_request_id UUID;
+ALTER TABLE customer_spare_parts DROP CONSTRAINT IF EXISTS fk_customer_spare_parts_customer;
+ALTER TABLE customer_spare_parts ADD CONSTRAINT fk_customer_spare_parts_customer
+    FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
+ALTER TABLE customer_spare_parts ALTER COLUMN customer_id DROP NOT NULL;
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_name VARCHAR(255);
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_phone VARCHAR(30);
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_address TEXT;
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_type VARCHAR(30) NOT NULL DEFAULT 'Onboarded';
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS source_type VARCHAR(50) NOT NULL DEFAULT 'direct_sale';
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS service_request_id UUID;
+ALTER TABLE customer_spare_parts DROP CONSTRAINT IF EXISTS fk_customer_spare_parts_customer;
+ALTER TABLE customer_spare_parts ADD CONSTRAINT fk_customer_spare_parts_customer
+    FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_cust_type ON customer_spare_parts (organization_id, customer_type);
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_source ON customer_spare_parts (organization_id, source_type);
 ALTER TABLE customer_spare_parts ALTER COLUMN unit_price DROP NOT NULL;
 ALTER TABLE customer_spare_parts ALTER COLUMN unit_price DROP DEFAULT;
 ALTER TABLE customer_spare_parts ALTER COLUMN total_price DROP NOT NULL;
@@ -3362,7 +3402,21 @@ ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS replacement_due_date V
 ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS technician_id UUID;
 ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS technician_name VARCHAR(150);
 ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS notes TEXT;
+ALTER TABLE customer_spare_parts ALTER COLUMN customer_id DROP NOT NULL;
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_name VARCHAR(255);
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_phone VARCHAR(30);
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_address TEXT;
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_type VARCHAR(30) NOT NULL DEFAULT 'Onboarded';
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS source_type VARCHAR(50) NOT NULL DEFAULT 'direct_sale';
+ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS service_request_id UUID;
+ALTER TABLE customer_spare_parts DROP CONSTRAINT IF EXISTS fk_customer_spare_parts_customer;
+ALTER TABLE customer_spare_parts ADD CONSTRAINT fk_customer_spare_parts_customer
+    FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_due ON customer_spare_parts (replacement_due_date);
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_cust_type ON customer_spare_parts (organization_id, customer_type);
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_source ON customer_spare_parts (organization_id, source_type);
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_cust_type ON customer_spare_parts (organization_id, customer_type);
+CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_source ON customer_spare_parts (organization_id, source_type);
 
 -- ---------------------------------------------------------------------------
 -- invoices (Centralized Unified Billing)
@@ -3660,7 +3714,13 @@ CREATE INDEX IF NOT EXISTS idx_expenses_expense_date ON expenses (expense_date);
 CREATE TABLE IF NOT EXISTS exchange_transactions (
     exchange_transaction_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id             UUID NOT NULL,
-    customer_id                 UUID NOT NULL,
+    customer_id                 UUID,
+    customer_name               VARCHAR(255),
+    customer_phone              VARCHAR(30),
+    customer_address            TEXT,
+    customer_type               VARCHAR(30) NOT NULL DEFAULT 'Onboarded',
+    source_type                 VARCHAR(50) NOT NULL DEFAULT 'direct_sale',
+    service_request_id          UUID,
     invoice_id                  UUID,
     invoice_number              VARCHAR(100),
     new_product_id              UUID,
