@@ -31,6 +31,165 @@ async function resolveCustomerUuid(idOrCode: string): Promise<{ customerId: stri
 }
 
 /**
+ * GET /api/customer-spares
+ * Organization-wide Service Parts Tracker feed across Onboarded, Service Guest, and Walk-in buyers.
+ */
+router.get('/', async (req: Request, res: Response) => {
+  try {
+    const orgId = getOrgId(res, req);
+    const {
+      customerType = 'all',
+      sourceType = 'all',
+      mappingType = 'all',
+      status = 'all',
+      search = '',
+      fromDate = '',
+      toDate = '',
+      page = '1',
+      limit = '500',
+    } = req.query as Record<string, string>;
+
+    const pageNum = Math.max(1, parseInt(page, 10) || 1);
+    const limitNum = Math.min(1000, Math.max(1, parseInt(limit, 10) || 500));
+
+    const params: unknown[] = [orgId];
+    const conditions: string[] = [
+      'csp.organization_id = $1',
+      'csp.is_deleted = false',
+    ];
+
+    if (customerType && customerType !== 'all') {
+      const normalized = customerType.toLowerCase();
+      if (normalized === 'onboarded') {
+        conditions.push(`(COALESCE(csp.customer_type, CASE WHEN csp.customer_id IS NULL THEN 'Walk-in' WHEN c.is_guest THEN 'Service Guest' ELSE 'Onboarded' END) = 'Onboarded')`);
+      } else if (normalized === 'guest' || normalized === 'walkin') {
+        conditions.push(`(COALESCE(csp.customer_type, CASE WHEN csp.customer_id IS NULL THEN 'Walk-in' WHEN c.is_guest THEN 'Service Guest' ELSE 'Onboarded' END) IN ('Service Guest', 'Walk-in'))`);
+      }
+    }
+
+    if (sourceType && sourceType !== 'all') {
+      params.push(sourceType);
+      conditions.push(`csp.source_type = $${params.length}`);
+    }
+
+    if (mappingType && mappingType !== 'all') {
+      params.push(mappingType);
+      conditions.push(`csp.mapping_type = $${params.length}`);
+    }
+
+    if (status && status !== 'all') {
+      params.push(status);
+      conditions.push(`csp.status = $${params.length}`);
+    }
+
+    if (fromDate) {
+      params.push(fromDate);
+      conditions.push(`csp.sale_date >= $${params.length}`);
+    }
+
+    if (toDate) {
+      params.push(toDate);
+      conditions.push(`csp.sale_date <= $${params.length}`);
+    }
+
+    if (search && search.trim()) {
+      params.push(`%${search.trim()}%`);
+      const idx = params.length;
+      conditions.push(`(
+        csp.part_name ILIKE $${idx}
+        OR COALESCE(csp.part_code, '') ILIKE $${idx}
+        OR COALESCE(csp.sku, '') ILIKE $${idx}
+        OR COALESCE(csp.invoice_number, '') ILIKE $${idx}
+        OR COALESCE(csp.customer_name, c.name, '') ILIKE $${idx}
+        OR COALESCE(csp.customer_phone, c.phone, '') ILIKE $${idx}
+        OR COALESCE(csp.parent_product_name, cp.product_name, '') ILIKE $${idx}
+        OR COALESCE(csr.request_number, '') ILIKE $${idx}
+      )`);
+    }
+
+    const whereClause = conditions.join(' AND ');
+
+    const rows = await dbConfig.query(
+      `
+      SELECT
+        csp.customer_spare_part_id AS id,
+        csp.customer_spare_part_id AS "customerSparePartId",
+        csp.organization_id AS "organizationId",
+        csp.customer_id AS "customerId",
+        c.code AS "customerCode",
+        COALESCE(csp.customer_name, c.name, 'Walk-in Customer') AS "customerName",
+        COALESCE(csp.customer_phone, c.phone) AS "customerPhone",
+        COALESCE(csp.customer_address, c.address, c.address_area) AS "customerAddress",
+        COALESCE(
+          csp.customer_type,
+          CASE
+            WHEN csp.customer_id IS NULL THEN 'Walk-in'
+            WHEN c.is_guest = true THEN 'Service Guest'
+            ELSE 'Onboarded'
+          END
+        ) AS "customerType",
+        COALESCE(csp.source_type, 'direct_sale') AS "sourceType",
+        csp.service_request_id AS "serviceRequestId",
+        csr.request_number AS "serviceRequestNumber",
+        csp.spare_part_id AS "sparePartId",
+        csp.sales_order_id AS "salesOrderId",
+        csp.sales_order_item_id AS "salesOrderItemId",
+        csp.invoice_number AS "invoiceNumber",
+        csp.part_name AS "partName",
+        csp.part_code AS "partCode",
+        csp.sku AS "sku",
+        csp.part_category AS "partCategory",
+        csp.quantity AS "quantity",
+        csp.unit_price AS "unitPrice",
+        csp.total_price AS "totalPrice",
+        csp.customer_product_id AS "customerProductId",
+        COALESCE(csp.parent_product_name, cp.product_name) AS "parentProductName",
+        csp.warranty_months AS "warrantyMonths",
+        csp.mapping_type AS "mappingType",
+        csp.sale_date AS "saleDate",
+        csp.replacement_due_date AS "replacementDueDate",
+        csp.status AS "status",
+        csp.technician_id AS "technicianId",
+        csp.technician_name AS "technicianName",
+        csp.notes AS "notes",
+        csp.created_date AS "createdDate",
+        csp.updated_date AS "updatedDate"
+      FROM customer_spare_parts csp
+      LEFT JOIN customers c
+        ON c.customer_id = csp.customer_id AND c.is_deleted = false
+      LEFT JOIN customer_products cp
+        ON cp.customer_product_id = csp.customer_product_id AND cp.is_deleted = false
+      LEFT JOIN customer_service_requests csr
+        ON csr.service_request_id = csp.service_request_id AND csr.is_deleted = false
+      WHERE ${whereClause}
+      ORDER BY csp.created_date DESC, csp.sale_date DESC
+      LIMIT $${params.length + 1} OFFSET $${params.length + 2}
+      `,
+      [...params, limitNum, (pageNum - 1) * limitNum]
+    );
+
+    const normalized = rows.map((r: Record<string, unknown>) => ({
+      ...r,
+      unitPrice: r.unitPrice !== null && r.unitPrice !== undefined ? Number(r.unitPrice) : null,
+      salePrice: r.unitPrice !== null && r.unitPrice !== undefined ? Number(r.unitPrice) : null,
+      totalPrice: r.totalPrice !== null && r.totalPrice !== undefined ? Number(r.totalPrice) : null,
+      quantity: Number(r.quantity || 1),
+      createdDate: Number(r.createdDate || 0),
+      updatedDate: Number(r.updatedDate || 0),
+    }));
+
+    res.json({
+      success: true,
+      data: normalized,
+      total: normalized.length,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, error: msg });
+  }
+});
+
+/**
  * GET /api/customer-spares/customer/:customerId
  * Get all spare parts purchased/installed for a customer
  */
@@ -104,6 +263,12 @@ router.post('/', async (req: Request, res: Response) => {
 
     const {
       customerId: rawCustId,
+      customerName,
+      customerPhone,
+      customerAddress,
+      customerType,
+      sourceType,
+      serviceRequestId,
       customerProductId,
       salesOrderItemId,
       sparePartId,
@@ -128,12 +293,38 @@ router.post('/', async (req: Request, res: Response) => {
       notes,
     } = req.body;
 
-    const resolved = await resolveCustomerUuid(rawCustId);
+    const resolved: { customerId: string | null; orgId?: string } = rawCustId
+      ? await resolveCustomerUuid(rawCustId)
+      : { customerId: null };
     const effOrgId = resolved.orgId || tokenOrg;
-    const effCustId = resolved.customerId;
+    const effCustId = resolved.customerId && isUuid(resolved.customerId) ? resolved.customerId : null;
+
+    const cleanCustName = String(customerName || '').trim();
+    const cleanCustPhone = String(customerPhone || '').trim();
+    const hasDocRef = Boolean(
+      String(invoiceNumber || '').trim() || isUuid(salesOrderId) || isUuid(serviceRequestId)
+    );
+    if (!effCustId && !cleanCustName && !cleanCustPhone && !hasDocRef) {
+      res.status(400).json({
+        success: false,
+        message: 'Either customerId, walk-in buyer name/phone, or an invoice/service identifier is required',
+      });
+      return;
+    }
+
+    // Idempotency check for sales order line items
+    if (isUuid(salesOrderItemId)) {
+      const existingLine = await repo.findOne({
+        where: { organizationId: effOrgId, salesOrderItemId, isDeleted: false },
+      });
+      if (existingLine) {
+        res.status(200).json({ ...existingLine, id: existingLine.customerSparePartId });
+        return;
+      }
+    }
 
     // Check if spare is already mapped to this customer product to prevent duplicate rows
-    if (isUuid(customerProductId) && partName) {
+    if (effCustId && isUuid(customerProductId) && partName) {
       const existing = await repo.findOne({
         where: {
           customerId: effCustId,
@@ -163,10 +354,23 @@ router.post('/', async (req: Request, res: Response) => {
           ? effUnitPrice * effQty
           : null;
 
+    const effCustomerType: 'Onboarded' | 'Service Guest' | 'Walk-in' =
+      customerType === 'Service Guest' || customerType === 'Walk-in' || customerType === 'Onboarded'
+        ? customerType
+        : effCustId
+          ? 'Onboarded'
+          : 'Walk-in';
+
     const nowEpoch = Math.floor(Date.now() / 1000);
     const item = repo.create({
       organizationId: effOrgId,
       customerId: effCustId,
+      customerName: customerName ? String(customerName).trim() : null,
+      customerPhone: customerPhone ? String(customerPhone).trim() : null,
+      customerAddress: customerAddress ? String(customerAddress).trim() : null,
+      customerType: effCustomerType,
+      sourceType: sourceType || 'direct_sale',
+      serviceRequestId: isUuid(serviceRequestId) ? serviceRequestId : null,
       customerProductId: isUuid(customerProductId) ? customerProductId : null,
       salesOrderItemId: isUuid(salesOrderItemId) ? salesOrderItemId : null,
       sparePartId: isUuid(sparePartId) ? sparePartId : null,

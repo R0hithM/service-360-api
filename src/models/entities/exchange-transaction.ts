@@ -13,8 +13,8 @@ export class ExchangeTransaction {
   @Column({ type: 'uuid', name: 'organization_id' })
   organizationId!: string;
 
-  @Column({ type: 'uuid', name: 'customer_id' })
-  customerId!: string;
+  @Column({ type: 'uuid', name: 'customer_id', nullable: true })
+  customerId!: string | null;
 
   @Column({ type: 'uuid', name: 'invoice_id', nullable: true })
   invoiceId!: string | null;
