@@ -800,6 +800,43 @@ DROP TRIGGER IF EXISTS trg_warranty_types_ts ON warranty_types;
 CREATE TRIGGER trg_warranty_types_ts BEFORE INSERT OR UPDATE ON warranty_types
     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
+-- ---------------------------------------------------------------------------
+-- warranties
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS warranties (
+    warranty_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    duration         VARCHAR(30),
+    coverage         VARCHAR(50),
+    visits           INTEGER,
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CHECK (visits IS NULL OR visits >= 0),
+    CONSTRAINT fk_warranties_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_warranties_org_id   UNIQUE (organization_id, warranty_id),
+    CONSTRAINT uq_warranties_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_warranties_org_name UNIQUE (organization_id, name),
+    CONSTRAINT fk_warranties_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_warranties_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_warranties_organization_id ON warranties (organization_id);
+CREATE INDEX IF NOT EXISTS idx_warranties_is_active        ON warranties (is_active);
+DROP TRIGGER IF EXISTS trg_warranties_ts ON warranties;
+CREATE TRIGGER trg_warranties_ts BEFORE INSERT OR UPDATE ON warranties
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
 -- ---------------------------------------------------------------------------
 -- products
@@ -1298,44 +1335,6 @@ CREATE INDEX IF NOT EXISTS idx_amc_plans_organization_id ON amc_plans (organizat
 CREATE INDEX IF NOT EXISTS idx_amc_plans_is_active        ON amc_plans (is_active);
 DROP TRIGGER IF EXISTS trg_amc_plans_ts ON amc_plans;
 CREATE TRIGGER trg_amc_plans_ts BEFORE INSERT OR UPDATE ON amc_plans
-    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
-
--- ---------------------------------------------------------------------------
--- warranties
--- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS warranties (
-    warranty_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id UUID NOT NULL,
-    code            VARCHAR(50)  NOT NULL,
-    name            VARCHAR(255) NOT NULL,
-    description     TEXT,
-    duration         VARCHAR(30),
-    coverage         VARCHAR(50),
-    visits           INTEGER,
-    display_order   INTEGER      NOT NULL DEFAULT 0,
-    color           VARCHAR(20),
-    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
-    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
-    created_date    BIGINT       NOT NULL,
-    updated_date    BIGINT       NOT NULL,
-    created_by      UUID,
-    updated_by      UUID,
-    CHECK (display_order >= 0),
-    CHECK (visits IS NULL OR visits >= 0),
-    CONSTRAINT fk_warranties_organization FOREIGN KEY (organization_id)
-        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
-    CONSTRAINT uq_warranties_org_id   UNIQUE (organization_id, warranty_id),
-    CONSTRAINT uq_warranties_org_code UNIQUE (organization_id, code),
-    CONSTRAINT uq_warranties_org_name UNIQUE (organization_id, name),
-    CONSTRAINT fk_warranties_created_by FOREIGN KEY (created_by)
-        REFERENCES users (user_id) ON DELETE SET NULL,
-    CONSTRAINT fk_warranties_updated_by FOREIGN KEY (updated_by)
-        REFERENCES users (user_id) ON DELETE SET NULL
-);
-CREATE INDEX IF NOT EXISTS idx_warranties_organization_id ON warranties (organization_id);
-CREATE INDEX IF NOT EXISTS idx_warranties_is_active        ON warranties (is_active);
-DROP TRIGGER IF EXISTS trg_warranties_ts ON warranties;
-CREATE TRIGGER trg_warranties_ts BEFORE INSERT OR UPDATE ON warranties
     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
 -- ---------------------------------------------------------------------------
