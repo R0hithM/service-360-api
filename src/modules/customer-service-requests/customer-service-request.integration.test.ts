@@ -35,6 +35,9 @@ describe('Customer Service Request - Live PostgreSQL Integration Tests', () => {
       await initializeDatabase();
       isDbConnected = dbConfig.isInitialized;
     } catch (err: any) {
+      if (process.env.REQUIRE_DB === 'true') {
+        throw new Error(`[PostgreSQL Integration Test] Database required (REQUIRE_DB=true) but unavailable: ${err.message}`);
+      }
       console.warn('[PostgreSQL Integration Test] Database unavailable, skipping integration tests:', err.message);
       return;
     }

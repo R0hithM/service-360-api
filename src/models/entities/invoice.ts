@@ -1,5 +1,6 @@
 import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 import { unixTimestampTransformer } from '../../utils/unix-time';
+import { requiredNumericTransformer } from '../../utils/numeric';
 
 @Entity({ name: 'invoices' })
 @Index('idx_invoices_customer', ['customerId'])
@@ -47,25 +48,25 @@ export class Invoice {
   @Column({ type: 'bigint', name: 'due_date', nullable: true, transformer: unixTimestampTransformer })
   dueDate!: number | null;
 
-  @Column({ type: 'numeric', precision: 12, scale: 2, default: 0 })
+  @Column({ type: 'numeric', precision: 12, scale: 2, default: 0, transformer: requiredNumericTransformer })
   subtotal!: number;
 
-  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'tax_amount', default: 0 })
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'tax_amount', default: 0, transformer: requiredNumericTransformer })
   taxAmount!: number;
 
-  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'discount_amount', default: 0 })
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'discount_amount', default: 0, transformer: requiredNumericTransformer })
   discountAmount!: number;
 
-  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'exchange_amount', default: 0 })
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'exchange_amount', default: 0, transformer: requiredNumericTransformer })
   exchangeAmount!: number;
 
-  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'grand_total', default: 0 })
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'grand_total', default: 0, transformer: requiredNumericTransformer })
   grandTotal!: number;
 
-  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'amount_paid', default: 0 })
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'amount_paid', default: 0, transformer: requiredNumericTransformer })
   amountPaid!: number;
 
-  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'balance_due', default: 0 })
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'balance_due', default: 0, transformer: requiredNumericTransformer })
   balanceDue!: number;
 
   @Column({ type: 'varchar', length: 50, default: 'Pending' })

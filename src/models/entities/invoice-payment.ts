@@ -1,5 +1,6 @@
 import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 import { unixTimestampTransformer } from '../../utils/unix-time';
+import { requiredNumericTransformer } from '../../utils/numeric';
 
 @Entity({ name: 'invoice_payments' })
 @Index('idx_invoice_payments_invoice', ['invoiceId'])
@@ -20,7 +21,7 @@ export class InvoicePayment {
   @Column({ type: 'varchar', length: 50, name: 'payment_mode' })
   paymentMode!: string;
 
-  @Column({ type: 'numeric', precision: 12, scale: 2 })
+  @Column({ type: 'numeric', precision: 12, scale: 2, transformer: requiredNumericTransformer })
   amount!: number;
 
   @Column({ type: 'bigint', name: 'payment_date', transformer: unixTimestampTransformer })
@@ -28,6 +29,15 @@ export class InvoicePayment {
 
   @Column({ type: 'varchar', length: 100, name: 'reference_no', nullable: true })
   referenceNo!: string | null;
+
+  @Column({ type: 'uuid', name: 'payment_transaction_id', nullable: true })
+  paymentTransactionId!: string | null;
+
+  @Column({ type: 'varchar', length: 50, name: 'receipt_number', nullable: true })
+  receiptNumber!: string | null;
+
+  @Column({ type: 'boolean', name: 'is_reversed', default: false })
+  isReversed!: boolean;
 
   @Column({ type: 'text', nullable: true })
   notes!: string | null;

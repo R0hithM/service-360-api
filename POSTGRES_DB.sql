@@ -800,6 +800,43 @@ DROP TRIGGER IF EXISTS trg_warranty_types_ts ON warranty_types;
 CREATE TRIGGER trg_warranty_types_ts BEFORE INSERT OR UPDATE ON warranty_types
     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
+-- ---------------------------------------------------------------------------
+-- warranties
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS warranties (
+    warranty_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL,
+    code            VARCHAR(50)  NOT NULL,
+    name            VARCHAR(255) NOT NULL,
+    description     TEXT,
+    duration         VARCHAR(30),
+    coverage         VARCHAR(50),
+    visits           INTEGER,
+    display_order   INTEGER      NOT NULL DEFAULT 0,
+    color           VARCHAR(20),
+    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date    BIGINT       NOT NULL,
+    updated_date    BIGINT       NOT NULL,
+    created_by      UUID,
+    updated_by      UUID,
+    CHECK (display_order >= 0),
+    CHECK (visits IS NULL OR visits >= 0),
+    CONSTRAINT fk_warranties_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_warranties_org_id   UNIQUE (organization_id, warranty_id),
+    CONSTRAINT uq_warranties_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_warranties_org_name UNIQUE (organization_id, name),
+    CONSTRAINT fk_warranties_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_warranties_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_warranties_organization_id ON warranties (organization_id);
+CREATE INDEX IF NOT EXISTS idx_warranties_is_active        ON warranties (is_active);
+DROP TRIGGER IF EXISTS trg_warranties_ts ON warranties;
+CREATE TRIGGER trg_warranties_ts BEFORE INSERT OR UPDATE ON warranties
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
 -- ---------------------------------------------------------------------------
 -- products
@@ -1301,44 +1338,6 @@ CREATE TRIGGER trg_amc_plans_ts BEFORE INSERT OR UPDATE ON amc_plans
     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
 
 -- ---------------------------------------------------------------------------
--- warranties
--- ---------------------------------------------------------------------------
-CREATE TABLE IF NOT EXISTS warranties (
-    warranty_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    organization_id UUID NOT NULL,
-    code            VARCHAR(50)  NOT NULL,
-    name            VARCHAR(255) NOT NULL,
-    description     TEXT,
-    duration         VARCHAR(30),
-    coverage         VARCHAR(50),
-    visits           INTEGER,
-    display_order   INTEGER      NOT NULL DEFAULT 0,
-    color           VARCHAR(20),
-    is_default      BOOLEAN      NOT NULL DEFAULT FALSE,
-    is_active       BOOLEAN      NOT NULL DEFAULT TRUE,
-    created_date    BIGINT       NOT NULL,
-    updated_date    BIGINT       NOT NULL,
-    created_by      UUID,
-    updated_by      UUID,
-    CHECK (display_order >= 0),
-    CHECK (visits IS NULL OR visits >= 0),
-    CONSTRAINT fk_warranties_organization FOREIGN KEY (organization_id)
-        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
-    CONSTRAINT uq_warranties_org_id   UNIQUE (organization_id, warranty_id),
-    CONSTRAINT uq_warranties_org_code UNIQUE (organization_id, code),
-    CONSTRAINT uq_warranties_org_name UNIQUE (organization_id, name),
-    CONSTRAINT fk_warranties_created_by FOREIGN KEY (created_by)
-        REFERENCES users (user_id) ON DELETE SET NULL,
-    CONSTRAINT fk_warranties_updated_by FOREIGN KEY (updated_by)
-        REFERENCES users (user_id) ON DELETE SET NULL
-);
-CREATE INDEX IF NOT EXISTS idx_warranties_organization_id ON warranties (organization_id);
-CREATE INDEX IF NOT EXISTS idx_warranties_is_active        ON warranties (is_active);
-DROP TRIGGER IF EXISTS trg_warranties_ts ON warranties;
-CREATE TRIGGER trg_warranties_ts BEFORE INSERT OR UPDATE ON warranties
-    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
-
--- ---------------------------------------------------------------------------
 -- suppliers
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS suppliers (
@@ -1671,7 +1670,11 @@ CREATE TABLE IF NOT EXISTS customers (
     organization_id      UUID NOT NULL,
     code                 VARCHAR(50)   NOT NULL,
     name                 TEXT          NOT NULL,
+    customer_segment     VARCHAR(10)   DEFAULT 'B2C',
+    trade_name           TEXT,
     contact_person       TEXT,
+    designation          TEXT,
+    pan                  VARCHAR(10),
     customer_type_id     UUID,
     customer_category_id UUID,
     customer_tag_id      UUID,
@@ -1694,6 +1697,7 @@ CREATE TABLE IF NOT EXISTS customers (
     city                 TEXT,
     map_link             TEXT,
     address              TEXT,
+    site_address         TEXT,
     status               TEXT          NOT NULL DEFAULT 'Active',
     source_lead_id       UUID,
     total_spent          NUMERIC(12,2) NOT NULL DEFAULT 0,
@@ -1745,6 +1749,11 @@ CREATE INDEX IF NOT EXISTS idx_customers_org_phone    ON customers (organization
 CREATE INDEX IF NOT EXISTS idx_customers_org_zone     ON customers (organization_id, zone_id) WHERE is_deleted = FALSE;
 CREATE INDEX IF NOT EXISTS idx_customers_org_source   ON customers (organization_id, customer_source_id) WHERE is_deleted = FALSE;
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS is_guest BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS customer_segment VARCHAR(10) DEFAULT 'B2C';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS trade_name TEXT;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS designation TEXT;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS pan VARCHAR(10);
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS site_address TEXT;
 CREATE INDEX IF NOT EXISTS idx_customers_is_guest ON customers (organization_id, is_guest);
 CREATE INDEX IF NOT EXISTS idx_customers_source_lead  ON customers (source_lead_id) WHERE source_lead_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_customers_name_trgm    ON customers USING gin (name gin_trgm_ops);
@@ -2010,6 +2019,47 @@ CREATE TRIGGER trg_staff_members_ts BEFORE INSERT OR UPDATE ON staff_members
 -- payment_date and all audit timestamps are unix epoch seconds stored as
 -- BIGINT. List views hide rows where is_deleted is TRUE. No seed rows.
 -- ===========================================================================
+
+-- ---------------------------------------------------------------------------
+-- order_requests  (supplier order requests prior to purchase orders)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS order_requests (
+    order_request_id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id            UUID         NOT NULL,
+    request_no                 VARCHAR(50)  NOT NULL,
+    code                       VARCHAR(50)  NOT NULL,
+    supplier_id                UUID,
+    supplier_name              VARCHAR(255) NOT NULL,
+    supplier_type              VARCHAR(50)  NOT NULL DEFAULT 'Registered Supplier',
+    supplier_phone             VARCHAR(30),
+    guest_phone                VARCHAR(30),
+    order_date                 VARCHAR(30)  NOT NULL,
+    expected_delivery_date     VARCHAR(30)  NOT NULL,
+    items                      JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    total_items                INTEGER      NOT NULL DEFAULT 0,
+    total_quantity             INTEGER      NOT NULL DEFAULT 0,
+    notes                      TEXT,
+    status                     VARCHAR(50)  NOT NULL DEFAULT 'Pending',
+    converted_purchase_order_id UUID,
+    created_by                 UUID,
+    created_date               BIGINT       NOT NULL,
+    updated_date               BIGINT       NOT NULL,
+    CONSTRAINT fk_order_requests_org FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_order_requests_supplier FOREIGN KEY (supplier_id)
+        REFERENCES suppliers (supplier_id) ON DELETE SET NULL,
+    CONSTRAINT fk_order_requests_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT uq_order_requests_org_id   UNIQUE (organization_id, order_request_id),
+    CONSTRAINT uq_order_requests_org_no   UNIQUE (organization_id, request_no),
+    CONSTRAINT uq_order_requests_org_code UNIQUE (organization_id, code)
+);
+CREATE INDEX IF NOT EXISTS idx_order_requests_org_id       ON order_requests (organization_id);
+CREATE INDEX IF NOT EXISTS idx_order_requests_created_date ON order_requests (organization_id, created_date DESC);
+CREATE INDEX IF NOT EXISTS idx_order_requests_order_date   ON order_requests (organization_id, order_date DESC);
+CREATE INDEX IF NOT EXISTS idx_order_requests_status       ON order_requests (organization_id, status);
+CREATE INDEX IF NOT EXISTS idx_order_requests_supplier     ON order_requests (organization_id, supplier_id) WHERE supplier_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_order_requests_search       ON order_requests (organization_id, request_no, supplier_name);
 
 -- ---------------------------------------------------------------------------
 -- purchase_orders  (one row per supplier purchase order)
@@ -3334,6 +3384,7 @@ CREATE TABLE IF NOT EXISTS invoices (
     subtotal                NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     tax_amount              NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     discount_amount         NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    exchange_amount         NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     grand_total             NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     amount_paid             NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     balance_due             NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
@@ -3373,6 +3424,9 @@ CREATE TABLE IF NOT EXISTS invoice_payments (
     amount                  NUMERIC(12, 2) NOT NULL,
     payment_date            BIGINT NOT NULL,
     reference_no            VARCHAR(100),
+    payment_transaction_id  UUID,
+    receipt_number          VARCHAR(50),
+    is_reversed             BOOLEAN NOT NULL DEFAULT FALSE,
     notes                   TEXT,
     created_date            BIGINT NOT NULL,
     updated_date            BIGINT NOT NULL,
@@ -3429,6 +3483,127 @@ CREATE INDEX IF NOT EXISTS idx_due_payments_org ON due_payments (organization_id
 CREATE INDEX IF NOT EXISTS idx_due_payments_cust ON due_payments (customer_id);
 CREATE INDEX IF NOT EXISTS idx_due_payments_status ON due_payments (status);
 CREATE INDEX IF NOT EXISTS idx_due_payments_due_date ON due_payments (due_date);
+
+-- ---------------------------------------------------------------------------
+-- payment_transactions (Master Payment Collection & Unique Receipts)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS payment_transactions (
+    payment_transaction_id   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id          UUID NOT NULL,
+    receipt_number           VARCHAR(50) NOT NULL,
+    customer_id              UUID NOT NULL,
+    customer_name            VARCHAR(255) NOT NULL,
+    customer_phone           VARCHAR(50),
+    payment_date             BIGINT NOT NULL,
+    payment_mode             VARCHAR(50) NOT NULL DEFAULT 'Cash',
+    transaction_reference    VARCHAR(100),
+    total_amount             NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    allocated_amount         NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    unallocated_amount       NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    next_promised_date       BIGINT,
+    collected_by             UUID,
+    collected_by_name        VARCHAR(255),
+    cash_handed_over         NUMERIC(12, 2),
+    office_verified_cash     NUMERIC(12, 2),
+    cash_shortfall           NUMERIC(12, 2),
+    shortfall_reason         VARCHAR(255),
+    notes                    TEXT,
+    status                   VARCHAR(50) NOT NULL DEFAULT 'Completed',
+    reversal_reason          TEXT,
+    reversal_date            BIGINT,
+    reversed_by              UUID,
+    is_deleted               BOOLEAN NOT NULL DEFAULT FALSE,
+    created_by               UUID,
+    updated_by               UUID,
+    created_date             BIGINT NOT NULL,
+    updated_date             BIGINT NOT NULL,
+
+    CONSTRAINT fk_payment_transactions_org FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_payment_transactions_cust FOREIGN KEY (customer_id)
+        REFERENCES customers (customer_id) ON DELETE CASCADE,
+    CONSTRAINT uq_payment_transactions_receipt UNIQUE (organization_id, receipt_number),
+    CONSTRAINT chk_pt_total_positive CHECK (total_amount > 0),
+    CONSTRAINT chk_pt_allocated_non_negative CHECK (allocated_amount >= 0),
+    CONSTRAINT chk_pt_unallocated_non_negative CHECK (unallocated_amount >= 0),
+    CONSTRAINT chk_pt_status_valid CHECK (status IN ('Completed', 'Reversed', 'Cancelled'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_transactions_org ON payment_transactions (organization_id);
+CREATE INDEX IF NOT EXISTS idx_payment_transactions_cust ON payment_transactions (customer_id);
+CREATE INDEX IF NOT EXISTS idx_payment_transactions_date ON payment_transactions (payment_date DESC);
+CREATE INDEX IF NOT EXISTS idx_payment_transactions_receipt ON payment_transactions (receipt_number);
+
+-- ---------------------------------------------------------------------------
+-- payment_allocations (Invoice Distribution Breakdown)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS payment_allocations (
+    allocation_id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id          UUID NOT NULL,
+    payment_transaction_id   UUID NOT NULL,
+    invoice_id               UUID NOT NULL,
+    allocated_amount         NUMERIC(12, 2) NOT NULL,
+    previous_balance_due     NUMERIC(12, 2) NOT NULL,
+    new_balance_due          NUMERIC(12, 2) NOT NULL,
+    notes                    TEXT,
+    created_date             BIGINT NOT NULL,
+
+    CONSTRAINT fk_allocations_payment FOREIGN KEY (payment_transaction_id)
+        REFERENCES payment_transactions (payment_transaction_id) ON DELETE CASCADE,
+    CONSTRAINT fk_allocations_invoice FOREIGN KEY (invoice_id)
+        REFERENCES invoices (invoice_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_allocations_tx_invoice UNIQUE (payment_transaction_id, invoice_id),
+    CONSTRAINT chk_pa_allocated_positive CHECK (allocated_amount > 0),
+    CONSTRAINT chk_pa_prev_balance_non_neg CHECK (previous_balance_due >= 0),
+    CONSTRAINT chk_pa_new_balance_non_neg CHECK (new_balance_due >= 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_allocations_payment ON payment_allocations (payment_transaction_id);
+CREATE INDEX IF NOT EXISTS idx_allocations_invoice ON payment_allocations (invoice_id);
+CREATE INDEX IF NOT EXISTS idx_allocations_org ON payment_allocations (organization_id);
+
+ALTER TABLE invoices
+    ADD COLUMN IF NOT EXISTS exchange_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00;
+
+ALTER TABLE invoice_payments
+    ADD COLUMN IF NOT EXISTS payment_transaction_id UUID,
+    ADD COLUMN IF NOT EXISTS receipt_number VARCHAR(50),
+    ADD COLUMN IF NOT EXISTS is_reversed BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE INDEX IF NOT EXISTS idx_invoice_payments_tx ON invoice_payments (payment_transaction_id);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_invoice_payments_tx') THEN
+        ALTER TABLE invoice_payments
+            ADD CONSTRAINT fk_invoice_payments_tx FOREIGN KEY (payment_transaction_id)
+            REFERENCES payment_transactions (payment_transaction_id) ON DELETE SET NULL;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_pt_total_positive') THEN
+        ALTER TABLE payment_transactions ADD CONSTRAINT chk_pt_total_positive CHECK (total_amount > 0);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_pt_allocated_non_negative') THEN
+        ALTER TABLE payment_transactions ADD CONSTRAINT chk_pt_allocated_non_negative CHECK (allocated_amount >= 0);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_pt_unallocated_non_negative') THEN
+        ALTER TABLE payment_transactions ADD CONSTRAINT chk_pt_unallocated_non_negative CHECK (unallocated_amount >= 0);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_pt_status_valid') THEN
+        ALTER TABLE payment_transactions ADD CONSTRAINT chk_pt_status_valid CHECK (status IN ('Completed', 'Reversed', 'Cancelled'));
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'uq_allocations_tx_invoice') THEN
+        ALTER TABLE payment_allocations ADD CONSTRAINT uq_allocations_tx_invoice UNIQUE (payment_transaction_id, invoice_id);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_pa_allocated_positive') THEN
+        ALTER TABLE payment_allocations ADD CONSTRAINT chk_pa_allocated_positive CHECK (allocated_amount > 0);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_pa_prev_balance_non_neg') THEN
+        ALTER TABLE payment_allocations ADD CONSTRAINT chk_pa_prev_balance_non_neg CHECK (previous_balance_due >= 0);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_pa_new_balance_non_neg') THEN
+        ALTER TABLE payment_allocations ADD CONSTRAINT chk_pa_new_balance_non_neg CHECK (new_balance_due >= 0);
+    END IF;
+END $$;
 
 -- ---------------------------------------------------------------------------
 -- expenses (Operational Claims & Vouchers)

@@ -10,6 +10,20 @@ jobs:
   test-and-build:
     name: Build & Test
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: service_360
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d service_360"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
     env:
       NODE_ENV: test
       JWT_SECRET: ci-dummy-jwt-secret-must-be-at-least-16-chars-long
@@ -18,6 +32,7 @@ jobs:
       DATABASE_USER: postgres
       DATABASE_PASSWORD: postgres
       DATABASE_NAME: service_360
+      REQUIRE_DB: "true"
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -31,8 +46,15 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
+      - name: Initialize PostgreSQL Schema
+        run: |
+          node -e "const fs = require('fs'); const { Client } = require('pg'); (async () => { const c = new Client({ host: process.env.DATABASE_HOST, port: Number(process.env.DATABASE_PORT), user: process.env.DATABASE_USER, password: process.env.DATABASE_PASSWORD, database: process.env.DATABASE_NAME }); await c.connect(); await c.query(fs.readFileSync('POSTGRES_DB.sql', 'utf8')); await c.end(); })().catch((e) => { console.error(e); process.exit(1); });"
+
       - name: Generate Swagger & Build TypeScript
         run: npm run build
 
-      - name: Run Test Suite
+      - name: Run Unit Test Suite
         run: npm test
+
+      - name: Run Live PostgreSQL Integration Suite
+        run: npm run test:integration
