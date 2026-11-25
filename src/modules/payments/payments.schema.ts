@@ -1,8 +1,17 @@
 import { z } from 'zod';
 
+const twoDecimalNumber = (message: string) =>
+  z
+    .number()
+    .finite(message)
+    .positive(message)
+    .refine((val) => Math.abs(Math.round(val * 100) - val * 100) < 1e-6, {
+      message: 'Amount can have at most 2 decimal places',
+    });
+
 export const PaymentAllocationItemSchema = z.object({
   invoiceId: z.string().uuid('Invalid invoice ID format'),
-  amount: z.number().positive('Allocated amount must be positive'),
+  amount: twoDecimalNumber('Allocated amount must be positive'),
   notes: z.string().optional().nullable(),
 });
 
@@ -11,7 +20,8 @@ export const CollectPaymentSchema = z.object({
   paymentDate: z.union([z.number(), z.string()]).optional(),
   paymentMode: z.enum(['Cash', 'UPI', 'Bank Transfer', 'Cheque', 'Card', 'Online']).default('Cash'),
   transactionReference: z.string().optional().nullable(),
-  totalAmount: z.number().positive('Total amount must be greater than 0'),
+  totalAmount: twoDecimalNumber('Total amount must be greater than 0'),
+  allowUnallocatedAdvance: z.boolean().default(false),
   allocations: z.array(PaymentAllocationItemSchema).min(1, 'At least one invoice allocation is required'),
   nextPromisedDate: z.union([z.number(), z.string()]).optional().nullable(),
   collectedBy: z.string().optional().nullable(),
@@ -23,5 +33,10 @@ export const CollectPaymentSchema = z.object({
   notes: z.string().optional().nullable(),
 });
 
+export const ReversePaymentSchema = z.object({
+  reason: z.string().trim().min(3, 'Reversal reason must be at least 3 characters').max(500),
+});
+
 export type CollectPaymentInput = z.infer<typeof CollectPaymentSchema>;
 export type PaymentAllocationItemInput = z.infer<typeof PaymentAllocationItemSchema>;
+export type ReversePaymentInput = z.infer<typeof ReversePaymentSchema>;

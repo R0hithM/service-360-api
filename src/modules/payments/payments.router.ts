@@ -1,7 +1,7 @@
 import { Request, Response, Router } from 'express';
 import { dbConfig } from '../../config/db';
 import { Customer } from '../../models/entities/customer';
-import { CollectPaymentSchema } from './payments.schema';
+import { CollectPaymentSchema, ReversePaymentSchema } from './payments.schema';
 import { PaymentsService } from './payments.service';
 
 const router = Router();
@@ -21,18 +21,20 @@ function getUserId(res: Response): string | null {
 const isUuid = (val?: string | null): boolean =>
   Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
 
-async function resolveCustomerUuid(idOrCode: string): Promise<{ customerId: string; orgId?: string }> {
+async function resolveCustomerUuid(
+  idOrCode: string,
+  organizationId: string
+): Promise<{ customerId: string; orgId: string }> {
   try {
     const custRepo = dbConfig.getRepository(Customer);
-    if (isUuid(idOrCode)) {
-      const found = await custRepo.findOne({ where: { customerId: idOrCode } });
-      if (found) return { customerId: found.customerId, orgId: found.organizationId };
-      return { customerId: idOrCode };
+    const found = isUuid(idOrCode)
+      ? await custRepo.findOne({ where: { customerId: idOrCode, organizationId } })
+      : await custRepo.findOne({ where: { code: idOrCode, organizationId } });
+    if (found) {
+      return { customerId: found.customerId, orgId: found.organizationId };
     }
-    const found = await custRepo.findOne({ where: { code: idOrCode } });
-    if (found) return { customerId: found.customerId, orgId: found.organizationId };
   } catch {}
-  return { customerId: idOrCode };
+  return { customerId: idOrCode, orgId: organizationId };
 }
 
 /**
@@ -67,6 +69,38 @@ router.post('/collect', async (req: Request, res: Response) => {
 });
 
 /**
+ * POST /api/payments/:receiptNumberOrId/reverse
+ * Reverse a completed payment transaction and atomically revert invoice & due-payment balances.
+ */
+router.post('/:receiptNumberOrId/reverse', async (req: Request, res: Response) => {
+  try {
+    const orgId = getOrgId(res, req);
+    const userId = getUserId(res);
+    const { receiptNumberOrId } = req.params;
+
+    const parsed = ReversePaymentSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Validation failed',
+        errors: parsed.error.errors,
+      });
+      return;
+    }
+
+    const result = await PaymentsService.reversePayment(orgId, receiptNumberOrId, parsed.data.reason, userId);
+    res.json({
+      success: true,
+      message: 'Payment reversed and invoice balances restored successfully',
+      data: result,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(400).json({ success: false, message: msg });
+  }
+});
+
+/**
  * GET /api/payments/receipt/:receiptNumberOrId
  * Fetch full receipt details with allocation breakdown and customer details.
  */
@@ -90,16 +124,15 @@ router.get('/receipt/:receiptNumberOrId', async (req: Request, res: Response) =>
 
 /**
  * GET /api/payments/customer/:customerId/due-invoices
- * Fetch all invoice IDs that have due history (pending, partially paid, or cleared/received).
+ * Fetch all invoice IDs that have active or settled due history.
  */
 router.get('/customer/:customerId/due-invoices', async (req: Request, res: Response) => {
   try {
-    const tokenOrg = getOrgId(res, req);
+    const orgId = getOrgId(res, req);
     const { customerId: rawId } = req.params;
-    const resolved = await resolveCustomerUuid(rawId);
-    const effectiveOrgId = resolved.orgId || tokenOrg;
+    const resolved = await resolveCustomerUuid(rawId, orgId);
 
-    const invoiceIds = await PaymentsService.getCustomerDueInvoiceIds(resolved.customerId, effectiveOrgId);
+    const invoiceIds = await PaymentsService.getCustomerDueInvoiceIds(resolved.customerId, resolved.orgId);
     res.json({ success: true, data: invoiceIds, total: invoiceIds.length });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -113,12 +146,11 @@ router.get('/customer/:customerId/due-invoices', async (req: Request, res: Respo
  */
 router.get('/customer/:customerId/ledger', async (req: Request, res: Response) => {
   try {
-    const tokenOrg = getOrgId(res, req);
+    const orgId = getOrgId(res, req);
     const { customerId: rawId } = req.params;
-    const resolved = await resolveCustomerUuid(rawId);
-    const effectiveOrgId = resolved.orgId || tokenOrg;
+    const resolved = await resolveCustomerUuid(rawId, orgId);
 
-    const ledger = await PaymentsService.getCustomerLedger(resolved.customerId, effectiveOrgId);
+    const ledger = await PaymentsService.getCustomerLedger(resolved.customerId, resolved.orgId);
     res.json({ success: true, data: ledger });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -132,12 +164,11 @@ router.get('/customer/:customerId/ledger', async (req: Request, res: Response) =
  */
 router.get('/customer/:customerId', async (req: Request, res: Response) => {
   try {
-    const tokenOrg = getOrgId(res, req);
+    const orgId = getOrgId(res, req);
     const { customerId: rawId } = req.params;
-    const resolved = await resolveCustomerUuid(rawId);
-    const effectiveOrgId = resolved.orgId || tokenOrg;
+    const resolved = await resolveCustomerUuid(rawId, orgId);
 
-    const payments = await PaymentsService.getCustomerPayments(resolved.customerId, effectiveOrgId);
+    const payments = await PaymentsService.getCustomerPayments(resolved.customerId, resolved.orgId);
     res.json({ success: true, data: payments, total: payments.length });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);

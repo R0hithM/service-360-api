@@ -36,6 +36,9 @@ export class InvoicePayment {
   @Column({ type: 'varchar', length: 50, name: 'receipt_number', nullable: true })
   receiptNumber!: string | null;
 
+  @Column({ type: 'boolean', name: 'is_reversed', default: false })
+  isReversed!: boolean;
+
   @Column({ type: 'text', nullable: true })
   notes!: string | null;
 

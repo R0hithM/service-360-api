@@ -1,7 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { CollectPaymentSchema } from './payments.schema';
+import { CollectPaymentSchema, ReversePaymentSchema } from './payments.schema';
 import { PaymentsService } from './payments.service';
+import { fromPaise, sumPaise, toPaise } from '../../utils/currency';
 
 describe('Payments Module - Unit Tests', () => {
   const validCustUuid = '11111111-1111-4111-8111-111111111111';
@@ -142,6 +143,48 @@ describe('Payments Module - Unit Tests', () => {
 
       const dueInvoiceIds = await PaymentsService.getCustomerDueInvoiceIds('non-uuid-customer');
       assert.deepEqual(dueInvoiceIds, []);
+    });
+  });
+
+  describe('Integer Minor-Unit (Paise) Currency Arithmetic', () => {
+    it('should eliminate IEEE-754 floating-point drift on decimal additions and subtractions', () => {
+      assert.equal(fromPaise(toPaise(0.1) + toPaise(0.2)), 0.3);
+      assert.equal(fromPaise(toPaise(1500.1) - toPaise(500.05)), 1000.05);
+      assert.equal(sumPaise([333.33, 333.33, 333.34]), 100000);
+      assert.equal(fromPaise(sumPaise([333.33, 333.33, 333.34])), 1000);
+    });
+
+    it('should reject non-finite monetary values', () => {
+      assert.throws(() => toPaise(Number.NaN), /Invalid monetary amount/);
+      assert.throws(() => toPaise(Number.POSITIVE_INFINITY), /Invalid monetary amount/);
+    });
+  });
+
+  describe('Advance Policy & Reversal Schema Validation', () => {
+    it('should default allowUnallocatedAdvance to false and reject >2 decimal precision', () => {
+      const valid = CollectPaymentSchema.safeParse({
+        customerId: validCustUuid,
+        paymentMode: 'Cash',
+        totalAmount: 1000.5,
+        allocations: [{ invoiceId: validInvUuid1, amount: 1000.5 }],
+      });
+      assert.equal(valid.success, true);
+      if (valid.success) {
+        assert.equal(valid.data.allowUnallocatedAdvance, false);
+      }
+
+      const invalidPrecision = CollectPaymentSchema.safeParse({
+        customerId: validCustUuid,
+        paymentMode: 'Cash',
+        totalAmount: 1000.555,
+        allocations: [{ invoiceId: validInvUuid1, amount: 1000.55 }],
+      });
+      assert.equal(invalidPrecision.success, false);
+    });
+
+    it('should enforce minimum reversal reason length in ReversePaymentSchema', () => {
+      assert.equal(ReversePaymentSchema.safeParse({ reason: 'ok' }).success, false);
+      assert.equal(ReversePaymentSchema.safeParse({ reason: 'Cheque bounced by bank' }).success, true);
     });
   });
 });

@@ -3376,6 +3376,7 @@ CREATE TABLE IF NOT EXISTS invoice_payments (
     reference_no            VARCHAR(100),
     payment_transaction_id  UUID,
     receipt_number          VARCHAR(50),
+    is_reversed             BOOLEAN NOT NULL DEFAULT FALSE,
     notes                   TEXT,
     created_date            BIGINT NOT NULL,
     updated_date            BIGINT NOT NULL,
@@ -3471,7 +3472,11 @@ CREATE TABLE IF NOT EXISTS payment_transactions (
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT fk_payment_transactions_cust FOREIGN KEY (customer_id)
         REFERENCES customers (customer_id) ON DELETE CASCADE,
-    CONSTRAINT uq_payment_transactions_receipt UNIQUE (organization_id, receipt_number)
+    CONSTRAINT uq_payment_transactions_receipt UNIQUE (organization_id, receipt_number),
+    CONSTRAINT chk_pt_total_positive CHECK (total_amount > 0),
+    CONSTRAINT chk_pt_allocated_non_negative CHECK (allocated_amount >= 0),
+    CONSTRAINT chk_pt_unallocated_non_negative CHECK (unallocated_amount >= 0),
+    CONSTRAINT chk_pt_status_valid CHECK (status IN ('Completed', 'Reversed', 'Cancelled'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_payment_transactions_org ON payment_transactions (organization_id);
@@ -3496,7 +3501,11 @@ CREATE TABLE IF NOT EXISTS payment_allocations (
     CONSTRAINT fk_allocations_payment FOREIGN KEY (payment_transaction_id)
         REFERENCES payment_transactions (payment_transaction_id) ON DELETE CASCADE,
     CONSTRAINT fk_allocations_invoice FOREIGN KEY (invoice_id)
-        REFERENCES invoices (invoice_id) ON DELETE RESTRICT
+        REFERENCES invoices (invoice_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_allocations_tx_invoice UNIQUE (payment_transaction_id, invoice_id),
+    CONSTRAINT chk_pa_allocated_positive CHECK (allocated_amount > 0),
+    CONSTRAINT chk_pa_prev_balance_non_neg CHECK (previous_balance_due >= 0),
+    CONSTRAINT chk_pa_new_balance_non_neg CHECK (new_balance_due >= 0)
 );
 
 CREATE INDEX IF NOT EXISTS idx_allocations_payment ON payment_allocations (payment_transaction_id);
@@ -3508,9 +3517,43 @@ ALTER TABLE invoices
 
 ALTER TABLE invoice_payments
     ADD COLUMN IF NOT EXISTS payment_transaction_id UUID,
-    ADD COLUMN IF NOT EXISTS receipt_number VARCHAR(50);
+    ADD COLUMN IF NOT EXISTS receipt_number VARCHAR(50),
+    ADD COLUMN IF NOT EXISTS is_reversed BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_invoice_payments_tx ON invoice_payments (payment_transaction_id);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_invoice_payments_tx') THEN
+        ALTER TABLE invoice_payments
+            ADD CONSTRAINT fk_invoice_payments_tx FOREIGN KEY (payment_transaction_id)
+            REFERENCES payment_transactions (payment_transaction_id) ON DELETE SET NULL;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_pt_total_positive') THEN
+        ALTER TABLE payment_transactions ADD CONSTRAINT chk_pt_total_positive CHECK (total_amount > 0);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_pt_allocated_non_negative') THEN
+        ALTER TABLE payment_transactions ADD CONSTRAINT chk_pt_allocated_non_negative CHECK (allocated_amount >= 0);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_pt_unallocated_non_negative') THEN
+        ALTER TABLE payment_transactions ADD CONSTRAINT chk_pt_unallocated_non_negative CHECK (unallocated_amount >= 0);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_pt_status_valid') THEN
+        ALTER TABLE payment_transactions ADD CONSTRAINT chk_pt_status_valid CHECK (status IN ('Completed', 'Reversed', 'Cancelled'));
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'uq_allocations_tx_invoice') THEN
+        ALTER TABLE payment_allocations ADD CONSTRAINT uq_allocations_tx_invoice UNIQUE (payment_transaction_id, invoice_id);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_pa_allocated_positive') THEN
+        ALTER TABLE payment_allocations ADD CONSTRAINT chk_pa_allocated_positive CHECK (allocated_amount > 0);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_pa_prev_balance_non_neg') THEN
+        ALTER TABLE payment_allocations ADD CONSTRAINT chk_pa_prev_balance_non_neg CHECK (previous_balance_due >= 0);
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_pa_new_balance_non_neg') THEN
+        ALTER TABLE payment_allocations ADD CONSTRAINT chk_pa_new_balance_non_neg CHECK (new_balance_due >= 0);
+    END IF;
+END $$;
 
 -- ---------------------------------------------------------------------------
 -- expenses (Operational Claims & Vouchers)
