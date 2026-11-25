@@ -3081,7 +3081,7 @@ BEGIN
     PERFORM fn_upsert_org_code_sequence(p_organization_id, 'purchase_orders', 'PO');
     PERFORM fn_upsert_org_code_sequence(p_organization_id, 'sales_orders', 'INV');
     PERFORM fn_upsert_org_code_sequence(p_organization_id, 'sales_returns', 'SRTN');
-    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'stock_adjustments', 'SA');
+    PERFORM fn_upsert_org_code_sequence(p_organization_id, 'stock_adjustments', 'SA', 'adjustment_number');
 END;
 $$;
 
@@ -3129,7 +3129,7 @@ BEGIN
         PERFORM fn_upsert_org_code_sequence(r.organization_id, 'purchase_orders', 'PO');
         PERFORM fn_upsert_org_code_sequence(r.organization_id, 'sales_orders', 'INV');
         PERFORM fn_upsert_org_code_sequence(r.organization_id, 'sales_returns', 'SRTN');
-        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'stock_adjustments', 'SA');
+        PERFORM fn_upsert_org_code_sequence(r.organization_id, 'stock_adjustments', 'SA', 'adjustment_number');
     END LOOP;
 END $$;
 
