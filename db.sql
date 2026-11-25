@@ -1670,7 +1670,11 @@ CREATE TABLE IF NOT EXISTS customers (
     organization_id      UUID NOT NULL,
     code                 VARCHAR(50)   NOT NULL,
     name                 TEXT          NOT NULL,
+    customer_segment     VARCHAR(10)   DEFAULT 'B2C',
+    trade_name           TEXT,
     contact_person       TEXT,
+    designation          TEXT,
+    pan                  VARCHAR(10),
     customer_type_id     UUID,
     customer_category_id UUID,
     customer_tag_id      UUID,
@@ -1693,6 +1697,7 @@ CREATE TABLE IF NOT EXISTS customers (
     city                 TEXT,
     map_link             TEXT,
     address              TEXT,
+    site_address         TEXT,
     status               TEXT          NOT NULL DEFAULT 'Active',
     source_lead_id       UUID,
     total_spent          NUMERIC(12,2) NOT NULL DEFAULT 0,
@@ -1744,6 +1749,11 @@ CREATE INDEX IF NOT EXISTS idx_customers_org_phone    ON customers (organization
 CREATE INDEX IF NOT EXISTS idx_customers_org_zone     ON customers (organization_id, zone_id) WHERE is_deleted = FALSE;
 CREATE INDEX IF NOT EXISTS idx_customers_org_source   ON customers (organization_id, customer_source_id) WHERE is_deleted = FALSE;
 ALTER TABLE customers ADD COLUMN IF NOT EXISTS is_guest BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS customer_segment VARCHAR(10) DEFAULT 'B2C';
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS trade_name TEXT;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS designation TEXT;
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS pan VARCHAR(10);
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS site_address TEXT;
 CREATE INDEX IF NOT EXISTS idx_customers_is_guest ON customers (organization_id, is_guest);
 CREATE INDEX IF NOT EXISTS idx_customers_source_lead  ON customers (source_lead_id) WHERE source_lead_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_customers_name_trgm    ON customers USING gin (name gin_trgm_ops);
@@ -2009,6 +2019,47 @@ CREATE TRIGGER trg_staff_members_ts BEFORE INSERT OR UPDATE ON staff_members
 -- payment_date and all audit timestamps are unix epoch seconds stored as
 -- BIGINT. List views hide rows where is_deleted is TRUE. No seed rows.
 -- ===========================================================================
+
+-- ---------------------------------------------------------------------------
+-- order_requests  (supplier order requests prior to purchase orders)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS order_requests (
+    order_request_id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id            UUID         NOT NULL,
+    request_no                 VARCHAR(50)  NOT NULL,
+    code                       VARCHAR(50)  NOT NULL,
+    supplier_id                UUID,
+    supplier_name              VARCHAR(255) NOT NULL,
+    supplier_type              VARCHAR(50)  NOT NULL DEFAULT 'Registered Supplier',
+    supplier_phone             VARCHAR(30),
+    guest_phone                VARCHAR(30),
+    order_date                 VARCHAR(30)  NOT NULL,
+    expected_delivery_date     VARCHAR(30)  NOT NULL,
+    items                      JSONB        NOT NULL DEFAULT '[]'::jsonb,
+    total_items                INTEGER      NOT NULL DEFAULT 0,
+    total_quantity             INTEGER      NOT NULL DEFAULT 0,
+    notes                      TEXT,
+    status                     VARCHAR(50)  NOT NULL DEFAULT 'Pending',
+    converted_purchase_order_id UUID,
+    created_by                 UUID,
+    created_date               BIGINT       NOT NULL,
+    updated_date               BIGINT       NOT NULL,
+    CONSTRAINT fk_order_requests_org FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_order_requests_supplier FOREIGN KEY (supplier_id)
+        REFERENCES suppliers (supplier_id) ON DELETE SET NULL,
+    CONSTRAINT fk_order_requests_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT uq_order_requests_org_id   UNIQUE (organization_id, order_request_id),
+    CONSTRAINT uq_order_requests_org_no   UNIQUE (organization_id, request_no),
+    CONSTRAINT uq_order_requests_org_code UNIQUE (organization_id, code)
+);
+CREATE INDEX IF NOT EXISTS idx_order_requests_org_id       ON order_requests (organization_id);
+CREATE INDEX IF NOT EXISTS idx_order_requests_created_date ON order_requests (organization_id, created_date DESC);
+CREATE INDEX IF NOT EXISTS idx_order_requests_order_date   ON order_requests (organization_id, order_date DESC);
+CREATE INDEX IF NOT EXISTS idx_order_requests_status       ON order_requests (organization_id, status);
+CREATE INDEX IF NOT EXISTS idx_order_requests_supplier     ON order_requests (organization_id, supplier_id) WHERE supplier_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_order_requests_search       ON order_requests (organization_id, request_no, supplier_name);
 
 -- ---------------------------------------------------------------------------
 -- purchase_orders  (one row per supplier purchase order)

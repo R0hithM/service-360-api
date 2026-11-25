@@ -443,6 +443,12 @@ export async function initializeDatabase(): Promise<DataSource> {
 
       ALTER TABLE invoices ADD COLUMN IF NOT EXISTS exchange_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00;
 
+      ALTER TABLE customers ADD COLUMN IF NOT EXISTS customer_segment VARCHAR(10) DEFAULT 'B2C';
+      ALTER TABLE customers ADD COLUMN IF NOT EXISTS trade_name TEXT;
+      ALTER TABLE customers ADD COLUMN IF NOT EXISTS designation TEXT;
+      ALTER TABLE customers ADD COLUMN IF NOT EXISTS pan VARCHAR(10);
+      ALTER TABLE customers ADD COLUMN IF NOT EXISTS site_address TEXT;
+
       CREATE TABLE IF NOT EXISTS payment_transactions (
           payment_transaction_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           organization_id        UUID NOT NULL,
