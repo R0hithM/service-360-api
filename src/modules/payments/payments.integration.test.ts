@@ -48,6 +48,9 @@ describe('Payments Module - Live PostgreSQL Integration Tests', () => {
       isDbConnected = dbConfig.isInitialized;
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
+      if (process.env.REQUIRE_DB === 'true') {
+        throw new Error(`[Payments Integration Test] Database required (REQUIRE_DB=true) but unavailable: ${msg}`);
+      }
       console.warn('[Payments Integration Test] Database unavailable, skipping:', msg);
       return;
     }
