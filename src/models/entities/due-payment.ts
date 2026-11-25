@@ -18,8 +18,8 @@ export class DuePayment {
   @Column({ type: 'uuid', name: 'invoice_id', unique: true })
   invoiceId!: string;
 
-  @Column({ type: 'uuid', name: 'customer_id' })
-  customerId!: string;
+  @Column({ type: 'uuid', name: 'customer_id', nullable: true })
+  customerId!: string | null;
 
   @Column({ type: 'varchar', length: 255, name: 'customer_name' })
   customerName!: string;

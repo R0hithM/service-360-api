@@ -441,7 +441,57 @@ export async function initializeDatabase(): Promise<DataSource> {
       CREATE INDEX IF NOT EXISTS idx_sst_staff_date ON staff_spare_transfers (organization_id, staff_member_id, transfer_date DESC);
       CREATE INDEX IF NOT EXISTS idx_sst_spare_date ON staff_spare_transfers (organization_id, spare_part_id, transfer_date DESC);
 
-      ALTER TABLE invoices ADD COLUMN IF NOT EXISTS exchange_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00;
+      CREATE TABLE IF NOT EXISTS due_payments (
+          due_payment_id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          organization_id          UUID NOT NULL,
+          invoice_id               UUID NOT NULL UNIQUE,
+          customer_id              UUID,
+          customer_name            VARCHAR(255) NOT NULL,
+          customer_phone           VARCHAR(50),
+          invoice_category         VARCHAR(50) NOT NULL,
+          original_amount          NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+          paid_amount              NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+          outstanding_amount       NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+          due_date                 BIGINT,
+          status                   VARCHAR(50) NOT NULL DEFAULT 'Pending',
+          reminder_count           INT NOT NULL DEFAULT 0,
+          last_reminder_date       BIGINT,
+          notes                    TEXT,
+          is_deleted               BOOLEAN NOT NULL DEFAULT FALSE,
+          created_date             BIGINT NOT NULL,
+          updated_date             BIGINT NOT NULL,
+          created_by               UUID,
+          updated_by               UUID,
+          CONSTRAINT fk_due_payments_org FOREIGN KEY (organization_id)
+              REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+          CONSTRAINT fk_due_payments_invoice FOREIGN KEY (invoice_id)
+              REFERENCES invoices (invoice_id) ON DELETE CASCADE,
+          CONSTRAINT fk_due_payments_customer FOREIGN KEY (customer_id)
+              REFERENCES customers (customer_id) ON DELETE SET NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_due_payments_org ON due_payments (organization_id);
+      CREATE INDEX IF NOT EXISTS idx_due_payments_cust ON due_payments (customer_id);
+      CREATE INDEX IF NOT EXISTS idx_due_payments_category ON due_payments (invoice_category);
+      CREATE INDEX IF NOT EXISTS idx_due_payments_status ON due_payments (status);
+      CREATE INDEX IF NOT EXISTS idx_due_payments_due_date ON due_payments (due_date);
+
+      DO $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'invoices') THEN
+          ALTER TABLE invoices ADD COLUMN IF NOT EXISTS exchange_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00;
+          ALTER TABLE invoices ALTER COLUMN customer_id DROP NOT NULL;
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'due_payments') THEN
+          ALTER TABLE due_payments ALTER COLUMN customer_id DROP NOT NULL;
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'invoice_payments') THEN
+          ALTER TABLE invoice_payments ALTER COLUMN customer_id DROP NOT NULL;
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'payment_transactions') THEN
+          ALTER TABLE payment_transactions ALTER COLUMN customer_id DROP NOT NULL;
+        END IF;
+      END $$;
 
       ALTER TABLE customers ADD COLUMN IF NOT EXISTS customer_segment VARCHAR(10) DEFAULT 'B2C';
       ALTER TABLE customers ADD COLUMN IF NOT EXISTS trade_name TEXT;
@@ -453,7 +503,7 @@ export async function initializeDatabase(): Promise<DataSource> {
           payment_transaction_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           organization_id        UUID NOT NULL,
           receipt_number         VARCHAR(50) NOT NULL,
-          customer_id            UUID NOT NULL,
+          customer_id            UUID,
           customer_name          VARCHAR(255) NOT NULL,
           customer_phone         VARCHAR(50),
           payment_date           BIGINT NOT NULL,
@@ -482,7 +532,7 @@ export async function initializeDatabase(): Promise<DataSource> {
           CONSTRAINT fk_payment_transactions_org FOREIGN KEY (organization_id)
               REFERENCES organizations (organization_id) ON DELETE RESTRICT,
           CONSTRAINT fk_payment_transactions_cust FOREIGN KEY (customer_id)
-              REFERENCES customers (customer_id) ON DELETE CASCADE,
+              REFERENCES customers (customer_id) ON DELETE SET NULL,
           CONSTRAINT uq_payment_transactions_receipt UNIQUE (organization_id, receipt_number),
           CONSTRAINT chk_pt_total_positive CHECK (total_amount > 0),
           CONSTRAINT chk_pt_allocated_non_negative CHECK (allocated_amount >= 0),
@@ -554,6 +604,59 @@ export async function initializeDatabase(): Promise<DataSource> {
         END IF;
         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'chk_pa_new_balance_non_neg') THEN
           ALTER TABLE payment_allocations ADD CONSTRAINT chk_pa_new_balance_non_neg CHECK (new_balance_due >= 0);
+        END IF;
+      END $$;
+
+      DO $$
+      DECLARE
+        r RECORD;
+      BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'payment_transactions') THEN
+          FOR r IN (
+            SELECT conname FROM pg_constraint 
+            WHERE conrelid = 'payment_transactions'::regclass AND contype = 'f' AND confrelid = 'customers'::regclass
+          ) LOOP
+            EXECUTE 'ALTER TABLE payment_transactions DROP CONSTRAINT ' || quote_ident(r.conname);
+          END LOOP;
+          ALTER TABLE payment_transactions
+            ADD CONSTRAINT fk_payment_transactions_customer
+            FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
+        END IF;
+
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'invoices') THEN
+          FOR r IN (
+            SELECT conname FROM pg_constraint 
+            WHERE conrelid = 'invoices'::regclass AND contype = 'f' AND confrelid = 'customers'::regclass
+          ) LOOP
+            EXECUTE 'ALTER TABLE invoices DROP CONSTRAINT ' || quote_ident(r.conname);
+          END LOOP;
+          ALTER TABLE invoices
+            ADD CONSTRAINT fk_invoices_customer
+            FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
+        END IF;
+
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'invoice_payments') THEN
+          FOR r IN (
+            SELECT conname FROM pg_constraint 
+            WHERE conrelid = 'invoice_payments'::regclass AND contype = 'f' AND confrelid = 'customers'::regclass
+          ) LOOP
+            EXECUTE 'ALTER TABLE invoice_payments DROP CONSTRAINT ' || quote_ident(r.conname);
+          END LOOP;
+          ALTER TABLE invoice_payments
+            ADD CONSTRAINT fk_invoice_payments_customer
+            FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
+        END IF;
+
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'due_payments') THEN
+          FOR r IN (
+            SELECT conname FROM pg_constraint 
+            WHERE conrelid = 'due_payments'::regclass AND contype = 'f' AND confrelid = 'customers'::regclass
+          ) LOOP
+            EXECUTE 'ALTER TABLE due_payments DROP CONSTRAINT ' || quote_ident(r.conname);
+          END LOOP;
+          ALTER TABLE due_payments
+            ADD CONSTRAINT fk_due_payments_customer
+            FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
         END IF;
       END $$;
     `);

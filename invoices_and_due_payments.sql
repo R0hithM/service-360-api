@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS invoices (
     invoice_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id         UUID NOT NULL,
     invoice_number          VARCHAR(100) NOT NULL,
-    customer_id             UUID NOT NULL,
+    customer_id             UUID,
     customer_name           VARCHAR(255) NOT NULL,
     customer_phone          VARCHAR(50),
     customer_email          VARCHAR(255),
@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS invoices (
     CONSTRAINT fk_invoices_org FOREIGN KEY (organization_id)
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT fk_invoices_customer FOREIGN KEY (customer_id)
-        REFERENCES customers (customer_id) ON DELETE CASCADE,
+        REFERENCES customers (customer_id) ON DELETE SET NULL,
     CONSTRAINT uq_invoices_org_invoice_number UNIQUE (organization_id, invoice_number)
 );
 
@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS invoice_payments (
     payment_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id         UUID NOT NULL,
     invoice_id              UUID NOT NULL,
-    customer_id             UUID NOT NULL,
+    customer_id             UUID,
     payment_mode            VARCHAR(50) NOT NULL DEFAULT 'Cash',         -- 'Cash', 'UPI', 'Bank Transfer', 'Credit Card', 'Cheque'
     amount                  NUMERIC(12, 2) NOT NULL,
     payment_date            BIGINT NOT NULL,                             -- Unix Epoch seconds
@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS invoice_payments (
     CONSTRAINT fk_invoice_payments_invoice FOREIGN KEY (invoice_id)
         REFERENCES invoices (invoice_id) ON DELETE CASCADE,
     CONSTRAINT fk_invoice_payments_customer FOREIGN KEY (customer_id)
-        REFERENCES customers (customer_id) ON DELETE CASCADE
+        REFERENCES customers (customer_id) ON DELETE SET NULL
 );
 
 -- ---------------------------------------------------------------------------
@@ -105,7 +105,11 @@ CREATE INDEX IF NOT EXISTS idx_invoice_payments_date ON invoice_payments (paymen
 -- ---------------------------------------------------------------------------
 -- Migration snippet for existing tables (idempotent ALTERs)
 -- ---------------------------------------------------------------------------
+ALTER TABLE invoices ALTER COLUMN customer_id DROP NOT NULL;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS exchange_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00;
+ALTER TABLE due_payments ALTER COLUMN customer_id DROP NOT NULL;
+ALTER TABLE payment_transactions ALTER COLUMN customer_id DROP NOT NULL;
+ALTER TABLE invoice_payments ALTER COLUMN customer_id DROP NOT NULL;
 ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS customer_id UUID;
 ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS reference_no VARCHAR(100);
 ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS payment_transaction_id UUID;
@@ -120,7 +124,7 @@ CREATE TABLE IF NOT EXISTS payment_transactions (
     payment_transaction_id   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id          UUID NOT NULL,
     receipt_number           VARCHAR(50) NOT NULL,
-    customer_id              UUID NOT NULL,
+    customer_id              UUID,
     customer_name            VARCHAR(255) NOT NULL,
     customer_phone           VARCHAR(50),
     payment_date             BIGINT NOT NULL,
@@ -150,7 +154,7 @@ CREATE TABLE IF NOT EXISTS payment_transactions (
     CONSTRAINT fk_payment_transactions_org FOREIGN KEY (organization_id)
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT fk_payment_transactions_cust FOREIGN KEY (customer_id)
-        REFERENCES customers (customer_id) ON DELETE CASCADE,
+        REFERENCES customers (customer_id) ON DELETE SET NULL,
     CONSTRAINT uq_payment_transactions_receipt UNIQUE (organization_id, receipt_number),
     CONSTRAINT chk_pt_total_positive CHECK (total_amount > 0),
     CONSTRAINT chk_pt_allocated_non_negative CHECK (allocated_amount >= 0),

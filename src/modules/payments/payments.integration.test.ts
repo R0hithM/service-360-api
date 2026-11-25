@@ -1,5 +1,6 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { dbConfig, initializeDatabase } from '../../config/db';
 import { PaymentsService } from './payments.service';
 import { Organization } from '../../models/entities/organization';
@@ -463,5 +464,717 @@ describe('Payments Module - Live PostgreSQL Integration Tests', () => {
 
     const receipts = [resA.receiptNumber, resB.receiptNumber].sort();
     assert.deepEqual(receipts, ['REC-10001', 'REC-10002']);
+  });
+
+  it('should track walk-in spare-part due invoices (customerId = null) without creating customers rows and support multi-invoice collection & ledger', async (t) => {
+    if (!isDbConnected) return t.skip('DB unavailable');
+
+    const now = unixSeconds();
+    const invRepo = dbConfig.getRepository(Invoice);
+    const dueRepo = dbConfig.getRepository(DuePayment);
+    const walkInInv1Id = randomUUID();
+    const walkInInv2Id = randomUUID();
+
+    await invRepo.save([
+      invRepo.create({
+        invoiceId: walkInInv1Id,
+        organizationId: org3Id,
+        invoiceNumber: 'INV-WALKIN-1',
+        customerId: null,
+        customerName: 'Walk-in Ramesh',
+        customerPhone: '9888877771',
+        customerAddress: 'Indiranagar Walk-in',
+        invoiceCategory: 'Spare Part Sale',
+        sourceType: 'sales_order',
+        invoiceDate: now - 200,
+        dueDate: now + 86400,
+        subtotal: 600,
+        grandTotal: 600,
+        amountPaid: 0,
+        balanceDue: 600,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now - 200,
+        updatedDate: now - 200,
+      }),
+      invRepo.create({
+        invoiceId: walkInInv2Id,
+        organizationId: org3Id,
+        invoiceNumber: 'INV-WALKIN-2',
+        customerId: null,
+        customerName: 'Walk-in Ramesh',
+        customerPhone: '+91 9888877771',
+        invoiceCategory: 'Product Sale',
+        sourceType: 'sales_order',
+        invoiceDate: now - 100,
+        dueDate: now + 172800,
+        subtotal: 400,
+        grandTotal: 400,
+        amountPaid: 0,
+        balanceDue: 400,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now - 100,
+        updatedDate: now - 100,
+      }),
+    ]);
+
+    await dueRepo.save([
+      dueRepo.create({
+        organizationId: org3Id,
+        invoiceId: walkInInv1Id,
+        customerId: null,
+        customerName: 'Walk-in Ramesh',
+        customerPhone: '9888877771',
+        invoiceCategory: 'Spare Part Sale',
+        originalAmount: 600,
+        paidAmount: 0,
+        outstandingAmount: 600,
+        dueDate: now + 86400,
+        status: 'Pending',
+        notes: 'Will clear spare balance on Friday',
+        isDeleted: false,
+        createdDate: now - 200,
+        updatedDate: now - 200,
+      }),
+      dueRepo.create({
+        organizationId: org3Id,
+        invoiceId: walkInInv2Id,
+        customerId: null,
+        customerName: 'Walk-in Ramesh',
+        customerPhone: '+91 9888877771',
+        invoiceCategory: 'Product Sale',
+        originalAmount: 400,
+        paidAmount: 0,
+        outstandingAmount: 400,
+        dueDate: now + 172800,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now - 100,
+        updatedDate: now - 100,
+      }),
+    ]);
+
+    const customersBefore = await dbConfig.getRepository(Customer).count({ where: { organizationId: org3Id } });
+    assert.equal(customersBefore, 2); // Only custA & custB, zero walk-in customers inserted
+
+    const dueList = await PaymentsService.getDueCustomersSummary(org3Id);
+    const walkInEntry = dueList.find((d) => d.customerType === 'walkin');
+    assert.ok(walkInEntry, 'Walk-in buyer must appear in Due Customers Summary');
+    assert.equal(walkInEntry.customerId, null);
+    assert.equal(walkInEntry.activeDueInvoicesCount, 2);
+    assert.equal(walkInEntry.totalDueAmount, 1000);
+    // Newest invoice must appear first in invoice breakdown
+    assert.equal(walkInEntry.invoices[0]?.invoiceNumber, 'INV-WALKIN-2');
+    assert.equal(walkInEntry.invoices[1]?.invoiceNumber, 'INV-WALKIN-1');
+    assert.equal(walkInEntry.invoices[1]?.dueNote, 'Will clear spare balance on Friday');
+    assert.equal(walkInEntry.invoices[0]?.dueNote, null);
+    // Top-level summary accounts must be sorted newest createdDate first
+    for (let i = 1; i < dueList.length; i += 1) {
+      assert.ok(
+        dueList[i - 1].latestCreatedDate >= dueList[i].latestCreatedDate,
+        'Due accounts must be ordered newest createdDate first'
+      );
+    }
+
+    // Clear 800 across both walk-in invoices (600 full + 200 partial)
+    const payRes = await PaymentsService.collectPayment(
+      org3Id,
+      {
+        customerId: walkInEntry.customerKey,
+        paymentMode: 'UPI',
+        totalAmount: 800,
+        allowUnallocatedAdvance: false,
+        allocations: [
+          { invoiceId: walkInInv1Id, amount: 600 },
+          { invoiceId: walkInInv2Id, amount: 200 },
+        ],
+        nextPromisedDate: now + 604800,
+      },
+      null
+    );
+    assert.equal(payRes.receiptNumber, 'REC-10003');
+    assert.equal(payRes.paymentTransaction.customerId, null);
+
+    const receipt = await PaymentsService.getReceipt(org3Id, 'REC-10003');
+    assert.equal(receipt?.customer?.code, 'WALK-IN');
+    assert.equal(receipt?.allocations.length, 2);
+
+    const walkInLedger = await PaymentsService.getCustomerLedger(walkInEntry.customerKey, org3Id);
+    assert.equal(walkInLedger.summary.totalInvoiced, 1000);
+    assert.equal(walkInLedger.summary.totalPaid, 800);
+    assert.equal(walkInLedger.summary.currentOutstanding, 200);
+
+    const dueListAfter = await PaymentsService.getDueCustomersSummary(org3Id);
+    const walkInAfter = dueListAfter.find((d) => d.customerKey === walkInEntry.customerKey);
+    assert.equal(walkInAfter?.activeDueInvoicesCount, 1);
+    assert.equal(walkInAfter?.clearedDueInvoicesCount, 1);
+    assert.equal(walkInAfter?.totalDueAmount, 200);
+  });
+
+  it('should set invoice_payments.customer_id and payment_transactions.customer_id to NULL on customer deletion (ON DELETE SET NULL)', async (t) => {
+    if (!isDbConnected) return t.skip('DB unavailable');
+
+    const now = unixSeconds();
+    const testCustId = randomUUID();
+    const testInvId = randomUUID();
+
+    const custRepo = dbConfig.getRepository(Customer);
+    await custRepo.save(
+      custRepo.create({
+        customerId: testCustId,
+        organizationId: org1Id,
+        code: `CUS-DEL-${Date.now()}`,
+        name: 'Deletion Test Customer',
+        phone: '9811122233',
+        status: 'Active',
+        isGuest: false,
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      })
+    );
+
+    const invRepo = dbConfig.getRepository(Invoice);
+    await invRepo.save(
+      invRepo.create({
+        invoiceId: testInvId,
+        organizationId: org1Id,
+        invoiceNumber: `INV-DEL-${Date.now()}`,
+        customerId: testCustId,
+        customerName: 'Deletion Test Customer',
+        customerPhone: '9811122233',
+        invoiceCategory: 'Product Sale',
+        sourceType: 'sales_order',
+        invoiceDate: now,
+        dueDate: now + 86400,
+        subtotal: 500,
+        grandTotal: 500,
+        amountPaid: 0,
+        balanceDue: 500,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      })
+    );
+
+    const collectRes = await PaymentsService.collectPayment(
+      org1Id,
+      {
+        customerId: testCustId,
+        paymentMode: 'Cash',
+        totalAmount: 500,
+        allowUnallocatedAdvance: false,
+        allocations: [{ invoiceId: testInvId, amount: 500 }],
+      },
+      null
+    );
+
+    assert.ok(collectRes.receiptNumber);
+    const txId = collectRes.paymentTransaction.paymentTransactionId;
+
+    // Verify initial linkage
+    const txBefore = await dbConfig.getRepository(PaymentTransaction).findOne({ where: { paymentTransactionId: txId } });
+    assert.equal(txBefore?.customerId, testCustId);
+
+    const ipBefore = await dbConfig.getRepository(InvoicePayment).findOne({ where: { paymentTransactionId: txId } });
+    assert.equal(ipBefore?.customerId, testCustId);
+
+    // Delete customer directly from PostgreSQL
+    await dbConfig.query(`DELETE FROM customers WHERE customer_id = $1`, [testCustId]);
+
+    // Verify customer is deleted
+    const custAfter = await dbConfig.getRepository(Customer).findOne({ where: { customerId: testCustId } });
+    assert.equal(custAfter, null);
+
+    // Verify ON DELETE SET NULL on payment_transactions
+    const txAfter = await dbConfig.getRepository(PaymentTransaction).findOne({ where: { paymentTransactionId: txId } });
+    assert.ok(txAfter, 'PaymentTransaction must NOT be deleted');
+    assert.equal(txAfter.customerId, null, 'PaymentTransaction.customerId must be set to NULL');
+
+    // Verify ON DELETE SET NULL on invoice_payments
+    const ipAfter = await dbConfig.getRepository(InvoicePayment).findOne({ where: { paymentTransactionId: txId } });
+    assert.ok(ipAfter, 'InvoicePayment must NOT be deleted');
+    assert.equal(ipAfter.customerId, null, 'InvoicePayment.customerId must be set to NULL');
+  });
+
+  it('should reject payment collection with missing or ambiguous walk-in buyer metadata upfront', async (t) => {
+    if (!isDbConnected) return t.skip('DB unavailable');
+
+    // 1. Missing customerId
+    await assert.rejects(
+      PaymentsService.collectPayment(
+        org1Id,
+        {
+          customerId: '' as unknown as string,
+          paymentMode: 'Cash',
+          totalAmount: 100,
+          allowUnallocatedAdvance: false,
+          allocations: [{ invoiceId: inv1Id, amount: 100 }],
+        },
+        null
+      ),
+      /Customer ID or explicit walk-in buyer key is required for payment collection/
+    );
+
+    // 2. Ambiguous name-based fallback walk-in key
+    await assert.rejects(
+      PaymentsService.collectPayment(
+        org1Id,
+        {
+          customerId: 'walkin:n:walk-in customer',
+          paymentMode: 'Cash',
+          totalAmount: 100,
+          allowUnallocatedAdvance: false,
+          allocations: [{ invoiceId: inv1Id, amount: 100 }],
+        },
+        null
+      ),
+      /Missing or ambiguous walk-in buyer metadata/
+    );
+  });
+
+  it('should reject mixed allocations containing both walk-in and registered customer invoices', async (t) => {
+    if (!isDbConnected) return t.skip('DB unavailable');
+
+    const now = unixSeconds();
+    const invRepo = dbConfig.getRepository(Invoice);
+    const regInvId = randomUUID();
+    const walkInInvId = randomUUID();
+
+    await invRepo.save([
+      invRepo.create({
+        invoiceId: regInvId,
+        organizationId: org1Id,
+        invoiceNumber: `INV-REG-${Date.now()}`,
+        customerId: cust1Id,
+        customerName: 'Payments IT Customer',
+        customerPhone: '9876543210',
+        invoiceCategory: 'Product Sale',
+        sourceType: 'sales_order',
+        invoiceDate: now,
+        dueDate: now + 86400,
+        subtotal: 300,
+        grandTotal: 300,
+        amountPaid: 0,
+        balanceDue: 300,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      }),
+      invRepo.create({
+        invoiceId: walkInInvId,
+        organizationId: org1Id,
+        invoiceNumber: `INV-WALK-${Date.now()}`,
+        customerId: null,
+        customerName: 'Distinct Walkin Buyer',
+        customerPhone: '9888812345',
+        invoiceCategory: 'Product Sale',
+        sourceType: 'sales_order',
+        invoiceDate: now,
+        dueDate: now + 86400,
+        subtotal: 200,
+        grandTotal: 200,
+        amountPaid: 0,
+        balanceDue: 200,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      }),
+    ]);
+
+    await assert.rejects(
+      PaymentsService.collectPayment(
+        org1Id,
+        {
+          customerId: cust1Id,
+          paymentMode: 'Cash',
+          totalAmount: 500,
+          allowUnallocatedAdvance: false,
+          allocations: [
+            { invoiceId: regInvId, amount: 300 },
+            { invoiceId: walkInInvId, amount: 200 },
+          ],
+        },
+        null
+      ),
+      /Cannot mix walk-in \(unregistered\) invoices and registered customer invoices in a single payment transaction/
+    );
+  });
+
+  it('should isolate walk-in buyers sharing the same phone number but different names', async (t) => {
+    if (!isDbConnected) return t.skip('DB unavailable');
+
+    const now = unixSeconds();
+    const invRepo = dbConfig.getRepository(Invoice);
+    const dueRepo = dbConfig.getRepository(DuePayment);
+    const sharedPhone = '9876012345';
+    const invAlphaId = randomUUID();
+    const invBetaId = randomUUID();
+
+    await invRepo.save([
+      invRepo.create({
+        invoiceId: invAlphaId,
+        organizationId: org2Id,
+        invoiceNumber: `INV-ALPHA-${Date.now()}`,
+        customerId: null,
+        customerName: 'Anil Kumar',
+        customerPhone: sharedPhone,
+        invoiceCategory: 'Spare Part Sale',
+        sourceType: 'sales_order',
+        invoiceDate: now,
+        dueDate: now + 86400,
+        subtotal: 450,
+        grandTotal: 450,
+        amountPaid: 0,
+        balanceDue: 450,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now - 50,
+        updatedDate: now - 50,
+      }),
+      invRepo.create({
+        invoiceId: invBetaId,
+        organizationId: org2Id,
+        invoiceNumber: `INV-BETA-${Date.now()}`,
+        customerId: null,
+        customerName: 'Sunil Verma',
+        customerPhone: sharedPhone,
+        invoiceCategory: 'Product Sale',
+        sourceType: 'sales_order',
+        invoiceDate: now,
+        dueDate: now + 86400,
+        subtotal: 550,
+        grandTotal: 550,
+        amountPaid: 0,
+        balanceDue: 550,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      }),
+    ]);
+
+    await dueRepo.save([
+      dueRepo.create({
+        organizationId: org2Id,
+        invoiceId: invAlphaId,
+        customerId: null,
+        customerName: 'Anil Kumar',
+        customerPhone: sharedPhone,
+        invoiceCategory: 'Spare Part Sale',
+        originalAmount: 450,
+        paidAmount: 0,
+        outstandingAmount: 450,
+        dueDate: now + 86400,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now - 50,
+        updatedDate: now - 50,
+      }),
+      dueRepo.create({
+        organizationId: org2Id,
+        invoiceId: invBetaId,
+        customerId: null,
+        customerName: 'Sunil Verma',
+        customerPhone: sharedPhone,
+        invoiceCategory: 'Product Sale',
+        originalAmount: 550,
+        paidAmount: 0,
+        outstandingAmount: 550,
+        dueDate: now + 86400,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      }),
+    ]);
+
+    const summary = await PaymentsService.getDueCustomersSummary(org2Id);
+    const alphaBucket = summary.find((d) => d.customerName === 'Anil Kumar');
+    const betaBucket = summary.find((d) => d.customerName === 'Sunil Verma');
+
+    assert.ok(alphaBucket, 'Anil Kumar must exist as a separate walk-in account');
+    assert.ok(betaBucket, 'Sunil Verma must exist as a separate walk-in account');
+    assert.notEqual(alphaBucket.customerKey, betaBucket.customerKey, 'Walk-in keys must NOT collide despite sharing phone');
+    assert.equal(alphaBucket.totalDueAmount, 450);
+    assert.equal(betaBucket.totalDueAmount, 550);
+  });
+
+  it('should accurately calculate ledger debits, credits, and running balance without double-counting initial payments', async (t) => {
+    if (!isDbConnected) return t.skip('DB unavailable');
+
+    const now = unixSeconds();
+    const custRepo = dbConfig.getRepository(Customer);
+    const invRepo = dbConfig.getRepository(Invoice);
+    const invPaymentRepo = dbConfig.getRepository(InvoicePayment);
+    const dueRepo = dbConfig.getRepository(DuePayment);
+
+    const testCustId = randomUUID();
+    const testInvId = randomUUID();
+
+    await custRepo.save(
+      custRepo.create({
+        customerId: testCustId,
+        organizationId: org1Id,
+        code: `CUS-LEDGER-${Date.now()}`,
+        name: 'Ledger Audit Customer',
+        phone: '9800011122',
+        status: 'Active',
+        isGuest: false,
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      })
+    );
+
+    // Grand total: 1000, initial payment: 400, balanceDue: 600
+    await invRepo.save(
+      invRepo.create({
+        invoiceId: testInvId,
+        organizationId: org1Id,
+        invoiceNumber: `INV-LEDGER-${Date.now()}`,
+        customerId: testCustId,
+        customerName: 'Ledger Audit Customer',
+        customerPhone: '9800011122',
+        invoiceCategory: 'Product Sale',
+        sourceType: 'sales_order',
+        invoiceDate: now,
+        dueDate: now + 86400,
+        subtotal: 1000,
+        grandTotal: 1000,
+        amountPaid: 400,
+        balanceDue: 600,
+        status: 'Partially Paid',
+        isDeleted: false,
+        createdDate: now - 3600,
+        updatedDate: now - 3600,
+      })
+    );
+
+    // Initial invoice payment (created before receipt collections)
+    await invPaymentRepo.save(
+      invPaymentRepo.create({
+        organizationId: org1Id,
+        invoiceId: testInvId,
+        customerId: testCustId,
+        paymentMode: 'Cash',
+        amount: 400,
+        paymentDate: now - 3600,
+        paymentTransactionId: null,
+        receiptNumber: null,
+        isReversed: false,
+        notes: 'Initial invoice settlement',
+        createdDate: now - 3600,
+        updatedDate: now - 3600,
+      })
+    );
+
+    await dueRepo.save(
+      dueRepo.create({
+        organizationId: org1Id,
+        invoiceId: testInvId,
+        customerId: testCustId,
+        customerName: 'Ledger Audit Customer',
+        customerPhone: '9800011122',
+        invoiceCategory: 'Product Sale',
+        originalAmount: 1000,
+        paidAmount: 400,
+        outstandingAmount: 600,
+        dueDate: now + 86400,
+        status: 'Partially Paid',
+        isDeleted: false,
+        createdDate: now - 3600,
+        updatedDate: now - 3600,
+      })
+    );
+
+    // Settle remaining 600 via payment transaction
+    const payRes = await PaymentsService.collectPayment(
+      org1Id,
+      {
+        customerId: testCustId,
+        paymentMode: 'UPI',
+        totalAmount: 600,
+        allowUnallocatedAdvance: false,
+        allocations: [{ invoiceId: testInvId, amount: 600 }],
+      },
+      null
+    );
+
+    assert.ok(payRes.receiptNumber);
+
+    const ledger = await PaymentsService.getCustomerLedger(testCustId, org1Id);
+    assert.equal(ledger.summary.totalInvoiced, 1000, 'Total invoiced must be exactly ₹1000');
+    assert.equal(ledger.summary.totalPaid, 1000, 'Total paid must be exactly ₹1000 (400 initial + 600 collected)');
+    assert.equal(ledger.summary.currentOutstanding, 0, 'Current outstanding must be exactly ₹0');
+
+    // Exactly 3 entries: 1 INVOICE debit (1000), 1 INITIAL-PAY credit (400), 1 REC credit (600)
+    assert.equal(ledger.entries.length, 3);
+    const invoiceEntry = ledger.entries.find((e) => e.type === 'INVOICE');
+    const initPayEntry = ledger.entries.find((e) => e.referenceNumber.endsWith('-INIT'));
+    const recEntry = ledger.entries.find((e) => e.referenceNumber === payRes.receiptNumber);
+
+    assert.ok(invoiceEntry && invoiceEntry.debit === 1000);
+    assert.ok(initPayEntry && initPayEntry.credit === 400);
+    assert.ok(recEntry && recEntry.credit === 600);
+  });
+
+  it('should exclude 100% upfront paid invoices from due summary while retaining settled due invoices', async (t) => {
+    if (!isDbConnected) return t.skip('DB unavailable');
+
+    const now = unixSeconds();
+    const custRepo = dbConfig.getRepository(Customer);
+    const invRepo = dbConfig.getRepository(Invoice);
+    const invPaymentRepo = dbConfig.getRepository(InvoicePayment);
+    const dueRepo = dbConfig.getRepository(DuePayment);
+
+    const paidUpfrontCustId = randomUUID();
+    const settledCustId = randomUUID();
+    const paidUpfrontInvId = randomUUID();
+    const settledInvId = randomUUID();
+
+    // 1. Upfront paid-in-full Customer & Invoice (balanceDue = 0, no due_payments row)
+    await custRepo.save(
+      custRepo.create({
+        customerId: paidUpfrontCustId,
+        organizationId: org1Id,
+        code: `CUS-UPFRONT-${Date.now()}`,
+        name: 'Upfront Cash Customer',
+        phone: '9855566677',
+        status: 'Active',
+        isGuest: false,
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      })
+    );
+
+    await invRepo.save(
+      invRepo.create({
+        invoiceId: paidUpfrontInvId,
+        organizationId: org1Id,
+        invoiceNumber: `INV-UPFRONT-${Date.now()}`,
+        customerId: paidUpfrontCustId,
+        customerName: 'Upfront Cash Customer',
+        customerPhone: '9855566677',
+        invoiceCategory: 'Product Sale',
+        sourceType: 'sales_order',
+        invoiceDate: now,
+        dueDate: null,
+        subtotal: 500,
+        grandTotal: 500,
+        amountPaid: 500,
+        balanceDue: 0,
+        status: 'Paid',
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      })
+    );
+
+    await invPaymentRepo.save(
+      invPaymentRepo.create({
+        organizationId: org1Id,
+        invoiceId: paidUpfrontInvId,
+        customerId: paidUpfrontCustId,
+        paymentMode: 'Cash',
+        amount: 500,
+        paymentDate: now,
+        paymentTransactionId: null,
+        receiptNumber: null,
+        isReversed: false,
+        notes: 'Over the counter cash payment',
+        createdDate: now,
+        updatedDate: now,
+      })
+    );
+
+    // 2. Settled due account Customer & Invoice (had due_payments row, settled to 0 via collectPayment)
+    await custRepo.save(
+      custRepo.create({
+        customerId: settledCustId,
+        organizationId: org1Id,
+        code: `CUS-SETTLED-${Date.now()}`,
+        name: 'Settled Due Customer',
+        phone: '9877788899',
+        status: 'Active',
+        isGuest: false,
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      })
+    );
+
+    await invRepo.save(
+      invRepo.create({
+        invoiceId: settledInvId,
+        organizationId: org1Id,
+        invoiceNumber: `INV-SETTLED-${Date.now()}`,
+        customerId: settledCustId,
+        customerName: 'Settled Due Customer',
+        customerPhone: '9877788899',
+        invoiceCategory: 'Product Sale',
+        sourceType: 'sales_order',
+        invoiceDate: now,
+        dueDate: now + 86400,
+        subtotal: 700,
+        grandTotal: 700,
+        amountPaid: 0,
+        balanceDue: 700,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      })
+    );
+
+    await dueRepo.save(
+      dueRepo.create({
+        organizationId: org1Id,
+        invoiceId: settledInvId,
+        customerId: settledCustId,
+        customerName: 'Settled Due Customer',
+        customerPhone: '9877788899',
+        invoiceCategory: 'Product Sale',
+        originalAmount: 700,
+        paidAmount: 0,
+        outstandingAmount: 700,
+        dueDate: now + 86400,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      })
+    );
+
+    // Settle invoice 2
+    await PaymentsService.collectPayment(
+      org1Id,
+      {
+        customerId: settledCustId,
+        paymentMode: 'Cash',
+        totalAmount: 700,
+        allowUnallocatedAdvance: false,
+        allocations: [{ invoiceId: settledInvId, amount: 700 }],
+      },
+      null
+    );
+
+    const summary = await PaymentsService.getDueCustomersSummary(org1Id);
+
+    // Assert Upfront Customer is NOT present in due accounts summary
+    const upfrontEntry = summary.find((d) => d.customerId === paidUpfrontCustId);
+    assert.equal(upfrontEntry, undefined, '100% upfront counter sale invoice must be excluded from Due Payments');
+
+    // Assert Settled Customer IS present in due accounts summary under clearedDueInvoices
+    const settledEntry = summary.find((d) => d.customerId === settledCustId);
+    assert.ok(settledEntry, 'Settled due invoice must remain visible in Due Payments');
+    assert.equal(settledEntry.activeDueInvoicesCount, 0);
+    assert.equal(settledEntry.clearedDueInvoicesCount, 1);
+    assert.equal(settledEntry.totalDueAmount, 0);
   });
 });

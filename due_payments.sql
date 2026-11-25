@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS due_payments (
     due_payment_id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     organization_id          UUID NOT NULL,
     invoice_id               UUID NOT NULL UNIQUE,          -- 1:1 foreign key to invoices
-    customer_id              UUID NOT NULL,
+    customer_id              UUID,
     customer_name            VARCHAR(255) NOT NULL,
     customer_phone           VARCHAR(50),
     invoice_category         VARCHAR(50) NOT NULL,          -- 'Product Sale', 'AMC', 'Service Booking', etc.
@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS due_payments (
     CONSTRAINT fk_due_payments_invoice FOREIGN KEY (invoice_id)
         REFERENCES invoices (invoice_id) ON DELETE CASCADE,
     CONSTRAINT fk_due_payments_customer FOREIGN KEY (customer_id)
-        REFERENCES customers (customer_id) ON DELETE CASCADE
+        REFERENCES customers (customer_id) ON DELETE SET NULL
 );
 
 -- ---------------------------------------------------------------------------
@@ -52,6 +52,8 @@ CREATE INDEX IF NOT EXISTS idx_due_payments_category ON due_payments (invoice_ca
 CREATE INDEX IF NOT EXISTS idx_due_payments_status ON due_payments (status);
 CREATE INDEX IF NOT EXISTS idx_due_payments_due_date ON due_payments (due_date);
 CREATE INDEX IF NOT EXISTS idx_due_payments_out ON due_payments (outstanding_amount) WHERE outstanding_amount > 0 AND is_deleted = false;
+
+ALTER TABLE due_payments ALTER COLUMN customer_id DROP NOT NULL;
 
 -- ===========================================================================
 -- Production SQL Queries for Due Payments Table
