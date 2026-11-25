@@ -13,15 +13,20 @@ import { unixSeconds } from '../../utils/unix-time';
 describe('Payments Module - Live PostgreSQL Integration Tests', () => {
   const org1Id = '11110000-1111-4111-8111-111100001111';
   const org2Id = '22220000-2222-4222-8222-222200002222';
+  const org3Id = '33331111-1111-4111-8111-111100001111';
   const cust1Id = '33330000-3333-4333-8333-333300003333';
+  const custAId = '33330000-3333-4333-8333-333300003334';
+  const custBId = '33330000-3333-4333-8333-333300003335';
   const inv1Id = '44440000-4444-4444-8444-444400004441';
   const inv2Id = '44440000-4444-4444-8444-444400004442';
   const inv3Id = '44440000-4444-4444-8444-444400004443';
+  const invAId = '44440000-4444-4444-8444-444400004444';
+  const invBId = '44440000-4444-4444-8444-444400004445';
 
   let isDbConnected = false;
 
   async function cleanup() {
-    for (const orgId of [org1Id, org2Id]) {
+    for (const orgId of [org1Id, org2Id, org3Id]) {
       try {
         await dbConfig.query(`DELETE FROM payment_allocations WHERE organization_id = $1`, [orgId]);
         await dbConfig.query(`DELETE FROM invoice_payments WHERE organization_id = $1`, [orgId]);
@@ -341,5 +346,119 @@ describe('Payments Module - Live PostgreSQL Integration Tests', () => {
     const ledger = await PaymentsService.getCustomerLedger(cust1Id, org1Id);
     assert.equal(ledger.summary.totalPaid, 2000.75); // 1000.50 + 1000.25 only
     assert.equal(ledger.summary.currentOutstanding, 2500); // 4500.75 - 2000.75
+  });
+
+  it('should atomically initialize receipt sequence when two different customers pay concurrently in a fresh org', async (t) => {
+    if (!isDbConnected) return t.skip('DB unavailable');
+
+    const now = unixSeconds();
+    const orgRepo = dbConfig.getRepository(Organization);
+    await orgRepo.save(
+      orgRepo.create({
+        organizationId: org3Id,
+        name: 'Payments Cold-Start IT Org 3',
+        slug: `pay-it-3-${Date.now()}`,
+        isActive: true,
+        createdDate: now,
+        updatedDate: now,
+      })
+    );
+
+    const custRepo = dbConfig.getRepository(Customer);
+    await custRepo.save([
+      custRepo.create({
+        customerId: custAId,
+        organizationId: org3Id,
+        code: 'CUS-COLD-A',
+        name: 'Cold Start Customer A',
+        phone: '9000000001',
+        status: 'Active',
+        isGuest: false,
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      }),
+      custRepo.create({
+        customerId: custBId,
+        organizationId: org3Id,
+        code: 'CUS-COLD-B',
+        name: 'Cold Start Customer B',
+        phone: '9000000002',
+        status: 'Active',
+        isGuest: false,
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      }),
+    ]);
+
+    const invRepo = dbConfig.getRepository(Invoice);
+    await invRepo.save([
+      invRepo.create({
+        invoiceId: invAId,
+        organizationId: org3Id,
+        invoiceNumber: 'INV-COLD-A',
+        customerId: custAId,
+        customerName: 'Cold Start Customer A',
+        invoiceCategory: 'Product Sale',
+        sourceType: 'sales_order',
+        invoiceDate: now,
+        subtotal: 500,
+        grandTotal: 500,
+        amountPaid: 0,
+        balanceDue: 500,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      }),
+      invRepo.create({
+        invoiceId: invBId,
+        organizationId: org3Id,
+        invoiceNumber: 'INV-COLD-B',
+        customerId: custBId,
+        customerName: 'Cold Start Customer B',
+        invoiceCategory: 'Product Sale',
+        sourceType: 'sales_order',
+        invoiceDate: now,
+        subtotal: 750,
+        grandTotal: 750,
+        amountPaid: 0,
+        balanceDue: 750,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      }),
+    ]);
+
+    // First-ever concurrent collections for two different customers in org3Id (no sequence row exists yet)
+    const [resA, resB] = await Promise.all([
+      PaymentsService.collectPayment(
+        org3Id,
+        {
+          customerId: custAId,
+          paymentMode: 'Cash',
+          totalAmount: 500,
+          allowUnallocatedAdvance: false,
+          allocations: [{ invoiceId: invAId, amount: 500 }],
+        },
+        null
+      ),
+      PaymentsService.collectPayment(
+        org3Id,
+        {
+          customerId: custBId,
+          paymentMode: 'UPI',
+          totalAmount: 750,
+          allowUnallocatedAdvance: false,
+          allocations: [{ invoiceId: invBId, amount: 750 }],
+        },
+        null
+      ),
+    ]);
+
+    const receipts = [resA.receiptNumber, resB.receiptNumber].sort();
+    assert.deepEqual(receipts, ['REC-10001', 'REC-10002']);
   });
 });

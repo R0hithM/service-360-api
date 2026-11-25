@@ -6,7 +6,6 @@ import { InvoicePayment } from '../../models/entities/invoice-payment';
 import { DuePayment } from '../../models/entities/due-payment';
 import { PaymentTransaction } from '../../models/entities/payment-transaction';
 import { PaymentAllocation } from '../../models/entities/payment-allocation';
-import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { fromPaise, sumPaise, toPaise } from '../../utils/currency';
 import { CollectPaymentInput } from './payments.schema';
 
@@ -47,37 +46,29 @@ function parseEpochSeconds(val: number | string | null | undefined, fallback: nu
 
 export class PaymentsService {
   /**
-   * Monotonically generate the next sequential receipt number (e.g. REC-10001)
-   * using pessimistic write locking on organization_code_sequences.
+   * Atomically allocate the next sequential receipt number (e.g. REC-10001)
+   * using PostgreSQL ON CONFLICT DO UPDATE so concurrent cold-start calls
+   * across different customers in the same organization never race on insert.
    */
   private static async getNextReceiptNumber(manager: EntityManager, organizationId: string): Promise<string> {
-    const seqRepo = manager.getRepository(OrganizationCodeSequence);
-    let seq = await seqRepo
-      .createQueryBuilder('seq')
-      .setLock('pessimistic_write')
-      .where('seq.organizationId = :organizationId AND seq.masterTable = :masterTable', {
-        organizationId,
-        masterTable: 'payment_receipts',
-      })
-      .getOne();
-
     const now = Math.floor(Date.now() / 1000);
-    if (!seq) {
-      seq = seqRepo.create({
-        organizationId,
-        masterTable: 'payment_receipts',
-        codePrefix: 'REC',
-        lastNumber: 10000,
-        createdDate: now,
-        updatedDate: now,
-      });
-    }
+    const rows = (await manager.query(
+      `
+      INSERT INTO organization_code_sequences (
+        organization_id, master_table, code_prefix, last_number, created_date, updated_date
+      )
+      VALUES ($1, $2, $3, $4, $5, $5)
+      ON CONFLICT (organization_id, master_table)
+      DO UPDATE SET
+        last_number = organization_code_sequences.last_number + 1,
+        updated_date = EXCLUDED.updated_date
+      RETURNING code_prefix, last_number
+      `,
+      [organizationId, 'payment_receipts', 'REC', 10001, now]
+    )) as Array<{ code_prefix: string; last_number: number }>;
 
-    seq.lastNumber += 1;
-    seq.updatedDate = now;
-    await seqRepo.save(seq);
-
-    return `${seq.codePrefix || 'REC'}-${seq.lastNumber}`;
+    const row = rows[0];
+    return `${row?.code_prefix || 'REC'}-${Number(row?.last_number || 10001)}`;
   }
 
   /**
