@@ -299,10 +299,15 @@ router.post('/', async (req: Request, res: Response) => {
     const effOrgId = resolved.orgId || tokenOrg;
     const effCustId = resolved.customerId && isUuid(resolved.customerId) ? resolved.customerId : null;
 
-    if (!effCustId && !String(customerName || '').trim() && !String(customerPhone || '').trim()) {
+    const cleanCustName = String(customerName || '').trim();
+    const cleanCustPhone = String(customerPhone || '').trim();
+    const hasDocRef = Boolean(
+      String(invoiceNumber || '').trim() || isUuid(salesOrderId) || isUuid(serviceRequestId)
+    );
+    if (!effCustId && !cleanCustName && !cleanCustPhone && !hasDocRef) {
       res.status(400).json({
         success: false,
-        message: 'Either customerId or walk-in buyer name/phone is required',
+        message: 'Either customerId, walk-in buyer name/phone, or an invoice/service identifier is required',
       });
       return;
     }

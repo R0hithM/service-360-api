@@ -340,12 +340,47 @@ export async function initializeDatabase(): Promise<DataSource> {
       ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS customer_type VARCHAR(30) NOT NULL DEFAULT 'Onboarded';
       ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS source_type VARCHAR(50) NOT NULL DEFAULT 'direct_sale';
       ALTER TABLE customer_spare_parts ADD COLUMN IF NOT EXISTS service_request_id UUID;
-      ALTER TABLE customer_spare_parts DROP CONSTRAINT IF EXISTS fk_customer_spare_parts_customer;
-      ALTER TABLE customer_spare_parts ADD CONSTRAINT fk_customer_spare_parts_customer
-        FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
       CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_due ON customer_spare_parts (replacement_due_date);
       CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_cust_type ON customer_spare_parts (organization_id, customer_type);
       CREATE INDEX IF NOT EXISTS idx_customer_spare_parts_source ON customer_spare_parts (organization_id, source_type);
+      DO $$
+      DECLARE
+        r RECORD;
+      BEGIN
+        FOR r IN (
+          SELECT c.conname
+          FROM pg_constraint c
+          JOIN pg_class t ON c.conrelid = t.oid
+          JOIN pg_class rt ON c.confrelid = rt.oid
+          WHERE t.relname = 'customer_spare_parts'
+            AND rt.relname = 'customers'
+            AND c.contype = 'f'
+        ) LOOP
+          EXECUTE format('ALTER TABLE customer_spare_parts DROP CONSTRAINT IF EXISTS %I', r.conname);
+        END LOOP;
+        ALTER TABLE customer_spare_parts ADD CONSTRAINT fk_customer_spare_parts_customer
+          FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
+
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'exchange_transactions'
+        ) THEN
+          ALTER TABLE exchange_transactions ALTER COLUMN customer_id DROP NOT NULL;
+          FOR r IN (
+            SELECT c.conname
+            FROM pg_constraint c
+            JOIN pg_class t ON c.conrelid = t.oid
+            JOIN pg_class rt ON c.confrelid = rt.oid
+            WHERE t.relname = 'exchange_transactions'
+              AND rt.relname = 'customers'
+              AND c.contype = 'f'
+          ) LOOP
+            EXECUTE format('ALTER TABLE exchange_transactions DROP CONSTRAINT IF EXISTS %I', r.conname);
+          END LOOP;
+          ALTER TABLE exchange_transactions ADD CONSTRAINT fk_exchange_transactions_customer
+            FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
+        END IF;
+      END $$;
 
       CREATE INDEX IF NOT EXISTS idx_csr_org ON customer_service_requests (organization_id);
       CREATE UNIQUE INDEX IF NOT EXISTS uq_csr_org_reqno ON customer_service_requests (organization_id, request_number);

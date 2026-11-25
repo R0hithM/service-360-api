@@ -182,7 +182,9 @@ router.get('/', async (req: Request, res: Response) => {
       }
     }
 
-    const data = rows.map((row) => formatExchangeDto(row, custMap.get(row.customerId) || null));
+    const data = rows.map((row) =>
+      formatExchangeDto(row, row.customerId ? custMap.get(row.customerId) || null : null)
+    );
 
     res.json({
       success: true,
