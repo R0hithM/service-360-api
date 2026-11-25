@@ -1,0 +1,164 @@
+import { Request, Response, Router } from 'express';
+import { dbConfig } from '../../config/db';
+import { Customer } from '../../models/entities/customer';
+import { CollectPaymentSchema } from './payments.schema';
+import { PaymentsService } from './payments.service';
+
+const router = Router();
+
+function getOrgId(res: Response, req: Request): string {
+  return (
+    res.locals.user?.organizationId ||
+    (req.headers['x-organization-id'] as string) ||
+    '69fcc13f-7399-44f6-a17d-edd409bf5a3e'
+  );
+}
+
+function getUserId(res: Response): string | null {
+  return res.locals.user?.userId || null;
+}
+
+const isUuid = (val?: string | null): boolean =>
+  Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
+
+async function resolveCustomerUuid(idOrCode: string): Promise<{ customerId: string; orgId?: string }> {
+  try {
+    const custRepo = dbConfig.getRepository(Customer);
+    if (isUuid(idOrCode)) {
+      const found = await custRepo.findOne({ where: { customerId: idOrCode } });
+      if (found) return { customerId: found.customerId, orgId: found.organizationId };
+      return { customerId: idOrCode };
+    }
+    const found = await custRepo.findOne({ where: { code: idOrCode } });
+    if (found) return { customerId: found.customerId, orgId: found.organizationId };
+  } catch {}
+  return { customerId: idOrCode };
+}
+
+/**
+ * POST /api/payments/collect
+ * Atomic payment collection with multi-invoice allocation and sequential receipt generation.
+ */
+router.post('/collect', async (req: Request, res: Response) => {
+  try {
+    const orgId = getOrgId(res, req);
+    const userId = getUserId(res);
+
+    const parsed = CollectPaymentSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Validation failed',
+        errors: parsed.error.errors,
+      });
+      return;
+    }
+
+    const result = await PaymentsService.collectPayment(orgId, parsed.data, userId);
+    res.status(201).json({
+      success: true,
+      message: 'Payment collected and allocated successfully',
+      data: result,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(400).json({ success: false, message: msg });
+  }
+});
+
+/**
+ * GET /api/payments/receipt/:receiptNumberOrId
+ * Fetch full receipt details with allocation breakdown and customer details.
+ */
+router.get('/receipt/:receiptNumberOrId', async (req: Request, res: Response) => {
+  try {
+    const orgId = getOrgId(res, req);
+    const { receiptNumberOrId } = req.params;
+
+    const receipt = await PaymentsService.getReceipt(orgId, receiptNumberOrId);
+    if (!receipt) {
+      res.status(404).json({ success: false, message: 'Payment receipt not found' });
+      return;
+    }
+
+    res.json({ success: true, data: receipt });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, message: msg });
+  }
+});
+
+/**
+ * GET /api/payments/customer/:customerId/due-invoices
+ * Fetch all invoice IDs that have due history (pending, partially paid, or cleared/received).
+ */
+router.get('/customer/:customerId/due-invoices', async (req: Request, res: Response) => {
+  try {
+    const tokenOrg = getOrgId(res, req);
+    const { customerId: rawId } = req.params;
+    const resolved = await resolveCustomerUuid(rawId);
+    const effectiveOrgId = resolved.orgId || tokenOrg;
+
+    const invoiceIds = await PaymentsService.getCustomerDueInvoiceIds(resolved.customerId, effectiveOrgId);
+    res.json({ success: true, data: invoiceIds, total: invoiceIds.length });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, message: msg });
+  }
+});
+
+/**
+ * GET /api/payments/customer/:customerId/ledger
+ * Fetch complete Statement of Accounts (Ledger) with chronological running balance.
+ */
+router.get('/customer/:customerId/ledger', async (req: Request, res: Response) => {
+  try {
+    const tokenOrg = getOrgId(res, req);
+    const { customerId: rawId } = req.params;
+    const resolved = await resolveCustomerUuid(rawId);
+    const effectiveOrgId = resolved.orgId || tokenOrg;
+
+    const ledger = await PaymentsService.getCustomerLedger(resolved.customerId, effectiveOrgId);
+    res.json({ success: true, data: ledger });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, message: msg });
+  }
+});
+
+/**
+ * GET /api/payments/customer/:customerId
+ * Fetch all payments collected for a given customer.
+ */
+router.get('/customer/:customerId', async (req: Request, res: Response) => {
+  try {
+    const tokenOrg = getOrgId(res, req);
+    const { customerId: rawId } = req.params;
+    const resolved = await resolveCustomerUuid(rawId);
+    const effectiveOrgId = resolved.orgId || tokenOrg;
+
+    const payments = await PaymentsService.getCustomerPayments(resolved.customerId, effectiveOrgId);
+    res.json({ success: true, data: payments, total: payments.length });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, message: msg });
+  }
+});
+
+/**
+ * GET /api/payments/invoice/:invoiceId
+ * Fetch payment and allocation history for a specific invoice.
+ */
+router.get('/invoice/:invoiceId', async (req: Request, res: Response) => {
+  try {
+    const orgId = getOrgId(res, req);
+    const { invoiceId } = req.params;
+    const history = await PaymentsService.getInvoicePaymentHistory(invoiceId, orgId);
+    res.json({ success: true, data: history, total: history.length });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, message: msg });
+  }
+});
+
+export default router;

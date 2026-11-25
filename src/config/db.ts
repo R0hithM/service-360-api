@@ -8,6 +8,8 @@ import { CustomerWarrantyService } from '../models/entities/customer-warranty-se
 import { Invoice } from '../models/entities/invoice';
 import { InvoicePayment } from '../models/entities/invoice-payment';
 import { DuePayment } from '../models/entities/due-payment';
+import { PaymentTransaction } from '../models/entities/payment-transaction';
+import { PaymentAllocation } from '../models/entities/payment-allocation';
 import { Lead } from '../models/entities/lead';
 import { LeadFollowup } from '../models/entities/lead-followup';
 import { LeadLog } from '../models/entities/lead-log';
@@ -136,6 +138,8 @@ export const dbConfig = new DataSource({
     Invoice,
     InvoicePayment,
     DuePayment,
+    PaymentTransaction,
+    PaymentAllocation,
     Quotation,
     QuotationItem,
     StaffMember,
@@ -436,6 +440,74 @@ export async function initializeDatabase(): Promise<DataSource> {
 
       CREATE INDEX IF NOT EXISTS idx_sst_staff_date ON staff_spare_transfers (organization_id, staff_member_id, transfer_date DESC);
       CREATE INDEX IF NOT EXISTS idx_sst_spare_date ON staff_spare_transfers (organization_id, spare_part_id, transfer_date DESC);
+
+      ALTER TABLE invoices ADD COLUMN IF NOT EXISTS exchange_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00;
+
+      CREATE TABLE IF NOT EXISTS payment_transactions (
+          payment_transaction_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          organization_id        UUID NOT NULL,
+          receipt_number         VARCHAR(50) NOT NULL,
+          customer_id            UUID NOT NULL,
+          customer_name          VARCHAR(255) NOT NULL,
+          customer_phone         VARCHAR(50),
+          payment_date           BIGINT NOT NULL,
+          payment_mode           VARCHAR(50) NOT NULL DEFAULT 'Cash',
+          transaction_reference  VARCHAR(100),
+          total_amount           NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+          allocated_amount       NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+          unallocated_amount     NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+          next_promised_date     BIGINT,
+          collected_by           UUID,
+          collected_by_name      VARCHAR(255),
+          cash_handed_over       NUMERIC(12, 2),
+          office_verified_cash   NUMERIC(12, 2),
+          cash_shortfall         NUMERIC(12, 2),
+          shortfall_reason       VARCHAR(255),
+          notes                  TEXT,
+          status                 VARCHAR(50) NOT NULL DEFAULT 'Completed',
+          reversal_reason        TEXT,
+          reversal_date          BIGINT,
+          reversed_by            UUID,
+          is_deleted             BOOLEAN NOT NULL DEFAULT FALSE,
+          created_by             UUID,
+          updated_by             UUID,
+          created_date           BIGINT NOT NULL,
+          updated_date           BIGINT NOT NULL,
+          CONSTRAINT fk_payment_transactions_org FOREIGN KEY (organization_id)
+              REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+          CONSTRAINT fk_payment_transactions_cust FOREIGN KEY (customer_id)
+              REFERENCES customers (customer_id) ON DELETE CASCADE,
+          CONSTRAINT uq_payment_transactions_receipt UNIQUE (organization_id, receipt_number)
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_payment_transactions_org ON payment_transactions (organization_id);
+      CREATE INDEX IF NOT EXISTS idx_payment_transactions_cust ON payment_transactions (customer_id);
+      CREATE INDEX IF NOT EXISTS idx_payment_transactions_date ON payment_transactions (payment_date DESC);
+      CREATE INDEX IF NOT EXISTS idx_payment_transactions_receipt ON payment_transactions (receipt_number);
+
+      CREATE TABLE IF NOT EXISTS payment_allocations (
+          allocation_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+          organization_id        UUID NOT NULL,
+          payment_transaction_id UUID NOT NULL,
+          invoice_id             UUID NOT NULL,
+          allocated_amount       NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+          previous_balance_due   NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+          new_balance_due        NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+          notes                  TEXT,
+          created_date           BIGINT NOT NULL,
+          CONSTRAINT fk_allocations_payment FOREIGN KEY (payment_transaction_id)
+              REFERENCES payment_transactions (payment_transaction_id) ON DELETE CASCADE,
+          CONSTRAINT fk_allocations_invoice FOREIGN KEY (invoice_id)
+              REFERENCES invoices (invoice_id) ON DELETE RESTRICT
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_allocations_payment ON payment_allocations (payment_transaction_id);
+      CREATE INDEX IF NOT EXISTS idx_allocations_invoice ON payment_allocations (invoice_id);
+      CREATE INDEX IF NOT EXISTS idx_allocations_org ON payment_allocations (organization_id);
+
+      ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS payment_transaction_id UUID;
+      ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS receipt_number VARCHAR(50);
+      CREATE INDEX IF NOT EXISTS idx_invoice_payments_tx ON invoice_payments (payment_transaction_id);
     `);
   } catch (schemaErr) {
     console.warn('AMC / Service Requests / Complaints / Staff Spares schema bootstrap check:', schemaErr);

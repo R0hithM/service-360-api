@@ -22,6 +22,7 @@ import customerServiceRequestsRouter from './customer-service-requests/customer-
 import complaintRouter from './complaints/complaint.router';
 import uploadsRouter from './uploads/uploads.router';
 import staffSparesRouter from './staff-spares/staff-spares.router';
+import paymentsRouter from './payments/payments.router';
 
 const mainRouter = express.Router();
 mainRouter.use('/users', userRouter);
@@ -47,5 +48,6 @@ mainRouter.use('/inventory', inventoryRouter);
 mainRouter.use('/expenses', expenseRouter);
 mainRouter.use('/order-requests', orderRequestsRouter);
 mainRouter.use('/staff-spares', staffSparesRouter);
+mainRouter.use('/payments', paymentsRouter);
 
 export default mainRouter;

@@ -1,5 +1,6 @@
 import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 import { unixTimestampTransformer } from '../../utils/unix-time';
+import { requiredNumericTransformer } from '../../utils/numeric';
 
 @Entity({ name: 'due_payments' })
 @Index('idx_due_payments_org', ['organizationId'])
@@ -29,16 +30,16 @@ export class DuePayment {
   @Column({ type: 'varchar', length: 50, name: 'invoice_category' })
   invoiceCategory!: string;
 
-  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'original_amount', default: 0 })
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'original_amount', default: 0, transformer: requiredNumericTransformer })
   originalAmount!: number;
 
-  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'paid_amount', default: 0 })
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'paid_amount', default: 0, transformer: requiredNumericTransformer })
   paidAmount!: number;
 
-  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'outstanding_amount', default: 0 })
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'outstanding_amount', default: 0, transformer: requiredNumericTransformer })
   outstandingAmount!: number;
 
-  @Column({ type: 'bigint', name: 'due_date', nullable: true })
+  @Column({ type: 'bigint', name: 'due_date', nullable: true, transformer: unixTimestampTransformer })
   dueDate!: number | null;
 
   @Column({ type: 'varchar', length: 50, default: 'Pending' })
@@ -47,7 +48,7 @@ export class DuePayment {
   @Column({ type: 'int', name: 'reminder_count', default: 0 })
   reminderCount!: number;
 
-  @Column({ type: 'bigint', name: 'last_reminder_date', nullable: true })
+  @Column({ type: 'bigint', name: 'last_reminder_date', nullable: true, transformer: unixTimestampTransformer })
   lastReminderDate!: number | null;
 
   @Column({ type: 'text', nullable: true })

@@ -3334,6 +3334,7 @@ CREATE TABLE IF NOT EXISTS invoices (
     subtotal                NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     tax_amount              NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     discount_amount         NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    exchange_amount         NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     grand_total             NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     amount_paid             NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     balance_due             NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
@@ -3373,6 +3374,8 @@ CREATE TABLE IF NOT EXISTS invoice_payments (
     amount                  NUMERIC(12, 2) NOT NULL,
     payment_date            BIGINT NOT NULL,
     reference_no            VARCHAR(100),
+    payment_transaction_id  UUID,
+    receipt_number          VARCHAR(50),
     notes                   TEXT,
     created_date            BIGINT NOT NULL,
     updated_date            BIGINT NOT NULL,
@@ -3429,6 +3432,85 @@ CREATE INDEX IF NOT EXISTS idx_due_payments_org ON due_payments (organization_id
 CREATE INDEX IF NOT EXISTS idx_due_payments_cust ON due_payments (customer_id);
 CREATE INDEX IF NOT EXISTS idx_due_payments_status ON due_payments (status);
 CREATE INDEX IF NOT EXISTS idx_due_payments_due_date ON due_payments (due_date);
+
+-- ---------------------------------------------------------------------------
+-- payment_transactions (Master Payment Collection & Unique Receipts)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS payment_transactions (
+    payment_transaction_id   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id          UUID NOT NULL,
+    receipt_number           VARCHAR(50) NOT NULL,
+    customer_id              UUID NOT NULL,
+    customer_name            VARCHAR(255) NOT NULL,
+    customer_phone           VARCHAR(50),
+    payment_date             BIGINT NOT NULL,
+    payment_mode             VARCHAR(50) NOT NULL DEFAULT 'Cash',
+    transaction_reference    VARCHAR(100),
+    total_amount             NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    allocated_amount         NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    unallocated_amount       NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    next_promised_date       BIGINT,
+    collected_by             UUID,
+    collected_by_name        VARCHAR(255),
+    cash_handed_over         NUMERIC(12, 2),
+    office_verified_cash     NUMERIC(12, 2),
+    cash_shortfall           NUMERIC(12, 2),
+    shortfall_reason         VARCHAR(255),
+    notes                    TEXT,
+    status                   VARCHAR(50) NOT NULL DEFAULT 'Completed',
+    reversal_reason          TEXT,
+    reversal_date            BIGINT,
+    reversed_by              UUID,
+    is_deleted               BOOLEAN NOT NULL DEFAULT FALSE,
+    created_by               UUID,
+    updated_by               UUID,
+    created_date             BIGINT NOT NULL,
+    updated_date             BIGINT NOT NULL,
+
+    CONSTRAINT fk_payment_transactions_org FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_payment_transactions_cust FOREIGN KEY (customer_id)
+        REFERENCES customers (customer_id) ON DELETE CASCADE,
+    CONSTRAINT uq_payment_transactions_receipt UNIQUE (organization_id, receipt_number)
+);
+
+CREATE INDEX IF NOT EXISTS idx_payment_transactions_org ON payment_transactions (organization_id);
+CREATE INDEX IF NOT EXISTS idx_payment_transactions_cust ON payment_transactions (customer_id);
+CREATE INDEX IF NOT EXISTS idx_payment_transactions_date ON payment_transactions (payment_date DESC);
+CREATE INDEX IF NOT EXISTS idx_payment_transactions_receipt ON payment_transactions (receipt_number);
+
+-- ---------------------------------------------------------------------------
+-- payment_allocations (Invoice Distribution Breakdown)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS payment_allocations (
+    allocation_id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id          UUID NOT NULL,
+    payment_transaction_id   UUID NOT NULL,
+    invoice_id               UUID NOT NULL,
+    allocated_amount         NUMERIC(12, 2) NOT NULL,
+    previous_balance_due     NUMERIC(12, 2) NOT NULL,
+    new_balance_due          NUMERIC(12, 2) NOT NULL,
+    notes                    TEXT,
+    created_date             BIGINT NOT NULL,
+
+    CONSTRAINT fk_allocations_payment FOREIGN KEY (payment_transaction_id)
+        REFERENCES payment_transactions (payment_transaction_id) ON DELETE CASCADE,
+    CONSTRAINT fk_allocations_invoice FOREIGN KEY (invoice_id)
+        REFERENCES invoices (invoice_id) ON DELETE RESTRICT
+);
+
+CREATE INDEX IF NOT EXISTS idx_allocations_payment ON payment_allocations (payment_transaction_id);
+CREATE INDEX IF NOT EXISTS idx_allocations_invoice ON payment_allocations (invoice_id);
+CREATE INDEX IF NOT EXISTS idx_allocations_org ON payment_allocations (organization_id);
+
+ALTER TABLE invoices
+    ADD COLUMN IF NOT EXISTS exchange_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00;
+
+ALTER TABLE invoice_payments
+    ADD COLUMN IF NOT EXISTS payment_transaction_id UUID,
+    ADD COLUMN IF NOT EXISTS receipt_number VARCHAR(50);
+
+CREATE INDEX IF NOT EXISTS idx_invoice_payments_tx ON invoice_payments (payment_transaction_id);
 
 -- ---------------------------------------------------------------------------
 -- expenses (Operational Claims & Vouchers)
