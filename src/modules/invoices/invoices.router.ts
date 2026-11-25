@@ -1,4 +1,5 @@
 import { Request, Response, Router } from 'express';
+import { In } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { Invoice } from '../../models/entities/invoice';
 import { InvoicePayment } from '../../models/entities/invoice-payment';
@@ -72,9 +73,10 @@ router.get('/', async (req: Request, res: Response) => {
  */
 router.get('/due-payments', async (req: Request, res: Response) => {
   try {
+    const orgId = getOrgId(res, req);
     const repo = dbConfig.getRepository(Invoice);
     const dueInvoices = await repo.createQueryBuilder('inv')
-      .where('inv.isDeleted = false')
+      .where('inv.organizationId = :orgId AND inv.isDeleted = false', { orgId })
       .andWhere('inv.balanceDue > 0')
       .orderBy('inv.dueDate', 'ASC')
       .getMany();
@@ -107,7 +109,23 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
       order: { createdDate: 'DESC' },
     });
 
-    res.json(invoices.map((i) => ({ ...i, id: i.invoiceId })));
+    const dueNoteMap = new Map<string, string | null>();
+    if (invoices.length > 0) {
+      const dueRows = await dbConfig.getRepository(DuePayment).find({
+        where: { invoiceId: In(invoices.map((i) => i.invoiceId)), isDeleted: false },
+      });
+      for (const dp of dueRows) {
+        dueNoteMap.set(dp.invoiceId, dp.notes || null);
+      }
+    }
+
+    res.json(
+      invoices.map((i) => ({
+        ...i,
+        id: i.invoiceId,
+        dueNote: dueNoteMap.get(i.invoiceId) ?? null,
+      }))
+    );
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
@@ -197,14 +215,16 @@ router.post('/', async (req: Request, res: Response) => {
       amountPaid,
       paidAmount,
       dueDate,
+      dueNote,
       notes,
       paymentMode = 'Cash',
       initialPayment,
     } = req.body;
 
-    const resolved = await resolveCustomerUuid(rawCustId);
+    const resolved = rawCustId ? await resolveCustomerUuid(rawCustId) : { customerId: '' };
     const effOrgId = resolved.orgId || tokenOrg;
-    const effCustId = resolved.customerId;
+    const effCustId: string | null = isUuid(resolved.customerId) ? resolved.customerId : null;
+    const effectiveCustomerName = (customerName && String(customerName).trim()) || 'Walk-in Customer';
 
     const effectiveExchangeAmount =
       Number(exchangeAmount) || (exchangeDetails?.offerPrice ? Number(exchangeDetails.offerPrice) : 0);
@@ -262,7 +282,7 @@ router.post('/', async (req: Request, res: Response) => {
       organizationId: effOrgId,
       invoiceNumber: invoiceNumber || `INV-${Math.floor(10000 + Math.random() * 90000)}`,
       customerId: effCustId,
-      customerName,
+      customerName: effectiveCustomerName,
       customerPhone: customerPhone || null,
       customerEmail: customerEmail || null,
       customerAddress: customerAddress || null,
@@ -290,7 +310,7 @@ router.post('/', async (req: Request, res: Response) => {
 
     // Save linked exchange transaction record if exchange details provided
     let savedExchangeRecord: ExchangeTransaction | null = null;
-    if (exchangeDetails && exchangeDetails.exchangeProductName && exchangeDetails.exchangeProductName.trim()) {
+    if (effCustId && exchangeDetails && exchangeDetails.exchangeProductName && exchangeDetails.exchangeProductName.trim()) {
       try {
         const exRepo = dbConfig.getRepository(ExchangeTransaction);
         const newEx = exRepo.create({
@@ -336,6 +356,7 @@ router.post('/', async (req: Request, res: Response) => {
           outstandingAmount: balanceDue,
           dueDate: savedInvoice.dueDate,
           status: status === 'Partially Paid' ? 'Partially Paid' : 'Pending',
+          notes: dueNote && String(dueNote).trim() ? String(dueNote).trim() : null,
           createdDate: nowEpoch,
           updatedDate: nowEpoch,
           createdBy: isUuid(userId) ? userId : null,
@@ -474,6 +495,105 @@ router.post('/:id/payments', async (req: Request, res: Response) => {
       data: {
         invoice: { ...invoice, id: invoice.invoiceId },
         payment,
+      },
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, error: msg });
+  }
+});
+
+/**
+ * PATCH /api/invoices/:id/due-date
+ * Update invoice due date and sync due_payments due_date cleanly in PostgreSQL.
+ */
+router.patch('/:id/due-date', async (req: Request, res: Response) => {
+  try {
+    const orgId = getOrgId(res, req);
+    const userId = getUserId(res);
+    const { id } = req.params;
+    const { dueDate, dueNote } = req.body as { dueDate?: number | string | null; dueNote?: string | null };
+
+    const invoiceRepo = dbConfig.getRepository(Invoice);
+    const dueRepo = dbConfig.getRepository(DuePayment);
+
+    const invoice = await invoiceRepo.findOne({
+      where: isUuid(id)
+        ? { invoiceId: id, organizationId: orgId, isDeleted: false }
+        : { invoiceNumber: id, organizationId: orgId, isDeleted: false },
+    });
+
+    if (!invoice) {
+      res.status(404).json({ success: false, message: 'Invoice not found' });
+      return;
+    }
+
+    let parsedDueEpoch: number | null = null;
+    if (dueDate !== undefined && dueDate !== null && dueDate !== '') {
+      if (typeof dueDate === 'number') {
+        parsedDueEpoch = Math.floor(dueDate > 9999999999 ? dueDate / 1000 : dueDate);
+      } else {
+        const ms = new Date(String(dueDate)).getTime();
+        if (!Number.isFinite(ms)) {
+          res.status(400).json({ success: false, message: 'Invalid dueDate format' });
+          return;
+        }
+        parsedDueEpoch = Math.floor(ms / 1000);
+      }
+    }
+
+    const nowEpoch = Math.floor(Date.now() / 1000);
+    invoice.dueDate = parsedDueEpoch;
+    invoice.updatedDate = nowEpoch;
+    invoice.updatedBy = isUuid(userId) ? userId : invoice.updatedBy;
+    await invoiceRepo.save(invoice);
+
+    let dueRecord = await dueRepo.findOne({
+      where: { invoiceId: invoice.invoiceId, organizationId: orgId, isDeleted: false },
+    });
+    const cleanDueNote =
+      dueNote !== undefined
+        ? dueNote && String(dueNote).trim()
+          ? String(dueNote).trim()
+          : null
+        : undefined;
+
+    if (dueRecord) {
+      dueRecord.dueDate = parsedDueEpoch;
+      if (cleanDueNote !== undefined) {
+        dueRecord.notes = cleanDueNote;
+      }
+      dueRecord.updatedDate = nowEpoch;
+      dueRecord.updatedBy = isUuid(userId) ? userId : dueRecord.updatedBy;
+      await dueRepo.save(dueRecord);
+    } else if (Number(invoice.balanceDue || 0) > 0) {
+      dueRecord = dueRepo.create({
+        organizationId: orgId,
+        invoiceId: invoice.invoiceId,
+        customerId: invoice.customerId,
+        customerName: invoice.customerName,
+        customerPhone: invoice.customerPhone || null,
+        invoiceCategory: invoice.invoiceCategory,
+        originalAmount: Number(invoice.grandTotal || 0),
+        paidAmount: Number(invoice.amountPaid || 0),
+        outstandingAmount: Number(invoice.balanceDue || 0),
+        dueDate: parsedDueEpoch,
+        status: Number(invoice.amountPaid || 0) > 0 ? 'Partially Paid' : 'Pending',
+        notes: cleanDueNote ?? null,
+        createdDate: nowEpoch,
+        updatedDate: nowEpoch,
+        createdBy: isUuid(userId) ? userId : null,
+        updatedBy: isUuid(userId) ? userId : null,
+      });
+      await dueRepo.save(dueRecord);
+    }
+
+    res.json({
+      success: true,
+      data: {
+        ...invoice,
+        id: invoice.invoiceId,
+        dueNote: dueRecord?.notes ?? null,
       },
     });
   } catch (err: unknown) {

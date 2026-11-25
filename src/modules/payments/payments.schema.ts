@@ -16,7 +16,7 @@ export const PaymentAllocationItemSchema = z.object({
 });
 
 export const CollectPaymentSchema = z.object({
-  customerId: z.string().min(1, 'Customer ID is required'),
+  customerId: z.string().nullable().optional(),
   paymentDate: z.union([z.number(), z.string()]).optional(),
   paymentMode: z.enum(['Cash', 'UPI', 'Bank Transfer', 'Cheque', 'Card', 'Online']).default('Cash'),
   transactionReference: z.string().optional().nullable(),

@@ -18,8 +18,8 @@ export class Invoice {
   @Column({ type: 'varchar', length: 100, name: 'invoice_number' })
   invoiceNumber!: string;
 
-  @Column({ type: 'uuid', name: 'customer_id' })
-  customerId!: string;
+  @Column({ type: 'uuid', name: 'customer_id', nullable: true })
+  customerId!: string | null;
 
   @Column({ type: 'varchar', length: 255, name: 'customer_name' })
   customerName!: string;

@@ -12,6 +12,74 @@ import { CollectPaymentInput } from './payments.schema';
 const isUuid = (val?: string | null): boolean =>
   Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
 
+export function normalizePhoneKey(phone?: string | null): string {
+  const digits = (phone || '').replace(/\D/g, '');
+  if (digits.length >= 7) return digits.slice(-10);
+  return '';
+}
+
+export function buildWalkInCustomerKey(phone?: string | null, name?: string | null): string {
+  const phoneKey = normalizePhoneKey(phone);
+  if (phoneKey) return `walkin:p:${phoneKey}`;
+  const cleanName = (name || 'walk-in customer').trim().toLowerCase().replace(/\s+/g, ' ');
+  return `walkin:n:${encodeURIComponent(cleanName)}`;
+}
+
+export function matchesWalkInKey(
+  key: string,
+  phone?: string | null,
+  name?: string | null
+): boolean {
+  if (key.startsWith('walkin:p:')) {
+    const targetPhone = key.slice('walkin:p:'.length);
+    return normalizePhoneKey(phone) === targetPhone;
+  }
+  if (key.startsWith('walkin:n:')) {
+    const targetName = decodeURIComponent(key.slice('walkin:n:'.length));
+    const cleanName = (name || 'walk-in customer').trim().toLowerCase().replace(/\s+/g, ' ');
+    return !normalizePhoneKey(phone) && cleanName === targetName;
+  }
+  return false;
+}
+
+export interface DueCustomerInvoiceSummaryDto {
+  invoiceId: string;
+  invoiceNumber: string;
+  invoiceCategory: string;
+  sourceType: string;
+  invoiceDate: number;
+  createdDate: number;
+  dueDate: number | null;
+  grandTotal: number;
+  amountPaid: number;
+  balanceDue: number;
+  status: string;
+  notes: string | null;
+  dueNote: string | null;
+}
+
+export interface DueCustomerSummaryDto {
+  customerKey: string;
+  customerId: string | null;
+  customerCode: string;
+  customerType: 'regular' | 'service_guest' | 'walkin';
+  isGuest: boolean;
+  customerName: string;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  city: string | null;
+  totalBilled: number;
+  totalPaid: number;
+  totalDueAmount: number;
+  overdueAmount: number;
+  activeDueInvoicesCount: number;
+  clearedDueInvoicesCount: number;
+  earliestDueDate: number | null;
+  latestCreatedDate: number;
+  invoices: DueCustomerInvoiceSummaryDto[];
+}
+
 export interface LedgerEntry {
   id: string;
   date: number;
@@ -81,26 +149,33 @@ export class PaymentsService {
       const paymentDate = parseEpochSeconds(input.paymentDate, nowEpoch);
       const nextPromisedEpoch = parseEpochSeconds(input.nextPromisedDate, null);
 
-      // 1. Pessimistic lock on Customer scoped strictly to caller's organizationId
-      const custRepo = manager.getRepository(Customer);
-      const custQb = custRepo
-        .createQueryBuilder('c')
-        .setLock('pessimistic_write')
-        .where('c.organizationId = :orgId AND c.isDeleted = false', { orgId });
+      const rawCustomerKey = input.customerId ? String(input.customerId).trim() : '';
+      const isWalkInCollection = !rawCustomerKey || rawCustomerKey.startsWith('walkin:');
 
-      if (isUuid(input.customerId)) {
-        custQb.andWhere('c.customerId = :cid', { cid: input.customerId });
-      } else {
-        custQb.andWhere('c.code = :code', { code: input.customerId });
-      }
-
-      const customer = await custQb.getOne();
-      if (!customer) {
-        throw new Error(`Customer '${input.customerId}' not found in organization or has been deleted`);
-      }
-
-      const targetCustId = customer.customerId;
+      let customer: Customer | null = null;
+      let targetCustId: string | null = null;
       const effectiveOrgId = orgId;
+
+      if (!isWalkInCollection) {
+        // 1. Pessimistic lock on Customer scoped strictly to caller's organizationId
+        const custRepo = manager.getRepository(Customer);
+        const custQb = custRepo
+          .createQueryBuilder('c')
+          .setLock('pessimistic_write')
+          .where('c.organizationId = :orgId AND c.isDeleted = false', { orgId });
+
+        if (isUuid(rawCustomerKey)) {
+          custQb.andWhere('c.customerId = :cid', { cid: rawCustomerKey });
+        } else {
+          custQb.andWhere('c.code = :code', { code: rawCustomerKey });
+        }
+
+        customer = await custQb.getOne();
+        if (!customer) {
+          throw new Error(`Customer '${rawCustomerKey}' not found in organization or has been deleted`);
+        }
+        targetCustId = customer.customerId;
+      }
 
       // 2. Validate duplicate invoice IDs and total vs allocations in integer paise
       const seenInvoiceIds = new Set<string>();
@@ -146,23 +221,38 @@ export class PaymentsService {
       const allocationRepo = manager.getRepository(PaymentAllocation);
 
       const lockedInvoices = new Map<string, Invoice>();
+      let walkInGroupKey: string | null = rawCustomerKey.startsWith('walkin:') ? rawCustomerKey : null;
+      let firstLockedInvoice: Invoice | null = null;
+
       for (const alloc of sortedAllocations) {
         const allocPaise = toPaise(Number(alloc.amount));
-        const invoice = await invoiceRepo
+        const invQb = invoiceRepo
           .createQueryBuilder('inv')
           .setLock('pessimistic_write')
-          .where(
-            'inv.invoiceId = :invId AND inv.organizationId = :orgId AND inv.customerId = :custId AND inv.isDeleted = false',
-            {
-              invId: alloc.invoiceId,
-              orgId: effectiveOrgId,
-              custId: targetCustId,
-            }
-          )
-          .getOne();
+          .where('inv.invoiceId = :invId AND inv.organizationId = :orgId AND inv.isDeleted = false', {
+            invId: alloc.invoiceId,
+            orgId: effectiveOrgId,
+          });
+
+        if (targetCustId) {
+          invQb.andWhere('inv.customerId = :custId', { custId: targetCustId });
+        } else {
+          invQb.andWhere('inv.customerId IS NULL');
+        }
+
+        const invoice = await invQb.getOne();
 
         if (!invoice) {
           throw new Error(`Invoice '${alloc.invoiceId}' not found for this customer`);
+        }
+
+        if (!targetCustId) {
+          const invWalkInKey = buildWalkInCustomerKey(invoice.customerPhone, invoice.customerName);
+          if (!walkInGroupKey) {
+            walkInGroupKey = invWalkInKey;
+          } else if (walkInGroupKey !== invWalkInKey) {
+            throw new Error(`Invoice '${invoice.invoiceNumber}' belongs to a different walk-in buyer`);
+          }
         }
 
         const prevBalancePaise = toPaise(Number(invoice.balanceDue));
@@ -172,8 +262,12 @@ export class PaymentsService {
           );
         }
 
+        if (!firstLockedInvoice) firstLockedInvoice = invoice;
         lockedInvoices.set(alloc.invoiceId, invoice);
       }
+
+      const txCustomerName = customer?.name || firstLockedInvoice?.customerName || 'Walk-in Customer';
+      const txCustomerPhone = customer?.phone || firstLockedInvoice?.customerPhone || null;
 
       // 4. Generate receipt number atomically only after all validations pass
       const receiptNumber = await PaymentsService.getNextReceiptNumber(manager, effectiveOrgId);
@@ -184,8 +278,8 @@ export class PaymentsService {
         organizationId: effectiveOrgId,
         receiptNumber,
         customerId: targetCustId,
-        customerName: customer.name,
-        customerPhone: customer.phone || null,
+        customerName: txCustomerName,
+        customerPhone: txCustomerPhone,
         paymentDate,
         paymentMode: input.paymentMode,
         transactionReference: input.transactionReference || null,
@@ -253,6 +347,10 @@ export class PaymentsService {
           duePayment.status = newBalancePaise <= 0 ? 'Settled' : 'Partially Paid';
           if (nextPromisedEpoch && newBalancePaise > 0) {
             duePayment.dueDate = nextPromisedEpoch;
+          }
+          const promisedRemark = (alloc.notes ?? input.notes ?? '').trim();
+          if (promisedRemark && newBalancePaise > 0) {
+            duePayment.notes = promisedRemark;
           }
           duePayment.updatedDate = nowEpoch;
           duePayment.updatedBy = isUuid(userId) ? userId : duePayment.updatedBy;
@@ -484,11 +582,14 @@ export class PaymentsService {
       order: { createdDate: 'ASC' },
     });
 
-    // Load customer profile
-    const custRepo = dbConfig.getRepository(Customer);
-    const customer = await custRepo.findOne({
-      where: { customerId: tx.customerId, organizationId: orgId },
-    });
+    // Load customer profile when linked to a customer row; fall back to walk-in metadata on the receipt
+    let customer: Customer | null = null;
+    if (tx.customerId) {
+      const custRepo = dbConfig.getRepository(Customer);
+      customer = await custRepo.findOne({
+        where: { customerId: tx.customerId, organizationId: orgId },
+      });
+    }
 
     return {
       transaction: tx,
@@ -514,29 +615,48 @@ export class PaymentsService {
             address: customer.address || customer.addressArea || null,
             gstin: customer.gstin || null,
           }
-        : null,
+        : {
+            customerId: 'WALK-IN',
+            code: 'WALK-IN',
+            name: tx.customerName,
+            phone: tx.customerPhone,
+            email: allocations[0]?.invoice?.customerEmail || null,
+            address: allocations[0]?.invoice?.customerAddress || null,
+            gstin: null,
+          },
     };
   }
 
   /**
-   * List all payments collected for a given customer.
+   * List all payments collected for a given customer or walk-in billing key.
    */
   static async getCustomerPayments(customerId: string, organizationId?: string) {
     const txRepo = dbConfig.getRepository(PaymentTransaction);
     const allocRepo = dbConfig.getRepository(PaymentAllocation);
+    const isWalkIn = customerId.startsWith('walkin:');
 
-    if (!isUuid(customerId)) {
+    if (!isUuid(customerId) && !isWalkIn) {
       return [];
     }
 
-    const whereClause = organizationId
-      ? { customerId, organizationId, isDeleted: false }
-      : { customerId, isDeleted: false };
-
-    const transactions = await txRepo.find({
-      where: whereClause,
-      order: { paymentDate: 'DESC' },
-    });
+    let transactions: PaymentTransaction[] = [];
+    if (isWalkIn) {
+      const qb = txRepo
+        .createQueryBuilder('tx')
+        .where('tx.customerId IS NULL AND tx.isDeleted = false');
+      if (organizationId) qb.andWhere('tx.organizationId = :organizationId', { organizationId });
+      qb.orderBy('tx.paymentDate', 'DESC');
+      const candidates = await qb.getMany();
+      transactions = candidates.filter((t) => matchesWalkInKey(customerId, t.customerPhone, t.customerName));
+    } else {
+      const whereClause = organizationId
+        ? { customerId, organizationId, isDeleted: false }
+        : { customerId, isDeleted: false };
+      transactions = await txRepo.find({
+        where: whereClause,
+        order: { paymentDate: 'DESC' },
+      });
+    }
 
     if (transactions.length === 0) {
       return [];
@@ -570,11 +690,12 @@ export class PaymentsService {
   }
 
   /**
-   * Return financial statement of accounts (Ledger) for customer using integer paise arithmetic.
+   * Return financial statement of accounts (Ledger) for customer or walk-in billing buyer using integer paise.
    * Only Completed (non-reversed, non-cancelled) payment receipts are credited.
    */
   static async getCustomerLedger(customerId: string, organizationId?: string) {
-    if (!isUuid(customerId)) {
+    const isWalkIn = customerId.startsWith('walkin:');
+    if (!isUuid(customerId) && !isWalkIn) {
       return {
         customer: null,
         summary: {
@@ -589,26 +710,65 @@ export class PaymentsService {
       };
     }
 
-    const custRepo = dbConfig.getRepository(Customer);
-    const customer = await custRepo.findOne({
-      where: organizationId ? { customerId, organizationId } : { customerId },
-    });
-
     const invRepo = dbConfig.getRepository(Invoice);
-    const invoices = await invRepo.find({
-      where: organizationId
-        ? { customerId, organizationId, isDeleted: false }
-        : { customerId, isDeleted: false },
-      order: { createdDate: 'ASC' },
-    });
-
     const txRepo = dbConfig.getRepository(PaymentTransaction);
-    const transactions = await txRepo.find({
-      where: organizationId
-        ? { customerId, organizationId, isDeleted: false, status: 'Completed' }
-        : { customerId, isDeleted: false, status: 'Completed' },
-      order: { paymentDate: 'ASC' },
-    });
+    let customerSummary: { customerId: string; code: string; name: string; phone?: string | null; email?: string | null } | null = null;
+    let invoices: Invoice[] = [];
+    let transactions: PaymentTransaction[] = [];
+
+    if (isWalkIn) {
+      const invQb = invRepo
+        .createQueryBuilder('inv')
+        .where('inv.customerId IS NULL AND inv.isDeleted = false');
+      if (organizationId) invQb.andWhere('inv.organizationId = :organizationId', { organizationId });
+      invQb.orderBy('inv.createdDate', 'ASC');
+      invoices = (await invQb.getMany()).filter((i) => matchesWalkInKey(customerId, i.customerPhone, i.customerName));
+
+      const txQb = txRepo
+        .createQueryBuilder('tx')
+        .where("tx.customerId IS NULL AND tx.isDeleted = false AND tx.status = 'Completed'");
+      if (organizationId) txQb.andWhere('tx.organizationId = :organizationId', { organizationId });
+      txQb.orderBy('tx.paymentDate', 'ASC');
+      transactions = (await txQb.getMany()).filter((t) => matchesWalkInKey(customerId, t.customerPhone, t.customerName));
+
+      if (invoices.length > 0 || transactions.length > 0) {
+        customerSummary = {
+          customerId,
+          code: 'WALK-IN',
+          name: invoices[0]?.customerName || transactions[0]?.customerName || 'Walk-in Customer',
+          phone: invoices[0]?.customerPhone || transactions[0]?.customerPhone || null,
+          email: invoices[0]?.customerEmail || null,
+        };
+      }
+    } else {
+      const custRepo = dbConfig.getRepository(Customer);
+      const customer = await custRepo.findOne({
+        where: organizationId ? { customerId, organizationId } : { customerId },
+      });
+      if (customer) {
+        customerSummary = {
+          customerId: customer.customerId,
+          code: customer.code,
+          name: customer.name,
+          phone: customer.phone,
+          email: customer.email,
+        };
+      }
+
+      invoices = await invRepo.find({
+        where: organizationId
+          ? { customerId, organizationId, isDeleted: false }
+          : { customerId, isDeleted: false },
+        order: { createdDate: 'ASC' },
+      });
+
+      transactions = await txRepo.find({
+        where: organizationId
+          ? { customerId, organizationId, isDeleted: false, status: 'Completed' }
+          : { customerId, isDeleted: false, status: 'Completed' },
+        order: { paymentDate: 'ASC' },
+      });
+    }
 
     const entries: LedgerEntry[] = [];
 
@@ -626,7 +786,7 @@ export class PaymentsService {
       });
     }
 
-    // Map Completed Payments as Credits (reduces receivable / balance customer owes)
+    // Map Completed PaymentTransaction receipts as Credits (reduces receivable)
     let totalAllocatedPaise = 0;
     let totalUnallocatedPaise = 0;
 
@@ -653,6 +813,33 @@ export class PaymentsService {
       });
     }
 
+    // Also include non-reversed initial payments recorded before receipt collections (where paymentTransactionId IS NULL)
+    if (invoices.length > 0) {
+      const invPaymentRepo = dbConfig.getRepository(InvoicePayment);
+      const initialPayments = await invPaymentRepo
+        .createQueryBuilder('ip')
+        .where('ip.invoiceId IN (:...invIds)', { invIds: invoices.map((i) => i.invoiceId) })
+        .andWhere('ip.paymentTransactionId IS NULL')
+        .andWhere('ip.isReversed = false')
+        .getMany();
+
+      for (const ip of initialPayments) {
+        const ipPaise = toPaise(Number(ip.amount || 0));
+        if (ipPaise <= 0) continue;
+        const matchedInv = invoices.find((i) => i.invoiceId === ip.invoiceId);
+        entries.push({
+          id: ip.paymentId,
+          date: ip.paymentDate,
+          type: 'PAYMENT',
+          referenceNumber: matchedInv?.invoiceNumber ? `${matchedInv.invoiceNumber}-INIT` : 'INITIAL-PAY',
+          description: `Initial Invoice Payment (${ip.paymentMode})`,
+          debit: 0,
+          credit: fromPaise(ipPaise),
+          runningBalance: 0,
+        });
+      }
+    }
+
     // Chronological order
     entries.sort((a, b) => a.date - b.date);
 
@@ -670,15 +857,7 @@ export class PaymentsService {
     }
 
     return {
-      customer: customer
-        ? {
-            customerId: customer.customerId,
-            code: customer.code,
-            name: customer.name,
-            phone: customer.phone,
-            email: customer.email,
-          }
-        : null,
+      customer: customerSummary,
       summary: {
         totalInvoiced: fromPaise(totalInvoicedPaise),
         totalPaid: fromPaise(totalPaidPaise),
@@ -689,6 +868,207 @@ export class PaymentsService {
       },
       entries,
     };
+  }
+
+  /**
+   * Return all active and settled due accounts (existing customers, service guests, and walk-in billing buyers)
+   * aggregated cleanly per buyer for the Due Payments module.
+   */
+  static async getDueCustomersSummary(organizationId: string): Promise<DueCustomerSummaryDto[]> {
+    const nowEpoch = Math.floor(Date.now() / 1000);
+    const invRepo = dbConfig.getRepository(Invoice);
+
+    const trackedInvoices = await invRepo
+      .createQueryBuilder('inv')
+      .where('inv.organizationId = :organizationId AND inv.isDeleted = false', { organizationId })
+      .andWhere("inv.status NOT IN ('Cancelled', 'Void')")
+      .andWhere(
+        `(
+          inv.balanceDue > 0
+          OR EXISTS (
+            SELECT 1 FROM due_payments dp
+            WHERE dp.invoice_id = inv.invoice_id AND dp.organization_id = inv.organization_id AND dp.is_deleted = false
+          )
+          OR EXISTS (
+            SELECT 1 FROM payment_allocations pa
+            INNER JOIN payment_transactions pt ON pt.payment_transaction_id = pa.payment_transaction_id
+            WHERE pa.invoice_id = inv.invoice_id AND pt.organization_id = inv.organization_id AND pt.is_deleted = false AND pt.status = 'Completed'
+          )
+          OR EXISTS (
+            SELECT 1 FROM invoice_payments ip
+            WHERE ip.invoice_id = inv.invoice_id AND ip.organization_id = inv.organization_id AND ip.is_reversed = false
+              AND (ip.notes IS NULL OR ip.notes <> 'Initial invoice settlement')
+          )
+        )`
+      )
+      .orderBy('inv.createdDate', 'DESC')
+      .addOrderBy('inv.invoiceDate', 'DESC')
+      .getMany();
+
+    if (trackedInvoices.length === 0) {
+      return [];
+    }
+
+    const dueNoteByInvoiceId = new Map<string, string | null>();
+    const dueRows = await dbConfig.getRepository(DuePayment).find({
+      where: {
+        organizationId,
+        invoiceId: In(trackedInvoices.map((i) => i.invoiceId)),
+        isDeleted: false,
+      },
+    });
+    for (const dp of dueRows) {
+      dueNoteByInvoiceId.set(dp.invoiceId, dp.notes || null);
+    }
+
+    const custIds = Array.from(
+      new Set(trackedInvoices.map((i) => i.customerId).filter((id): id is string => Boolean(id && isUuid(id))))
+    );
+    const customerMap = new Map<string, Customer>();
+    if (custIds.length > 0) {
+      const custRows = await dbConfig.getRepository(Customer).find({
+        where: { organizationId, customerId: In(custIds), isDeleted: false },
+      });
+      for (const c of custRows) {
+        customerMap.set(c.customerId, c);
+      }
+    }
+
+    interface GroupBucket {
+      customerKey: string;
+      customerId: string | null;
+      customerCode: string;
+      customerType: 'regular' | 'service_guest' | 'walkin';
+      isGuest: boolean;
+      customerName: string;
+      phone: string | null;
+      email: string | null;
+      address: string | null;
+      city: string | null;
+      totalBilledPaise: number;
+      totalPaidPaise: number;
+      totalDuePaise: number;
+      overduePaise: number;
+      activeDueInvoicesCount: number;
+      clearedDueInvoicesCount: number;
+      earliestDueDate: number | null;
+      latestCreatedDate: number;
+      invoices: DueCustomerInvoiceSummaryDto[];
+    }
+
+    const groups = new Map<string, GroupBucket>();
+
+    for (const inv of trackedInvoices) {
+      const linkedCustomer = inv.customerId ? customerMap.get(inv.customerId) : undefined;
+      const groupKey = inv.customerId || buildWalkInCustomerKey(inv.customerPhone, inv.customerName);
+
+      if (!groups.has(groupKey)) {
+        const customerType: 'regular' | 'service_guest' | 'walkin' = inv.customerId
+          ? linkedCustomer?.isGuest
+            ? 'service_guest'
+            : 'regular'
+          : 'walkin';
+
+        groups.set(groupKey, {
+          customerKey: groupKey,
+          customerId: inv.customerId || null,
+          customerCode: linkedCustomer?.code || (inv.customerId ? 'CUS' : 'WALK-IN'),
+          customerType,
+          isGuest: Boolean(linkedCustomer?.isGuest || !inv.customerId),
+          customerName: linkedCustomer?.name || inv.customerName || 'Walk-in Customer',
+          phone: linkedCustomer?.phone || inv.customerPhone || null,
+          email: linkedCustomer?.email || inv.customerEmail || null,
+          address: linkedCustomer?.address || linkedCustomer?.addressArea || inv.customerAddress || null,
+          city: linkedCustomer?.city || null,
+          totalBilledPaise: 0,
+          totalPaidPaise: 0,
+          totalDuePaise: 0,
+          overduePaise: 0,
+          activeDueInvoicesCount: 0,
+          clearedDueInvoicesCount: 0,
+          earliestDueDate: null,
+          latestCreatedDate: 0,
+          invoices: [],
+        });
+      }
+
+      const bucket = groups.get(groupKey)!;
+      const grandTotalPaise = Math.max(0, toPaise(Number(inv.grandTotal || 0)));
+      const amountPaidPaise = Math.max(0, toPaise(Number(inv.amountPaid || 0)));
+      const balanceDuePaise = Math.max(0, toPaise(Number(inv.balanceDue || 0)));
+      const invCreatedEpoch = Number(inv.createdDate || inv.invoiceDate || 0);
+
+      bucket.totalBilledPaise += grandTotalPaise;
+      bucket.totalPaidPaise += amountPaidPaise;
+      bucket.totalDuePaise += balanceDuePaise;
+      if (invCreatedEpoch > bucket.latestCreatedDate) {
+        bucket.latestCreatedDate = invCreatedEpoch;
+      }
+
+      if (balanceDuePaise > 0) {
+        bucket.activeDueInvoicesCount += 1;
+        const isPastDue = Boolean(inv.dueDate && inv.dueDate < nowEpoch) || inv.status === 'Overdue';
+        if (isPastDue) {
+          bucket.overduePaise += balanceDuePaise;
+        }
+        if (inv.dueDate && (bucket.earliestDueDate === null || inv.dueDate < bucket.earliestDueDate)) {
+          bucket.earliestDueDate = inv.dueDate;
+        }
+      } else {
+        bucket.clearedDueInvoicesCount += 1;
+      }
+
+      bucket.invoices.push({
+        invoiceId: inv.invoiceId,
+        invoiceNumber: inv.invoiceNumber,
+        invoiceCategory: inv.invoiceCategory,
+        sourceType: inv.sourceType,
+        invoiceDate: inv.invoiceDate,
+        createdDate: invCreatedEpoch,
+        dueDate: inv.dueDate,
+        grandTotal: fromPaise(grandTotalPaise),
+        amountPaid: fromPaise(amountPaidPaise),
+        balanceDue: fromPaise(balanceDuePaise),
+        status: inv.status,
+        notes: inv.notes,
+        dueNote: dueNoteByInvoiceId.get(inv.invoiceId) ?? null,
+      });
+    }
+
+    const result: DueCustomerSummaryDto[] = Array.from(groups.values()).map((g) => ({
+      customerKey: g.customerKey,
+      customerId: g.customerId,
+      customerCode: g.customerCode,
+      customerType: g.customerType,
+      isGuest: g.isGuest,
+      customerName: g.customerName,
+      phone: g.phone,
+      email: g.email,
+      address: g.address,
+      city: g.city,
+      totalBilled: fromPaise(g.totalBilledPaise),
+      totalPaid: fromPaise(g.totalPaidPaise),
+      totalDueAmount: fromPaise(g.totalDuePaise),
+      overdueAmount: fromPaise(g.overduePaise),
+      activeDueInvoicesCount: g.activeDueInvoicesCount,
+      clearedDueInvoicesCount: g.clearedDueInvoicesCount,
+      earliestDueDate: g.earliestDueDate,
+      latestCreatedDate: g.latestCreatedDate,
+      invoices: g.invoices,
+    }));
+
+    // Sort: Newly added due accounts / invoices at the top (newest createdDate descending)
+    result.sort((a, b) => {
+      if (b.latestCreatedDate !== a.latestCreatedDate) {
+        return b.latestCreatedDate - a.latestCreatedDate;
+      }
+      if (b.totalDueAmount !== a.totalDueAmount) {
+        return b.totalDueAmount - a.totalDueAmount;
+      }
+      return a.customerName.localeCompare(b.customerName);
+    });
+
+    return result;
   }
 
   /**

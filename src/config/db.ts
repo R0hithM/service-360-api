@@ -442,6 +442,10 @@ export async function initializeDatabase(): Promise<DataSource> {
       CREATE INDEX IF NOT EXISTS idx_sst_spare_date ON staff_spare_transfers (organization_id, spare_part_id, transfer_date DESC);
 
       ALTER TABLE invoices ADD COLUMN IF NOT EXISTS exchange_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00;
+      ALTER TABLE invoices ALTER COLUMN customer_id DROP NOT NULL;
+      ALTER TABLE due_payments ALTER COLUMN customer_id DROP NOT NULL;
+      ALTER TABLE payment_transactions ALTER COLUMN customer_id DROP NOT NULL;
+      ALTER TABLE invoice_payments ALTER COLUMN customer_id DROP NOT NULL;
 
       ALTER TABLE customers ADD COLUMN IF NOT EXISTS customer_segment VARCHAR(10) DEFAULT 'B2C';
       ALTER TABLE customers ADD COLUMN IF NOT EXISTS trade_name TEXT;
@@ -453,7 +457,7 @@ export async function initializeDatabase(): Promise<DataSource> {
           payment_transaction_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
           organization_id        UUID NOT NULL,
           receipt_number         VARCHAR(50) NOT NULL,
-          customer_id            UUID NOT NULL,
+          customer_id            UUID,
           customer_name          VARCHAR(255) NOT NULL,
           customer_phone         VARCHAR(50),
           payment_date           BIGINT NOT NULL,
@@ -482,7 +486,7 @@ export async function initializeDatabase(): Promise<DataSource> {
           CONSTRAINT fk_payment_transactions_org FOREIGN KEY (organization_id)
               REFERENCES organizations (organization_id) ON DELETE RESTRICT,
           CONSTRAINT fk_payment_transactions_cust FOREIGN KEY (customer_id)
-              REFERENCES customers (customer_id) ON DELETE CASCADE,
+              REFERENCES customers (customer_id) ON DELETE SET NULL,
           CONSTRAINT uq_payment_transactions_receipt UNIQUE (organization_id, receipt_number),
           CONSTRAINT chk_pt_total_positive CHECK (total_amount > 0),
           CONSTRAINT chk_pt_allocated_non_negative CHECK (allocated_amount >= 0),

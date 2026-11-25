@@ -1,5 +1,6 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { dbConfig, initializeDatabase } from '../../config/db';
 import { PaymentsService } from './payments.service';
 import { Organization } from '../../models/entities/organization';
@@ -463,5 +464,151 @@ describe('Payments Module - Live PostgreSQL Integration Tests', () => {
 
     const receipts = [resA.receiptNumber, resB.receiptNumber].sort();
     assert.deepEqual(receipts, ['REC-10001', 'REC-10002']);
+  });
+
+  it('should track walk-in spare-part due invoices (customerId = null) without creating customers rows and support multi-invoice collection & ledger', async (t) => {
+    if (!isDbConnected) return t.skip('DB unavailable');
+
+    const now = unixSeconds();
+    const invRepo = dbConfig.getRepository(Invoice);
+    const dueRepo = dbConfig.getRepository(DuePayment);
+    const walkInInv1Id = randomUUID();
+    const walkInInv2Id = randomUUID();
+
+    await invRepo.save([
+      invRepo.create({
+        invoiceId: walkInInv1Id,
+        organizationId: org3Id,
+        invoiceNumber: 'INV-WALKIN-1',
+        customerId: null,
+        customerName: 'Walk-in Ramesh',
+        customerPhone: '9888877771',
+        customerAddress: 'Indiranagar Walk-in',
+        invoiceCategory: 'Spare Part Sale',
+        sourceType: 'sales_order',
+        invoiceDate: now - 200,
+        dueDate: now + 86400,
+        subtotal: 600,
+        grandTotal: 600,
+        amountPaid: 0,
+        balanceDue: 600,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now - 200,
+        updatedDate: now - 200,
+      }),
+      invRepo.create({
+        invoiceId: walkInInv2Id,
+        organizationId: org3Id,
+        invoiceNumber: 'INV-WALKIN-2',
+        customerId: null,
+        customerName: 'Walk-in Ramesh',
+        customerPhone: '+91 9888877771',
+        invoiceCategory: 'Product Sale',
+        sourceType: 'sales_order',
+        invoiceDate: now - 100,
+        dueDate: now + 172800,
+        subtotal: 400,
+        grandTotal: 400,
+        amountPaid: 0,
+        balanceDue: 400,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now - 100,
+        updatedDate: now - 100,
+      }),
+    ]);
+
+    await dueRepo.save([
+      dueRepo.create({
+        organizationId: org3Id,
+        invoiceId: walkInInv1Id,
+        customerId: null,
+        customerName: 'Walk-in Ramesh',
+        customerPhone: '9888877771',
+        invoiceCategory: 'Spare Part Sale',
+        originalAmount: 600,
+        paidAmount: 0,
+        outstandingAmount: 600,
+        dueDate: now + 86400,
+        status: 'Pending',
+        notes: 'Will clear spare balance on Friday',
+        isDeleted: false,
+        createdDate: now - 200,
+        updatedDate: now - 200,
+      }),
+      dueRepo.create({
+        organizationId: org3Id,
+        invoiceId: walkInInv2Id,
+        customerId: null,
+        customerName: 'Walk-in Ramesh',
+        customerPhone: '+91 9888877771',
+        invoiceCategory: 'Product Sale',
+        originalAmount: 400,
+        paidAmount: 0,
+        outstandingAmount: 400,
+        dueDate: now + 172800,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now - 100,
+        updatedDate: now - 100,
+      }),
+    ]);
+
+    const customersBefore = await dbConfig.getRepository(Customer).count({ where: { organizationId: org3Id } });
+    assert.equal(customersBefore, 2); // Only custA & custB, zero walk-in customers inserted
+
+    const dueList = await PaymentsService.getDueCustomersSummary(org3Id);
+    const walkInEntry = dueList.find((d) => d.customerType === 'walkin');
+    assert.ok(walkInEntry, 'Walk-in buyer must appear in Due Customers Summary');
+    assert.equal(walkInEntry.customerId, null);
+    assert.equal(walkInEntry.activeDueInvoicesCount, 2);
+    assert.equal(walkInEntry.totalDueAmount, 1000);
+    // Newest invoice must appear first in invoice breakdown
+    assert.equal(walkInEntry.invoices[0]?.invoiceNumber, 'INV-WALKIN-2');
+    assert.equal(walkInEntry.invoices[1]?.invoiceNumber, 'INV-WALKIN-1');
+    assert.equal(walkInEntry.invoices[1]?.dueNote, 'Will clear spare balance on Friday');
+    assert.equal(walkInEntry.invoices[0]?.dueNote, null);
+    // Top-level summary accounts must be sorted newest createdDate first
+    for (let i = 1; i < dueList.length; i += 1) {
+      assert.ok(
+        dueList[i - 1].latestCreatedDate >= dueList[i].latestCreatedDate,
+        'Due accounts must be ordered newest createdDate first'
+      );
+    }
+
+    // Clear 800 across both walk-in invoices (600 full + 200 partial)
+    const payRes = await PaymentsService.collectPayment(
+      org3Id,
+      {
+        customerId: walkInEntry.customerKey,
+        paymentMode: 'UPI',
+        totalAmount: 800,
+        allowUnallocatedAdvance: false,
+        allocations: [
+          { invoiceId: walkInInv1Id, amount: 600 },
+          { invoiceId: walkInInv2Id, amount: 200 },
+        ],
+        nextPromisedDate: now + 604800,
+      },
+      null
+    );
+    assert.equal(payRes.receiptNumber, 'REC-10003');
+    assert.equal(payRes.paymentTransaction.customerId, null);
+
+    const receipt = await PaymentsService.getReceipt(org3Id, 'REC-10003');
+    assert.equal(receipt?.customer?.code, 'WALK-IN');
+    assert.equal(receipt?.allocations.length, 2);
+
+    const walkInLedger = await PaymentsService.getCustomerLedger(walkInEntry.customerKey, org3Id);
+    assert.equal(walkInLedger.summary.totalInvoiced, 1000);
+    assert.equal(walkInLedger.summary.totalPaid, 800);
+    assert.equal(walkInLedger.summary.currentOutstanding, 200);
+
+    const dueListAfter = await PaymentsService.getDueCustomersSummary(org3Id);
+    const walkInAfter = dueListAfter.find((d) => d.customerKey === walkInEntry.customerKey);
+    assert.equal(walkInAfter?.activeDueInvoicesCount, 1);
+    assert.equal(walkInAfter?.clearedDueInvoicesCount, 1);
+    assert.equal(walkInAfter?.totalDueAmount, 200);
   });
 });

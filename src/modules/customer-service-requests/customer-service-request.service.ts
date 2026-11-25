@@ -1038,7 +1038,7 @@ export class CustomerServiceRequestService {
             outstandingAmount: customerDue,
             dueDate: dueDateEpoch,
             status: customerPaid > 0 ? 'Partially Paid' : 'Pending',
-            notes: input.customerDueNotes || `Outstanding balance for Service ${item.requestNumber}`,
+            notes: input.customerDueNotes?.trim() || null,
             isDeleted: false,
             createdDate: now,
             updatedDate: now,

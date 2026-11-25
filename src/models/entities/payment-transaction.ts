@@ -17,8 +17,8 @@ export class PaymentTransaction {
   @Column({ type: 'varchar', length: 50, name: 'receipt_number' })
   receiptNumber!: string;
 
-  @Column({ type: 'uuid', name: 'customer_id' })
-  customerId!: string;
+  @Column({ type: 'uuid', name: 'customer_id', nullable: true })
+  customerId!: string | null;
 
   @Column({ type: 'varchar', length: 255, name: 'customer_name' })
   customerName!: string;

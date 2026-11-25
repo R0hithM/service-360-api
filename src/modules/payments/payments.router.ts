@@ -25,6 +25,9 @@ async function resolveCustomerUuid(
   idOrCode: string,
   organizationId: string
 ): Promise<{ customerId: string; orgId: string }> {
+  if (idOrCode.startsWith('walkin:')) {
+    return { customerId: idOrCode, orgId: organizationId };
+  }
   try {
     const custRepo = dbConfig.getRepository(Customer);
     const found = isUuid(idOrCode)
@@ -97,6 +100,21 @@ router.post('/:receiptNumberOrId/reverse', async (req: Request, res: Response) =
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     res.status(400).json({ success: false, message: msg });
+  }
+});
+
+/**
+ * GET /api/payments/due-customers
+ * Aggregate all active and settled due invoices grouped by customer or walk-in billing buyer.
+ */
+router.get('/due-customers', async (req: Request, res: Response) => {
+  try {
+    const orgId = getOrgId(res, req);
+    const list = await PaymentsService.getDueCustomersSummary(orgId);
+    res.json({ success: true, data: list, total: list.length });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, message: msg });
   }
 });
 
