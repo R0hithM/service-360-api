@@ -18,26 +18,53 @@ export function normalizePhoneKey(phone?: string | null): string {
   return '';
 }
 
-export function buildWalkInCustomerKey(phone?: string | null, name?: string | null): string {
+export function buildWalkInCustomerKey(
+  phone?: string | null,
+  name?: string | null,
+  invoiceId?: string | null
+): string {
   const phoneKey = normalizePhoneKey(phone);
-  if (phoneKey) return `walkin:p:${phoneKey}`;
-  const cleanName = (name || 'walk-in customer').trim().toLowerCase().replace(/\s+/g, ' ');
-  return `walkin:n:${encodeURIComponent(cleanName)}`;
+  const cleanName = (name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const isGeneric = !cleanName || cleanName === 'walk-in customer' || cleanName === 'walkin' || cleanName === 'walk-in';
+
+  // Require both valid phone and distinct name to avoid grouping collisions
+  if (phoneKey && !isGeneric) {
+    return `walkin:pn:${phoneKey}:${encodeURIComponent(cleanName)}`;
+  }
+
+  // If phone or name is missing/ambiguous, fall back to persistent per-invoice walk-in key
+  if (invoiceId) {
+    return `walkin:inv:${invoiceId}`;
+  }
+
+  return '';
 }
 
 export function matchesWalkInKey(
   key: string,
   phone?: string | null,
-  name?: string | null
+  name?: string | null,
+  invoiceId?: string | null
 ): boolean {
+  if (key.startsWith('walkin:pn:')) {
+    const parts = key.slice('walkin:pn:'.length).split(':');
+    const targetPhone = parts[0];
+    const targetName = decodeURIComponent(parts.slice(1).join(':'));
+    const phoneKey = normalizePhoneKey(phone);
+    const cleanName = (name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    return phoneKey === targetPhone && cleanName === targetName;
+  }
+  if (key.startsWith('walkin:inv:')) {
+    const targetInvId = key.slice('walkin:inv:'.length);
+    return Boolean(invoiceId && invoiceId === targetInvId);
+  }
+  // Backward compatibility with legacy walkin formats
   if (key.startsWith('walkin:p:')) {
-    const targetPhone = key.slice('walkin:p:'.length);
-    return normalizePhoneKey(phone) === targetPhone;
+    return normalizePhoneKey(phone) === key.slice('walkin:p:'.length);
   }
   if (key.startsWith('walkin:n:')) {
-    const targetName = decodeURIComponent(key.slice('walkin:n:'.length));
     const cleanName = (name || 'walk-in customer').trim().toLowerCase().replace(/\s+/g, ' ');
-    return !normalizePhoneKey(phone) && cleanName === targetName;
+    return cleanName === decodeURIComponent(key.slice('walkin:n:'.length));
   }
   return false;
 }
@@ -150,7 +177,36 @@ export class PaymentsService {
       const nextPromisedEpoch = parseEpochSeconds(input.nextPromisedDate, null);
 
       const rawCustomerKey = input.customerId ? String(input.customerId).trim() : '';
-      const isWalkInCollection = !rawCustomerKey || rawCustomerKey.startsWith('walkin:');
+      if (!rawCustomerKey) {
+        throw new Error('Customer ID or explicit walk-in buyer key is required for payment collection');
+      }
+
+      const isWalkInCollection = rawCustomerKey.startsWith('walkin:');
+
+      if (isWalkInCollection) {
+        if (
+          rawCustomerKey === 'walkin:n:walk-in customer' ||
+          rawCustomerKey === 'walkin:n:' ||
+          rawCustomerKey === 'walkin:'
+        ) {
+          throw new Error(
+            'Missing or ambiguous walk-in buyer metadata. Provide an explicit registered customer account or explicit walk-in identifier.'
+          );
+        }
+
+        const isExplicitKey =
+          (rawCustomerKey.startsWith('walkin:pn:') &&
+            rawCustomerKey.slice('walkin:pn:'.length).split(':').length >= 2 &&
+            rawCustomerKey.slice('walkin:pn:'.length).split(':')[0].length >= 7) ||
+          (rawCustomerKey.startsWith('walkin:inv:') && isUuid(rawCustomerKey.slice('walkin:inv:'.length))) ||
+          (rawCustomerKey.startsWith('walkin:p:') && rawCustomerKey.slice('walkin:p:'.length).length >= 7);
+
+        if (!isExplicitKey) {
+          throw new Error(
+            `Invalid or ambiguous walk-in buyer key: '${rawCustomerKey}'. Explicit phone and name, or invoice identifier is required.`
+          );
+        }
+      }
 
       let customer: Customer | null = null;
       let targetCustId: string | null = null;
@@ -221,11 +277,7 @@ export class PaymentsService {
       const allocationRepo = manager.getRepository(PaymentAllocation);
 
       const lockedInvoices = new Map<string, Invoice>();
-      let walkInGroupKey: string | null = rawCustomerKey.startsWith('walkin:') ? rawCustomerKey : null;
-      let firstLockedInvoice: Invoice | null = null;
-
       for (const alloc of sortedAllocations) {
-        const allocPaise = toPaise(Number(alloc.amount));
         const invQb = invoiceRepo
           .createQueryBuilder('inv')
           .setLock('pessimistic_write')
@@ -234,36 +286,55 @@ export class PaymentsService {
             orgId: effectiveOrgId,
           });
 
-        if (targetCustId) {
-          invQb.andWhere('inv.customerId = :custId', { custId: targetCustId });
-        } else {
-          invQb.andWhere('inv.customerId IS NULL');
-        }
-
         const invoice = await invQb.getOne();
-
         if (!invoice) {
           throw new Error(`Invoice '${alloc.invoiceId}' not found for this customer`);
         }
+        lockedInvoices.set(alloc.invoiceId, invoice);
+      }
 
-        if (!targetCustId) {
-          const invWalkInKey = buildWalkInCustomerKey(invoice.customerPhone, invoice.customerName);
-          if (!walkInGroupKey) {
-            walkInGroupKey = invWalkInKey;
-          } else if (walkInGroupKey !== invWalkInKey) {
-            throw new Error(`Invoice '${invoice.invoiceNumber}' belongs to a different walk-in buyer`);
+      // Explicitly prevent mixed walk-in and registered buyer allocations
+      const allLocked = sortedAllocations.map((a) => lockedInvoices.get(a.invoiceId)!);
+      const walkInInvoices = allLocked.filter((inv) => inv.customerId === null);
+      const registeredInvoices = allLocked.filter((inv) => inv.customerId !== null);
+
+      if (walkInInvoices.length > 0 && registeredInvoices.length > 0) {
+        throw new Error(
+          'Cannot mix walk-in (unregistered) invoices and registered customer invoices in a single payment transaction'
+        );
+      }
+
+      if (!isWalkInCollection) {
+        if (walkInInvoices.length > 0) {
+          throw new Error('Cannot allocate registered customer payment against walk-in invoices');
+        }
+        for (const inv of registeredInvoices) {
+          if (inv.customerId !== targetCustId) {
+            throw new Error(`Invoice '${inv.invoiceNumber}' belongs to a different registered customer`);
           }
         }
+      } else {
+        if (registeredInvoices.length > 0) {
+          throw new Error('Cannot allocate walk-in payment against registered customer invoices');
+        }
+        for (const inv of walkInInvoices) {
+          if (!matchesWalkInKey(rawCustomerKey, inv.customerPhone, inv.customerName, inv.invoiceId)) {
+            throw new Error(`Invoice '${inv.invoiceNumber}' belongs to a different walk-in buyer`);
+          }
+        }
+      }
 
+      let firstLockedInvoice: Invoice | null = null;
+      for (const alloc of sortedAllocations) {
+        const invoice = lockedInvoices.get(alloc.invoiceId)!;
+        const allocPaise = toPaise(Number(alloc.amount));
         const prevBalancePaise = toPaise(Number(invoice.balanceDue));
         if (allocPaise > prevBalancePaise) {
           throw new Error(
             `Allocated amount (₹${fromPaise(allocPaise).toFixed(2)}) for invoice '${invoice.invoiceNumber}' exceeds outstanding balance (₹${fromPaise(prevBalancePaise).toFixed(2)})`
           );
         }
-
         if (!firstLockedInvoice) firstLockedInvoice = invoice;
-        lockedInvoices.set(alloc.invoiceId, invoice);
       }
 
       const txCustomerName = customer?.name || firstLockedInvoice?.customerName || 'Walk-in Customer';
@@ -641,13 +712,29 @@ export class PaymentsService {
 
     let transactions: PaymentTransaction[] = [];
     if (isWalkIn) {
-      const qb = txRepo
-        .createQueryBuilder('tx')
-        .where('tx.customerId IS NULL AND tx.isDeleted = false');
-      if (organizationId) qb.andWhere('tx.organizationId = :organizationId', { organizationId });
-      qb.orderBy('tx.paymentDate', 'DESC');
-      const candidates = await qb.getMany();
-      transactions = candidates.filter((t) => matchesWalkInKey(customerId, t.customerPhone, t.customerName));
+      if (customerId.startsWith('walkin:inv:')) {
+        const targetInvId = customerId.slice('walkin:inv:'.length);
+        const allocs = await allocRepo.find({
+          where: { invoiceId: targetInvId },
+        });
+        const txIds = allocs.map((a) => a.paymentTransactionId);
+        if (txIds.length > 0) {
+          const qb = txRepo
+            .createQueryBuilder('tx')
+            .where('tx.paymentTransactionId IN (:...txIds) AND tx.isDeleted = false', { txIds });
+          if (organizationId) qb.andWhere('tx.organizationId = :organizationId', { organizationId });
+          qb.orderBy('tx.paymentDate', 'DESC');
+          transactions = await qb.getMany();
+        }
+      } else {
+        const qb = txRepo
+          .createQueryBuilder('tx')
+          .where('tx.customerId IS NULL AND tx.isDeleted = false');
+        if (organizationId) qb.andWhere('tx.organizationId = :organizationId', { organizationId });
+        qb.orderBy('tx.paymentDate', 'DESC');
+        const candidates = await qb.getMany();
+        transactions = candidates.filter((t) => matchesWalkInKey(customerId, t.customerPhone, t.customerName));
+      }
     } else {
       const whereClause = organizationId
         ? { customerId, organizationId, isDeleted: false }
@@ -717,28 +804,64 @@ export class PaymentsService {
     let transactions: PaymentTransaction[] = [];
 
     if (isWalkIn) {
-      const invQb = invRepo
-        .createQueryBuilder('inv')
-        .where('inv.customerId IS NULL AND inv.isDeleted = false');
-      if (organizationId) invQb.andWhere('inv.organizationId = :organizationId', { organizationId });
-      invQb.orderBy('inv.createdDate', 'ASC');
-      invoices = (await invQb.getMany()).filter((i) => matchesWalkInKey(customerId, i.customerPhone, i.customerName));
+      if (customerId.startsWith('walkin:inv:')) {
+        const targetInvId = customerId.slice('walkin:inv:'.length);
+        const inv = await invRepo.findOne({
+          where: organizationId
+            ? { invoiceId: targetInvId, organizationId, isDeleted: false }
+            : { invoiceId: targetInvId, isDeleted: false },
+        });
+        invoices = inv ? [inv] : [];
 
-      const txQb = txRepo
-        .createQueryBuilder('tx')
-        .where("tx.customerId IS NULL AND tx.isDeleted = false AND tx.status = 'Completed'");
-      if (organizationId) txQb.andWhere('tx.organizationId = :organizationId', { organizationId });
-      txQb.orderBy('tx.paymentDate', 'ASC');
-      transactions = (await txQb.getMany()).filter((t) => matchesWalkInKey(customerId, t.customerPhone, t.customerName));
+        const allocRepo = dbConfig.getRepository(PaymentAllocation);
+        const allocs = await allocRepo.find({ where: { invoiceId: targetInvId } });
+        const txIds = allocs.map((a) => a.paymentTransactionId);
+        if (txIds.length > 0) {
+          const txQb = txRepo
+            .createQueryBuilder('tx')
+            .where("tx.paymentTransactionId IN (:...txIds) AND tx.isDeleted = false AND tx.status = 'Completed'", { txIds });
+          if (organizationId) txQb.andWhere('tx.organizationId = :organizationId', { organizationId });
+          txQb.orderBy('tx.paymentDate', 'ASC');
+          transactions = await txQb.getMany();
+        }
 
-      if (invoices.length > 0 || transactions.length > 0) {
-        customerSummary = {
-          customerId,
-          code: 'WALK-IN',
-          name: invoices[0]?.customerName || transactions[0]?.customerName || 'Walk-in Customer',
-          phone: invoices[0]?.customerPhone || transactions[0]?.customerPhone || null,
-          email: invoices[0]?.customerEmail || null,
-        };
+        if (invoices.length > 0 || transactions.length > 0) {
+          customerSummary = {
+            customerId,
+            code: 'WALK-IN',
+            name: invoices[0]?.customerName || transactions[0]?.customerName || 'Walk-in Customer',
+            phone: invoices[0]?.customerPhone || transactions[0]?.customerPhone || null,
+            email: invoices[0]?.customerEmail || null,
+          };
+        }
+      } else {
+        const invQb = invRepo
+          .createQueryBuilder('inv')
+          .where('inv.customerId IS NULL AND inv.isDeleted = false');
+        if (organizationId) invQb.andWhere('inv.organizationId = :organizationId', { organizationId });
+        invQb.orderBy('inv.createdDate', 'ASC');
+        invoices = (await invQb.getMany()).filter((i) =>
+          matchesWalkInKey(customerId, i.customerPhone, i.customerName, i.invoiceId)
+        );
+
+        const txQb = txRepo
+          .createQueryBuilder('tx')
+          .where("tx.customerId IS NULL AND tx.isDeleted = false AND tx.status = 'Completed'");
+        if (organizationId) txQb.andWhere('tx.organizationId = :organizationId', { organizationId });
+        txQb.orderBy('tx.paymentDate', 'ASC');
+        transactions = (await txQb.getMany()).filter((t) =>
+          matchesWalkInKey(customerId, t.customerPhone, t.customerName)
+        );
+
+        if (invoices.length > 0 || transactions.length > 0) {
+          customerSummary = {
+            customerId,
+            code: 'WALK-IN',
+            name: invoices[0]?.customerName || transactions[0]?.customerName || 'Walk-in Customer',
+            phone: invoices[0]?.customerPhone || transactions[0]?.customerPhone || null,
+            email: invoices[0]?.customerEmail || null,
+          };
+        }
       }
     } else {
       const custRepo = dbConfig.getRepository(Customer);
@@ -813,19 +936,33 @@ export class PaymentsService {
       });
     }
 
-    // Also include non-reversed initial payments recorded before receipt collections (where paymentTransactionId IS NULL)
+    // Also include non-reversed initial payments recorded before receipt collections (where paymentTransactionId IS NULL and receiptNumber IS NULL)
     if (invoices.length > 0) {
       const invPaymentRepo = dbConfig.getRepository(InvoicePayment);
       const initialPayments = await invPaymentRepo
         .createQueryBuilder('ip')
         .where('ip.invoiceId IN (:...invIds)', { invIds: invoices.map((i) => i.invoiceId) })
         .andWhere('ip.paymentTransactionId IS NULL')
+        .andWhere('ip.receiptNumber IS NULL')
         .andWhere('ip.isReversed = false')
+        .andWhere(
+          `NOT EXISTS (
+            SELECT 1 FROM payment_transactions pt
+            WHERE (pt.receipt_number = ip.reference_no OR pt.payment_transaction_id::text = ip.reference_no)
+              AND pt.organization_id = ip.organization_id
+              AND pt.status = 'Completed'
+              AND pt.is_deleted = false
+          )`
+        )
         .getMany();
+
+      const creditedReceiptNumbers = new Set<string>(transactions.map((t) => t.receiptNumber));
 
       for (const ip of initialPayments) {
         const ipPaise = toPaise(Number(ip.amount || 0));
         if (ipPaise <= 0) continue;
+        if (ip.referenceNo && creditedReceiptNumbers.has(ip.referenceNo)) continue;
+
         const matchedInv = invoices.find((i) => i.invoiceId === ip.invoiceId);
         entries.push({
           id: ip.paymentId,
@@ -897,7 +1034,7 @@ export class PaymentsService {
           OR EXISTS (
             SELECT 1 FROM invoice_payments ip
             WHERE ip.invoice_id = inv.invoice_id AND ip.organization_id = inv.organization_id AND ip.is_reversed = false
-              AND (ip.notes IS NULL OR ip.notes <> 'Initial invoice settlement')
+              AND (ip.payment_transaction_id IS NOT NULL OR ip.receipt_number IS NOT NULL)
           )
         )`
       )
@@ -960,7 +1097,8 @@ export class PaymentsService {
 
     for (const inv of trackedInvoices) {
       const linkedCustomer = inv.customerId ? customerMap.get(inv.customerId) : undefined;
-      const groupKey = inv.customerId || buildWalkInCustomerKey(inv.customerPhone, inv.customerName);
+      const groupKey =
+        inv.customerId || buildWalkInCustomerKey(inv.customerPhone, inv.customerName, inv.invoiceId);
 
       if (!groups.has(groupKey)) {
         const customerType: 'regular' | 'service_guest' | 'walkin' = inv.customerId

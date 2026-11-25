@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS due_payments (
     CONSTRAINT fk_due_payments_invoice FOREIGN KEY (invoice_id)
         REFERENCES invoices (invoice_id) ON DELETE CASCADE,
     CONSTRAINT fk_due_payments_customer FOREIGN KEY (customer_id)
-        REFERENCES customers (customer_id) ON DELETE CASCADE
+        REFERENCES customers (customer_id) ON DELETE SET NULL
 );
 
 -- ---------------------------------------------------------------------------

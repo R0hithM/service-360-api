@@ -3400,7 +3400,7 @@ CREATE TABLE IF NOT EXISTS invoices (
     CONSTRAINT fk_invoices_org FOREIGN KEY (organization_id)
         REFERENCES organizations (organization_id) ON DELETE RESTRICT,
     CONSTRAINT fk_invoices_customer FOREIGN KEY (customer_id)
-        REFERENCES customers (customer_id) ON DELETE CASCADE,
+        REFERENCES customers (customer_id) ON DELETE SET NULL,
     CONSTRAINT uq_invoices_org_invoice_number UNIQUE (organization_id, invoice_number)
 );
 
@@ -3438,7 +3438,7 @@ CREATE TABLE IF NOT EXISTS invoice_payments (
     CONSTRAINT fk_invoice_payments_invoice FOREIGN KEY (invoice_id)
         REFERENCES invoices (invoice_id) ON DELETE CASCADE,
     CONSTRAINT fk_invoice_payments_customer FOREIGN KEY (customer_id)
-        REFERENCES customers (customer_id) ON DELETE CASCADE
+        REFERENCES customers (customer_id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_invoice_payments_org ON invoice_payments (organization_id);
@@ -3476,7 +3476,7 @@ CREATE TABLE IF NOT EXISTS due_payments (
     CONSTRAINT fk_due_payments_invoice FOREIGN KEY (invoice_id)
         REFERENCES invoices (invoice_id) ON DELETE CASCADE,
     CONSTRAINT fk_due_payments_customer FOREIGN KEY (customer_id)
-        REFERENCES customers (customer_id) ON DELETE CASCADE
+        REFERENCES customers (customer_id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_due_payments_org ON due_payments (organization_id);
