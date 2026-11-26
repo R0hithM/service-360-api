@@ -369,65 +369,92 @@ export class SalesOrderRepository {
     now: number,
     row: CreateSalesOrderRow,
   ): Promise<SalesOrder> {
-    return dbConfig.transaction(async (manager) => {
-      const code = await this.allocateNextSalesOrderCode(manager, organizationId, now);
-      const isCompleted = row.status === COMPLETED_STATUS;
-      const amountPaid = toMoney(row.payments.reduce((sum, payment) => sum + payment.amount, 0));
+    return dbConfig.transaction((manager) =>
+      this.createWithManager(manager, organizationId, userId, now, row),
+    );
+  }
 
-      const salesOrder = await manager.getRepository(SalesOrder).save(
-        manager.getRepository(SalesOrder).create({
+  /**
+   * Transaction-participating variant of create() so parent workflows (such as
+   * Credit Note -> Tax Invoice conversion) execute atomically inside one ACID transaction.
+   */
+  async createWithManager(
+    manager: EntityManager,
+    organizationId: string,
+    userId: string | null,
+    now: number,
+    row: CreateSalesOrderRow,
+  ): Promise<SalesOrder> {
+    const safeUserId =
+      userId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)
+        ? userId
+        : null;
+    const code = await this.allocateNextSalesOrderCode(manager, organizationId, now);
+    const isCompleted = row.status === COMPLETED_STATUS;
+    const amountPaid = toMoney(row.payments.reduce((sum, payment) => sum + payment.amount, 0));
+
+    const salesOrder = await manager.getRepository(SalesOrder).save(
+      manager.getRepository(SalesOrder).create({
+        organizationId,
+        code,
+        customerId: row.customerId,
+        customerName: row.customerName,
+        customerPhone: row.customerPhone,
+        customerGstin: row.customerGstin,
+        orderDate: row.orderDate,
+        grossAmount: row.grossAmount,
+        discountAmount: row.discountAmount,
+        taxableAmount: row.taxableAmount,
+        taxAmount: row.taxAmount,
+        cgstAmount: row.cgstAmount,
+        sgstAmount: row.sgstAmount,
+        igstAmount: row.igstAmount,
+        otherCharges: row.otherCharges,
+        roundOff: row.roundOff,
+        grandTotal: row.grandTotal,
+        amountPaid,
+        balanceDue: toMoney(row.grandTotal - amountPaid),
+        status: row.status,
+        completedDate: isCompleted ? now : null,
+        notes: row.notes,
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+        createdBy: safeUserId,
+        updatedBy: safeUserId,
+      }),
+    );
+
+    await this.insertItems(manager, organizationId, salesOrder.salesOrderId, now, row.items);
+
+    if (row.payments.length > 0) {
+      await manager.getRepository(SalesOrderPayment).insert(
+        row.payments.map((payment) => ({
           organizationId,
-          code,
-          customerId: row.customerId,
-          customerName: row.customerName,
-          customerPhone: row.customerPhone,
-          customerGstin: row.customerGstin,
-          orderDate: row.orderDate,
-          grossAmount: row.grossAmount,
-          discountAmount: row.discountAmount,
-          taxableAmount: row.taxableAmount,
-          taxAmount: row.taxAmount,
-          cgstAmount: row.cgstAmount,
-          sgstAmount: row.sgstAmount,
-          igstAmount: row.igstAmount,
-          otherCharges: row.otherCharges,
-          roundOff: row.roundOff,
-          grandTotal: row.grandTotal,
-          amountPaid,
-          balanceDue: toMoney(row.grandTotal - amountPaid),
-          status: row.status,
-          completedDate: isCompleted ? now : null,
-          notes: row.notes,
-          isDeleted: false,
+          salesOrderId: salesOrder.salesOrderId,
+          ...this.toPaymentRow(payment),
           createdDate: now,
           updatedDate: now,
-          createdBy: userId,
-          updatedBy: userId,
-        }),
+          createdBy: safeUserId,
+          updatedBy: safeUserId,
+        })),
       );
+    }
 
-      await this.insertItems(manager, organizationId, salesOrder.salesOrderId, now, row.items);
+    if (isCompleted) {
+      await this.applyCompletion(manager, organizationId, salesOrder, row.items, now, safeUserId);
+    }
 
-      if (row.payments.length > 0) {
-        await manager.getRepository(SalesOrderPayment).insert(
-          row.payments.map((payment) => ({
-            organizationId,
-            salesOrderId: salesOrder.salesOrderId,
-            ...this.toPaymentRow(payment),
-            createdDate: now,
-            updatedDate: now,
-            createdBy: userId,
-            updatedBy: userId,
-          })),
-        );
-      }
+    return salesOrder;
+  }
 
-      if (isCompleted) {
-        await this.applyCompletion(manager, organizationId, salesOrder, row.items, now, userId);
-      }
-
-      return salesOrder;
-    });
+  /** Public wrapper for callers allocating an INV code inside their own transaction. */
+  async allocateNextInvoiceCode(
+    manager: EntityManager,
+    organizationId: string,
+    now: number,
+  ): Promise<string> {
+    return this.allocateNextSalesOrderCode(manager, organizationId, now);
   }
 
   /**

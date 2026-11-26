@@ -23,6 +23,7 @@ import complaintRouter from './complaints/complaint.router';
 import uploadsRouter from './uploads/uploads.router';
 import staffSparesRouter from './staff-spares/staff-spares.router';
 import paymentsRouter from './payments/payments.router';
+import creditNotesRouter from './credit-notes/credit-notes.router';
 
 const mainRouter = express.Router();
 mainRouter.use('/users', userRouter);
@@ -49,5 +50,6 @@ mainRouter.use('/expenses', expenseRouter);
 mainRouter.use('/order-requests', orderRequestsRouter);
 mainRouter.use('/staff-spares', staffSparesRouter);
 mainRouter.use('/payments', paymentsRouter);
+mainRouter.use('/credit-notes', creditNotesRouter);
 
 export default mainRouter;

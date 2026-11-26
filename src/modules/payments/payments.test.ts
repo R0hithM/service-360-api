@@ -1,6 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { CollectPaymentSchema, ReversePaymentSchema } from './payments.schema';
+import {
+  CollectPaymentSchema,
+  RefundCustomerAdvanceSchema,
+  ReversePaymentSchema,
+} from './payments.schema';
 import { PaymentsService } from './payments.service';
 import { fromPaise, sumPaise, toPaise } from '../../utils/currency';
 
@@ -185,6 +189,27 @@ describe('Payments Module - Unit Tests', () => {
     it('should enforce minimum reversal reason length in ReversePaymentSchema', () => {
       assert.equal(ReversePaymentSchema.safeParse({ reason: 'ok' }).success, false);
       assert.equal(ReversePaymentSchema.safeParse({ reason: 'Cheque bounced by bank' }).success, true);
+    });
+
+    it('should validate RefundCustomerAdvanceSchema positive 2-decimal amounts and paymentMode', () => {
+      const ok = RefundCustomerAdvanceSchema.safeParse({
+        refundAmount: 1000,
+        paymentMode: 'Bank Transfer',
+        referenceNo: 'UTR-ADV-1',
+      });
+      assert.equal(ok.success, true);
+
+      const zero = RefundCustomerAdvanceSchema.safeParse({
+        refundAmount: 0,
+        paymentMode: 'Cash',
+      });
+      assert.equal(zero.success, false);
+
+      const tooManyDecimals = RefundCustomerAdvanceSchema.safeParse({
+        refundAmount: 100.123,
+        paymentMode: 'Cash',
+      });
+      assert.equal(tooManyDecimals.success, false);
     });
   });
 });

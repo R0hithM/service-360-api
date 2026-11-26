@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { DataSource } from 'typeorm';
 import { env } from './env';
 import { AmcPlan } from '../models/entities/amc-plan';
@@ -72,6 +74,10 @@ import { SparePart } from '../models/entities/spare-part';
 import { StaffMember } from '../models/entities/staff-member';
 import { StaffSparePart } from '../models/entities/staff-spare-part';
 import { StaffSpareTransfer } from '../models/entities/staff-spare-transfer';
+import { CreditNote } from '../models/entities/credit-note';
+import { CreditNoteItem } from '../models/entities/credit-note-item';
+import { CustomerRefund } from '../models/entities/customer-refund';
+import { CustomerRefundAllocation } from '../models/entities/customer-refund-allocation';
 import { CreateStaffSparePartsTables1732274400000 } from '../migrations/1732274400000-CreateStaffSparePartsTables';
 import { Supplier } from '../models/entities/supplier';
 import { Tax } from '../models/entities/tax';
@@ -162,6 +168,10 @@ export const dbConfig = new DataSource({
     Complaint,
     StaffSparePart,
     StaffSpareTransfer,
+    CreditNote,
+    CreditNoteItem,
+    CustomerRefund,
+    CustomerRefundAllocation,
   ],
   migrations: [CreateStaffSparePartsTables1732274400000],
   logging: false,
@@ -707,8 +717,23 @@ export async function initializeDatabase(): Promise<DataSource> {
         END IF;
       END $$;
     `);
+
+    for (const schemaFile of ['credit_notes.sql', 'customer_refunds.sql']) {
+      const candidates = [
+        path.resolve(__dirname, '../../', schemaFile),
+        path.resolve(process.cwd(), schemaFile),
+      ];
+      const resolvedPath = candidates.find((p) => fs.existsSync(p));
+      if (!resolvedPath) {
+        throw new Error(`Missing canonical SQL schema file: ${schemaFile}`);
+      }
+      const sql = fs.readFileSync(resolvedPath, 'utf8');
+      await dbConfig.transaction(async (manager) => {
+        await manager.query(sql);
+      });
+    }
   } catch (schemaErr) {
-    console.warn('AMC / Service Requests / Complaints / Staff Spares schema bootstrap check:', schemaErr);
+    console.warn('AMC / Service Requests / Complaints / Staff Spares / Credit Notes schema bootstrap check:', schemaErr);
   }
 
   return dbConfig;
