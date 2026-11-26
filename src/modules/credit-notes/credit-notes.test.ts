@@ -113,4 +113,60 @@ describe('Credit Notes Module - Unit Tests', () => {
     });
     assert.equal(negative.success, false);
   });
+
+  it('should support Option B Direct Amount Credit Notes without items and reject Option A without items', () => {
+    const directOk = creditNotesSchemas.create.safeParse({
+      noteType: 'direct',
+      customerId: validCustomerId,
+      customerName: 'Acme Corp',
+      reason: 'Advance received',
+      description: 'General advance for future orders',
+      status: 'Issued',
+      creditAmount: 500,
+      paymentMode: 'UPI',
+      items: [],
+    });
+    assert.equal(directOk.success, true);
+
+    const directZero = creditNotesSchemas.create.safeParse({
+      noteType: 'direct',
+      customerId: validCustomerId,
+      customerName: 'Acme Corp',
+      reason: 'Advance received',
+      status: 'Issued',
+      creditAmount: 0,
+      items: [],
+    });
+    assert.equal(directZero.success, false);
+
+    const productEmpty = creditNotesSchemas.create.safeParse({
+      noteType: 'product',
+      customerId: validCustomerId,
+      customerName: 'Acme Corp',
+      reason: 'Booking advance',
+      status: 'Issued',
+      creditAmount: 500,
+      items: [],
+    });
+    assert.equal(productEmpty.success, false);
+  });
+
+  it('should validate credit note refund payloads and reject zero/negative requests', () => {
+    const validRefund = creditNotesSchemas.refund.safeParse({
+      requestedAmount: 120,
+      refundAmount: 20,
+      retainRemainingAsAdvance: true,
+      paymentMode: 'UPI',
+      referenceNo: 'UPI-REF-20',
+    });
+    assert.equal(validRefund.success, true);
+
+    const zeroRefund = creditNotesSchemas.refund.safeParse({
+      requestedAmount: 120,
+      refundAmount: 0,
+      retainRemainingAsAdvance: false,
+      paymentMode: 'Cash',
+    });
+    assert.equal(zeroRefund.success, false);
+  });
 });

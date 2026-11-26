@@ -3,6 +3,9 @@
 -- Module: Credit Notes, Advance Payments & Refund Management (Service 360 ERP)
 -- Tables: customer_refunds, customer_refund_allocations
 -- Sequence Code Prefix: RFD- (e.g. RFD-00001)
+-- Deployment Order: Run AFTER credit_notes.sql & payment_transactions DDL.
+--   Canonical full schema lives in POSTGRES_DB.sql (and db.sql); src/config/db.ts
+--   enforces idempotent runtime creation on startup.
 -- Entities: src/models/entities/customer-refund.ts,
 --           src/models/entities/customer-refund-allocation.ts
 -- ===========================================================================

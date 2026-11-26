@@ -3,6 +3,10 @@
 -- Module: Credit Notes, Advance Credits & Invoice Conversion (Service 360 ERP)
 -- Tables: credit_notes, credit_note_items
 -- Sequence Code Prefix: CN- (e.g. CN-00001)
+-- Source of Truth & Deployment Order:
+--   1. POSTGRES_DB.sql (and db.sql) is the canonical full-schema script.
+--   2. credit_notes.sql must run BEFORE customer_refunds.sql for standalone patching.
+--   3. src/config/db.ts runs idempotent parity checks at application startup.
 -- Entities: src/models/entities/credit-note.ts, src/models/entities/credit-note-item.ts
 -- ===========================================================================
 
@@ -220,6 +224,7 @@ BEGIN
             OR pg_get_constraintdef(oid) ILIKE '%note_type%'
             OR pg_get_constraintdef(oid) ILIKE '%refund_status%'
             OR pg_get_constraintdef(oid) ILIKE '%retained_advance_amount%'
+            OR pg_get_constraintdef(oid) ILIKE '%remaining_credit%'
           )
     LOOP
         EXECUTE format('ALTER TABLE credit_notes DROP CONSTRAINT IF EXISTS %I', c.conname);
@@ -230,7 +235,14 @@ BEGIN
         ADD CONSTRAINT chk_cn_status CHECK (status IN ('Draft', 'Issued', 'Adjusted', 'Partially Refunded', 'Refunded', 'Refund Issued', 'Partially Settled', 'Invoiced', 'Cancelled')),
         ADD CONSTRAINT chk_cn_refund_status CHECK (refund_status IN ('None', 'Partially Refunded', 'Refunded', 'Settled to Advance')),
         ADD CONSTRAINT chk_cn_refunded_non_negative CHECK (refunded_amount >= 0 AND retained_advance_amount >= 0),
-        ADD CONSTRAINT chk_cn_allocation_invariant CHECK (adjusted_amount + refunded_amount + retained_advance_amount <= credit_amount);
+        ADD CONSTRAINT chk_cn_allocation_invariant CHECK (adjusted_amount + refunded_amount + retained_advance_amount <= credit_amount),
+        ADD CONSTRAINT chk_cn_remaining_invariant CHECK (
+            (status IN ('Draft', 'Cancelled') AND remaining_credit = 0)
+            OR (
+                status NOT IN ('Draft', 'Cancelled')
+                AND remaining_credit = credit_amount - adjusted_amount - refunded_amount - retained_advance_amount
+            )
+        );
 END $$;
 
 ALTER TABLE credit_note_items

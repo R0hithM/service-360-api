@@ -2025,4 +2025,173 @@ export class PaymentsService {
       })),
     };
   }
+
+  /**
+   * Atomically reverses a Completed CustomerRefund (`RFD-xxxxx`), restoring
+   * Credit Note refundable balances and Advance Pool availability under pessimistic locks.
+   */
+  static async reverseRefund(
+    organizationId: string,
+    refundIdOrCode: string,
+    reason: string,
+    userId: string | null,
+  ): Promise<CustomerAdvanceRefundDto> {
+    const trimmedReason = reason.trim();
+    if (!trimmedReason || trimmedReason.length < 3) {
+      throw new Error('Reversal reason must be at least 3 characters');
+    }
+
+    const now = unixSeconds();
+
+    const reversedId = await dbConfig.transaction(async (manager) => {
+      const refundRepo = manager.getRepository(CustomerRefund);
+      const qb = refundRepo
+        .createQueryBuilder('rfd')
+        .setLock('pessimistic_write')
+        .where('rfd.organizationId = :organizationId AND rfd.isDeleted = false', { organizationId });
+
+      if (isUuid(refundIdOrCode)) {
+        qb.andWhere('rfd.refundId = :val', { val: refundIdOrCode });
+      } else {
+        qb.andWhere('LOWER(rfd.code) = LOWER(:val)', { val: refundIdOrCode.trim() });
+      }
+
+      const rfd = await qb.getOne();
+      if (!rfd) {
+        throw new Error(`Refund receipt '${refundIdOrCode}' not found`);
+      }
+      if (rfd.status !== 'Completed') {
+        throw new Error(`Refund receipt '${rfd.code}' is already ${rfd.status} and cannot be reversed`);
+      }
+
+      const cnRepo = manager.getRepository(CreditNote);
+      const allocRepo = manager.getRepository(CustomerRefundAllocation);
+
+      if (rfd.refundSource === 'credit_note' && rfd.creditNoteId) {
+        const cn = await cnRepo
+          .createQueryBuilder('cn')
+          .setLock('pessimistic_write')
+          .where('cn.organizationId = :organizationId AND cn.creditNoteId = :id AND cn.isDeleted = false', {
+            organizationId,
+            id: rfd.creditNoteId,
+          })
+          .getOne();
+
+        if (!cn) {
+          throw new Error('Linked credit note not found for this refund');
+        }
+
+        const retainedPaise = toPaise(Number(rfd.retainedToAdvanceAmount || 0));
+        if (retainedPaise > 0) {
+          const usedRows = (await manager.query(
+            `
+            SELECT COALESCE(SUM(a.allocated_amount), 0) AS used
+            FROM customer_refund_allocations a
+            INNER JOIN customer_refunds r ON r.refund_id = a.refund_id
+            WHERE a.organization_id = $1
+              AND a.credit_note_id = $2
+              AND a.source_type = 'retained_product_cn'
+              AND r.is_deleted = FALSE
+              AND r.status = 'Completed'
+            `,
+            [organizationId, cn.creditNoteId],
+          )) as Array<{ used: string | number }>;
+          const usedRetainedPaise = toPaise(Number(usedRows[0]?.used || 0));
+          const maxReversibleRetained = Math.max(
+            0,
+            toPaise(Number(cn.retainedAdvanceAmount || 0)) - usedRetainedPaise,
+          );
+          if (retainedPaise > maxReversibleRetained) {
+            throw new Error(
+              `Cannot reverse ${rfd.code}: retained advance from ${cn.code} has already been paid out in a subsequent advance refund.`,
+            );
+          }
+        }
+
+        const refundPaise = toPaise(Number(rfd.refundAmount || 0));
+        const newRefundedPaise = Math.max(0, toPaise(Number(cn.refundedAmount || 0)) - refundPaise);
+        const newRetainedPaise = Math.max(0, toPaise(Number(cn.retainedAdvanceAmount || 0)) - retainedPaise);
+        const creditPaise = toPaise(Number(cn.creditAmount || 0));
+        const adjustedPaise = toPaise(Number(cn.adjustedAmount || 0));
+        const newRemainingPaise = Math.max(
+          0,
+          creditPaise - adjustedPaise - newRefundedPaise - newRetainedPaise,
+        );
+
+        cn.refundedAmount = fromPaise(newRefundedPaise);
+        cn.retainedAdvanceAmount = fromPaise(newRetainedPaise);
+        cn.remainingCredit = fromPaise(newRemainingPaise);
+        cn.refundStatus = newRefundedPaise > 0 ? 'Partially Refunded' : 'None';
+        cn.status = adjustedPaise > 0 ? 'Adjusted' : 'Issued';
+        cn.updatedDate = now;
+        cn.updatedBy = isUuid(userId) ? userId : cn.updatedBy;
+        await cnRepo.save(cn);
+      } else if (rfd.refundSource === 'advance_payment') {
+        const allocs = await allocRepo.find({
+          where: { organizationId, refundId: rfd.refundId },
+          order: { creditNoteId: 'ASC' },
+        });
+        const directAllocMap = new Map<string, number>();
+        for (const a of allocs) {
+          if (a.sourceType === 'direct_credit_note' && a.creditNoteId) {
+            directAllocMap.set(
+              a.creditNoteId,
+              (directAllocMap.get(a.creditNoteId) ?? 0) + toPaise(Number(a.allocatedAmount || 0)),
+            );
+          }
+        }
+
+        const directCnIds = Array.from(directAllocMap.keys()).sort();
+        if (directCnIds.length > 0) {
+          const directCns = await cnRepo
+            .createQueryBuilder('cn')
+            .setLock('pessimistic_write')
+            .where('cn.organizationId = :organizationId AND cn.creditNoteId IN (:...ids) AND cn.isDeleted = false', {
+              organizationId,
+              ids: directCnIds,
+            })
+            .orderBy('cn.creditNoteId', 'ASC')
+            .getMany();
+
+          for (const cn of directCns) {
+            const restorePaise = directAllocMap.get(cn.creditNoteId) ?? 0;
+            const newRefundedPaise = Math.max(0, toPaise(Number(cn.refundedAmount || 0)) - restorePaise);
+            const creditPaise = toPaise(Number(cn.creditAmount || 0));
+            const adjustedPaise = toPaise(Number(cn.adjustedAmount || 0));
+            const retainedPaise = toPaise(Number(cn.retainedAdvanceAmount || 0));
+            const newRemainingPaise = Math.max(
+              0,
+              creditPaise - adjustedPaise - newRefundedPaise - retainedPaise,
+            );
+
+            cn.refundedAmount = fromPaise(newRefundedPaise);
+            cn.remainingCredit = fromPaise(newRemainingPaise);
+            cn.refundStatus = newRefundedPaise > 0 ? 'Partially Refunded' : 'None';
+            cn.status =
+              newRefundedPaise > 0
+                ? 'Partially Refunded'
+                : adjustedPaise > 0
+                  ? 'Adjusted'
+                  : 'Issued';
+            cn.updatedDate = now;
+            cn.updatedBy = isUuid(userId) ? userId : cn.updatedBy;
+            await cnRepo.save(cn);
+          }
+        }
+      }
+
+      rfd.status = 'Reversed';
+      rfd.notes = [rfd.notes, `[Reversed: ${trimmedReason}]`].filter(Boolean).join(' · ');
+      rfd.updatedDate = now;
+      rfd.updatedBy = isUuid(userId) ? userId : rfd.updatedBy;
+      await refundRepo.save(rfd);
+
+      return rfd.refundId;
+    });
+
+    const updated = await dbConfig.getRepository(CustomerRefund).findOneOrFail({
+      where: { organizationId, refundId: reversedId },
+    });
+    return PaymentsService.toAdvanceRefundDto(updated);
+  }
 }

@@ -4231,6 +4231,7 @@ BEGIN
             OR pg_get_constraintdef(oid) ILIKE '%note_type%'
             OR pg_get_constraintdef(oid) ILIKE '%refund_status%'
             OR pg_get_constraintdef(oid) ILIKE '%retained_advance_amount%'
+            OR pg_get_constraintdef(oid) ILIKE '%remaining_credit%'
           )
     LOOP
         EXECUTE format('ALTER TABLE credit_notes DROP CONSTRAINT IF EXISTS %I', c.conname);
@@ -4241,7 +4242,14 @@ BEGIN
         ADD CONSTRAINT chk_cn_status CHECK (status IN ('Draft', 'Issued', 'Adjusted', 'Partially Refunded', 'Refunded', 'Refund Issued', 'Partially Settled', 'Invoiced', 'Cancelled')),
         ADD CONSTRAINT chk_cn_refund_status CHECK (refund_status IN ('None', 'Partially Refunded', 'Refunded', 'Settled to Advance')),
         ADD CONSTRAINT chk_cn_refunded_non_negative CHECK (refunded_amount >= 0 AND retained_advance_amount >= 0),
-        ADD CONSTRAINT chk_cn_allocation_invariant CHECK (adjusted_amount + refunded_amount + retained_advance_amount <= credit_amount);
+        ADD CONSTRAINT chk_cn_allocation_invariant CHECK (adjusted_amount + refunded_amount + retained_advance_amount <= credit_amount),
+        ADD CONSTRAINT chk_cn_remaining_invariant CHECK (
+            (status IN ('Draft', 'Cancelled') AND remaining_credit = 0)
+            OR (
+                status NOT IN ('Draft', 'Cancelled')
+                AND remaining_credit = credit_amount - adjusted_amount - refunded_amount - retained_advance_amount
+            )
+        );
 END $$;
 
 ALTER TABLE credit_note_items
@@ -4289,10 +4297,28 @@ CREATE TABLE IF NOT EXISTS customer_refunds (
     CONSTRAINT uq_customer_refunds_org_id UNIQUE (organization_id, refund_id),
     CONSTRAINT uq_customer_refunds_org_code UNIQUE (organization_id, code),
     CONSTRAINT fk_customer_refunds_customer FOREIGN KEY (customer_id)
-        REFERENCES customers (customer_id) ON DELETE RESTRICT,
+        REFERENCES customers (customer_id) ON DELETE SET NULL,
     CONSTRAINT fk_customer_refunds_credit_note FOREIGN KEY (credit_note_id)
         REFERENCES credit_notes (credit_note_id) ON DELETE RESTRICT
 );
+
+ALTER TABLE customer_refunds ALTER COLUMN customer_id DROP NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_customer_refunds_org ON customer_refunds (organization_id);
+CREATE INDEX IF NOT EXISTS idx_customer_refunds_customer ON customer_refunds (organization_id, customer_id, refund_date DESC) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_customer_refunds_cn ON customer_refunds (organization_id, credit_note_id) WHERE credit_note_id IS NOT NULL AND is_deleted = FALSE;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_customer_refunds_idempotency
+    ON customer_refunds (organization_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL AND is_deleted = FALSE;
+
+DROP TRIGGER IF EXISTS trg_customer_refunds_ts ON customer_refunds;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'fn_set_master_timestamps') THEN
+        CREATE TRIGGER trg_customer_refunds_ts BEFORE INSERT OR UPDATE ON customer_refunds
+            FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS customer_refund_allocations (
     allocation_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -4314,6 +4340,11 @@ CREATE TABLE IF NOT EXISTS customer_refund_allocations (
     CONSTRAINT fk_refund_alloc_ptxn FOREIGN KEY (payment_transaction_id)
         REFERENCES payment_transactions (payment_transaction_id) ON DELETE RESTRICT
 );
+
+CREATE INDEX IF NOT EXISTS idx_refund_alloc_org ON customer_refund_allocations (organization_id);
+CREATE INDEX IF NOT EXISTS idx_refund_alloc_refund ON customer_refund_allocations (refund_id);
+CREATE INDEX IF NOT EXISTS idx_refund_alloc_cn ON customer_refund_allocations (credit_note_id) WHERE credit_note_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_refund_alloc_ptxn ON customer_refund_allocations (payment_transaction_id) WHERE payment_transaction_id IS NOT NULL;
 
 DO $$
 DECLARE

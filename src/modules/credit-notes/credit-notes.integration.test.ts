@@ -27,6 +27,8 @@ describe('Credit Notes Module - Live PostgreSQL Integration Tests', () => {
   async function cleanup() {
     if (!dbConfig.isInitialized) return;
     try {
+      await dbConfig.query('DELETE FROM customer_refund_allocations WHERE organization_id = $1', [orgId]);
+      await dbConfig.query('DELETE FROM customer_refunds WHERE organization_id = $1', [orgId]);
       await dbConfig.query('DELETE FROM credit_note_items WHERE organization_id = $1', [orgId]);
       await dbConfig.query('DELETE FROM credit_notes WHERE organization_id = $1', [orgId]);
       await dbConfig.query('DELETE FROM payment_allocations WHERE organization_id = $1', [orgId]);
@@ -448,5 +450,188 @@ describe('Credit Notes Module - Live PostgreSQL Integration Tests', () => {
     assert.equal(stats.adjustedCount, 1);
     assert.equal(stats.totalAdvanceHeld, 0);
     assert.equal(stats.totalAdjustedToInvoice, 15000);
+  });
+
+  it('enforces refund caps, mandatory partial advance transfer, product isolation, and atomic reversal', async (t) => {
+    if (!isDbConnected) {
+      t.skip('PostgreSQL database is unavailable');
+      return;
+    }
+
+    const svc = Container.get(CreditNotesService);
+
+    // 1. Product CN (₹1,000 order, ₹500 paid) — refunding > ₹500 rejects; refunding ₹500 closes as 'Refund Issued'
+    const cnProduct = await svc.create(
+      {
+        noteType: 'product',
+        customerId: custId,
+        customerName: 'Credit Note Customer',
+        reason: 'Booking advance',
+        status: 'Issued',
+        gstOption: 'Included',
+        creditAmount: 500,
+        paymentModeId: pmId,
+        paymentMode: 'UPI',
+        items: [
+          {
+            itemType: 'product',
+            productId: prodId,
+            itemName: 'RO Purifier Test',
+            quantity: 1,
+            unitMrp: 1000,
+            gstRate: 0,
+          },
+        ],
+      },
+      orgId,
+      null,
+    );
+
+    await assert.rejects(
+      () =>
+        svc.refundCreditNote(
+          cnProduct.creditNoteId,
+          { requestedAmount: 1000, refundAmount: 1000, paymentMode: 'UPI' },
+          orgId,
+          null,
+        ),
+      /only ₹500\.00 was actually received/i,
+    );
+
+    const rfdFullPaid = await svc.refundCreditNote(
+      cnProduct.creditNoteId,
+      { requestedAmount: 1000, refundAmount: 500, paymentModeId: pmId, paymentMode: 'UPI' },
+      orgId,
+      null,
+    );
+    assert.equal(rfdFullPaid.creditNote.status, 'Refund Issued');
+    assert.equal(rfdFullPaid.creditNote.remainingCredit, 0);
+    assert.equal(rfdFullPaid.creditNote.refundedAmount, 500);
+    assert.equal(rfdFullPaid.creditNote.retainedAdvanceAmount, 0);
+    assert.equal(rfdFullPaid.creditNote.remainingUnsettledAmount, 500);
+
+    // 2. Partial refund (₹120 paid, ₹20 returned) -> ₹100 automatically moved to Advance Payments, CN closes as 'Refund Issued'
+    const cnPartial = await svc.create(
+      {
+        noteType: 'product',
+        customerId: custId,
+        customerName: 'Credit Note Customer',
+        reason: 'Booking advance',
+        status: 'Issued',
+        gstOption: 'Included',
+        creditAmount: 120,
+        paymentModeId: pmId,
+        paymentMode: 'UPI',
+        items: [
+          {
+            itemType: 'product',
+            productId: prodId,
+            itemName: 'RO Filter Cartridge',
+            quantity: 1,
+            unitMrp: 120,
+            gstRate: 0,
+          },
+        ],
+      },
+      orgId,
+      null,
+    );
+
+    const rfdPartial = await svc.refundCreditNote(
+      cnPartial.creditNoteId,
+      { requestedAmount: 20, refundAmount: 20, retainRemainingAsAdvance: true, paymentMode: 'Cash' },
+      orgId,
+      null,
+    );
+    assert.equal(rfdPartial.creditNote.status, 'Refund Issued');
+    assert.equal(rfdPartial.creditNote.refundedAmount, 20);
+    assert.equal(rfdPartial.creditNote.retainedAdvanceAmount, 100);
+    assert.equal(rfdPartial.creditNote.remainingCredit, 0);
+
+    const advAfterPartial = await PaymentsService.getCustomerAdvanceSummary(custId, orgId);
+    assert.equal(advAfterPartial.eligibleAdvanceBalance, 100);
+
+    // 3. Product CN (₹500 active) + Direct CN (₹1,000) -> Advance Pay to Customer (₹1,500) rejects; ₹1,000 settles only Direct CN
+    const cnLockedProduct = await svc.create(
+      {
+        noteType: 'product',
+        customerId: custId,
+        customerName: 'Credit Note Customer',
+        reason: 'Booking advance',
+        status: 'Issued',
+        gstOption: 'Included',
+        creditAmount: 500,
+        paymentMode: 'UPI',
+        items: [
+          {
+            itemType: 'product',
+            productId: prodId,
+            itemName: 'RO Booster Pump',
+            quantity: 1,
+            unitMrp: 500,
+            gstRate: 0,
+          },
+        ],
+      },
+      orgId,
+      null,
+    );
+
+    const cnDirect = await svc.create(
+      {
+        noteType: 'direct',
+        customerId: custId,
+        customerName: 'Credit Note Customer',
+        reason: 'Advance received',
+        description: 'General deposit without product',
+        status: 'Issued',
+        creditAmount: 1000,
+        paymentMode: 'UPI',
+        items: [],
+      },
+      orgId,
+      null,
+    );
+
+    const advMixed = await PaymentsService.getCustomerAdvanceSummary(custId, orgId);
+    assert.equal(advMixed.eligibleAdvanceBalance, 1100); // 1000 direct + 100 retained
+    assert.equal(advMixed.lockedProductCreditBalance, 500);
+
+    await assert.rejects(
+      () =>
+        PaymentsService.refundCustomerAdvance(
+          custId,
+          orgId,
+          { refundAmount: 1500, paymentMode: 'UPI' },
+          null,
+        ),
+      /exceeds eligible general advance balance/i,
+    );
+
+    const advPayout = await PaymentsService.refundCustomerAdvance(
+      custId,
+      orgId,
+      { refundAmount: 1000, paymentModeId: pmId, paymentMode: 'UPI', referenceNo: 'RFD-DIRECT-1000' },
+      null,
+    );
+    assert.equal(advPayout.updatedSummary.eligibleAdvanceBalance, 100);
+    assert.equal(advPayout.updatedSummary.lockedProductCreditBalance, 500);
+
+    const lockedReloaded = await svc.getById(cnLockedProduct.creditNoteId, orgId);
+    assert.equal(lockedReloaded.status, 'Issued');
+    assert.equal(lockedReloaded.remainingCredit, 500);
+
+    // 4. Reverse the ₹1,000 advance payout and verify balances + ledger restore cleanly
+    const reversed = await PaymentsService.reverseRefund(
+      orgId,
+      advPayout.refund.code,
+      'Wrong bank account entered',
+      null,
+    );
+    assert.equal(reversed.status, 'Reversed');
+
+    const directRestored = await svc.getById(cnDirect.creditNoteId, orgId);
+    assert.equal(directRestored.status, 'Issued');
+    assert.equal(directRestored.remainingCredit, 1000);
   });
 });

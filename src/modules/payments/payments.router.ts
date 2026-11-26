@@ -239,6 +239,38 @@ router.get('/refund-receipt/:refundIdOrCode', async (req: Request, res: Response
 });
 
 /**
+ * POST /api/payments/refund-receipt/:refundIdOrCode/reverse
+ * Atomically reverse a completed customer refund (`RFD-xxxxx`) and restore Credit Note / Advance balances.
+ */
+router.post('/refund-receipt/:refundIdOrCode/reverse', async (req: Request, res: Response) => {
+  try {
+    const orgId = getOrgId(res, req);
+    const userId = getUserId(res);
+    const { refundIdOrCode } = req.params;
+
+    const parsed = ReversePaymentSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Validation failed',
+        errors: parsed.error.errors,
+      });
+      return;
+    }
+
+    const result = await PaymentsService.reverseRefund(orgId, refundIdOrCode, parsed.data.reason, userId);
+    res.json({
+      success: true,
+      message: 'Refund reversed and balances restored successfully',
+      data: result,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(400).json({ success: false, message: msg });
+  }
+});
+
+/**
  * GET /api/payments/customer/:customerId/ledger
  * Fetch complete Statement of Accounts (Ledger) with chronological running balance.
  */

@@ -902,6 +902,7 @@ export async function initializeDatabase(): Promise<DataSource> {
               OR pg_get_constraintdef(oid) ILIKE '%note_type%'
               OR pg_get_constraintdef(oid) ILIKE '%refund_status%'
               OR pg_get_constraintdef(oid) ILIKE '%retained_advance_amount%'
+              OR pg_get_constraintdef(oid) ILIKE '%remaining_credit%'
             )
         LOOP
           EXECUTE format('ALTER TABLE credit_notes DROP CONSTRAINT IF EXISTS %I', c.conname);
@@ -912,7 +913,14 @@ export async function initializeDatabase(): Promise<DataSource> {
             ADD CONSTRAINT chk_cn_status CHECK (status IN ('Draft', 'Issued', 'Adjusted', 'Partially Refunded', 'Refunded', 'Refund Issued', 'Partially Settled', 'Invoiced', 'Cancelled')),
             ADD CONSTRAINT chk_cn_refund_status CHECK (refund_status IN ('None', 'Partially Refunded', 'Refunded', 'Settled to Advance')),
             ADD CONSTRAINT chk_cn_refunded_non_negative CHECK (refunded_amount >= 0 AND retained_advance_amount >= 0),
-            ADD CONSTRAINT chk_cn_allocation_invariant CHECK (adjusted_amount + refunded_amount + retained_advance_amount <= credit_amount);
+            ADD CONSTRAINT chk_cn_allocation_invariant CHECK (adjusted_amount + refunded_amount + retained_advance_amount <= credit_amount),
+            ADD CONSTRAINT chk_cn_remaining_invariant CHECK (
+                (status IN ('Draft', 'Cancelled') AND remaining_credit = 0)
+                OR (
+                    status NOT IN ('Draft', 'Cancelled')
+                    AND remaining_credit = credit_amount - adjusted_amount - refunded_amount - retained_advance_amount
+                )
+            );
       END $$;
 
       ALTER TABLE credit_note_items
