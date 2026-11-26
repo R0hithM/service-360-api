@@ -212,37 +212,54 @@ ALTER TABLE credit_notes ALTER COLUMN status TYPE VARCHAR(30);
 DO $$
 DECLARE
     c RECORD;
+    has_current_status BOOLEAN;
+    has_remaining_inv  BOOLEAN;
 BEGIN
-    FOR c IN
-        SELECT conname
-        FROM pg_constraint
+    SELECT EXISTS (
+        SELECT 1 FROM pg_constraint
         WHERE conrelid = 'credit_notes'::regclass
-          AND contype = 'c'
-          AND (
-            pg_get_constraintdef(oid) ILIKE '%status%'
-            OR pg_get_constraintdef(oid) ILIKE '%adjusted_amount <= credit_amount%'
-            OR pg_get_constraintdef(oid) ILIKE '%note_type%'
-            OR pg_get_constraintdef(oid) ILIKE '%refund_status%'
-            OR pg_get_constraintdef(oid) ILIKE '%retained_advance_amount%'
-            OR pg_get_constraintdef(oid) ILIKE '%remaining_credit%'
-          )
-    LOOP
-        EXECUTE format('ALTER TABLE credit_notes DROP CONSTRAINT IF EXISTS %I', c.conname);
-    END LOOP;
+          AND conname = 'chk_cn_status'
+          AND pg_get_constraintdef(oid) ILIKE '%Refund Issued%'
+    ) INTO has_current_status;
 
-    ALTER TABLE credit_notes
-        ADD CONSTRAINT chk_cn_note_type CHECK (note_type IN ('product', 'direct')),
-        ADD CONSTRAINT chk_cn_status CHECK (status IN ('Draft', 'Issued', 'Adjusted', 'Partially Refunded', 'Refunded', 'Refund Issued', 'Partially Settled', 'Invoiced', 'Cancelled')),
-        ADD CONSTRAINT chk_cn_refund_status CHECK (refund_status IN ('None', 'Partially Refunded', 'Refunded', 'Settled to Advance')),
-        ADD CONSTRAINT chk_cn_refunded_non_negative CHECK (refunded_amount >= 0 AND retained_advance_amount >= 0),
-        ADD CONSTRAINT chk_cn_allocation_invariant CHECK (adjusted_amount + refunded_amount + retained_advance_amount <= credit_amount),
-        ADD CONSTRAINT chk_cn_remaining_invariant CHECK (
-            (status IN ('Draft', 'Cancelled') AND remaining_credit = 0)
-            OR (
-                status NOT IN ('Draft', 'Cancelled')
-                AND remaining_credit = credit_amount - adjusted_amount - refunded_amount - retained_advance_amount
-            )
-        );
+    SELECT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'credit_notes'::regclass
+          AND conname = 'chk_cn_remaining_invariant'
+    ) INTO has_remaining_inv;
+
+    IF NOT (has_current_status AND has_remaining_inv) THEN
+        FOR c IN
+            SELECT conname
+            FROM pg_constraint
+            WHERE conrelid = 'credit_notes'::regclass
+              AND contype = 'c'
+              AND (
+                pg_get_constraintdef(oid) ILIKE '%status%'
+                OR pg_get_constraintdef(oid) ILIKE '%adjusted_amount <= credit_amount%'
+                OR pg_get_constraintdef(oid) ILIKE '%note_type%'
+                OR pg_get_constraintdef(oid) ILIKE '%refund_status%'
+                OR pg_get_constraintdef(oid) ILIKE '%retained_advance_amount%'
+                OR pg_get_constraintdef(oid) ILIKE '%remaining_credit%'
+              )
+        LOOP
+            EXECUTE format('ALTER TABLE credit_notes DROP CONSTRAINT IF EXISTS %I', c.conname);
+        END LOOP;
+
+        ALTER TABLE credit_notes
+            ADD CONSTRAINT chk_cn_note_type CHECK (note_type IN ('product', 'direct')),
+            ADD CONSTRAINT chk_cn_status CHECK (status IN ('Draft', 'Issued', 'Adjusted', 'Partially Refunded', 'Refunded', 'Refund Issued', 'Partially Settled', 'Invoiced', 'Cancelled')),
+            ADD CONSTRAINT chk_cn_refund_status CHECK (refund_status IN ('None', 'Partially Refunded', 'Refunded', 'Settled to Advance')),
+            ADD CONSTRAINT chk_cn_refunded_non_negative CHECK (refunded_amount >= 0 AND retained_advance_amount >= 0),
+            ADD CONSTRAINT chk_cn_allocation_invariant CHECK (adjusted_amount + refunded_amount + retained_advance_amount <= credit_amount),
+            ADD CONSTRAINT chk_cn_remaining_invariant CHECK (
+                (status IN ('Draft', 'Cancelled') AND remaining_credit = 0)
+                OR (
+                    status NOT IN ('Draft', 'Cancelled')
+                    AND remaining_credit = credit_amount - adjusted_amount - refunded_amount - retained_advance_amount
+                )
+            );
+    END IF;
 END $$;
 
 ALTER TABLE credit_note_items
