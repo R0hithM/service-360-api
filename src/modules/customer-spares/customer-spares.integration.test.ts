@@ -310,4 +310,124 @@ describe('Customer Spares & PR #57 - Live PostgreSQL Integration Tests', () => {
     assert.ok(reloadedExch, 'exchange_transactions row must survive customer deletion');
     assert.equal(reloadedExch.customerId, null, 'exchange_transactions.customer_id must be SET NULL');
   });
+
+  it('should create customer_spare_parts exactly once for Onboarded and Service Guest completed sales orders', async (t) => {
+    if (!isDbConnected) return t.skip('PostgreSQL unavailable');
+
+    const repo = new SalesOrderRepository();
+    const now = unixSeconds();
+    const guestCustId = randomUUID();
+
+    await dbConfig.getRepository(Customer).save({
+      customerId: guestCustId,
+      organizationId: orgId,
+      code: 'CUS-GST-IT',
+      name: 'Service Guest Buyer',
+      phone: '9876500077',
+      status: 'Active',
+      isGuest: true,
+      isDeleted: false,
+      createdDate: now,
+      updatedDate: now,
+    });
+
+    const onboardedOrder = await repo.create(orgId, null as unknown as string, now, {
+      customerId: custId,
+      customerName: 'Spares IT Customer',
+      customerPhone: '9876500001',
+      customerGstin: null,
+      orderDate: now,
+      grossAmount: 1400,
+      discountAmount: 0,
+      taxableAmount: 1400,
+      taxAmount: 0,
+      cgstAmount: 0,
+      sgstAmount: 0,
+      igstAmount: 0,
+      otherCharges: 0,
+      roundOff: 0,
+      grandTotal: 1400,
+      status: 'Completed',
+      notes: 'Onboarded spare order',
+      items: [
+        {
+          itemType: 'spare_part',
+          productId: null,
+          sparePartId: spare12MoId,
+          serviceTypeId: null,
+          itemName: 'RO Membrane 12M',
+          sku: 'SKU-12MO',
+          hsn: '8421',
+          taxId: null,
+          quantity: 1,
+          unitPrice: 1400,
+          unitMrp: 1500,
+          discountAmount: 0,
+          gstRate: 0,
+          taxableAmount: 1400,
+          taxAmount: 0,
+          lineTotal: 1400,
+        },
+      ],
+      payments: [],
+    });
+
+    const guestOrder = await repo.create(orgId, null as unknown as string, now, {
+      customerId: guestCustId,
+      customerName: 'Service Guest Buyer',
+      customerPhone: '9876500077',
+      customerGstin: null,
+      orderDate: now,
+      grossAmount: 2800,
+      discountAmount: 0,
+      taxableAmount: 2800,
+      taxAmount: 0,
+      cgstAmount: 0,
+      sgstAmount: 0,
+      igstAmount: 0,
+      otherCharges: 0,
+      roundOff: 0,
+      grandTotal: 2800,
+      status: 'Completed',
+      notes: 'Service Guest spare order',
+      items: [
+        {
+          itemType: 'spare_part',
+          productId: null,
+          sparePartId: spareNoDueId,
+          serviceTypeId: null,
+          itemName: 'Compressor No Renewal',
+          sku: 'SKU-NO-DUE',
+          hsn: '8414',
+          taxId: null,
+          quantity: 1,
+          unitPrice: 2800,
+          unitMrp: 3000,
+          discountAmount: 0,
+          gstRate: 0,
+          taxableAmount: 2800,
+          taxAmount: 0,
+          lineTotal: 2800,
+        },
+      ],
+      payments: [],
+    });
+
+    const cspRepo = dbConfig.getRepository(CustomerSparePart);
+    const onboardedRows = await cspRepo.find({
+      where: { organizationId: orgId, salesOrderId: onboardedOrder.salesOrderId, isDeleted: false },
+    });
+    const guestRows = await cspRepo.find({
+      where: { organizationId: orgId, salesOrderId: guestOrder.salesOrderId, isDeleted: false },
+    });
+
+    assert.equal(onboardedRows.length, 1);
+    assert.equal(onboardedRows[0].customerType, 'Onboarded');
+    assert.equal(onboardedRows[0].customerId, custId);
+
+    assert.equal(guestRows.length, 1);
+    assert.equal(guestRows[0].customerType, 'Service Guest');
+    assert.equal(guestRows[0].customerId, guestCustId);
+    assert.equal(guestRows[0].replacementDueDate, null);
+  });
 });
