@@ -634,4 +634,108 @@ describe('Credit Notes Module - Live PostgreSQL Integration Tests', () => {
     assert.equal(directRestored.status, 'Issued');
     assert.equal(directRestored.remainingCredit, 1000);
   });
+  it('requires a linked customer before a credit note can be issued', async (t) => {
+    if (!isDbConnected) {
+      t.skip('PostgreSQL database is unavailable');
+      return;
+    }
+
+    const svc = Container.get(CreditNotesService);
+    const unlinkedInput = {
+      noteType: 'direct' as const,
+      customerName: 'Walk-in Without Profile',
+      reason: 'Advance received',
+      creditAmount: 250,
+      paymentModeId: pmId,
+      paymentMode: 'UPI',
+    };
+
+    // Creating straight into Issued without a customer is rejected
+    await assert.rejects(
+      () => svc.create({ ...unlinkedInput, status: 'Issued' }, orgId, null),
+      /must be linked to a customer profile/i,
+    );
+
+    // A Draft without a customer is allowed, but cannot be issued until linked
+    const draft = await svc.create({ ...unlinkedInput, status: 'Draft' }, orgId, null);
+    assert.equal(draft.status, 'Draft');
+    await assert.rejects(
+      () => svc.issue(draft.creditNoteId, orgId, null),
+      /must be linked to a customer profile/i,
+    );
+
+    // Linking the customer and issuing in one update succeeds
+    const issued = await svc.update(
+      draft.creditNoteId,
+      { customerId: custId, status: 'Issued' },
+      orgId,
+      null,
+    );
+    assert.equal(issued.status, 'Issued');
+    assert.equal(issued.customerId, custId);
+
+    // Removing the customer from an Issued note is rejected
+    await assert.rejects(
+      () => svc.update(draft.creditNoteId, { customerId: null }, orgId, null),
+      /must be linked to a customer profile/i,
+    );
+  });
+
+  it('returns the same refund for concurrent requests that share an idempotency key', async (t) => {
+    if (!isDbConnected) {
+      t.skip('PostgreSQL database is unavailable');
+      return;
+    }
+
+    const svc = Container.get(CreditNotesService);
+
+    // Credit note refund: two simultaneous submits with one key -> one refund
+    const cn = await svc.create(
+      {
+        noteType: 'direct',
+        customerId: custId,
+        customerName: 'Credit Note Customer',
+        reason: 'Advance received',
+        status: 'Issued',
+        creditAmount: 300,
+        paymentModeId: pmId,
+        paymentMode: 'UPI',
+      },
+      orgId,
+      null,
+    );
+    const cnKey = randomUUID();
+    const cnPayload = {
+      requestedAmount: 300,
+      refundAmount: 300,
+      paymentModeId: pmId,
+      paymentMode: 'UPI',
+      idempotencyKey: cnKey,
+    };
+    const [cnA, cnB] = await Promise.all([
+      svc.refundCreditNote(cn.creditNoteId, cnPayload, orgId, null),
+      svc.refundCreditNote(cn.creditNoteId, cnPayload, orgId, null),
+    ]);
+    assert.equal(cnA.receiptNumber, cnB.receiptNumber);
+    const cnRefunds = await dbConfig.query(
+      'SELECT COUNT(*)::int AS n FROM customer_refunds WHERE organization_id = $1 AND idempotency_key = $2',
+      [orgId, cnKey],
+    );
+    assert.equal(cnRefunds[0].n, 1);
+    const cnAfter = await svc.getById(cn.creditNoteId, orgId);
+    assert.equal(cnAfter.refundedAmount, 300);
+
+    // Advance payout: two simultaneous submits with one key -> one payout
+    const before = await PaymentsService.getCustomerAdvanceSummary(custId, orgId);
+    assert.ok(before.eligibleAdvanceBalance >= 50, 'test needs at least ₹50 of eligible advance');
+    const advKey = randomUUID();
+    const advPayload = { refundAmount: 50, paymentModeId: pmId, paymentMode: 'UPI', idempotencyKey: advKey };
+    const [advA, advB] = await Promise.all([
+      PaymentsService.refundCustomerAdvance(custId, orgId, advPayload, null),
+      PaymentsService.refundCustomerAdvance(custId, orgId, advPayload, null),
+    ]);
+    assert.equal(advA.refund.code, advB.refund.code);
+    const after = await PaymentsService.getCustomerAdvanceSummary(custId, orgId);
+    assert.equal(after.eligibleAdvanceBalance, before.eligibleAdvanceBalance - 50);
+  });
 });

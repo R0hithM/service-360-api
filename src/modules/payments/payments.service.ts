@@ -1767,14 +1767,16 @@ export class PaymentsService {
 
     const refundId = await dbConfig.transaction(async (manager) => {
       const trimmedKey = input.idempotencyKey?.trim() || null;
-      if (trimmedKey) {
+      const findDuplicateRefundId = async () => {
+        if (!trimmedKey) return null;
         const dup = await manager.getRepository(CustomerRefund).findOne({
           where: { organizationId, idempotencyKey: trimmedKey, isDeleted: false },
         });
-        if (dup) {
-          return dup.refundId;
-        }
-      }
+        return dup ? dup.refundId : null;
+      };
+
+      const earlyDupId = await findDuplicateRefundId();
+      if (earlyDupId) return earlyDupId;
 
       // Pessimistic locks on customer's eligible rows before reading balances
       await manager
@@ -1798,6 +1800,11 @@ export class PaymentsService {
         )
         .orderBy('pt.paymentTransactionId', 'ASC')
         .getMany();
+
+      // Check again now that the customer's rows are locked: a concurrent request with
+      // the same key may have committed its payout while this one waited for the locks.
+      const lockedDupId = await findDuplicateRefundId();
+      if (lockedDupId) return lockedDupId;
 
       const summary = await PaymentsService.getCustomerAdvanceSummary(customerId, organizationId, manager);
       const eligibleBeforePaise = toPaise(summary.eligibleAdvanceBalance);

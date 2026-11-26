@@ -53,6 +53,8 @@ const CREDIT_NOTE_TABLE = 'credit_notes';
 const CREDIT_NOTE_CODE_PREFIX = 'CN-';
 const CUSTOMER_REFUND_TABLE = 'customer_refunds';
 const CUSTOMER_REFUND_CODE_PREFIX = 'RFD-';
+const ISSUE_REQUIRES_CUSTOMER_MESSAGE =
+  'A credit note must be linked to a customer profile before it can be issued';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (val?: string | null): boolean => Boolean(val && UUID_REGEX.test(String(val).trim()));
@@ -1004,6 +1006,9 @@ export class CreditNotesService {
     if (status === 'Issued' && creditPaise <= 0) {
       throw new ApiError(scope, 'Credit / Advance amount must be greater than 0 when issuing a credit note');
     }
+    if (status === 'Issued' && !customer) {
+      throw new ApiError(scope, ISSUE_REQUIRES_CUSTOMER_MESSAGE);
+    }
 
     const creditAmount = fromPaise(creditPaise);
     const balancePayable = noteType === 'direct' ? 0 : fromPaise(Math.max(0, grandTotalPaise - creditPaise));
@@ -1122,6 +1127,8 @@ export class CreditNotesService {
       ) {
         throw new ApiError(scope, `Credit note in '${existing.status}' status cannot be edited`);
       }
+      const previousStatus = existing.status as CreditNoteStatus;
+      const previousCustomerId = existing.customerId ?? null;
 
       const nextNoteType: CreditNoteType =
         input.noteType ?? (existing.noteType === 'direct' ? 'direct' : 'product');
@@ -1251,6 +1258,16 @@ export class CreditNotesService {
       if (nextStatus === 'Issued' && nextCreditPaise <= 0) {
         throw new ApiError(scope, 'Credit / Advance amount must be greater than 0 when issuing');
       }
+      // An Issued note must be linked to a customer. Only enforced when the note is
+      // being issued now or its customer link is being removed, so older Issued
+      // notes that were saved without a customer can still be edited.
+      if (
+        nextStatus === 'Issued' &&
+        !existing.customerId &&
+        (previousStatus !== 'Issued' || previousCustomerId !== null)
+      ) {
+        throw new ApiError(scope, ISSUE_REQUIRES_CUSTOMER_MESSAGE);
+      }
 
       existing.status = nextStatus;
       existing.creditAmount = fromPaise(nextCreditPaise);
@@ -1363,16 +1380,23 @@ export class CreditNotesService {
 
     const refundResult = await dbConfig.transaction(async (manager) => {
       const trimmedKey = input.idempotencyKey?.trim() || null;
-      if (trimmedKey) {
+      const findDuplicate = async () => {
+        if (!trimmedKey) return null;
         const dup = await manager.getRepository(CustomerRefund).findOne({
           where: { organizationId, idempotencyKey: trimmedKey, isDeleted: false },
         });
-        if (dup && dup.creditNoteId) {
-          return { creditNoteId: dup.creditNoteId, refund: dup };
-        }
-      }
+        return dup && dup.creditNoteId ? { creditNoteId: dup.creditNoteId, refund: dup } : null;
+      };
+
+      const earlyDup = await findDuplicate();
+      if (earlyDup) return earlyDup;
 
       const cn = await this.findByIdOrCode(scope, organizationId, idOrCode, manager, true);
+
+      // Check again now that the credit note row is locked: a concurrent request with
+      // the same key may have committed its refund while this one waited for the lock.
+      const lockedDup = await findDuplicate();
+      if (lockedDup) return lockedDup;
       if (
         cn.status === 'Draft' ||
         cn.status === 'Cancelled' ||
