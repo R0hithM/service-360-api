@@ -11,12 +11,13 @@ import { SalesOrderRepository } from '../sales-orders/sales-order.repository';
 import { unixSeconds } from '../../utils/unix-time';
 
 describe('Customer Spares & PR #57 - Live PostgreSQL Integration Tests', () => {
-  const orgId = '55550000-5555-4555-8555-555500005555';
-  const custId = '66660000-6666-4666-8666-666600006666';
-  const unitId = '77770000-7777-4777-8777-777700007777';
-  const spareNoDueId = '88880000-8888-4888-8888-888800008881';
-  const spare12MoId = '88880000-8888-4888-8888-888800008882';
-  const userId = '99990000-9999-4999-8999-999900009999';
+  const runTag = randomUUID().slice(0, 8);
+  const orgId = randomUUID();
+  const custId = randomUUID();
+  const unitId = randomUUID();
+  const spareNoDueId = randomUUID();
+  const spare12MoId = randomUUID();
+  const userId = randomUUID();
 
   let isDbConnected = false;
 
@@ -73,7 +74,7 @@ describe('Customer Spares & PR #57 - Live PostgreSQL Integration Tests', () => {
     await dbConfig.getRepository(Customer).save({
       customerId: custId,
       organizationId: orgId,
-      code: 'CUS-SPR-IT',
+      code: `CUS-SPR-${runTag}`,
       name: 'Spares IT Customer',
       phone: '9876500001',
       status: 'Active',
@@ -88,9 +89,9 @@ describe('Customer Spares & PR #57 - Live PostgreSQL Integration Tests', () => {
       spareRepo.create({
         sparePartId: spareNoDueId,
         organizationId: orgId,
-        code: 'SPR-NO-DUE',
-        name: 'Compressor No Renewal',
-        sku: 'SKU-NO-DUE',
+        code: `SPR-ND-${runTag}`,
+        name: `Compressor No Renewal ${runTag}`,
+        sku: `SKU-ND-${runTag}`,
         unitId,
         mrp: 3000,
         sellPrice: 2800,
@@ -107,9 +108,9 @@ describe('Customer Spares & PR #57 - Live PostgreSQL Integration Tests', () => {
       spareRepo.create({
         sparePartId: spare12MoId,
         organizationId: orgId,
-        code: 'SPR-12MO',
-        name: 'RO Membrane 12M',
-        sku: 'SKU-12MO',
+        code: `SPR-12M-${runTag}`,
+        name: `RO Membrane 12M ${runTag}`,
+        sku: `SKU-12M-${runTag}`,
         unitId,
         mrp: 1500,
         sellPrice: 1400,
@@ -251,7 +252,7 @@ describe('Customer Spares & PR #57 - Live PostgreSQL Integration Tests', () => {
     await dbConfig.getRepository(Customer).save({
       customerId: delCustId,
       organizationId: orgId,
-      code: 'CUS-DEL-IT',
+      code: `CUS-DEL-${randomUUID().slice(0, 8)}`,
       name: 'Customer To Delete',
       phone: '9876500099',
       status: 'Active',
@@ -311,123 +312,187 @@ describe('Customer Spares & PR #57 - Live PostgreSQL Integration Tests', () => {
     assert.equal(reloadedExch.customerId, null, 'exchange_transactions.customer_id must be SET NULL');
   });
 
-  it('should create customer_spare_parts exactly once for Onboarded and Service Guest completed sales orders', async (t) => {
+  it('should create customer_spare_parts exactly once for Onboarded, Service Guest, and Walk-in completed sales orders', async (t) => {
     if (!isDbConnected) return t.skip('PostgreSQL unavailable');
 
     const repo = new SalesOrderRepository();
     const now = unixSeconds();
     const guestCustId = randomUUID();
+    const guestCode = `CUS-GST-${randomUUID().slice(0, 8)}`;
+    const createdOrderIds: string[] = [];
 
-    await dbConfig.getRepository(Customer).save({
-      customerId: guestCustId,
-      organizationId: orgId,
-      code: 'CUS-GST-IT',
-      name: 'Service Guest Buyer',
-      phone: '9876500077',
-      status: 'Active',
-      isGuest: true,
-      isDeleted: false,
-      createdDate: now,
-      updatedDate: now,
-    });
+    try {
+      await dbConfig.getRepository(Customer).save({
+        customerId: guestCustId,
+        organizationId: orgId,
+        code: guestCode,
+        name: 'Service Guest Buyer',
+        phone: '9876500077',
+        status: 'Active',
+        isGuest: true,
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      });
 
-    const onboardedOrder = await repo.create(orgId, null as unknown as string, now, {
-      customerId: custId,
-      customerName: 'Spares IT Customer',
-      customerPhone: '9876500001',
-      customerGstin: null,
-      orderDate: now,
-      grossAmount: 1400,
-      discountAmount: 0,
-      taxableAmount: 1400,
-      taxAmount: 0,
-      cgstAmount: 0,
-      sgstAmount: 0,
-      igstAmount: 0,
-      otherCharges: 0,
-      roundOff: 0,
-      grandTotal: 1400,
-      status: 'Completed',
-      notes: 'Onboarded spare order',
-      items: [
-        {
-          itemType: 'spare_part',
-          productId: null,
-          sparePartId: spare12MoId,
-          serviceTypeId: null,
-          itemName: 'RO Membrane 12M',
-          sku: 'SKU-12MO',
-          hsn: '8421',
-          taxId: null,
-          quantity: 1,
-          unitPrice: 1400,
-          unitMrp: 1500,
-          discountAmount: 0,
-          gstRate: 0,
-          taxableAmount: 1400,
-          taxAmount: 0,
-          lineTotal: 1400,
-        },
-      ],
-      payments: [],
-    });
+      const onboardedOrder = await repo.create(orgId, null as unknown as string, now, {
+        customerId: custId,
+        customerName: 'Spares IT Customer',
+        customerPhone: '9876500001',
+        customerGstin: null,
+        orderDate: now,
+        grossAmount: 1400,
+        discountAmount: 0,
+        taxableAmount: 1400,
+        taxAmount: 0,
+        cgstAmount: 0,
+        sgstAmount: 0,
+        igstAmount: 0,
+        otherCharges: 0,
+        roundOff: 0,
+        grandTotal: 1400,
+        status: 'Completed',
+        notes: 'Onboarded spare order',
+        items: [
+          {
+            itemType: 'spare_part',
+            productId: null,
+            sparePartId: spare12MoId,
+            serviceTypeId: null,
+            itemName: `RO Membrane 12M ${runTag}`,
+            sku: `SKU-12M-${runTag}`,
+            hsn: '8421',
+            taxId: null,
+            quantity: 1,
+            unitPrice: 1400,
+            unitMrp: 1500,
+            discountAmount: 0,
+            gstRate: 0,
+            taxableAmount: 1400,
+            taxAmount: 0,
+            lineTotal: 1400,
+          },
+        ],
+        payments: [],
+      });
+      createdOrderIds.push(onboardedOrder.salesOrderId);
 
-    const guestOrder = await repo.create(orgId, null as unknown as string, now, {
-      customerId: guestCustId,
-      customerName: 'Service Guest Buyer',
-      customerPhone: '9876500077',
-      customerGstin: null,
-      orderDate: now,
-      grossAmount: 2800,
-      discountAmount: 0,
-      taxableAmount: 2800,
-      taxAmount: 0,
-      cgstAmount: 0,
-      sgstAmount: 0,
-      igstAmount: 0,
-      otherCharges: 0,
-      roundOff: 0,
-      grandTotal: 2800,
-      status: 'Completed',
-      notes: 'Service Guest spare order',
-      items: [
-        {
-          itemType: 'spare_part',
-          productId: null,
-          sparePartId: spareNoDueId,
-          serviceTypeId: null,
-          itemName: 'Compressor No Renewal',
-          sku: 'SKU-NO-DUE',
-          hsn: '8414',
-          taxId: null,
-          quantity: 1,
-          unitPrice: 2800,
-          unitMrp: 3000,
-          discountAmount: 0,
-          gstRate: 0,
-          taxableAmount: 2800,
-          taxAmount: 0,
-          lineTotal: 2800,
-        },
-      ],
-      payments: [],
-    });
+      const guestOrder = await repo.create(orgId, null as unknown as string, now, {
+        customerId: guestCustId,
+        customerName: 'Service Guest Buyer',
+        customerPhone: '9876500077',
+        customerGstin: null,
+        orderDate: now,
+        grossAmount: 2800,
+        discountAmount: 0,
+        taxableAmount: 2800,
+        taxAmount: 0,
+        cgstAmount: 0,
+        sgstAmount: 0,
+        igstAmount: 0,
+        otherCharges: 0,
+        roundOff: 0,
+        grandTotal: 2800,
+        status: 'Completed',
+        notes: 'Service Guest spare order',
+        items: [
+          {
+            itemType: 'spare_part',
+            productId: null,
+            sparePartId: spareNoDueId,
+            serviceTypeId: null,
+            itemName: `Compressor No Renewal ${runTag}`,
+            sku: `SKU-ND-${runTag}`,
+            hsn: '8414',
+            taxId: null,
+            quantity: 1,
+            unitPrice: 2800,
+            unitMrp: 3000,
+            discountAmount: 0,
+            gstRate: 0,
+            taxableAmount: 2800,
+            taxAmount: 0,
+            lineTotal: 2800,
+          },
+        ],
+        payments: [],
+      });
+      createdOrderIds.push(guestOrder.salesOrderId);
 
-    const cspRepo = dbConfig.getRepository(CustomerSparePart);
-    const onboardedRows = await cspRepo.find({
-      where: { organizationId: orgId, salesOrderId: onboardedOrder.salesOrderId, isDeleted: false },
-    });
-    const guestRows = await cspRepo.find({
-      where: { organizationId: orgId, salesOrderId: guestOrder.salesOrderId, isDeleted: false },
-    });
+      const walkInOrder = await repo.create(orgId, null as unknown as string, now, {
+        customerId: null,
+        customerName: 'Walk-in Test Buyer',
+        customerPhone: '9876500088',
+        customerGstin: null,
+        orderDate: now,
+        grossAmount: 2800,
+        discountAmount: 0,
+        taxableAmount: 2800,
+        taxAmount: 0,
+        cgstAmount: 0,
+        sgstAmount: 0,
+        igstAmount: 0,
+        otherCharges: 0,
+        roundOff: 0,
+        grandTotal: 2800,
+        status: 'Completed',
+        notes: 'Walk-in spare order',
+        items: [
+          {
+            itemType: 'spare_part',
+            productId: null,
+            sparePartId: spareNoDueId,
+            serviceTypeId: null,
+            itemName: `Compressor No Renewal ${runTag}`,
+            sku: `SKU-ND-${runTag}`,
+            hsn: '8414',
+            taxId: null,
+            quantity: 1,
+            unitPrice: 2800,
+            unitMrp: 3000,
+            discountAmount: 0,
+            gstRate: 0,
+            taxableAmount: 2800,
+            taxAmount: 0,
+            lineTotal: 2800,
+          },
+        ],
+        payments: [],
+      });
+      createdOrderIds.push(walkInOrder.salesOrderId);
 
-    assert.equal(onboardedRows.length, 1);
-    assert.equal(onboardedRows[0].customerType, 'Onboarded');
-    assert.equal(onboardedRows[0].customerId, custId);
+      const cspRepo = dbConfig.getRepository(CustomerSparePart);
+      const onboardedRows = await cspRepo.find({
+        where: { organizationId: orgId, salesOrderId: onboardedOrder.salesOrderId, isDeleted: false },
+      });
+      const guestRows = await cspRepo.find({
+        where: { organizationId: orgId, salesOrderId: guestOrder.salesOrderId, isDeleted: false },
+      });
+      const walkInRows = await cspRepo.find({
+        where: { organizationId: orgId, salesOrderId: walkInOrder.salesOrderId, isDeleted: false },
+      });
 
-    assert.equal(guestRows.length, 1);
-    assert.equal(guestRows[0].customerType, 'Service Guest');
-    assert.equal(guestRows[0].customerId, guestCustId);
-    assert.equal(guestRows[0].replacementDueDate, null);
+      assert.equal(onboardedRows.length, 1);
+      assert.equal(onboardedRows[0].customerType, 'Onboarded');
+      assert.equal(onboardedRows[0].customerId, custId);
+
+      assert.equal(guestRows.length, 1);
+      assert.equal(guestRows[0].customerType, 'Service Guest');
+      assert.equal(guestRows[0].customerId, guestCustId);
+      assert.equal(guestRows[0].replacementDueDate, null);
+
+      assert.equal(walkInRows.length, 1);
+      assert.equal(walkInRows[0].customerType, 'Walk-in');
+      assert.equal(walkInRows[0].customerId, null);
+      assert.equal(walkInRows[0].replacementDueDate, null);
+    } finally {
+      for (const orderId of createdOrderIds) {
+        await dbConfig.query(`DELETE FROM customer_spare_parts WHERE organization_id = $1 AND sales_order_id = $2`, [orgId, orderId]);
+        await dbConfig.query(`DELETE FROM inventory_transactions WHERE organization_id = $1 AND reference_id = $2`, [orgId, orderId]);
+        await dbConfig.query(`DELETE FROM sales_order_items WHERE organization_id = $1 AND sales_order_id = $2`, [orgId, orderId]);
+        await dbConfig.query(`DELETE FROM sales_orders WHERE organization_id = $1 AND sales_order_id = $2`, [orgId, orderId]);
+      }
+      await dbConfig.query(`DELETE FROM customers WHERE organization_id = $1 AND customer_id = $2`, [orgId, guestCustId]);
+    }
   });
 });
