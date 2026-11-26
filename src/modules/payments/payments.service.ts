@@ -6,8 +6,14 @@ import { InvoicePayment } from '../../models/entities/invoice-payment';
 import { DuePayment } from '../../models/entities/due-payment';
 import { PaymentTransaction } from '../../models/entities/payment-transaction';
 import { PaymentAllocation } from '../../models/entities/payment-allocation';
+import { PaymentMode } from '../../models/entities/payment-mode';
+import { CreditNote } from '../../models/entities/credit-note';
+import { CustomerRefund } from '../../models/entities/customer-refund';
+import { CustomerRefundAllocation } from '../../models/entities/customer-refund-allocation';
 import { fromPaise, sumPaise, toPaise } from '../../utils/currency';
-import { CollectPaymentInput } from './payments.schema';
+import { unixSeconds } from '../../utils/unix-time';
+import { CreditNotesService } from '../credit-notes/credit-notes.service';
+import { CollectPaymentInput, RefundCustomerAdvanceInput } from './payments.schema';
 
 const isUuid = (val?: string | null): boolean =>
   Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
@@ -110,12 +116,95 @@ export interface DueCustomerSummaryDto {
 export interface LedgerEntry {
   id: string;
   date: number;
-  type: 'INVOICE' | 'PAYMENT';
+  type: 'INVOICE' | 'PAYMENT' | 'CREDIT_NOTE' | 'REFUND';
   referenceNumber: string;
   description: string;
   debit: number;
   credit: number;
   runningBalance: number;
+}
+
+export interface AdvanceSourceItemDto {
+  sourceType: 'direct_credit_note' | 'retained_product_cn' | 'unallocated_payment_txn';
+  sourceId: string;
+  code: string;
+  date: number;
+  availableAmount: number;
+  description: string;
+}
+
+export interface LockedProductCreditNoteDto {
+  creditNoteId: string;
+  code: string;
+  issueDate: number;
+  reason: string;
+  creditAmount: number;
+  remainingCredit: number;
+  remainingUnsettledAmount: number;
+  status: string;
+}
+
+export interface CustomerAdvanceRefundDto {
+  refundId: string;
+  code: string;
+  customerId: string | null;
+  refundSource: 'credit_note' | 'advance_payment';
+  creditNoteId: string | null;
+  requestedAmount: number;
+  refundAmount: number;
+  retainedToAdvanceAmount: number;
+  unsettledBalanceSnapshot: number;
+  eligibleBefore: number;
+  eligibleAfter: number;
+  paymentModeId: string | null;
+  paymentMode: string;
+  referenceNo: string | null;
+  refundDate: number;
+  notes: string | null;
+  status: string;
+  createdDate: number;
+}
+
+export interface CustomerAdvanceSummaryDto {
+  customerId: string;
+  eligibleAdvanceBalance: number;
+  breakdown: {
+    directCreditNotesBalance: number;
+    retainedFromProductCnsBalance: number;
+    unallocatedPaymentsBalance: number;
+  };
+  lockedProductCreditBalance: number;
+  lockedProductCreditNotes: LockedProductCreditNoteDto[];
+  eligibleSources: AdvanceSourceItemDto[];
+  advanceRefundHistory: CustomerAdvanceRefundDto[];
+  allRefundHistory: CustomerAdvanceRefundDto[];
+}
+
+export interface RefundReceiptAllocationDto {
+  allocationId: string;
+  sourceType: 'direct_credit_note' | 'retained_product_cn' | 'unallocated_payment_txn';
+  creditNoteId: string | null;
+  paymentTransactionId: string | null;
+  sourceCode: string | null;
+  allocatedAmount: number;
+}
+
+export interface RefundReceiptDto {
+  refund: CustomerAdvanceRefundDto;
+  customer: {
+    customerId: string;
+    code: string;
+    name: string;
+    phone: string | null;
+    email: string | null;
+  } | null;
+  allocations: RefundReceiptAllocationDto[];
+}
+
+export interface PayToCustomerAdvanceResult {
+  refund: CustomerAdvanceRefundDto;
+  receipt: RefundReceiptDto;
+  updatedSummary: CustomerAdvanceSummaryDto;
 }
 
 export interface CustomerPaymentAllocationDto {
@@ -792,6 +881,14 @@ export class PaymentsService {
           totalUnallocatedAdvance: 0,
           currentOutstanding: 0,
           ledgerCount: 0,
+          creditNotes: {
+            totalIssuedCount: 0,
+            activeAdvanceCount: 0,
+            totalCreditAmount: 0,
+            availableCreditAmount: 0,
+            adjustedCreditAmount: 0,
+          },
+          totalAvailableAdvanceAndCredit: 0,
         },
         entries: [],
       };
@@ -799,9 +896,11 @@ export class PaymentsService {
 
     const invRepo = dbConfig.getRepository(Invoice);
     const txRepo = dbConfig.getRepository(PaymentTransaction);
+    const cnRepo = dbConfig.getRepository(CreditNote);
     let customerSummary: { customerId: string; code: string; name: string; phone?: string | null; email?: string | null } | null = null;
     let invoices: Invoice[] = [];
     let transactions: PaymentTransaction[] = [];
+    let creditNotes: CreditNote[] = [];
 
     if (isWalkIn) {
       if (customerId.startsWith('walkin:inv:')) {
@@ -891,9 +990,17 @@ export class PaymentsService {
           : { customerId, isDeleted: false, status: 'Completed' },
         order: { paymentDate: 'ASC' },
       });
+
+      creditNotes = await cnRepo.find({
+        where: organizationId
+          ? { customerId, organizationId, isDeleted: false }
+          : { customerId, isDeleted: false },
+        order: { issueDate: 'ASC', createdDate: 'ASC' },
+      });
     }
 
     const entries: LedgerEntry[] = [];
+    const creditNoteCodes = new Set<string>(creditNotes.map((cn) => cn.code));
 
     // Map Invoices as Debits (increases receivable / balance customer owes)
     for (const inv of invoices) {
@@ -961,7 +1068,8 @@ export class PaymentsService {
       for (const ip of initialPayments) {
         const ipPaise = toPaise(Number(ip.amount || 0));
         if (ipPaise <= 0) continue;
-        if (ip.referenceNo && creditedReceiptNumbers.has(ip.referenceNo)) continue;
+        if (ip.paymentMode === 'Credit Note') continue;
+        if (ip.referenceNo && (creditedReceiptNumbers.has(ip.referenceNo) || creditNoteCodes.has(ip.referenceNo))) continue;
 
         const matchedInv = invoices.find((i) => i.invoiceId === ip.invoiceId);
         entries.push({
@@ -976,6 +1084,127 @@ export class PaymentsService {
         });
       }
     }
+
+    // Include Credit Notes summary & non-converted credit note ledger entries without double counting
+    let totalCreditIssuedCount = 0;
+    let activeCreditAdvanceCount = 0;
+    let totalCreditAmountPaise = 0;
+    let availableCreditAmountPaise = 0;
+    let adjustedCreditAmountPaise = 0;
+    let directAvailablePaise = 0;
+    let lockedProductCreditPaise = 0;
+    let retainedProductPoolPaise = 0;
+
+    const refundsRepo = dbConfig.getRepository(CustomerRefund);
+    const refundAllocRepo = dbConfig.getRepository(CustomerRefundAllocation);
+    const refunds = !isWalkIn
+      ? await refundsRepo.find({
+          where: organizationId
+            ? { customerId, organizationId, isDeleted: false, status: 'Completed' }
+            : { customerId, isDeleted: false, status: 'Completed' },
+          order: { refundDate: 'ASC', createdDate: 'ASC' },
+        })
+      : [];
+
+    const refundIds = refunds.map((r) => r.refundId);
+    const refundAllocs =
+      refundIds.length > 0
+        ? await refundAllocRepo.find({ where: { refundId: In(refundIds) } })
+        : [];
+
+    let refundedUnallocatedPaise = 0;
+    let refundedRetainedPaise = 0;
+    for (const alloc of refundAllocs) {
+      const allocPaise = toPaise(Number(alloc.allocatedAmount || 0));
+      if (alloc.sourceType === 'unallocated_payment_txn') {
+        refundedUnallocatedPaise += allocPaise;
+      } else if (alloc.sourceType === 'retained_product_cn') {
+        refundedRetainedPaise += allocPaise;
+      }
+    }
+
+    for (const cn of creditNotes) {
+      if (
+        cn.status !== 'Issued' &&
+        cn.status !== 'Adjusted' &&
+        cn.status !== 'Partially Refunded' &&
+        cn.status !== 'Refunded' &&
+        cn.status !== 'Refund Issued' &&
+        cn.status !== 'Partially Settled' &&
+        cn.status !== 'Invoiced'
+      ) {
+        continue;
+      }
+
+      const creditPaise = toPaise(Number(cn.creditAmount || 0));
+      const adjustedPaise = toPaise(Number(cn.adjustedAmount || 0));
+      const remainingPaise =
+        cn.status === 'Issued' || cn.status === 'Adjusted' || cn.status === 'Partially Refunded'
+          ? toPaise(Number(cn.remainingCredit || 0))
+          : 0;
+      const retainedPaise = toPaise(Number(cn.retainedAdvanceAmount || 0));
+
+      totalCreditIssuedCount += 1;
+      totalCreditAmountPaise += creditPaise;
+      adjustedCreditAmountPaise += adjustedPaise;
+
+      if (remainingPaise > 0) {
+        activeCreditAdvanceCount += 1;
+        availableCreditAmountPaise += remainingPaise;
+        if (cn.noteType === 'direct') {
+          directAvailablePaise += remainingPaise;
+        } else {
+          lockedProductCreditPaise += remainingPaise;
+        }
+      }
+      if (retainedPaise > 0) {
+        retainedProductPoolPaise += retainedPaise;
+      }
+
+      // Skip adding CREDIT_NOTE entry when already backed by a PaymentTransaction receipt (Invoiced conversion)
+      if (!cn.paymentTransactionId && creditPaise > 0) {
+        const creditHint =
+          remainingPaise > 0
+            ? ` — ₹${fromPaise(remainingPaise).toLocaleString('en-IN')} Available Credit`
+            : cn.status === 'Refunded' || cn.status === 'Refund Issued'
+              ? retainedPaise > 0
+                ? ' — Refund Issued & Advance Retained'
+                : ' — 100% Refund Issued'
+              : cn.status === 'Partially Settled'
+                ? ' — Settled'
+                : ' — Adjusted';
+        entries.push({
+          id: cn.creditNoteId,
+          date: cn.issueDate || cn.createdDate,
+          type: 'CREDIT_NOTE',
+          referenceNumber: cn.code,
+          description: `Credit Note (${cn.reason})${creditHint}`,
+          debit: 0,
+          credit: fromPaise(creditPaise),
+          runningBalance: 0,
+        });
+      }
+    }
+
+    // Project completed Refunds (`RFD-xxxxx`) as Debit entries (cash/UPI/bank returned to customer)
+    for (const rfd of refunds) {
+      const rfdPaise = toPaise(Number(rfd.refundAmount || 0));
+      if (rfdPaise <= 0) continue;
+      entries.push({
+        id: rfd.refundId,
+        date: rfd.refundDate || rfd.createdDate,
+        type: 'REFUND',
+        referenceNumber: rfd.code,
+        description: `Refund Paid (${rfd.paymentMode})${rfd.notes ? ` — ${rfd.notes}` : ''}`,
+        debit: fromPaise(rfdPaise),
+        credit: 0,
+        runningBalance: 0,
+      });
+    }
+
+    const netUnallocatedPaise = Math.max(0, totalUnallocatedPaise - refundedUnallocatedPaise);
+    const netRetainedPaise = Math.max(0, retainedProductPoolPaise - refundedRetainedPaise);
+    const eligibleGeneralAdvancePaise = directAvailablePaise + netRetainedPaise + netUnallocatedPaise;
 
     // Chronological order
     entries.sort((a, b) => a.date - b.date);
@@ -999,9 +1228,19 @@ export class PaymentsService {
         totalInvoiced: fromPaise(totalInvoicedPaise),
         totalPaid: fromPaise(totalPaidPaise),
         totalAllocated: fromPaise(totalAllocatedPaise),
-        totalUnallocatedAdvance: fromPaise(totalUnallocatedPaise),
+        totalUnallocatedAdvance: fromPaise(netUnallocatedPaise),
         currentOutstanding: fromPaise(runningPaise),
         ledgerCount: entries.length,
+        creditNotes: {
+          totalIssuedCount: totalCreditIssuedCount,
+          activeAdvanceCount: activeCreditAdvanceCount,
+          totalCreditAmount: fromPaise(totalCreditAmountPaise),
+          availableCreditAmount: fromPaise(availableCreditAmountPaise),
+          adjustedCreditAmount: fromPaise(adjustedCreditAmountPaise),
+        },
+        totalAvailableAdvanceAndCredit: fromPaise(netUnallocatedPaise + availableCreditAmountPaise + netRetainedPaise),
+        eligibleGeneralAdvanceBalance: fromPaise(eligibleGeneralAdvancePaise),
+        lockedProductCreditBalance: fromPaise(lockedProductCreditPaise),
       },
       entries,
     };
@@ -1302,5 +1541,488 @@ export class PaymentsService {
       reversalReason: a.paymentTransaction?.reversalReason || null,
       notes: a.notes,
     }));
+  }
+
+  private static toAdvanceRefundDto(row: CustomerRefund): CustomerAdvanceRefundDto {
+    return {
+      refundId: row.refundId,
+      code: row.code,
+      customerId: row.customerId,
+      refundSource: row.refundSource === 'advance_payment' ? 'advance_payment' : 'credit_note',
+      creditNoteId: row.creditNoteId,
+      requestedAmount: Number(row.requestedAmount || 0),
+      refundAmount: Number(row.refundAmount || 0),
+      retainedToAdvanceAmount: Number(row.retainedToAdvanceAmount || 0),
+      unsettledBalanceSnapshot: Number(row.unsettledBalanceSnapshot || 0),
+      eligibleBefore: Number(row.eligibleBefore || 0),
+      eligibleAfter: Number(row.eligibleAfter || 0),
+      paymentModeId: row.paymentModeId,
+      paymentMode: row.paymentMode,
+      referenceNo: row.referenceNo,
+      refundDate: row.refundDate,
+      notes: row.notes,
+      status: row.status,
+      createdDate: row.createdDate,
+    };
+  }
+
+  /**
+   * Computes a customer's eligible refundable Advance balance (`Direct CNs` + `Retained Product CN Advance`
+   * + `Unallocated Payment Transactions`), strictly excluding active Product-Linked Credit Notes.
+   */
+  static async getCustomerAdvanceSummary(
+    customerId: string,
+    organizationId: string,
+    manager?: EntityManager,
+  ): Promise<CustomerAdvanceSummaryDto> {
+    if (!isUuid(customerId)) {
+      return {
+        customerId,
+        eligibleAdvanceBalance: 0,
+        breakdown: {
+          directCreditNotesBalance: 0,
+          retainedFromProductCnsBalance: 0,
+          unallocatedPaymentsBalance: 0,
+        },
+        lockedProductCreditBalance: 0,
+        lockedProductCreditNotes: [],
+        eligibleSources: [],
+        advanceRefundHistory: [],
+        allRefundHistory: [],
+      };
+    }
+
+    const repoRoot = manager ?? dbConfig;
+    const cnRepo = repoRoot.getRepository(CreditNote);
+    const txRepo = repoRoot.getRepository(PaymentTransaction);
+    const refundRepo = repoRoot.getRepository(CustomerRefund);
+    const allocRepo = repoRoot.getRepository(CustomerRefundAllocation);
+
+    const [creditNotes, transactions, allRefunds] = await Promise.all([
+      cnRepo.find({
+        where: { organizationId, customerId, isDeleted: false },
+        order: { issueDate: 'ASC', createdDate: 'ASC' },
+      }),
+      txRepo.find({
+        where: { organizationId, customerId, isDeleted: false, status: 'Completed' },
+        order: { paymentDate: 'ASC', createdDate: 'ASC' },
+      }),
+      refundRepo.find({
+        where: { organizationId, customerId, isDeleted: false },
+        order: { refundDate: 'DESC', createdDate: 'DESC' },
+      }),
+    ]);
+
+    const completedRefundIds = allRefunds
+      .filter((r) => r.status === 'Completed')
+      .map((r) => r.refundId);
+    const allocations =
+      completedRefundIds.length > 0
+        ? await allocRepo.find({ where: { organizationId, refundId: In(completedRefundIds) } })
+        : [];
+
+    const refundedByPtxnPaise = new Map<string, number>();
+    const refundedRetainedByCnPaise = new Map<string, number>();
+    for (const a of allocations) {
+      const amtPaise = toPaise(Number(a.allocatedAmount || 0));
+      if (a.sourceType === 'unallocated_payment_txn' && a.paymentTransactionId) {
+        refundedByPtxnPaise.set(
+          a.paymentTransactionId,
+          (refundedByPtxnPaise.get(a.paymentTransactionId) ?? 0) + amtPaise,
+        );
+      } else if (a.sourceType === 'retained_product_cn' && a.creditNoteId) {
+        refundedRetainedByCnPaise.set(
+          a.creditNoteId,
+          (refundedRetainedByCnPaise.get(a.creditNoteId) ?? 0) + amtPaise,
+        );
+      }
+    }
+
+    let directCreditPaise = 0;
+    let retainedFromProductPaise = 0;
+    let unallocatedPaymentsPaise = 0;
+    let lockedProductCreditPaise = 0;
+    const eligibleSources: AdvanceSourceItemDto[] = [];
+    const lockedProductCreditNotes: LockedProductCreditNoteDto[] = [];
+
+    for (const tx of transactions) {
+      const rawUnalloc = toPaise(Number(tx.unallocatedAmount || 0));
+      const alreadyRefunded = refundedByPtxnPaise.get(tx.paymentTransactionId) ?? 0;
+      const netUnalloc = Math.max(0, rawUnalloc - alreadyRefunded);
+      if (netUnalloc > 0) {
+        unallocatedPaymentsPaise += netUnalloc;
+        eligibleSources.push({
+          sourceType: 'unallocated_payment_txn',
+          sourceId: tx.paymentTransactionId,
+          code: tx.receiptNumber,
+          date: tx.paymentDate,
+          availableAmount: fromPaise(netUnalloc),
+          description: `Unallocated Receipt (${tx.paymentMode})`,
+        });
+      }
+    }
+
+    for (const cn of creditNotes) {
+      if (cn.status === 'Draft' || cn.status === 'Cancelled') continue;
+
+      const remainingPaise = toPaise(Number(cn.remainingCredit || 0));
+      const retainedPaise = toPaise(Number(cn.retainedAdvanceAmount || 0));
+
+      if (cn.noteType === 'direct') {
+        if (
+          remainingPaise > 0 &&
+          (cn.status === 'Issued' || cn.status === 'Adjusted' || cn.status === 'Partially Refunded')
+        ) {
+          directCreditPaise += remainingPaise;
+          eligibleSources.push({
+            sourceType: 'direct_credit_note',
+            sourceId: cn.creditNoteId,
+            code: cn.code,
+            date: cn.issueDate || cn.createdDate,
+            availableAmount: fromPaise(remainingPaise),
+            description: cn.description?.trim() || cn.reason || 'Direct Amount Advance',
+          });
+        }
+      } else {
+        // Product-based CN: active remainingCredit is locked to product; only explicitly retained advance is eligible
+        if (
+          remainingPaise > 0 &&
+          (cn.status === 'Issued' || cn.status === 'Adjusted' || cn.status === 'Partially Refunded')
+        ) {
+          lockedProductCreditPaise += remainingPaise;
+          const unsettledPaise = Math.max(
+            0,
+            toPaise(Number(cn.grandTotal || 0)) - toPaise(Number(cn.creditAmount || 0)),
+          );
+          lockedProductCreditNotes.push({
+            creditNoteId: cn.creditNoteId,
+            code: cn.code,
+            issueDate: cn.issueDate || cn.createdDate,
+            reason: cn.reason,
+            creditAmount: Number(cn.creditAmount || 0),
+            remainingCredit: fromPaise(remainingPaise),
+            remainingUnsettledAmount: fromPaise(unsettledPaise),
+            status: cn.status,
+          });
+        }
+      }
+      if (retainedPaise > 0) {
+        const alreadyRefundedRetained = refundedRetainedByCnPaise.get(cn.creditNoteId) ?? 0;
+        const netRetained = Math.max(0, retainedPaise - alreadyRefundedRetained);
+        if (netRetained > 0) {
+          retainedFromProductPaise += netRetained;
+          eligibleSources.push({
+            sourceType: 'retained_product_cn',
+            sourceId: cn.creditNoteId,
+            code: cn.code,
+            date: cn.issueDate || cn.createdDate,
+            availableAmount: fromPaise(netRetained),
+            description: `Retained Advance from ${cn.code}`,
+          });
+        }
+      }
+    }
+
+    const eligibleAdvancePaise = directCreditPaise + retainedFromProductPaise + unallocatedPaymentsPaise;
+    const allDtos = allRefunds.map((r) => PaymentsService.toAdvanceRefundDto(r));
+
+    return {
+      customerId,
+      eligibleAdvanceBalance: fromPaise(eligibleAdvancePaise),
+      breakdown: {
+        directCreditNotesBalance: fromPaise(directCreditPaise),
+        retainedFromProductCnsBalance: fromPaise(retainedFromProductPaise),
+        unallocatedPaymentsBalance: fromPaise(unallocatedPaymentsPaise),
+      },
+      lockedProductCreditBalance: fromPaise(lockedProductCreditPaise),
+      lockedProductCreditNotes,
+      eligibleSources,
+      advanceRefundHistory: allDtos.filter((r) => r.refundSource === 'advance_payment'),
+      allRefundHistory: allDtos,
+    };
+  }
+
+  /**
+   * Pays out full or partial eligible customer advance (`Pay to Customer`) using FIFO across
+   * unallocated payment receipts, Direct Credit Notes, and explicitly retained Product CN advances.
+   * Never touches active Product-Linked Credit Notes (`noteType = 'product'` remainingCredit).
+   */
+  static async refundCustomerAdvance(
+    customerId: string,
+    organizationId: string,
+    input: RefundCustomerAdvanceInput,
+    userId: string | null,
+  ): Promise<PayToCustomerAdvanceResult> {
+    if (!isUuid(customerId)) {
+      throw new Error('Advance refund requires a valid customer record');
+    }
+
+    const now = unixSeconds();
+    const refundDateEpoch =
+      typeof input.refundDate === 'string'
+        ? Math.floor(new Date(input.refundDate).getTime() / 1000) || now
+        : typeof input.refundDate === 'number'
+          ? Math.floor(input.refundDate > 9999999999 ? input.refundDate / 1000 : input.refundDate)
+          : now;
+
+    const refundId = await dbConfig.transaction(async (manager) => {
+      const trimmedKey = input.idempotencyKey?.trim() || null;
+      if (trimmedKey) {
+        const dup = await manager.getRepository(CustomerRefund).findOne({
+          where: { organizationId, idempotencyKey: trimmedKey, isDeleted: false },
+        });
+        if (dup) {
+          return dup.refundId;
+        }
+      }
+
+      // Pessimistic locks on customer's eligible rows before reading balances
+      await manager
+        .getRepository(CreditNote)
+        .createQueryBuilder('cn')
+        .setLock('pessimistic_write')
+        .where('cn.organizationId = :organizationId AND cn.customerId = :customerId AND cn.isDeleted = false', {
+          organizationId,
+          customerId,
+        })
+        .orderBy('cn.creditNoteId', 'ASC')
+        .getMany();
+
+      await manager
+        .getRepository(PaymentTransaction)
+        .createQueryBuilder('pt')
+        .setLock('pessimistic_write')
+        .where(
+          "pt.organizationId = :organizationId AND pt.customerId = :customerId AND pt.isDeleted = false AND pt.status = 'Completed'",
+          { organizationId, customerId },
+        )
+        .orderBy('pt.paymentTransactionId', 'ASC')
+        .getMany();
+
+      const summary = await PaymentsService.getCustomerAdvanceSummary(customerId, organizationId, manager);
+      const eligibleBeforePaise = toPaise(summary.eligibleAdvanceBalance);
+      const requestedPaise = toPaise(input.refundAmount);
+
+      if (requestedPaise <= 0) {
+        throw new Error('Refund amount must be greater than 0');
+      }
+      if (requestedPaise > eligibleBeforePaise) {
+        const lockedMsg =
+          summary.lockedProductCreditBalance > 0
+            ? ` Active product-linked credit notes (₹${summary.lockedProductCreditBalance.toLocaleString('en-IN')}) must be settled individually via Refund / Return Amount.`
+            : '';
+        throw new Error(
+          `Requested refund ₹${fromPaise(requestedPaise).toLocaleString('en-IN')} exceeds eligible general advance balance ₹${fromPaise(eligibleBeforePaise).toLocaleString('en-IN')}.${lockedMsg}`,
+        );
+      }
+
+      // Resolve payment mode
+      let resolvedModeId = isUuid(input.paymentModeId) ? input.paymentModeId! : null;
+      let resolvedModeName = input.paymentMode.trim();
+      const pmRepo = manager.getRepository(PaymentMode);
+      if (resolvedModeId) {
+        const mode = await pmRepo.findOne({ where: { organizationId, paymentModeId: resolvedModeId } });
+        if (mode) resolvedModeName = mode.name;
+      } else {
+        const mode = await pmRepo
+          .createQueryBuilder('pm')
+          .where('pm.organizationId = :organizationId AND pm.isActive = true', { organizationId })
+          .andWhere('LOWER(pm.name) = LOWER(:val)', { val: resolvedModeName })
+          .getOne();
+        if (mode) {
+          resolvedModeId = mode.paymentModeId;
+          resolvedModeName = mode.name;
+        }
+      }
+
+      const refundCode = await CreditNotesService.allocateNextRefundCode(manager, organizationId, now);
+      const eligibleAfterPaise = Math.max(0, eligibleBeforePaise - requestedPaise);
+
+      const savedRefund = await manager.getRepository(CustomerRefund).save(
+        manager.getRepository(CustomerRefund).create({
+          organizationId,
+          code: refundCode,
+          customerId,
+          refundSource: 'advance_payment',
+          creditNoteId: null,
+          requestedAmount: fromPaise(requestedPaise),
+          refundAmount: fromPaise(requestedPaise),
+          retainedToAdvanceAmount: 0,
+          unsettledBalanceSnapshot: 0,
+          eligibleBefore: fromPaise(eligibleBeforePaise),
+          eligibleAfter: fromPaise(eligibleAfterPaise),
+          paymentModeId: resolvedModeId,
+          paymentMode: resolvedModeName,
+          referenceNo: input.referenceNo?.trim() || null,
+          refundDate: refundDateEpoch,
+          notes: input.notes?.trim() || 'Customer Advance Refund Payout',
+          status: 'Completed',
+          idempotencyKey: trimmedKey,
+          isDeleted: false,
+          createdDate: now,
+          updatedDate: now,
+          createdBy: isUuid(userId) ? userId : null,
+          updatedBy: isUuid(userId) ? userId : null,
+        }),
+      );
+
+      // FIFO allocation strictly across eligibleSources (never active product CNs)
+      let remainingToAllocatePaise = requestedPaise;
+      const cnRepo = manager.getRepository(CreditNote);
+      const allocRows: Array<Partial<CustomerRefundAllocation>> = [];
+
+      for (const src of summary.eligibleSources) {
+        if (remainingToAllocatePaise <= 0) break;
+        const srcAvailPaise = toPaise(src.availableAmount);
+        if (srcAvailPaise <= 0) continue;
+
+        const takePaise = Math.min(remainingToAllocatePaise, srcAvailPaise);
+        remainingToAllocatePaise -= takePaise;
+
+        if (src.sourceType === 'direct_credit_note') {
+          const directCn = await cnRepo.findOne({
+            where: { organizationId, creditNoteId: src.sourceId },
+          });
+          if (directCn) {
+            const nextRefundedPaise = toPaise(Number(directCn.refundedAmount || 0)) + takePaise;
+            const nextRemainingPaise = Math.max(0, toPaise(Number(directCn.remainingCredit || 0)) - takePaise);
+            directCn.refundedAmount = fromPaise(nextRefundedPaise);
+            directCn.remainingCredit = fromPaise(nextRemainingPaise);
+            directCn.refundStatus = nextRemainingPaise === 0 ? 'Refunded' : 'Partially Refunded';
+            directCn.status = nextRemainingPaise === 0 ? 'Refunded' : 'Partially Refunded';
+            directCn.updatedDate = now;
+            directCn.updatedBy = isUuid(userId) ? userId : directCn.updatedBy;
+            await cnRepo.save(directCn);
+          }
+          allocRows.push({
+            organizationId,
+            refundId: savedRefund.refundId,
+            sourceType: 'direct_credit_note',
+            creditNoteId: src.sourceId,
+            paymentTransactionId: null,
+            allocatedAmount: fromPaise(takePaise),
+            createdDate: now,
+          });
+        } else if (src.sourceType === 'retained_product_cn') {
+          allocRows.push({
+            organizationId,
+            refundId: savedRefund.refundId,
+            sourceType: 'retained_product_cn',
+            creditNoteId: src.sourceId,
+            paymentTransactionId: null,
+            allocatedAmount: fromPaise(takePaise),
+            createdDate: now,
+          });
+        } else if (src.sourceType === 'unallocated_payment_txn') {
+          allocRows.push({
+            organizationId,
+            refundId: savedRefund.refundId,
+            sourceType: 'unallocated_payment_txn',
+            creditNoteId: null,
+            paymentTransactionId: src.sourceId,
+            allocatedAmount: fromPaise(takePaise),
+            createdDate: now,
+          });
+        }
+      }
+
+      if (allocRows.length > 0) {
+        await manager.getRepository(CustomerRefundAllocation).insert(allocRows);
+      }
+
+      return savedRefund.refundId;
+    });
+
+    const receipt = await PaymentsService.getRefundReceipt(organizationId, refundId);
+    const updatedSummary = await PaymentsService.getCustomerAdvanceSummary(customerId, organizationId);
+    if (!receipt) {
+      throw new Error('Failed to load generated refund receipt');
+    }
+
+    return {
+      refund: receipt.refund,
+      receipt,
+      updatedSummary,
+    };
+  }
+
+  /**
+   * Fetch full refund receipt with customer summary and source allocation codes (`RFD-xxxxx`).
+   */
+  static async getRefundReceipt(
+    organizationId: string,
+    refundIdOrCode: string,
+  ): Promise<RefundReceiptDto | null> {
+    const refundRepo = dbConfig.getRepository(CustomerRefund);
+    const qb = refundRepo
+      .createQueryBuilder('rfd')
+      .where('rfd.organizationId = :organizationId AND rfd.isDeleted = false', { organizationId });
+
+    if (isUuid(refundIdOrCode)) {
+      qb.andWhere('rfd.refundId = :val', { val: refundIdOrCode });
+    } else {
+      qb.andWhere('LOWER(rfd.code) = LOWER(:val)', { val: refundIdOrCode.trim() });
+    }
+
+    const rfd = await qb.getOne();
+    if (!rfd) return null;
+
+    const [customer, allocations] = await Promise.all([
+      rfd.customerId && isUuid(rfd.customerId)
+        ? dbConfig.getRepository(Customer).findOne({
+            where: { organizationId, customerId: rfd.customerId },
+          })
+        : Promise.resolve(null),
+      dbConfig.getRepository(CustomerRefundAllocation).find({
+        where: { organizationId, refundId: rfd.refundId },
+        order: { createdDate: 'ASC' },
+      }),
+    ]);
+
+    const cnIds = Array.from(
+      new Set(
+        [rfd.creditNoteId, ...allocations.map((a) => a.creditNoteId)].filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const ptIds = Array.from(
+      new Set(allocations.map((a) => a.paymentTransactionId).filter((id): id is string => Boolean(id))),
+    );
+
+    const [cns, pts] = await Promise.all([
+      cnIds.length > 0
+        ? dbConfig.getRepository(CreditNote).find({ where: { organizationId, creditNoteId: In(cnIds) } })
+        : Promise.resolve([]),
+      ptIds.length > 0
+        ? dbConfig.getRepository(PaymentTransaction).find({ where: { organizationId, paymentTransactionId: In(ptIds) } })
+        : Promise.resolve([]),
+    ]);
+
+    const cnCodeMap = new Map(cns.map((c) => [c.creditNoteId, c.code]));
+    const ptCodeMap = new Map(pts.map((p) => [p.paymentTransactionId, p.receiptNumber]));
+
+    return {
+      refund: PaymentsService.toAdvanceRefundDto(rfd),
+      customer: customer
+        ? {
+            customerId: customer.customerId,
+            code: customer.code,
+            name: customer.name,
+            phone: customer.phone,
+            email: customer.email,
+          }
+        : null,
+      allocations: allocations.map((a) => ({
+        allocationId: a.allocationId,
+        sourceType: a.sourceType as RefundReceiptAllocationDto['sourceType'],
+        creditNoteId: a.creditNoteId,
+        paymentTransactionId: a.paymentTransactionId,
+        sourceCode: a.creditNoteId
+          ? cnCodeMap.get(a.creditNoteId) ?? null
+          : a.paymentTransactionId
+            ? ptCodeMap.get(a.paymentTransactionId) ?? null
+            : null,
+        allocatedAmount: Number(a.allocatedAmount || 0),
+      })),
+    };
   }
 }

@@ -1,7 +1,11 @@
 import { Request, Response, Router } from 'express';
 import { dbConfig } from '../../config/db';
 import { Customer } from '../../models/entities/customer';
-import { CollectPaymentSchema, ReversePaymentSchema } from './payments.schema';
+import {
+  CollectPaymentSchema,
+  RefundCustomerAdvanceSchema,
+  ReversePaymentSchema,
+} from './payments.schema';
 import { PaymentsService } from './payments.service';
 
 const router = Router();
@@ -152,6 +156,82 @@ router.get('/customer/:customerId/due-invoices', async (req: Request, res: Respo
 
     const invoiceIds = await PaymentsService.getCustomerDueInvoiceIds(resolved.customerId, resolved.orgId);
     res.json({ success: true, data: invoiceIds, total: invoiceIds.length });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, message: msg });
+  }
+});
+
+/**
+ * GET /api/payments/customer/:customerId/advance-summary
+ * Fetch eligible refundable advance balance (strictly excluding active Product-Linked CNs) and refund history.
+ */
+router.get('/customer/:customerId/advance-summary', async (req: Request, res: Response) => {
+  try {
+    const orgId = getOrgId(res, req);
+    const { customerId: rawId } = req.params;
+    const resolved = await resolveCustomerUuid(rawId, orgId);
+
+    const summary = await PaymentsService.getCustomerAdvanceSummary(resolved.customerId, resolved.orgId);
+    res.json({ success: true, data: summary });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, message: msg });
+  }
+});
+
+/**
+ * POST /api/payments/customer/:customerId/refund-advance
+ * Pay out full or partial eligible customer advance (never touching Product-Linked Credit Notes).
+ */
+router.post('/customer/:customerId/refund-advance', async (req: Request, res: Response) => {
+  try {
+    const orgId = getOrgId(res, req);
+    const userId = getUserId(res);
+    const { customerId: rawId } = req.params;
+    const resolved = await resolveCustomerUuid(rawId, orgId);
+
+    const parsed = RefundCustomerAdvanceSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Validation failed',
+        errors: parsed.error.errors,
+      });
+      return;
+    }
+
+    const result = await PaymentsService.refundCustomerAdvance(
+      resolved.customerId,
+      resolved.orgId,
+      parsed.data,
+      userId,
+    );
+    res.status(201).json({
+      success: true,
+      message: 'Advance refund processed successfully',
+      data: result,
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(400).json({ success: false, message: msg });
+  }
+});
+
+/**
+ * GET /api/payments/refund-receipt/:refundIdOrCode
+ * Fetch printable refund receipt details with source allocation breakdown.
+ */
+router.get('/refund-receipt/:refundIdOrCode', async (req: Request, res: Response) => {
+  try {
+    const orgId = getOrgId(res, req);
+    const { refundIdOrCode } = req.params;
+    const receipt = await PaymentsService.getRefundReceipt(orgId, refundIdOrCode);
+    if (!receipt) {
+      res.status(404).json({ success: false, message: 'Refund receipt not found' });
+      return;
+    }
+    res.json({ success: true, data: receipt });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, message: msg });

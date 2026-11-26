@@ -1,0 +1,116 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { creditNotesSchemas } from './credit-notes.schema';
+import { computeCreditNoteTotals } from './credit-notes.service';
+
+describe('Credit Notes Module - Unit Tests', () => {
+  const validProdId = '11111111-1111-4111-8111-111111111111';
+  const validCustomerId = '22222222-2222-4222-8222-222222222222';
+  const validPayModeId = '33333333-3333-4333-8333-333333333333';
+
+  it('should compute GST Included totals matching frontend billing-line-items rules', () => {
+    const res = computeCreditNoteTotals(
+      [
+        {
+          itemType: 'product',
+          productId: validProdId,
+          itemName: 'RO Purifier X7',
+          quantity: 1,
+          unitMrp: 11800,
+          discountType: 'amount',
+          discountValue: 0,
+          gstRate: 18,
+        },
+      ],
+      'Included',
+      'amount',
+      0,
+    );
+
+    assert.equal(res.subtotalAmount, 11800);
+    assert.equal(res.discountAmount, 0);
+    assert.equal(res.taxableAmount, 10000);
+    assert.equal(res.taxAmount, 1800);
+    assert.equal(res.grandTotal, 11800);
+  });
+
+  it('should compute GST Excluded totals with percentage bill discount', () => {
+    const res = computeCreditNoteTotals(
+      [
+        {
+          itemType: 'product',
+          productId: validProdId,
+          itemName: 'RO Purifier X7',
+          quantity: 2,
+          unitMrp: 10000,
+          discountType: 'amount',
+          discountValue: 0,
+          gstRate: 18,
+        },
+      ],
+      'Excluded',
+      'percent',
+      10,
+    );
+
+    assert.equal(res.subtotalAmount, 20000);
+    assert.equal(res.discountAmount, 2000);
+    assert.equal(res.taxableAmount, 18000);
+    assert.equal(res.taxAmount, 3240);
+    assert.equal(res.grandTotal, 21240);
+  });
+
+  it('should validate create payload and reject missing customer name or empty items', () => {
+    const ok = creditNotesSchemas.create.safeParse({
+      customerId: validCustomerId,
+      customerName: 'Acme Corp',
+      customerPhone: '+91 98450 12345',
+      reason: 'Advance received',
+      status: 'Issued',
+      gstOption: 'Included',
+      billDiscountType: 'amount',
+      billDiscountValue: 0,
+      creditAmount: 5000,
+      paymentModeId: validPayModeId,
+      paymentMode: 'UPI',
+      items: [
+        {
+          itemType: 'product',
+          productId: validProdId,
+          itemName: 'RO Purifier X7',
+          quantity: 1,
+          unitMrp: 15000,
+          gstRate: 18,
+        },
+      ],
+    });
+    assert.equal(ok.success, true);
+
+    const bad = creditNotesSchemas.create.safeParse({
+      customerName: '',
+      reason: 'Advance received',
+      creditAmount: 100,
+      items: [],
+    });
+    assert.equal(bad.success, false);
+  });
+
+  it('should validate convertToInvoice payment collection and reject negative amount', () => {
+    const ok = creditNotesSchemas.convertToInvoice.safeParse({
+      additionalPaymentAmount: 5000,
+      additionalPaymentModeId: validPayModeId,
+      additionalPaymentMode: 'UPI',
+      additionalPaymentDate: '2026-11-26',
+      additionalReferenceNo: 'UTR-12345',
+      dueDate: '2026-12-03',
+      dueNote: 'Remaining balance promise',
+      notes: 'Converted with partial collection',
+    });
+    assert.equal(ok.success, true);
+
+    const negative = creditNotesSchemas.convertToInvoice.safeParse({
+      additionalPaymentAmount: -100,
+    });
+    assert.equal(negative.success, false);
+  });
+});

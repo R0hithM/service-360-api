@@ -37,6 +37,17 @@ export const ReversePaymentSchema = z.object({
   reason: z.string().trim().min(3, 'Reversal reason must be at least 3 characters').max(500),
 });
 
+export const RefundCustomerAdvanceSchema = z.object({
+  refundAmount: twoDecimalNumber('Refund amount must be greater than 0'),
+  paymentModeId: z.string().uuid().nullable().optional(),
+  paymentMode: z.string().trim().min(1, 'Refund payment mode is required').max(100),
+  referenceNo: z.string().trim().max(120).nullable().optional(),
+  refundDate: z.union([z.number(), z.string()]).optional(),
+  notes: z.string().trim().max(1000).nullable().optional(),
+  idempotencyKey: z.string().trim().max(100).nullable().optional(),
+});
+
 export type CollectPaymentInput = z.infer<typeof CollectPaymentSchema>;
 export type PaymentAllocationItemInput = z.infer<typeof PaymentAllocationItemSchema>;
 export type ReversePaymentInput = z.infer<typeof ReversePaymentSchema>;
+export type RefundCustomerAdvanceInput = z.infer<typeof RefundCustomerAdvanceSchema>;
