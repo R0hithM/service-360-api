@@ -1,9 +1,31 @@
 import 'reflect-metadata';
 
 import app from './app';
-import { env } from './config/env';
+import { Container } from 'typedi';
+import { env, isTest } from './config/env';
 import { initializeDatabase } from './config/db';
 import { logger } from './utils/logger';
+import { MEDIA_ORPHAN_SWEEP_INTERVAL_MS } from './modules/media/media.config';
+import { MediaService } from './modules/media/media.service';
+import { R2StorageProvider } from './modules/media/storage/r2.storage';
+
+/** Hourly cleanup of uploads that were never attached to a record. */
+function startMediaOrphanSweep(): void {
+  if (isTest() || !Container.get(R2StorageProvider).isConfigured()) {
+    return;
+  }
+  const sweep = async (): Promise<void> => {
+    try {
+      const purged = await Container.get(MediaService).purgeOrphans();
+      if (purged > 0) {
+        logger.info(`Media: purged ${purged} unattached upload(s)`);
+      }
+    } catch (error) {
+      logger.warn('Media: orphan sweep failed', error instanceof Error ? error.message : error);
+    }
+  };
+  setInterval(sweep, MEDIA_ORPHAN_SWEEP_INTERVAL_MS).unref();
+}
 
 async function bootstrap(): Promise<void> {
   try {
@@ -12,6 +34,8 @@ async function bootstrap(): Promise<void> {
     // Initialize the database connection
     await initializeDatabase();
     logger.info('Database connected');
+
+    startMediaOrphanSweep();
 
     // Start the Express server
     app.listen(env.PORT, () => {

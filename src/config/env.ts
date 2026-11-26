@@ -9,6 +9,12 @@ if (!envFound) {
 // ---------------------------------------------------------------------------
 // Zod schema – single source of truth for all environment variables
 // ---------------------------------------------------------------------------
+/** Treats blank values (e.g. `R2_BUCKET=`) as unset so optional keys stay optional. */
+const blankToUndefined = (value: unknown): unknown =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
+
+const optionalString = z.preprocess(blankToUndefined, z.string().trim().min(1).optional());
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().int().positive().default(8000),
@@ -22,6 +28,28 @@ const envSchema = z.object({
 
   JWT_SECRET: z.string().min(16),
 
+  // Cloudflare R2 (S3-compatible) object storage for media uploads.
+  // Optional so local dev / CI boot without it; media endpoints return a
+  // clear "not configured" error until all R2_* keys are set.
+  R2_ACCOUNT_ID: optionalString,
+  R2_ACCESS_KEY_ID: optionalString,
+  R2_SECRET_ACCESS_KEY: optionalString,
+  R2_BUCKET: optionalString,
+  /** Public base URL of the bucket (custom domain or r2.dev), no trailing slash. */
+  R2_PUBLIC_BASE_URL: z.preprocess(
+    blankToUndefined,
+    z
+      .string()
+      .trim()
+      .url()
+      .transform((v) => v.replace(/\/+$/, ''))
+      .optional(),
+  ),
+  /** Global upper bound for a single uploaded file, in MB. */
+  MEDIA_MAX_FILE_SIZE_MB: z.preprocess(
+    blankToUndefined,
+    z.coerce.number().positive().max(100).default(10),
+  ),
 });
 
 // ---------------------------------------------------------------------------
