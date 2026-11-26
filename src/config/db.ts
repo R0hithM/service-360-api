@@ -78,6 +78,7 @@ import { CreditNote } from '../models/entities/credit-note';
 import { CreditNoteItem } from '../models/entities/credit-note-item';
 import { CustomerRefund } from '../models/entities/customer-refund';
 import { CustomerRefundAllocation } from '../models/entities/customer-refund-allocation';
+import { MediaAsset } from '../models/entities/media-asset';
 import { CreateStaffSparePartsTables1732274400000 } from '../migrations/1732274400000-CreateStaffSparePartsTables';
 import { Supplier } from '../models/entities/supplier';
 import { Tax } from '../models/entities/tax';
@@ -172,6 +173,7 @@ export const dbConfig = new DataSource({
     CreditNoteItem,
     CustomerRefund,
     CustomerRefundAllocation,
+    MediaAsset,
   ],
   migrations: [CreateStaffSparePartsTables1732274400000],
   logging: false,
@@ -734,6 +736,22 @@ export async function initializeDatabase(): Promise<DataSource> {
     }
   } catch (schemaErr) {
     console.warn('AMC / Service Requests / Complaints / Staff Spares / Credit Notes schema bootstrap check:', schemaErr);
+  }
+
+  // Media storage table (independent of the blocks above so a failure there
+  // never prevents it from being created).
+  try {
+    const candidates = [
+      path.resolve(__dirname, '../../', 'media_assets.sql'),
+      path.resolve(process.cwd(), 'media_assets.sql'),
+    ];
+    const resolvedPath = candidates.find((p) => fs.existsSync(p));
+    if (!resolvedPath) {
+      throw new Error('Missing canonical SQL schema file: media_assets.sql');
+    }
+    await dbConfig.query(fs.readFileSync(resolvedPath, 'utf8'));
+  } catch (schemaErr) {
+    console.warn('Media schema bootstrap check:', schemaErr);
   }
 
   return dbConfig;

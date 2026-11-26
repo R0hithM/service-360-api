@@ -1,3 +1,4 @@
+import { MediaRef } from '../media/media.schema';
 import {
   AmcCoverage,
   BarcodeOption,
@@ -143,6 +144,10 @@ export interface ProductRecord {
   warrantyType: WarrantyTypeRef | null;
   /** Resolved warranty details (null when `warrantyId` is null or warranty was deleted). */
   warranty: WarrantyRef | null;
+  /** Product images in display order (primary first). Managed via /api/media. */
+  images: MediaRef[];
+  /** URL of the primary image, or null when the product has no images. */
+  imageUrl: string | null;
   isActive: boolean;
   createdDate: number;
   updatedDate: number;

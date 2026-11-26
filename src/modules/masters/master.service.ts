@@ -13,6 +13,8 @@ import {
   MasterResourceKey,
 } from './masters.config';
 import { AUDIT_FIELDS, buildUpdatePatch } from './masters.mapper';
+import { MediaService } from '../media/media.service';
+import { MediaRef } from '../media/media.schema';
 import {
   CreateMasterInput,
   ListMastersQuery,
@@ -131,6 +133,7 @@ function toProductRecord(
     warrantyTypesById: Map<string, WarrantyTypeRef>;
     warrantiesById: Map<string, WarrantyRef>;
   },
+  imagesByProductId?: Map<string, MediaRef[]>,
 ): ProductRecord {
   const record = row as unknown as ProductRecord;
   record.brand = row.brandId ? (refs.brandsById.get(row.brandId) ?? null) : null;
@@ -145,6 +148,9 @@ function toProductRecord(
     ? (refs.warrantyTypesById.get(row.warrantyTypeId) ?? null)
     : null;
   record.warranty = row.warrantyId ? (refs.warrantiesById.get(row.warrantyId) ?? null) : null;
+  const images = imagesByProductId?.get(row.productId) ?? [];
+  record.images = images;
+  record.imageUrl = (images.find((img) => img.isPrimary) ?? images[0])?.url ?? null;
   return record;
 }
 
@@ -153,6 +159,7 @@ export class MasterService {
   constructor(
     private readonly masterRepository: MasterRepository,
     private readonly masterAuditRepository: MasterAuditRepository,
+    private readonly mediaService: MediaService,
   ) {}
 
   async list(
@@ -260,14 +267,21 @@ export class MasterService {
       searchSku: config.searchSku,
     });
     const products = data as Product[];
-    const refs = await this.masterRepository.findProductRelations(organizationId, products);
+    const [refs, images] = await Promise.all([
+      this.masterRepository.findProductRelations(organizationId, products),
+      this.mediaService.findRefsByEntities(
+        organizationId,
+        'product',
+        products.map((p) => p.productId),
+      ),
+    ]);
     const totalPages = totalElements === 0 ? 0 : Math.ceil(totalElements / query.limit);
     return {
       totalPages,
       totalElements,
       pageOffset: query.page,
       pageSize: query.limit,
-      data: products.map((row) => toProductRecord(row, refs)),
+      data: products.map((row) => toProductRecord(row, refs, images)),
     };
   }
 
@@ -290,8 +304,11 @@ export class MasterService {
     if (!row) {
       throw new ApiError('Masters.getById', 'Master record not found');
     }
-    const refs = await this.masterRepository.findProductRelations(organizationId, [row]);
-    return toProductRecord(row, refs);
+    const [refs, images] = await Promise.all([
+      this.masterRepository.findProductRelations(organizationId, [row]),
+      this.mediaService.findRefsByEntities(organizationId, 'product', [row.productId]),
+    ]);
+    return toProductRecord(row, refs, images);
   }
 
 

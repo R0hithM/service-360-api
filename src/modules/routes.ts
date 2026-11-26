@@ -24,6 +24,7 @@ import uploadsRouter from './uploads/uploads.router';
 import staffSparesRouter from './staff-spares/staff-spares.router';
 import paymentsRouter from './payments/payments.router';
 import creditNotesRouter from './credit-notes/credit-notes.router';
+import mediaRouter from './media/media.router';
 
 const mainRouter = express.Router();
 mainRouter.use('/users', userRouter);
@@ -51,5 +52,6 @@ mainRouter.use('/order-requests', orderRequestsRouter);
 mainRouter.use('/staff-spares', staffSparesRouter);
 mainRouter.use('/payments', paymentsRouter);
 mainRouter.use('/credit-notes', creditNotesRouter);
+mainRouter.use('/media', mediaRouter);
 
 export default mainRouter;

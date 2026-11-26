@@ -100,3 +100,34 @@ src/
 | `JWT_EXPIRES_IN` | `1d` | Token expiry |
 | `CORS_ORIGIN` | `*` | Allowed origin |
 | `API_PREFIX` | `/api/v1` | Global URL prefix |
+| `R2_ACCOUNT_ID` | *(optional)* | Cloudflare account ID (R2 media storage) |
+| `R2_ACCESS_KEY_ID` | *(optional)* | R2 API token access key (Object Read & Write, scoped to the bucket) |
+| `R2_SECRET_ACCESS_KEY` | *(optional)* | R2 API token secret |
+| `R2_BUCKET` | *(optional)* | R2 bucket name |
+| `R2_PUBLIC_BASE_URL` | *(optional)* | Public URL of the bucket (custom domain or `https://pub-xxx.r2.dev`), no trailing slash |
+| `MEDIA_MAX_FILE_SIZE_MB` | `10` | Global per-file upload limit |
+
+## Media storage (Cloudflare R2)
+
+Images are stored in a **public** R2 bucket and tracked in the `media_assets`
+table (`media_assets.sql`). The API boots without the `R2_*` keys; the media
+endpoints then answer `Media.notConfigured` until all five are set.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/media` | multipart upload: `entityType`, optional `entityId`, `files[]`. Without `entityId` files are *pending* and are purged after 24h if never attached. |
+| `PUT /api/media/attach` | `{ entityType, entityId, mediaIds[] }`: sets the full ordered list for a record (first = primary); images not listed are deleted. |
+| `GET /api/media?entityType=&entityId=` | Images of one record. |
+| `DELETE /api/media/:id` | Delete one image. |
+
+Files are checked by their actual bytes (JPG/PNG/WEBP), and stored under
+`{organizationId}/{entityType}/{yyyy}/{mm}/{uuid}.{ext}`. Product list/detail
+responses include `images[]` and `imageUrl` (primary).
+
+**Adding a new owner** (e.g. customer or damage photos): add an entry to
+`MEDIA_ENTITY_TYPES` in `src/modules/media/media.config.ts` (and its owner
+table in `media.repository.ts`), then use the same `entityType` from the UI.
+
+**One-time R2 setup:** create the bucket → enable public access (custom domain
+recommended, or r2.dev) → R2 *Manage API tokens* → create a token with
+*Object Read & Write* on that bucket → set the `R2_*` variables and redeploy.
