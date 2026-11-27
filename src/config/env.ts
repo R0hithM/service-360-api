@@ -15,6 +15,16 @@ const blankToUndefined = (value: unknown): unknown =>
 
 const optionalString = z.preprocess(blankToUndefined, z.string().trim().min(1).optional());
 
+/** True for the R2 S3 API host (incl. jurisdiction hosts like `<acct>.eu.r2.cloudflarestorage.com`). */
+export const isR2ApiEndpoint = (url: string): boolean => {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === 'r2.cloudflarestorage.com' || host.endsWith('.r2.cloudflarestorage.com');
+  } catch {
+    return false;
+  }
+};
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().int().positive().default(8000),
@@ -42,6 +52,12 @@ const envSchema = z.object({
       .string()
       .trim()
       .url()
+      // The S3 API endpoint (<account>.r2.cloudflarestorage.com) needs signed
+      // requests, so URLs built from it are private and break in the browser.
+      .refine((v) => !isR2ApiEndpoint(v), {
+        message:
+          'R2_PUBLIC_BASE_URL must be the bucket public URL (https://pub-xxxx.r2.dev or a custom domain), not the S3 API endpoint (*.r2.cloudflarestorage.com).',
+      })
       .transform((v) => v.replace(/\/+$/, ''))
       .optional(),
   ),
