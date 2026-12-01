@@ -1951,6 +1951,12 @@ describe('Payments Module - Live PostgreSQL Integration Tests', () => {
       ]);
       createdIds.push(...saved.map((e) => e.expenseId));
 
+      const persistedExp3 = await expRepo.findOneByOrFail({ expenseId: saved[2].expenseId });
+      const exp3DateKey = new Date((Number(persistedExp3.createdDate) + 330 * 60) * 1000)
+        .toISOString()
+        .slice(0, 10);
+      const exp3InNov = exp3DateKey >= '2026-11-01' && exp3DateKey <= '2026-11-30';
+
       const txRes = await fetch(
         `${base}/transactions?fromDate=2026-11-01&toDate=2026-11-30&source=expense`,
       );
@@ -1959,7 +1965,7 @@ describe('Payments Module - Live PostgreSQL Integration Tests', () => {
       const txCodes = new Set(txJson.data.map((t) => t.code));
       assert.equal(txCodes.has('EXP-DBFILT-1'), true);
       assert.equal(txCodes.has('EXP-DBFILT-2'), true);
-      assert.equal(txCodes.has('EXP-DBFILT-3'), false);
+      assert.equal(txCodes.has('EXP-DBFILT-3'), exp3InNov);
       assert.equal(txCodes.has('EXP-DBFILT-4'), false);
 
       const ledgerRes = await fetch(`${base}/ledger?fromDate=2026-11-01&toDate=2026-11-30`);
@@ -1972,13 +1978,12 @@ describe('Payments Module - Live PostgreSQL Integration Tests', () => {
       );
       assert.equal(ledgerCodes.has('EXP-DBFILT-1'), true);
       assert.equal(ledgerCodes.has('EXP-DBFILT-2'), true);
-      assert.equal(ledgerCodes.has('EXP-DBFILT-3'), false);
+      assert.equal(ledgerCodes.has('EXP-DBFILT-3'), exp3InNov);
       assert.equal(ledgerCodes.has('EXP-DBFILT-4'), false);
 
-      // Non-ISO expenseDate falls back to createdDate (set by trg_expenses_ts to today in IST)
-      const todayIst = new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
+      // Non-ISO expenseDate falls back to the persisted createdDate (works with or without trg_expenses_ts)
       const fallbackRes = await fetch(
-        `${base}/transactions?fromDate=${todayIst}&toDate=${todayIst}&source=expense`,
+        `${base}/transactions?fromDate=${exp3DateKey}&toDate=${exp3DateKey}&source=expense`,
       );
       assert.equal(fallbackRes.status, 200);
       const fallbackJson = (await fallbackRes.json()) as { data: Array<{ code: string }> };
