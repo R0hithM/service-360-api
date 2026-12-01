@@ -25,3 +25,6 @@ Thumbs.db
 !.cursor/scripts/
 !.cursor/scripts/**
 .cursorignore
+
+# temporary PDF cache
+.cache/

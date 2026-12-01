@@ -11,7 +11,7 @@
     "start": "npm run build && node dist/index.js",
     "generate:swagger": "tsoa spec",
     "typeorm": "typeorm-ts-node-commonjs -d src/config/db.ts",
-    "test": "node --test -r ts-node/register src/modules/customer-service-requests/customer-service-request.test.ts src/modules/complaints/complaint.test.ts src/modules/staff-spares/staff-spares.test.ts src/modules/payments/payments.test.ts src/modules/credit-notes/credit-notes.test.ts src/modules/media/media.test.ts",
+    "test": "node --test -r ts-node/register src/modules/customer-service-requests/customer-service-request.test.ts src/modules/complaints/complaint.test.ts src/modules/staff-spares/staff-spares.test.ts src/modules/payments/payments.test.ts src/modules/credit-notes/credit-notes.test.ts src/modules/media/media.test.ts src/modules/document-share/document-share.test.ts",
     "test:integration": "node --test -r ts-node/register src/modules/customer-service-requests/customer-service-request.integration.test.ts src/modules/payments/payments.integration.test.ts src/modules/customer-spares/customer-spares.integration.test.ts src/modules/credit-notes/credit-notes.integration.test.ts",
     "format": "prettier --write \"src/**/*.ts\""
   },
@@ -24,6 +24,7 @@
     "jsonwebtoken": "^9.0.2",
     "multer": "^2.5.0",
     "pg": "^8.13.3",
+    "puppeteer": "^25.19.0",
     "reflect-metadata": "^0.2.2",
     "swagger-ui-express": "^5.0.1",
     "tsoa": "^6.0.1",

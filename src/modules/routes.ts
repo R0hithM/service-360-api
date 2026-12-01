@@ -25,6 +25,9 @@ import staffSparesRouter from './staff-spares/staff-spares.router';
 import paymentsRouter from './payments/payments.router';
 import creditNotesRouter from './credit-notes/credit-notes.router';
 import mediaRouter from './media/media.router';
+import invoiceSettingsRouter from './invoice-settings/invoice-settings.router';
+import documentPdfRouter from './document-pdf/document-pdf.router';
+import documentShareRouter from './document-share/document-share.router';
 
 const mainRouter = express.Router();
 mainRouter.use('/users', userRouter);
@@ -53,5 +56,8 @@ mainRouter.use('/staff-spares', staffSparesRouter);
 mainRouter.use('/payments', paymentsRouter);
 mainRouter.use('/credit-notes', creditNotesRouter);
 mainRouter.use('/media', mediaRouter);
+mainRouter.use('/settings', invoiceSettingsRouter);
+mainRouter.use('/documents', documentPdfRouter);
+mainRouter.use('/documents', documentShareRouter);
 
 export default mainRouter;

@@ -8,6 +8,25 @@ import { logger } from './utils/logger';
 import { MEDIA_ORPHAN_SWEEP_INTERVAL_MS } from './modules/media/media.config';
 import { MediaService } from './modules/media/media.service';
 import { R2StorageProvider } from './modules/media/storage/r2.storage';
+import { DocumentPdfService } from './modules/document-pdf/document-pdf.service';
+
+const PDF_CACHE_SWEEP_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+/** Periodic cleanup of expired temporary PDF cache files. */
+function startPdfCacheSweep(): void {
+  if (isTest()) return;
+  const sweep = async (): Promise<void> => {
+    try {
+      const purged = await Container.get(DocumentPdfService).purgeExpiredCache();
+      if (purged > 0) {
+        logger.info(`DocumentPdf: purged ${purged} expired cached PDF(s)`);
+      }
+    } catch (error) {
+      logger.warn('DocumentPdf: cache sweep failed', error instanceof Error ? error.message : error);
+    }
+  };
+  setInterval(sweep, PDF_CACHE_SWEEP_INTERVAL_MS).unref();
+}
 
 /** Hourly cleanup of uploads that were never attached to a record. */
 function startMediaOrphanSweep(): void {
@@ -36,6 +55,7 @@ async function bootstrap(): Promise<void> {
     logger.info('Database connected');
 
     startMediaOrphanSweep();
+    startPdfCacheSweep();
 
     // Start the Express server
     app.listen(env.PORT, () => {
