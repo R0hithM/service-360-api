@@ -1,0 +1,134 @@
+import { Request, Response, Router } from 'express';
+import {
+  CreateFollowUpSchema,
+  ListFollowUpsQuerySchema,
+  LogFollowUpOutcomeSchema,
+} from './follow-ups.schema';
+import { FollowUpsService } from './follow-ups.service';
+
+const router = Router();
+
+const isUuid = (val?: string | null): boolean =>
+  Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
+
+function getOrgId(res: Response, req: Request): string {
+  return (
+    res.locals.user?.organizationId ||
+    (req.headers['x-organization-id'] as string) ||
+    '69fcc13f-7399-44f6-a17d-edd409bf5a3e'
+  );
+}
+
+function getUserId(res: Response): string | null {
+  return res.locals.user?.userId || null;
+}
+
+router.get('/', async (req: Request, res: Response) => {
+  try {
+    const parsed = ListFollowUpsQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid follow-ups query parameters',
+        errors: parsed.error.flatten().fieldErrors,
+      });
+      return;
+    }
+    const result = await FollowUpsService.list(getOrgId(res, req), parsed.data);
+    res.json({ success: true, ...result });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, message: msg });
+  }
+});
+
+router.post('/', async (req: Request, res: Response) => {
+  try {
+    const parsed = CreateFollowUpSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid follow-up payload',
+        errors: parsed.error.flatten().fieldErrors,
+      });
+      return;
+    }
+    const created = await FollowUpsService.create(
+      getOrgId(res, req),
+      getUserId(res),
+      parsed.data,
+    );
+    res.status(201).json({ success: true, data: created });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const status = msg.includes('not found') ? 404 : 400;
+    res.status(status).json({ success: false, message: msg });
+  }
+});
+
+router.patch('/:followUpId/outcome', async (req: Request, res: Response) => {
+  try {
+    const { followUpId } = req.params;
+    if (!isUuid(followUpId)) {
+      res.status(400).json({ success: false, message: 'Invalid followUpId' });
+      return;
+    }
+    const parsed = LogFollowUpOutcomeSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid outcome payload',
+        errors: parsed.error.flatten().fieldErrors,
+      });
+      return;
+    }
+    const updated = await FollowUpsService.logOutcome(
+      getOrgId(res, req),
+      getUserId(res),
+      followUpId,
+      parsed.data,
+    );
+    res.json({ success: true, data: updated });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const status = msg.includes('not found') ? 404 : 400;
+    res.status(status).json({ success: false, message: msg });
+  }
+});
+
+router.post('/:followUpId/convert-to-lead', async (req: Request, res: Response) => {
+  try {
+    const { followUpId } = req.params;
+    if (!isUuid(followUpId)) {
+      res.status(400).json({ success: false, message: 'Invalid followUpId' });
+      return;
+    }
+    const result = await FollowUpsService.convertToLead(
+      getOrgId(res, req),
+      getUserId(res),
+      followUpId,
+    );
+    res.json({ success: true, data: result });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    const status = msg.includes('not found') ? 404 : 400;
+    res.status(status).json({ success: false, message: msg });
+  }
+});
+
+router.delete('/:followUpId', async (req: Request, res: Response) => {
+  try {
+    const { followUpId } = req.params;
+    if (!isUuid(followUpId)) {
+      res.status(400).json({ success: false, message: 'Invalid followUpId' });
+      return;
+    }
+    await FollowUpsService.softDelete(getOrgId(res, req), getUserId(res), followUpId);
+    res.json({ success: true });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, message: msg });
+  }
+});
+
+export default router;
