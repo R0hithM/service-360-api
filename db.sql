@@ -4408,3 +4408,106 @@ CREATE INDEX IF NOT EXISTS idx_media_assets_entity
 CREATE INDEX IF NOT EXISTS idx_media_assets_pending
     ON media_assets (created_date)
     WHERE entity_id IS NULL AND is_deleted = FALSE;
+
+
+-- ============================================================
+-- Organization Invoice Settings, Document Snapshots, PDF Cache & Share Tokens
+-- ============================================================
+CREATE TABLE IF NOT EXISTS organization_invoice_settings (
+  setting_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL UNIQUE REFERENCES organizations (organization_id) ON DELETE CASCADE,
+  selected_template_name VARCHAR(64) NOT NULL DEFAULT 'professional-corporate',
+  selected_template_version VARCHAR(32) NOT NULL DEFAULT '1.0.0',
+  sales_template_name VARCHAR(64) NOT NULL DEFAULT 'professional-corporate',
+  quotation_template_name VARCHAR(64) NOT NULL DEFAULT 'professional-corporate',
+  purchase_template_name VARCHAR(64) NOT NULL DEFAULT 'professional-corporate',
+  service_template_name VARCHAR(64) NOT NULL DEFAULT 'service-classic',
+  invoice_prefix VARCHAR(32) NOT NULL DEFAULT 'INV-',
+  default_gst_rate VARCHAR(16) NOT NULL DEFAULT '',
+  state_code VARCHAR(16),
+  company_tagline VARCHAR(255),
+  logo_url TEXT,
+  show_logo_on_invoice BOOLEAN NOT NULL DEFAULT TRUE,
+  logo_height INTEGER NOT NULL DEFAULT 44,
+  show_bank_details_on_invoice BOOLEAN NOT NULL DEFAULT TRUE,
+  payment_display_mode VARCHAR(32) NOT NULL DEFAULT 'both',
+  upi_qr_source_type VARCHAR(32) NOT NULL DEFAULT 'auto_generated',
+  custom_upi_qr_url TEXT,
+  upi_id VARCHAR(120),
+  upi_payee_name VARCHAR(160),
+  bank_name VARCHAR(160),
+  account_number VARCHAR(64),
+  ifsc_code VARCHAR(32),
+  branch_name VARCHAR(160),
+  account_type VARCHAR(32) NOT NULL DEFAULT '',
+  signature_url TEXT,
+  signatory_name VARCHAR(160),
+  signatory_designation VARCHAR(160),
+  show_signature_on_invoice BOOLEAN NOT NULL DEFAULT TRUE,
+  stamp_url TEXT,
+  show_stamp_on_invoice BOOLEAN NOT NULL DEFAULT TRUE,
+  signature_alignment VARCHAR(16) NOT NULL DEFAULT 'right',
+  invoice_notes TEXT,
+  terms_and_conditions TEXT,
+  footer_text TEXT,
+  jurisdiction VARCHAR(255),
+  invoice_copy_type VARCHAR(120),
+  created_date BIGINT NOT NULL,
+  updated_date BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS document_snapshots (
+  snapshot_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES organizations (organization_id) ON DELETE CASCADE,
+  document_type VARCHAR(32) NOT NULL CHECK (document_type IN ('sales_invoice', 'purchase_invoice', 'quotation')),
+  document_id VARCHAR(120) NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  template_name VARCHAR(64) NOT NULL,
+  template_version VARCHAR(32) NOT NULL DEFAULT '1.0.0',
+  branding_snapshot_json JSONB NOT NULL,
+  document_data_json JSONB NOT NULL,
+  created_date BIGINT NOT NULL,
+  CONSTRAINT uq_document_snapshot_version UNIQUE (organization_id, document_type, document_id, version)
+);
+
+ALTER TABLE document_snapshots ALTER COLUMN document_id TYPE VARCHAR(120);
+
+CREATE INDEX IF NOT EXISTS idx_document_snapshots_lookup
+  ON document_snapshots (organization_id, document_type, document_id, version DESC);
+
+CREATE TABLE IF NOT EXISTS document_pdf_cache (
+  cache_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES organizations (organization_id) ON DELETE CASCADE,
+  snapshot_id UUID REFERENCES document_snapshots (snapshot_id) ON DELETE SET NULL,
+  document_type VARCHAR(32) NOT NULL CHECK (document_type IN ('sales_invoice', 'purchase_invoice', 'quotation')),
+  document_id VARCHAR(120) NOT NULL,
+  document_version INTEGER NOT NULL DEFAULT 1,
+  template_name VARCHAR(64) NOT NULL,
+  template_version VARCHAR(32) NOT NULL DEFAULT '1.0.0',
+  content_hash VARCHAR(64) NOT NULL,
+  storage_key VARCHAR(255) NOT NULL,
+  expires_at BIGINT NOT NULL,
+  created_date BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_document_pdf_cache_lookup
+  ON document_pdf_cache (organization_id, document_type, document_id, template_name, template_version, content_hash);
+
+CREATE INDEX IF NOT EXISTS idx_document_pdf_cache_expires
+  ON document_pdf_cache (expires_at);
+
+CREATE TABLE IF NOT EXISTS document_share_tokens (
+  token_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL REFERENCES organizations (organization_id) ON DELETE CASCADE,
+  document_type VARCHAR(32) NOT NULL CHECK (document_type IN ('sales_invoice', 'purchase_invoice', 'quotation')),
+  document_id VARCHAR(120) NOT NULL,
+  snapshot_id UUID NOT NULL REFERENCES document_snapshots (snapshot_id) ON DELETE CASCADE,
+  token_hash VARCHAR(64) NOT NULL UNIQUE,
+  expires_at BIGINT NOT NULL,
+  revoked_at BIGINT,
+  created_by UUID,
+  created_date BIGINT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_document_share_tokens_doc
+  ON document_share_tokens (organization_id, document_type, document_id, created_date DESC);

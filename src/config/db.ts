@@ -22,6 +22,10 @@ import { Location } from '../models/entities/location';
 import { MasterAuditLog } from '../models/entities/master-audit-log';
 import { Organization } from '../models/entities/organization';
 import { OrganizationCodeSequence } from '../models/entities/organization-code-sequence';
+import { OrganizationInvoiceSettings } from '../models/entities/organization-invoice-settings';
+import { DocumentSnapshot } from '../models/entities/document-snapshot';
+import { DocumentPdfCache } from '../models/entities/document-pdf-cache';
+import { DocumentShareToken } from '../models/entities/document-share-token';
 import { PaymentMode } from '../models/entities/payment-mode';
 import { Permission } from '../models/entities/permission';
 import { Product } from '../models/entities/product';
@@ -96,6 +100,10 @@ export const dbConfig = new DataSource({
   entities: [
     Organization,
     OrganizationCodeSequence,
+    OrganizationInvoiceSettings,
+    DocumentSnapshot,
+    DocumentPdfCache,
+    DocumentShareToken,
     Permission,
     Role,
     RolePermission,
@@ -738,20 +746,28 @@ export async function initializeDatabase(): Promise<DataSource> {
     console.warn('AMC / Service Requests / Complaints / Staff Spares / Credit Notes schema bootstrap check:', schemaErr);
   }
 
-  // Media storage table (independent of the blocks above so a failure there
-  // never prevents it from being created).
-  try {
-    const candidates = [
-      path.resolve(__dirname, '../../', 'media_assets.sql'),
-      path.resolve(process.cwd(), 'media_assets.sql'),
-    ];
-    const resolvedPath = candidates.find((p) => fs.existsSync(p));
-    if (!resolvedPath) {
-      throw new Error('Missing canonical SQL schema file: media_assets.sql');
+  // Media & Invoice Settings tables (independent of the blocks above so a failure
+  // there never prevents them from being created).
+  for (const schemaFile of [
+    'media_assets.sql',
+    'organization_invoice_settings.sql',
+    'document_snapshots.sql',
+    'document_pdf_cache.sql',
+    'document_share_tokens.sql',
+  ]) {
+    try {
+      const candidates = [
+        path.resolve(__dirname, '../../', schemaFile),
+        path.resolve(process.cwd(), schemaFile),
+      ];
+      const resolvedPath = candidates.find((p) => fs.existsSync(p));
+      if (!resolvedPath) {
+        throw new Error(`Missing canonical SQL schema file: ${schemaFile}`);
+      }
+      await dbConfig.query(fs.readFileSync(resolvedPath, 'utf8'));
+    } catch (schemaErr) {
+      console.warn(`${schemaFile} schema bootstrap check:`, schemaErr);
     }
-    await dbConfig.query(fs.readFileSync(resolvedPath, 'utf8'));
-  } catch (schemaErr) {
-    console.warn('Media schema bootstrap check:', schemaErr);
   }
 
   return dbConfig;
