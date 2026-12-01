@@ -41,13 +41,14 @@ async function resolveCustomerUuid(idOrCode: string): Promise<{ customerId: stri
  */
 router.get('/', async (req: Request, res: Response) => {
   try {
+    const orgId = getOrgId(res, req);
     const category = req.query.category as string | undefined;
     const status = req.query.status as string | undefined;
     const search = req.query.search as string | undefined;
 
     const repo = dbConfig.getRepository(Invoice);
     const qb = repo.createQueryBuilder('inv')
-      .where('inv.isDeleted = false');
+      .where('inv.organizationId = :orgId AND inv.isDeleted = false', { orgId });
 
     if (category && category !== 'All') {
       qb.andWhere('inv.invoiceCategory = :category', { category });
@@ -95,6 +96,7 @@ router.get('/due-payments', async (req: Request, res: Response) => {
  */
 router.get('/customer/:customerId', async (req: Request, res: Response) => {
   try {
+    const orgId = getOrgId(res, req);
     const { customerId: idOrCode } = req.params;
     const resolved = await resolveCustomerUuid(idOrCode);
     const targetCustId = resolved.customerId;
@@ -106,14 +108,14 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
 
     const repo = dbConfig.getRepository(Invoice);
     const invoices = await repo.find({
-      where: { customerId: targetCustId, isDeleted: false },
+      where: { organizationId: orgId, customerId: targetCustId, isDeleted: false },
       order: { createdDate: 'DESC' },
     });
 
     const dueNoteMap = new Map<string, string | null>();
     if (invoices.length > 0) {
       const dueRows = await dbConfig.getRepository(DuePayment).find({
-        where: { invoiceId: In(invoices.map((i) => i.invoiceId)), isDeleted: false },
+        where: { organizationId: orgId, invoiceId: In(invoices.map((i) => i.invoiceId)), isDeleted: false },
       });
       for (const dp of dueRows) {
         dueNoteMap.set(dp.invoiceId, dp.notes || null);
@@ -139,12 +141,17 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
  */
 router.get('/:id', async (req: Request, res: Response) => {
   try {
+    const orgId = getOrgId(res, req);
     const { id } = req.params;
+    if (!isUuid(id)) {
+      res.status(400).json({ success: false, message: 'Invalid invoice ID' });
+      return;
+    }
     const invoiceRepo = dbConfig.getRepository(Invoice);
     const paymentRepo = dbConfig.getRepository(InvoicePayment);
 
     const invoice = await invoiceRepo.findOne({
-      where: { invoiceId: id, isDeleted: false },
+      where: { invoiceId: id, organizationId: orgId, isDeleted: false },
     });
 
     if (!invoice) {
@@ -153,13 +160,13 @@ router.get('/:id', async (req: Request, res: Response) => {
     }
 
     const payments = await paymentRepo.find({
-      where: { invoiceId: id },
+      where: { invoiceId: id, organizationId: orgId },
       order: { paymentDate: 'ASC' },
     });
 
     const exRepo = dbConfig.getRepository(ExchangeTransaction);
     const exchangeRecord = await exRepo.findOne({
-      where: { invoiceId: id, isDeleted: false },
+      where: { invoiceId: id, organizationId: orgId, isDeleted: false },
     });
 
     res.json({
@@ -378,6 +385,7 @@ router.post('/', async (req: Request, res: Response) => {
         amount: effectivePaid,
         paymentDate: nowEpoch,
         paymentMode: paymentMode || 'Cash',
+        paymentSource: 'initial_invoice',
         notes: 'Initial invoice settlement',
         createdDate: nowEpoch,
         updatedDate: nowEpoch,
@@ -489,6 +497,7 @@ router.post('/:id/payments', async (req: Request, res: Response) => {
         paymentDate: nowEpoch,
         paymentMode,
         referenceNo: transactionReference || null,
+        paymentSource: 'due_settlement',
         notes: notes || 'Due Payment settlement',
         createdDate: nowEpoch,
         updatedDate: nowEpoch,

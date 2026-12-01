@@ -1,4 +1,4 @@
-import { In } from 'typeorm';
+import { Between, In, LessThanOrEqual, MoreThanOrEqual, type FindOperator } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { CreditNote } from '../../models/entities/credit-note';
 import { Customer } from '../../models/entities/customer';
@@ -141,6 +141,47 @@ function isDueSettlementNote(notes?: string | null): boolean {
   if (!lower) return false;
   if (lower.includes('initial')) return false;
   return lower.includes('due payment') || lower.includes('settlement');
+}
+
+function parseBoundToEpoch(
+  bound: string | undefined,
+  isUpper: boolean,
+  tzOffsetMinutes: number,
+): number | undefined {
+  if (!bound || !bound.trim()) return undefined;
+  const trimmed = bound.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const [y, m, d] = trimmed.split('-').map(Number);
+    const utcMs = isUpper
+      ? Date.UTC(y, m - 1, d, 23, 59, 59)
+      : Date.UTC(y, m - 1, d, 0, 0, 0);
+    return Math.floor(utcMs / 1000) - tzOffsetMinutes * 60;
+  }
+  if (/^\d+$/.test(trimmed)) {
+    const num = Number(trimmed);
+    return num > 10_000_000_000 ? Math.floor(num / 1000) : num;
+  }
+  const parsed = Date.parse(trimmed);
+  if (!Number.isNaN(parsed)) {
+    return Math.floor(parsed / 1000);
+  }
+  return undefined;
+}
+
+function buildEpochFilter(
+  lowerEpoch?: number,
+  upperEpoch?: number,
+): FindOperator<number> | undefined {
+  if (lowerEpoch !== undefined && upperEpoch !== undefined && lowerEpoch <= upperEpoch) {
+    return Between(lowerEpoch, upperEpoch);
+  }
+  if (lowerEpoch !== undefined) {
+    return MoreThanOrEqual(lowerEpoch);
+  }
+  if (upperEpoch !== undefined) {
+    return LessThanOrEqual(upperEpoch);
+  }
+  return undefined;
 }
 
 function parseDateBound(
@@ -422,14 +463,19 @@ export function projectOrgTransactions(
     let moduleGroup: OrgUnifiedTransactionDto['moduleGroup'] = 'sales';
     let isDueCleared = false;
 
-    if (isDueSettlementNote(ip.notes)) {
+    const explicitSource = ip.paymentSource || null;
+    const isDueSettlement =
+      explicitSource === 'due_settlement' ||
+      (!explicitSource && isDueSettlementNote(ip.notes));
+
+    if (isDueSettlement) {
       isDueCleared = invBalancePaise === 0;
       category = isDueCleared ? 'Due Cleared' : 'Due Collection';
       moduleGroup = isServiceInvoiceMeta(invCategory, invSourceType) ? 'service' : 'due';
-    } else if (isAmcInvoiceMeta(invCategory, invSourceType)) {
+    } else if (explicitSource === 'amc_activation' || isAmcInvoiceMeta(invCategory, invSourceType)) {
       category = 'AMC Subscription';
       moduleGroup = 'service';
-    } else if (isServiceInvoiceMeta(invCategory, invSourceType)) {
+    } else if (explicitSource === 'service_closure' || isServiceInvoiceMeta(invCategory, invSourceType)) {
       category = 'Service Payment';
       moduleGroup = 'service';
     } else if (invCategory.toLowerCase() === 'product sale') {
@@ -1051,14 +1097,21 @@ export function formatOrgLedgerCsv(
 }
 
 export class PaymentsLedgerService {
-  private static async loadOrgDataset(organizationId: string): Promise<OrgLedgerDataset> {
+  private static async loadOrgDataset(
+    organizationId: string,
+    opts?: { fromDate?: string; toDate?: string; tzOffsetMinutes?: number; includePreRange?: boolean },
+  ): Promise<OrgLedgerDataset> {
+    const tzOffset = opts?.tzOffsetMinutes ?? 330;
+    const lowerEpoch = opts?.includePreRange
+      ? undefined
+      : parseBoundToEpoch(opts?.fromDate, false, tzOffset);
+    const upperEpoch = parseBoundToEpoch(opts?.toDate, true, tzOffset);
+    const dateFilter = buildEpochFilter(lowerEpoch, upperEpoch);
+
     const [
       paymentTransactions,
-      invoices,
       invoicePayments,
-      salesOrders,
       salesOrderPayments,
-      purchaseOrders,
       purchaseOrderPayments,
       paymentModes,
       expenses,
@@ -1067,25 +1120,24 @@ export class PaymentsLedgerService {
       salesReturns,
     ] = await Promise.all([
       dbConfig.getRepository(PaymentTransaction).find({
-        where: { organizationId, isDeleted: false },
-      }),
-      dbConfig.getRepository(Invoice).find({
-        where: { organizationId, isDeleted: false },
+        where: dateFilter
+          ? { organizationId, isDeleted: false, paymentDate: dateFilter }
+          : { organizationId, isDeleted: false },
       }),
       dbConfig.getRepository(InvoicePayment).find({
-        where: { organizationId },
-      }),
-      dbConfig.getRepository(SalesOrder).find({
-        where: { organizationId, isDeleted: false },
+        where: dateFilter
+          ? { organizationId, paymentDate: dateFilter }
+          : { organizationId },
       }),
       dbConfig.getRepository(SalesOrderPayment).find({
-        where: { organizationId },
-      }),
-      dbConfig.getRepository(PurchaseOrder).find({
-        where: { organizationId, isDeleted: false },
+        where: dateFilter
+          ? { organizationId, paymentDate: dateFilter }
+          : { organizationId },
       }),
       dbConfig.getRepository(PurchaseOrderPayment).find({
-        where: { organizationId },
+        where: dateFilter
+          ? { organizationId, paymentDate: dateFilter }
+          : { organizationId },
       }),
       dbConfig.getRepository(PaymentMode).find({
         where: { organizationId },
@@ -1094,13 +1146,19 @@ export class PaymentsLedgerService {
         where: { organizationId },
       }),
       dbConfig.getRepository(CreditNote).find({
-        where: { organizationId, isDeleted: false },
+        where: dateFilter
+          ? { organizationId, isDeleted: false, issueDate: dateFilter }
+          : { organizationId, isDeleted: false },
       }),
       dbConfig.getRepository(CustomerRefund).find({
-        where: { organizationId, isDeleted: false },
+        where: dateFilter
+          ? { organizationId, isDeleted: false, refundDate: dateFilter }
+          : { organizationId, isDeleted: false },
       }),
       dbConfig.getRepository(SalesReturn).find({
-        where: { organizationId, isDeleted: false },
+        where: dateFilter
+          ? { organizationId, isDeleted: false, returnDate: dateFilter }
+          : { organizationId, isDeleted: false },
       }),
     ]);
 
@@ -1111,6 +1169,67 @@ export class PaymentsLedgerService {
             where: { organizationId, paymentTransactionId: In(txIds) },
           })
         : [];
+
+    const isBoundedRange = Boolean(dateFilter);
+    const soIds = Array.from(new Set(salesOrderPayments.map((s) => s.salesOrderId)));
+    const poIds = Array.from(new Set(purchaseOrderPayments.map((p) => p.purchaseOrderId)));
+
+    const [salesOrders, purchaseOrders] = await Promise.all([
+      isBoundedRange
+        ? soIds.length > 0
+          ? dbConfig.getRepository(SalesOrder).find({
+              where: { organizationId, isDeleted: false, salesOrderId: In(soIds) },
+            })
+          : Promise.resolve([])
+        : dbConfig.getRepository(SalesOrder).find({
+            where: { organizationId, isDeleted: false },
+          }),
+      isBoundedRange
+        ? poIds.length > 0
+          ? dbConfig.getRepository(PurchaseOrder).find({
+              where: { organizationId, isDeleted: false, purchaseOrderId: In(poIds) },
+            })
+          : Promise.resolve([])
+        : dbConfig.getRepository(PurchaseOrder).find({
+            where: { organizationId, isDeleted: false },
+          }),
+    ]);
+
+    const invIds = Array.from(
+      new Set([
+        ...allocations.map((a) => a.invoiceId),
+        ...invoicePayments.map((ip) => ip.invoiceId),
+      ]),
+    );
+    const soCodes = salesOrders.map((so) => so.code);
+
+    let invoices: Invoice[] = [];
+    if (!isBoundedRange) {
+      invoices = await dbConfig.getRepository(Invoice).find({
+        where: { organizationId, isDeleted: false },
+      });
+    } else if (invIds.length > 0 || soIds.length > 0 || soCodes.length > 0) {
+      const invQb = dbConfig
+        .getRepository(Invoice)
+        .createQueryBuilder('inv')
+        .where('inv.organizationId = :organizationId AND inv.isDeleted = false', { organizationId });
+      const clauses: string[] = [];
+      const params: Record<string, string[]> = {};
+      if (invIds.length > 0) {
+        clauses.push('inv.invoiceId IN (:...invIds)');
+        params.invIds = invIds;
+      }
+      if (soIds.length > 0) {
+        clauses.push("(inv.sourceType = 'sales_order' AND inv.sourceId IN (:...soIds))");
+        params.soIds = soIds;
+      }
+      if (soCodes.length > 0) {
+        clauses.push('inv.invoiceNumber IN (:...soCodes)');
+        params.soCodes = soCodes;
+      }
+      invQb.andWhere(`(${clauses.join(' OR ')})`, params);
+      invoices = await invQb.getMany();
+    }
 
     const custIds = Array.from(
       new Set(
@@ -1305,8 +1424,13 @@ export class PaymentsLedgerService {
     limit: number;
     totalPages: number;
   }> {
-    const dataset = await this.loadOrgDataset(organizationId);
     const tzOffset = query.tzOffsetMinutes ?? 330;
+    const dataset = await this.loadOrgDataset(organizationId, {
+      fromDate: query.fromDate,
+      toDate: query.toDate,
+      tzOffsetMinutes: tzOffset,
+      includePreRange: false,
+    });
     const { transactions, allocInvoiceMetaMap } = projectOrgTransactions(dataset, tzOffset);
 
     const searchLower = (query.search || '').trim().toLowerCase();
@@ -1365,8 +1489,12 @@ export class PaymentsLedgerService {
     organizationId: string,
     query: OrgLedgerQuery,
   ): Promise<OrgLedgerResponseDto> {
-    const dataset = await this.loadOrgDataset(organizationId);
     const tzOffset = query.tzOffsetMinutes ?? 330;
+    const dataset = await this.loadOrgDataset(organizationId, {
+      toDate: query.toDate,
+      tzOffsetMinutes: tzOffset,
+      includePreRange: true,
+    });
     const { transactions, allocInvoiceMetaMap } = projectOrgTransactions(dataset, tzOffset);
 
     return buildOrgDayWiseLedger(transactions, query, allocInvoiceMetaMap);

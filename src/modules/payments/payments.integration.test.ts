@@ -5,6 +5,8 @@ import http from 'node:http';
 import express from 'express';
 import { dbConfig, initializeDatabase } from '../../config/db';
 import paymentsRouter from './payments.router';
+import invoicesRouter from '../invoices/invoices.router';
+import duePaymentsRouter from '../due-payments/due-payments.router';
 import { PaymentsService } from './payments.service';
 import { Organization } from '../../models/entities/organization';
 import { Customer } from '../../models/entities/customer';
@@ -1732,6 +1734,137 @@ describe('Payments Module - Live PostgreSQL Integration Tests', () => {
       assert.equal(allDuesJson.success, true);
       const svcDue = allDuesJson.data.find((d) => d.documentNumber === 'INV-UL-SVC-3');
       assert.ok(svcDue && svcDue.outstandingAmount === 0 && svcDue.status === 'Settled');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('should settle due payments using authoritative Invoice totals (preventing stale DuePayment overwrite) and isolate invoice/due routes by orgId', async (t) => {
+    if (!isDbConnected) return t.skip('DB unavailable');
+
+    const now = unixSeconds();
+    const invRepo = dbConfig.getRepository(Invoice);
+    const dueRepo = dbConfig.getRepository(DuePayment);
+    const ipRepo = dbConfig.getRepository(InvoicePayment);
+
+    // Seed an Invoice with amountPaid = 400, balanceDue = 600, paired with STALE DuePayment (paidAmount = 0, outstanding = 1000)
+    const staleInv = await invRepo.save(
+      invRepo.create({
+        organizationId: org1Id,
+        invoiceNumber: `INV-STALE-${Date.now()}`,
+        customerId: cust1Id,
+        customerName: 'Stale Sync Customer',
+        invoiceCategory: 'Product Sale',
+        sourceType: 'sales_order',
+        invoiceDate: now,
+        dueDate: now + 86400,
+        subtotal: 1000,
+        grandTotal: 1000,
+        amountPaid: 400,
+        balanceDue: 600,
+        status: 'Partially Paid',
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      }),
+    );
+
+    const staleDue = await dueRepo.save(
+      dueRepo.create({
+        organizationId: org1Id,
+        invoiceId: staleInv.invoiceId,
+        customerId: cust1Id,
+        customerName: 'Stale Sync Customer',
+        invoiceCategory: 'Product Sale',
+        originalAmount: 1000,
+        paidAmount: 0,
+        outstandingAmount: 1000,
+        dueDate: now + 86400,
+        status: 'Pending',
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      }),
+    );
+
+    const testApp = express();
+    testApp.use(express.json());
+    testApp.use((req, res, next) => {
+      const headerOrg = req.headers['x-test-org'] as string | undefined;
+      res.locals.user = { organizationId: headerOrg || org1Id, userId: null };
+      next();
+    });
+    testApp.use('/api/invoices', invoicesRouter);
+    testApp.use('/api/due-payments', duePaymentsRouter);
+
+    const server = http.createServer(testApp);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    try {
+      const addr = server.address();
+      assert.ok(addr && typeof addr === 'object');
+      const base = `http://127.0.0.1:${addr.port}/api`;
+
+      // 1. Overpaying against authoritative invoice balance (700 > 600) must be rejected even though stale DuePayment says 1000
+      const overpayRes = await fetch(`${base}/due-payments/${staleDue.duePaymentId}/settle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount: 700, paymentMode: 'UPI' }),
+      });
+      assert.equal(overpayRes.status, 400);
+
+      // 2. Settling remaining 600 must compute from Invoice totals (400 + 600 = 1000, balance = 0) and sync DuePayment
+      const settleRes = await fetch(`${base}/due-payments/${staleDue.duePaymentId}/settle`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount: 600, paymentMode: 'UPI', transactionReference: 'UTR-STALE-1' }),
+      });
+      assert.equal(settleRes.status, 200);
+
+      const updatedInv = await invRepo.findOne({ where: { invoiceId: staleInv.invoiceId } });
+      const updatedDue = await dueRepo.findOne({ where: { duePaymentId: staleDue.duePaymentId } });
+      const createdIp = await ipRepo.findOne({ where: { invoiceId: staleInv.invoiceId } });
+
+      assert.ok(updatedInv);
+      assert.equal(updatedInv.amountPaid, 1000);
+      assert.equal(updatedInv.balanceDue, 0);
+      assert.equal(updatedInv.status, 'Paid');
+
+      assert.ok(updatedDue);
+      assert.equal(updatedDue.paidAmount, 1000);
+      assert.equal(updatedDue.outstandingAmount, 0);
+      assert.equal(updatedDue.status, 'Settled');
+
+      assert.ok(createdIp);
+      assert.equal(createdIp.paymentSource, 'due_settlement');
+
+      // 3. Cross-tenant isolation & invalid UUID guards on /api/invoices & /api/due-payments
+      const foreignInvGet = await fetch(`${base}/invoices/${staleInv.invoiceId}`, {
+        headers: { 'x-test-org': org2Id },
+      });
+      assert.equal(foreignInvGet.status, 404);
+
+      const foreignDueGet = await fetch(`${base}/due-payments/${staleDue.duePaymentId}`, {
+        headers: { 'x-test-org': org2Id },
+      });
+      assert.equal(foreignDueGet.status, 404);
+
+      const invalidUuidInv = await fetch(`${base}/invoices/not-a-uuid`);
+      assert.equal(invalidUuidInv.status, 400);
+
+      const invalidUuidDue = await fetch(`${base}/due-payments/not-a-uuid`);
+      assert.equal(invalidUuidDue.status, 400);
+
+      const foreignInvList = await fetch(`${base}/invoices`, {
+        headers: { 'x-test-org': org2Id },
+      });
+      assert.equal(foreignInvList.status, 200);
+      const foreignInvJson = (await foreignInvList.json()) as {
+        data: Array<{ invoiceId: string }>;
+      };
+      assert.equal(
+        foreignInvJson.data.some((i) => i.invoiceId === staleInv.invoiceId),
+        false,
+      );
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

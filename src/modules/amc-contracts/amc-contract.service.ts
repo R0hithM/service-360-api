@@ -183,6 +183,7 @@ export class AmcContractService {
             referenceNo: contractNumber,
             paymentTransactionId: null,
             receiptNumber: null,
+            paymentSource: 'amc_activation',
             isReversed: false,
             notes: `Initial AMC settlement (${contractNumber})`,
             createdDate: now,

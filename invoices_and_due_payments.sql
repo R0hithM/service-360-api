@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS invoice_payments (
     reference_no            VARCHAR(100),                                -- Bank UTR, UPI Txn ID, Cheque #
     payment_transaction_id  UUID,
     receipt_number          VARCHAR(50),
+    payment_source          VARCHAR(40),
     is_reversed             BOOLEAN NOT NULL DEFAULT FALSE,
     notes                   TEXT,
     created_date            BIGINT NOT NULL,
@@ -114,6 +115,7 @@ ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS customer_id UUID;
 ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS reference_no VARCHAR(100);
 ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS payment_transaction_id UUID;
 ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS receipt_number VARCHAR(50);
+ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS payment_source VARCHAR(40);
 ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS is_reversed BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE INDEX IF NOT EXISTS idx_invoice_payments_tx ON invoice_payments (payment_transaction_id);
 

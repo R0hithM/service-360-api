@@ -401,8 +401,9 @@ describe('Payments Module - Unit Tests', () => {
         referenceNo: null,
         paymentTransactionId: null,
         receiptNumber: null,
+        paymentSource: 'initial_invoice',
         isReversed: false,
-        notes: 'Initial counter payment',
+        notes: 'Initial counter settlement note',
         createdDate: day1,
         updatedDate: day1,
         createdBy: null,
@@ -493,6 +494,7 @@ describe('Payments Module - Unit Tests', () => {
         referenceNo: 'REC-00001',
         paymentTransactionId: 'pt-1',
         receiptNumber: 'REC-00001',
+        paymentSource: 'receipt_allocation',
         isReversed: false,
         notes: 'Settled via REC-00001',
         createdDate: day2,
@@ -775,6 +777,98 @@ describe('Payments Module - Unit Tests', () => {
         const content = fs.readFileSync(path.join(repoRoot, relPath), 'utf8');
         assert.ok(content.includes(idxName), `${relPath} must declare @Index('${idxName}')`);
       }
+
+      const ipEntity = fs.readFileSync(
+        path.join(repoRoot, 'src/models/entities/invoice-payment.ts'),
+        'utf8',
+      );
+      assert.ok(ipEntity.includes("name: 'payment_source'"));
+      for (const content of [pgSql, dbSql, invSql, dbTs]) {
+        assert.ok(content.includes('payment_source'));
+      }
+    });
+
+    it('should classify explicit paymentSource deterministically even when custom user notes mention settlement', () => {
+      const ds = emptyDataset();
+      const day = 1793529000;
+      ds.invoices.push({
+        invoiceId: 'inv-src-1',
+        organizationId: 'org-1',
+        invoiceNumber: 'INV-SRC-1',
+        customerId: null,
+        customerName: 'Custom Note Buyer',
+        customerPhone: null,
+        customerEmail: null,
+        customerAddress: null,
+        invoiceCategory: 'Product Sale',
+        sourceType: 'sales_order',
+        sourceId: null,
+        invoiceDate: day,
+        dueDate: day,
+        subtotal: 1000,
+        taxAmount: 0,
+        discountAmount: 0,
+        exchangeAmount: 0,
+        grandTotal: 1000,
+        amountPaid: 1000,
+        balanceDue: 0,
+        status: 'Paid',
+        paymentTerms: null,
+        notes: null,
+        isDeleted: false,
+        createdDate: day,
+        updatedDate: day,
+        createdBy: null,
+        updatedBy: null,
+      });
+      ds.invoicePayments.push({
+        paymentId: 'ip-explicit-init',
+        organizationId: 'org-1',
+        invoiceId: 'inv-src-1',
+        customerId: null,
+        paymentMode: 'Cash',
+        amount: 500,
+        paymentDate: day,
+        referenceNo: null,
+        paymentTransactionId: null,
+        receiptNumber: null,
+        paymentSource: 'initial_invoice',
+        isReversed: false,
+        notes: 'Customer requested settlement receipt',
+        createdDate: day,
+        updatedDate: day,
+        createdBy: null,
+        updatedBy: null,
+      });
+      ds.invoicePayments.push({
+        paymentId: 'ip-explicit-due',
+        organizationId: 'org-1',
+        invoiceId: 'inv-src-1',
+        customerId: null,
+        paymentMode: 'UPI',
+        amount: 500,
+        paymentDate: day + 60,
+        referenceNo: null,
+        paymentTransactionId: null,
+        receiptNumber: null,
+        paymentSource: 'due_settlement',
+        isReversed: false,
+        notes: 'Final counter cash',
+        createdDate: day + 60,
+        updatedDate: day + 60,
+        createdBy: null,
+        updatedBy: null,
+      });
+
+      const { transactions } = projectOrgTransactions(ds, 330);
+      const initTx = transactions.find((t) => t.id === 'ip-explicit-init');
+      const dueTx = transactions.find((t) => t.id === 'ip-explicit-due');
+      assert.ok(initTx);
+      assert.equal(initTx.category, 'Product Sale');
+      assert.equal(initTx.isDueCleared, false);
+      assert.ok(dueTx);
+      assert.equal(dueTx.category, 'Due Cleared');
+      assert.equal(dueTx.isDueCleared, true);
     });
   });
 });

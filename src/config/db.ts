@@ -639,6 +639,7 @@ export async function initializeDatabase(): Promise<DataSource> {
 
       ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS payment_transaction_id UUID;
       ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS receipt_number VARCHAR(50);
+      ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS payment_source VARCHAR(40);
       ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS is_reversed BOOLEAN NOT NULL DEFAULT FALSE;
       CREATE INDEX IF NOT EXISTS idx_invoice_payments_tx ON invoice_payments (payment_transaction_id);
       CREATE INDEX IF NOT EXISTS idx_invoice_payments_org_date ON invoice_payments (organization_id, payment_date DESC) WHERE is_reversed = FALSE;
