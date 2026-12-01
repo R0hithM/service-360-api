@@ -610,6 +610,7 @@ export async function initializeDatabase(): Promise<DataSource> {
       CREATE INDEX IF NOT EXISTS idx_payment_transactions_org ON payment_transactions (organization_id);
       CREATE INDEX IF NOT EXISTS idx_payment_transactions_cust ON payment_transactions (customer_id);
       CREATE INDEX IF NOT EXISTS idx_payment_transactions_date ON payment_transactions (payment_date DESC);
+      CREATE INDEX IF NOT EXISTS idx_payment_transactions_org_date ON payment_transactions (organization_id, payment_date DESC) WHERE is_deleted = FALSE;
       CREATE INDEX IF NOT EXISTS idx_payment_transactions_receipt ON payment_transactions (receipt_number);
 
       CREATE TABLE IF NOT EXISTS payment_allocations (
@@ -640,6 +641,17 @@ export async function initializeDatabase(): Promise<DataSource> {
       ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS receipt_number VARCHAR(50);
       ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS is_reversed BOOLEAN NOT NULL DEFAULT FALSE;
       CREATE INDEX IF NOT EXISTS idx_invoice_payments_tx ON invoice_payments (payment_transaction_id);
+      CREATE INDEX IF NOT EXISTS idx_invoice_payments_org_date ON invoice_payments (organization_id, payment_date DESC) WHERE is_reversed = FALSE;
+
+      DO $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'purchase_order_payments') THEN
+          CREATE INDEX IF NOT EXISTS idx_purchase_order_payments_org_date ON purchase_order_payments (organization_id, payment_date DESC);
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'sales_order_payments') THEN
+          CREATE INDEX IF NOT EXISTS idx_sales_order_payments_org_date ON sales_order_payments (organization_id, payment_date DESC);
+        END IF;
+      END $$;
 
       DO $$
       BEGIN

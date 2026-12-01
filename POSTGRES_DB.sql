@@ -4514,3 +4514,15 @@ CREATE TABLE IF NOT EXISTS document_share_tokens (
 
 CREATE INDEX IF NOT EXISTS idx_document_share_tokens_doc
   ON document_share_tokens (organization_id, document_type, document_id, created_date DESC);
+
+-- Unified Org Payments & Ledger Composite Indexes
+CREATE INDEX IF NOT EXISTS idx_payment_transactions_org_date
+  ON payment_transactions (organization_id, payment_date DESC) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_invoice_payments_org_date
+  ON invoice_payments (organization_id, payment_date DESC) WHERE is_reversed = FALSE;
+CREATE INDEX IF NOT EXISTS idx_purchase_order_payments_org_date
+  ON purchase_order_payments (organization_id, payment_date DESC);
+CREATE INDEX IF NOT EXISTS idx_sales_order_payments_org_date
+  ON sales_order_payments (organization_id, payment_date DESC);
+CREATE INDEX IF NOT EXISTS idx_customer_refunds_org_date
+  ON customer_refunds (organization_id, refund_date DESC) WHERE is_deleted = FALSE;

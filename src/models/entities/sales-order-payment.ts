@@ -10,6 +10,7 @@ import { unixTimestampTransformer } from '../../utils/unix-time';
 @Entity({ name: 'sales_order_payments' })
 @Index('idx_sales_order_payments_organization_id', ['organizationId'])
 @Index('idx_sales_order_payments_sales_order', ['salesOrderId', 'paymentDate'])
+@Index('idx_sales_order_payments_org_date', ['organizationId', 'paymentDate'])
 export class SalesOrderPayment {
   @PrimaryGeneratedColumn('uuid', { name: 'sales_order_payment_id' })
   salesOrderPaymentId!: string;

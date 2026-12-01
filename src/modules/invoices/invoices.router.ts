@@ -6,6 +6,7 @@ import { InvoicePayment } from '../../models/entities/invoice-payment';
 import { DuePayment } from '../../models/entities/due-payment';
 import { Customer } from '../../models/entities/customer';
 import { ExchangeTransaction } from '../../models/entities/exchange-transaction';
+import { fromPaise, toPaise } from '../../utils/currency';
 
 const router = Router();
 
@@ -415,86 +416,131 @@ router.post('/', async (req: Request, res: Response) => {
  */
 router.post('/:id/payments', async (req: Request, res: Response) => {
   try {
+    const orgId = getOrgId(res, req);
     const userId = getUserId(res);
     const { id } = req.params;
-    const { amount, paymentMode = 'Cash', transactionReference, notes } = req.body;
-
-    const invoiceRepo = dbConfig.getRepository(Invoice);
-    const paymentRepo = dbConfig.getRepository(InvoicePayment);
-
-    const invoice = await invoiceRepo.findOne({
-      where: { invoiceId: id, isDeleted: false },
-    });
-
-    if (!invoice) {
-      res.status(404).json({ success: false, message: 'Invoice not found' });
+    if (!isUuid(id)) {
+      res.status(400).json({ success: false, message: 'Invalid invoice ID' });
       return;
     }
+    const { amount, paymentMode = 'Cash', transactionReference, notes } = req.body;
 
-    const payAmount = Number(amount);
-    if (!payAmount || payAmount <= 0) {
+    const payAmountRaw = Number(amount);
+    if (!Number.isFinite(payAmountRaw) || payAmountRaw <= 0) {
       res.status(400).json({ success: false, message: 'Invalid payment amount' });
       return;
     }
 
-    const currentPaid = Number(invoice.amountPaid) || 0;
-    const newPaid = currentPaid + payAmount;
-    const total = Number(invoice.grandTotal) || 0;
-    const newBalance = Math.max(0, total - newPaid);
-
-    let newStatus = invoice.status;
-    if (newBalance === 0) {
-      newStatus = 'Paid';
-    } else if (newPaid > 0) {
-      newStatus = 'Partially Paid';
+    const payPaise = toPaise(payAmountRaw);
+    if (payPaise <= 0) {
+      res.status(400).json({ success: false, message: 'Invalid payment amount' });
+      return;
     }
 
-    const nowEpoch = Math.floor(Date.now() / 1000);
+    const result = await dbConfig.transaction(async (manager) => {
+      const invoiceRepo = manager.getRepository(Invoice);
+      const paymentRepo = manager.getRepository(InvoicePayment);
+      const dueRepo = manager.getRepository(DuePayment);
 
-    const payment = paymentRepo.create({
-      organizationId: invoice.organizationId,
-      invoiceId: invoice.invoiceId,
-      amount: payAmount,
-      paymentDate: nowEpoch,
-      paymentMode,
-      referenceNo: transactionReference || null,
-      notes: notes || null,
-      createdDate: nowEpoch,
-      updatedDate: nowEpoch,
-      createdBy: isUuid(userId) ? userId : null,
-      updatedBy: isUuid(userId) ? userId : null,
-    });
+      const invoice = await invoiceRepo
+        .createQueryBuilder('inv')
+        .setLock('pessimistic_write')
+        .where('inv.invoiceId = :id AND inv.organizationId = :orgId AND inv.isDeleted = false', {
+          id,
+          orgId,
+        })
+        .getOne();
 
-    await paymentRepo.save(payment);
+      if (!invoice) {
+        return { kind: 'not_found' as const };
+      }
+      if (invoice.status === 'Cancelled') {
+        return { kind: 'cancelled' as const };
+      }
 
-    invoice.amountPaid = newPaid;
-    invoice.balanceDue = newBalance;
-    invoice.status = newStatus;
-    invoice.updatedDate = nowEpoch;
-    invoice.updatedBy = isUuid(userId) ? userId : null;
-    await invoiceRepo.save(invoice);
+      const currentPaidPaise = toPaise(Number(invoice.amountPaid) || 0);
+      const totalPaise = toPaise(Number(invoice.grandTotal) || 0);
+      const currentBalancePaise = Math.max(0, totalPaise - currentPaidPaise);
+      if (totalPaise > 0 && payPaise > currentBalancePaise) {
+        return {
+          kind: 'overpay' as const,
+          maxAllowed: fromPaise(currentBalancePaise),
+        };
+      }
 
-    // Sync corresponding record in due_payments table
-    try {
-      const dueRepo = dbConfig.getRepository(DuePayment);
-      const dueRecord = await dueRepo.findOne({ where: { invoiceId: invoice.invoiceId } });
+      const newPaidPaise = currentPaidPaise + payPaise;
+      const newBalancePaise = Math.max(0, totalPaise - newPaidPaise);
+      const newPaid = fromPaise(newPaidPaise);
+      const newBalance = fromPaise(newBalancePaise);
+
+      let newStatus = invoice.status;
+      if (newBalancePaise === 0) {
+        newStatus = 'Paid';
+      } else if (newPaidPaise > 0) {
+        newStatus = 'Partially Paid';
+      }
+
+      const nowEpoch = Math.floor(Date.now() / 1000);
+      const payment = paymentRepo.create({
+        organizationId: invoice.organizationId,
+        invoiceId: invoice.invoiceId,
+        customerId: invoice.customerId,
+        amount: fromPaise(payPaise),
+        paymentDate: nowEpoch,
+        paymentMode,
+        referenceNo: transactionReference || null,
+        notes: notes || 'Due Payment settlement',
+        createdDate: nowEpoch,
+        updatedDate: nowEpoch,
+        createdBy: isUuid(userId) ? userId : null,
+        updatedBy: isUuid(userId) ? userId : null,
+      });
+
+      const savedPayment = await paymentRepo.save(payment);
+
+      invoice.amountPaid = newPaid;
+      invoice.balanceDue = newBalance;
+      invoice.status = newStatus;
+      invoice.updatedDate = nowEpoch;
+      invoice.updatedBy = isUuid(userId) ? userId : null;
+      await invoiceRepo.save(invoice);
+
+      const dueRecord = await dueRepo.findOne({
+        where: { invoiceId: invoice.invoiceId, organizationId: invoice.organizationId, isDeleted: false },
+      });
       if (dueRecord) {
         dueRecord.paidAmount = newPaid;
         dueRecord.outstandingAmount = newBalance;
-        dueRecord.status = newBalance === 0 ? 'Settled' : 'Partially Paid';
+        dueRecord.status = newBalancePaise === 0 ? 'Settled' : 'Partially Paid';
         dueRecord.updatedDate = nowEpoch;
         dueRecord.updatedBy = isUuid(userId) ? userId : null;
         await dueRepo.save(dueRecord);
       }
-    } catch (syncErr) {
-      console.warn('[Invoices] Failed to sync due_payments table on payment:', syncErr);
+
+      return { kind: 'ok' as const, invoice, payment: savedPayment };
+    });
+
+    if (result.kind === 'not_found') {
+      res.status(404).json({ success: false, message: 'Invoice not found' });
+      return;
+    }
+    if (result.kind === 'cancelled') {
+      res.status(400).json({ success: false, message: 'Cannot record payment against a cancelled invoice' });
+      return;
+    }
+    if (result.kind === 'overpay') {
+      res.status(400).json({
+        success: false,
+        message: `Payment amount exceeds outstanding balance (₹${result.maxAllowed.toFixed(2)})`,
+      });
+      return;
     }
 
     res.json({
       success: true,
       data: {
-        invoice: { ...invoice, id: invoice.invoiceId },
-        payment,
+        invoice: { ...result.invoice, id: result.invoice.invoiceId },
+        payment: result.payment,
       },
     });
   } catch (err: unknown) {

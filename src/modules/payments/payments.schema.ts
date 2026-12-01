@@ -51,3 +51,167 @@ export type CollectPaymentInput = z.infer<typeof CollectPaymentSchema>;
 export type PaymentAllocationItemInput = z.infer<typeof PaymentAllocationItemSchema>;
 export type ReversePaymentInput = z.infer<typeof ReversePaymentSchema>;
 export type RefundCustomerAdvanceInput = z.infer<typeof RefundCustomerAdvanceSchema>;
+
+export type OrgTransactionDirection = 'Credit' | 'Debit';
+
+export type OrgTransactionCategory =
+  | 'Sale Payment'
+  | 'Product Sale'
+  | 'Due Collection'
+  | 'Due Cleared'
+  | 'Advance Payment'
+  | 'Service Payment'
+  | 'AMC Subscription'
+  | 'Credit Note Advance'
+  | 'Supplier Purchase'
+  | 'Operating Expense'
+  | 'Customer Refund'
+  | 'Sales Return Refund';
+
+export type OrgTransactionSourceModule =
+  | 'payment_transaction'
+  | 'invoice_payment'
+  | 'sales_order_payment'
+  | 'purchase_order_payment'
+  | 'expense'
+  | 'customer_refund'
+  | 'credit_note'
+  | 'sales_return';
+
+export type NormalizedPaymentChannel = 'Cash' | 'UPI' | 'Card' | 'Bank Transfer' | 'Cheque' | 'Other';
+
+export interface OrgUnifiedTransactionDto {
+  id: string;
+  code: string;
+  direction: OrgTransactionDirection;
+  category: OrgTransactionCategory;
+  moduleGroup: 'sales' | 'product' | 'service' | 'due' | 'expense' | 'purchase' | 'refund' | 'advance';
+  sourceModule: OrgTransactionSourceModule;
+  partyType: 'Customer' | 'Supplier' | 'Staff' | 'Expense';
+  partyId: string | null;
+  partyName: string;
+  partyPhone: string | null;
+  documentType: 'invoice' | 'purchase_order' | 'expense' | 'credit_note' | 'refund' | 'sales_return' | 'receipt';
+  documentId: string | null;
+  documentNumber: string;
+  receiptNumber: string | null;
+  paymentMode: string;
+  channel: NormalizedPaymentChannel;
+  referenceNo: string | null;
+  amount: number;
+  transactionDate: number;
+  dateKey: string;
+  status: 'Completed' | 'Reversed' | 'Cancelled' | 'Pending';
+  isRealized: boolean;
+  isDueCleared: boolean;
+  clearedInvoicesCount: number;
+  allocatedInvoiceNumbers: string[];
+  remarks: string | null;
+  attachmentUrl: string | null;
+}
+
+export interface OrgChannelSummaryDto {
+  channel: NormalizedPaymentChannel;
+  creditAmount: number;
+  debitAmount: number;
+  netAmount: number;
+  count: number;
+}
+
+export interface OrgPaymentsSummaryDto {
+  totalCredit: number;
+  totalDebit: number;
+  netCashflow: number;
+  realizedCreditCount: number;
+  realizedDebitCount: number;
+  monthCollected: number;
+  monthOutflow: number;
+  monthNetCashflow: number;
+  dueClearedCount: number;
+  dueClearedAmount: number;
+  pendingCustomerDueAmount: number;
+  pendingCustomerDueCount: number;
+  overdueCustomerDueAmount: number;
+  overdueCustomerDueCount: number;
+  pendingSupplierPayableAmount: number;
+  pendingSupplierPayableCount: number;
+  reversedCount: number;
+  serviceCollectedAmount: number;
+  productCollectedAmount: number;
+  purchasePaidAmount: number;
+  expensePaidAmount: number;
+  channels: OrgChannelSummaryDto[];
+}
+
+export interface OrgDayWiseLedgerRowDto {
+  dateKey: string;
+  openingBalance: number;
+  totalCredit: number;
+  totalDebit: number;
+  netChange: number;
+  closingBalance: number;
+  transactionCount: number;
+  transactions: OrgUnifiedTransactionDto[];
+}
+
+export interface OrgLedgerResponseDto {
+  openingBalanceBeforeRange: number;
+  totalCredit: number;
+  totalDebit: number;
+  netChange: number;
+  finalClosingBalance: number;
+  days: OrgDayWiseLedgerRowDto[];
+}
+
+export interface OrgPendingDueItemDto {
+  id: string;
+  dueType: 'customer_due' | 'supplier_payable';
+  documentId: string;
+  documentNumber: string;
+  partyKey: string;
+  partyId: string | null;
+  partyName: string;
+  partyPhone: string | null;
+  category: string;
+  originalAmount: number;
+  paidAmount: number;
+  outstandingAmount: number;
+  issueDate: number;
+  dueDate: number | null;
+  status: 'Pending' | 'Partially Paid' | 'Overdue' | 'Settled';
+  notes: string | null;
+}
+
+export const OrgTransactionsQuerySchema = z.object({
+  page: z.coerce.number().int().positive().default(1),
+  limit: z.coerce.number().int().positive().max(200).default(20),
+  search: z.string().trim().max(120).optional(),
+  direction: z.enum(['all', 'Credit', 'Debit']).default('all'),
+  category: z.string().trim().max(80).default('all'),
+  source: z.string().trim().max(60).default('all'),
+  paymentMode: z.string().trim().max(60).default('all'),
+  status: z.enum(['all', 'Completed', 'Reversed']).default('all'),
+  fromDate: z.string().trim().max(30).optional(),
+  toDate: z.string().trim().max(30).optional(),
+  sortOrder: z.enum(['asc', 'desc']).default('desc'),
+  tzOffsetMinutes: z.coerce.number().int().min(-720).max(840).default(330),
+});
+
+export const OrgLedgerQuerySchema = z.object({
+  direction: z.enum(['all', 'Credit', 'Debit']).default('all'),
+  category: z.string().trim().max(80).default('all'),
+  fromDate: z.string().trim().max(30).optional(),
+  toDate: z.string().trim().max(30).optional(),
+  tzOffsetMinutes: z.coerce.number().int().min(-720).max(840).default(330),
+});
+
+export const OrgDuesQuerySchema = z.object({
+  dueType: z.enum(['all', 'customer_due', 'supplier_payable']).default('all'),
+  status: z.enum(['active', 'overdue', 'settled', 'all']).default('active'),
+  search: z.string().trim().max(120).optional(),
+  category: z.string().trim().max(80).default('all'),
+});
+
+export type OrgTransactionsQuery = z.infer<typeof OrgTransactionsQuerySchema>;
+export type OrgLedgerQuery = z.infer<typeof OrgLedgerQuerySchema>;
+export type OrgDuesQuery = z.infer<typeof OrgDuesQuerySchema>;

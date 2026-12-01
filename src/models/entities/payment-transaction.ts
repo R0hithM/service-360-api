@@ -6,6 +6,7 @@ import { numericTransformer, requiredNumericTransformer } from '../../utils/nume
 @Index('idx_payment_transactions_org', ['organizationId'])
 @Index('idx_payment_transactions_cust', ['customerId'])
 @Index('idx_payment_transactions_date', ['paymentDate'])
+@Index('idx_payment_transactions_org_date', ['organizationId', 'paymentDate'], { where: 'is_deleted = FALSE' })
 @Index('idx_payment_transactions_receipt', ['receiptNumber'])
 export class PaymentTransaction {
   @PrimaryGeneratedColumn('uuid', { name: 'payment_transaction_id' })

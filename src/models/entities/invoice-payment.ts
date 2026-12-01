@@ -3,8 +3,10 @@ import { unixTimestampTransformer } from '../../utils/unix-time';
 import { requiredNumericTransformer } from '../../utils/numeric';
 
 @Entity({ name: 'invoice_payments' })
+@Index('idx_invoice_payments_org', ['organizationId'])
 @Index('idx_invoice_payments_invoice', ['invoiceId'])
 @Index('idx_invoice_payments_customer', ['customerId'])
+@Index('idx_invoice_payments_org_date', ['organizationId', 'paymentDate'], { where: 'is_reversed = FALSE' })
 export class InvoicePayment {
   @PrimaryGeneratedColumn('uuid', { name: 'payment_id' })
   paymentId!: string;

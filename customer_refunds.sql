@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS customer_refunds (
 
 CREATE INDEX IF NOT EXISTS idx_customer_refunds_org ON customer_refunds (organization_id);
 CREATE INDEX IF NOT EXISTS idx_customer_refunds_customer ON customer_refunds (organization_id, customer_id, refund_date DESC) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_customer_refunds_org_date ON customer_refunds (organization_id, refund_date DESC) WHERE is_deleted = FALSE;
 CREATE INDEX IF NOT EXISTS idx_customer_refunds_cn ON customer_refunds (organization_id, credit_note_id) WHERE credit_note_id IS NOT NULL AND is_deleted = FALSE;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_customer_refunds_idempotency
     ON customer_refunds (organization_id, idempotency_key)

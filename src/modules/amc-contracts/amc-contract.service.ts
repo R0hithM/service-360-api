@@ -5,7 +5,9 @@ import { ApiError } from '../../models/api-error';
 import { CustomerAmcContract } from '../../models/entities/customer-amc-contract';
 import { AmcServiceVisit } from '../../models/entities/amc-service-visit';
 import { Invoice } from '../../models/entities/invoice';
+import { InvoicePayment } from '../../models/entities/invoice-payment';
 import { DuePayment } from '../../models/entities/due-payment';
+import { fromPaise, toPaise } from '../../utils/currency';
 import { unixSeconds } from '../../utils/unix-time';
 import { AmcContractRepository } from './amc-contract.repository';
 import {
@@ -168,6 +170,29 @@ export class AmcContractService {
         createdInvoiceId = savedInvoice.invoiceId;
         createdInvoiceNumber = savedInvoice.invoiceNumber;
 
+        const paidPaise = toPaise(Number(input.amountPaid || 0));
+        if (paidPaise > 0) {
+          const paymentRepo = tx.getRepository(InvoicePayment);
+          const invPayment = paymentRepo.create({
+            organizationId,
+            invoiceId: savedInvoice.invoiceId,
+            customerId: customer.customerId,
+            paymentMode: input.paymentMethod || 'Cash',
+            amount: fromPaise(paidPaise),
+            paymentDate: now,
+            referenceNo: contractNumber,
+            paymentTransactionId: null,
+            receiptNumber: null,
+            isReversed: false,
+            notes: `Initial AMC settlement (${contractNumber})`,
+            createdDate: now,
+            updatedDate: now,
+            createdBy: userId || null,
+            updatedBy: userId || null,
+          });
+          await paymentRepo.save(invPayment);
+        }
+
         // Create Due Payment record if balance > 0
         if (input.balanceDue > 0) {
           const dueTimestamp = input.dueDate
@@ -187,7 +212,7 @@ export class AmcContractService {
             paidAmount: input.amountPaid,
             outstandingAmount: input.balanceDue,
             dueDate: dueTimestamp,
-            status: 'Pending',
+            status: paidPaise > 0 ? 'Partially Paid' : 'Pending',
             notes: input.notes || `${plan.name} Contract for ${product.productName}`,
             isDeleted: false,
             createdDate: now,

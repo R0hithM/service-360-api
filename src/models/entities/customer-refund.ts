@@ -12,6 +12,7 @@ import { unixTimestampTransformer } from '../../utils/unix-time';
 @Index('uq_customer_refunds_org_id', ['organizationId', 'refundId'], { unique: true })
 @Index('uq_customer_refunds_org_code', ['organizationId', 'code'], { unique: true })
 @Index('idx_customer_refunds_org', ['organizationId'])
+@Index('idx_customer_refunds_org_date', ['organizationId', 'refundDate'], { where: 'is_deleted = FALSE' })
 export class CustomerRefund {
   @PrimaryGeneratedColumn('uuid', { name: 'refund_id' })
   refundId!: string;

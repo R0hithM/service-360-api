@@ -165,7 +165,9 @@ CREATE TABLE IF NOT EXISTS payment_transactions (
 CREATE INDEX IF NOT EXISTS idx_payment_transactions_org ON payment_transactions (organization_id);
 CREATE INDEX IF NOT EXISTS idx_payment_transactions_cust ON payment_transactions (customer_id);
 CREATE INDEX IF NOT EXISTS idx_payment_transactions_date ON payment_transactions (payment_date DESC);
+CREATE INDEX IF NOT EXISTS idx_payment_transactions_org_date ON payment_transactions (organization_id, payment_date DESC) WHERE is_deleted = FALSE;
 CREATE INDEX IF NOT EXISTS idx_payment_transactions_receipt ON payment_transactions (receipt_number);
+CREATE INDEX IF NOT EXISTS idx_invoice_payments_org_date ON invoice_payments (organization_id, payment_date DESC) WHERE is_reversed = FALSE;
 
 CREATE TABLE IF NOT EXISTS payment_allocations (
     allocation_id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
