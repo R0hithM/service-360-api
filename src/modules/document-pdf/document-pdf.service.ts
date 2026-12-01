@@ -207,7 +207,14 @@ export class DocumentPdfService {
       });
 
       try {
+        const isPosTemplate = input.templateName === 'pos-thermal-receipt';
         const page = await browser.newPage();
+        await page.setViewport(
+          isPosTemplate
+            ? { width: 420, height: 900, deviceScaleFactor: 2 }
+            : { width: 1024, height: 1448, deviceScaleFactor: 2 },
+        );
+        await page.emulateMediaType('print');
         await page.setJavaScriptEnabled(false);
         await page.setRequestInterception(true);
         page.on('request', (request) => {
@@ -218,14 +225,13 @@ export class DocumentPdfService {
           }
         });
         await page.setContent(sanitizedHtml, { waitUntil: 'load', timeout: 15000 });
-        const isPosTemplate = input.templateName === 'pos-thermal-receipt';
         const raw = await page.pdf({
           format: isPosTemplate ? undefined : 'A4',
           preferCSSPageSize: true,
           printBackground: true,
           margin: isPosTemplate
             ? { top: '2mm', right: '2mm', bottom: '2mm', left: '2mm' }
-            : { top: '12mm', right: '12mm', bottom: '12mm', left: '12mm' },
+            : { top: '6mm', right: '6mm', bottom: '6mm', left: '6mm' },
         });
         return Buffer.from(raw);
       } finally {
