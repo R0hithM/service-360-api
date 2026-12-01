@@ -3443,6 +3443,7 @@ CREATE TABLE IF NOT EXISTS invoice_payments (
     reference_no            VARCHAR(100),
     payment_transaction_id  UUID,
     receipt_number          VARCHAR(50),
+    payment_source          VARCHAR(40),
     is_reversed             BOOLEAN NOT NULL DEFAULT FALSE,
     notes                   TEXT,
     created_date            BIGINT NOT NULL,
@@ -3593,6 +3594,7 @@ ALTER TABLE invoice_payments
     ALTER COLUMN customer_id DROP NOT NULL,
     ADD COLUMN IF NOT EXISTS payment_transaction_id UUID,
     ADD COLUMN IF NOT EXISTS receipt_number VARCHAR(50),
+    ADD COLUMN IF NOT EXISTS payment_source VARCHAR(40),
     ADD COLUMN IF NOT EXISTS is_reversed BOOLEAN NOT NULL DEFAULT FALSE;
 
 CREATE INDEX IF NOT EXISTS idx_invoice_payments_tx ON invoice_payments (payment_transaction_id);
@@ -3669,7 +3671,8 @@ CREATE TABLE IF NOT EXISTS expenses (
 
 CREATE INDEX IF NOT EXISTS idx_expenses_organization_id ON expenses (organization_id);
 CREATE INDEX IF NOT EXISTS idx_expenses_technician_id ON expenses (technician_id);
-CREATE INDEX IF NOT EXISTS idx_expenses_expense_date ON expenses (expense_date);
+CREATE INDEX IF NOT EXISTS idx_expenses_created_date ON expenses (organization_id, created_date DESC);
+CREATE INDEX IF NOT EXISTS idx_expenses_expense_date ON expenses (organization_id, expense_date DESC);
 
 -- ===========================================================================
 -- exchange_transactions
@@ -4511,3 +4514,15 @@ CREATE TABLE IF NOT EXISTS document_share_tokens (
 
 CREATE INDEX IF NOT EXISTS idx_document_share_tokens_doc
   ON document_share_tokens (organization_id, document_type, document_id, created_date DESC);
+
+-- Unified Org Payments & Ledger Composite Indexes
+CREATE INDEX IF NOT EXISTS idx_payment_transactions_org_date
+  ON payment_transactions (organization_id, payment_date DESC) WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_invoice_payments_org_date
+  ON invoice_payments (organization_id, payment_date DESC) WHERE is_reversed = FALSE;
+CREATE INDEX IF NOT EXISTS idx_purchase_order_payments_org_date
+  ON purchase_order_payments (organization_id, payment_date DESC);
+CREATE INDEX IF NOT EXISTS idx_sales_order_payments_org_date
+  ON sales_order_payments (organization_id, payment_date DESC);
+CREATE INDEX IF NOT EXISTS idx_customer_refunds_org_date
+  ON customer_refunds (organization_id, refund_date DESC) WHERE is_deleted = FALSE;

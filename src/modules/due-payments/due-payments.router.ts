@@ -4,6 +4,7 @@ import { DuePayment } from '../../models/entities/due-payment';
 import { Invoice } from '../../models/entities/invoice';
 import { InvoicePayment } from '../../models/entities/invoice-payment';
 import { Customer } from '../../models/entities/customer';
+import { fromPaise, toPaise } from '../../utils/currency';
 
 const router = Router();
 
@@ -38,6 +39,7 @@ async function resolveCustomerUuid(idOrCode: string): Promise<{ customerId: stri
  */
 router.get('/', async (req: Request, res: Response) => {
   try {
+    const orgId = getOrgId(res, req);
     const category = req.query.category as string | undefined;
     const status = req.query.status as string | undefined;
     const search = req.query.search as string | undefined;
@@ -45,7 +47,8 @@ router.get('/', async (req: Request, res: Response) => {
 
     const repo = dbConfig.getRepository(DuePayment);
     const qb = repo.createQueryBuilder('dp')
-      .where('dp.isDeleted = false')
+      .where('dp.organizationId = :orgId', { orgId })
+      .andWhere('dp.isDeleted = false')
       .andWhere('dp.outstandingAmount > 0');
 
     if (category && category !== 'All') {
@@ -83,6 +86,7 @@ router.get('/', async (req: Request, res: Response) => {
  */
 router.get('/customer/:customerId', async (req: Request, res: Response) => {
   try {
+    const orgId = getOrgId(res, req);
     const { customerId: idOrCode } = req.params;
     const resolved = await resolveCustomerUuid(idOrCode);
     const targetCustId = resolved.customerId;
@@ -94,7 +98,7 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
 
     const repo = dbConfig.getRepository(DuePayment);
     const records = await repo.find({
-      where: { customerId: targetCustId, isDeleted: false },
+      where: { organizationId: orgId, customerId: targetCustId, isDeleted: false },
       order: { createdDate: 'DESC' },
     });
 
@@ -111,11 +115,16 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
  */
 router.get('/:id', async (req: Request, res: Response) => {
   try {
+    const orgId = getOrgId(res, req);
     const { id } = req.params;
+    if (!isUuid(id)) {
+      res.status(400).json({ success: false, message: 'Invalid due payment ID' });
+      return;
+    }
     const repo = dbConfig.getRepository(DuePayment);
 
     const record = await repo.findOne({
-      where: { duePaymentId: id, isDeleted: false },
+      where: { duePaymentId: id, organizationId: orgId, isDeleted: false },
     });
 
     if (!record) {
@@ -136,85 +145,152 @@ router.get('/:id', async (req: Request, res: Response) => {
  */
 router.post('/:id/settle', async (req: Request, res: Response) => {
   try {
+    const orgId = getOrgId(res, req);
     const userId = getUserId(res);
     const { id } = req.params;
-    const { amount, paymentMode = 'Cash', transactionReference, notes } = req.body;
-
-    const dueRepo = dbConfig.getRepository(DuePayment);
-    const invoiceRepo = dbConfig.getRepository(Invoice);
-    const paymentRepo = dbConfig.getRepository(InvoicePayment);
-
-    const due = await dueRepo.findOne({
-      where: { duePaymentId: id, isDeleted: false },
-    });
-
-    if (!due) {
-      res.status(404).json({ success: false, message: 'Due payment record not found' });
+    if (!isUuid(id)) {
+      res.status(400).json({ success: false, message: 'Invalid due payment ID' });
       return;
     }
+    const { amount, paymentMode = 'Cash', transactionReference, notes } = req.body;
 
-    const payAmount = Number(amount);
-    if (!payAmount || payAmount <= 0) {
+    const payAmountRaw = Number(amount);
+    if (!Number.isFinite(payAmountRaw) || payAmountRaw <= 0) {
+      res.status(400).json({ success: false, message: 'Invalid payment amount' });
+      return;
+    }
+    const payPaise = toPaise(payAmountRaw);
+    if (payPaise <= 0) {
       res.status(400).json({ success: false, message: 'Invalid payment amount' });
       return;
     }
 
-    const currentPaid = Number(due.paidAmount) || 0;
-    const newPaid = currentPaid + payAmount;
-    const original = Number(due.originalAmount) || 0;
-    const newOutstanding = Math.max(0, original - newPaid);
+    const result = await dbConfig.transaction(async (manager) => {
+      const dueRepo = manager.getRepository(DuePayment);
+      const invoiceRepo = manager.getRepository(Invoice);
+      const paymentRepo = manager.getRepository(InvoicePayment);
 
-    let newStatus = 'Partially Paid';
-    if (newOutstanding === 0) {
-      newStatus = 'Settled';
-    }
+      const due = await dueRepo
+        .createQueryBuilder('dp')
+        .setLock('pessimistic_write')
+        .where('dp.duePaymentId = :id AND dp.organizationId = :orgId AND dp.isDeleted = false', {
+          id,
+          orgId,
+        })
+        .getOne();
 
-    const nowEpoch = Math.floor(Date.now() / 1000);
+      if (!due) {
+        return { kind: 'not_found' as const };
+      }
 
-    // 1. Update Due Payment
-    due.paidAmount = newPaid;
-    due.outstandingAmount = newOutstanding;
-    due.status = newStatus;
-    due.updatedDate = nowEpoch;
-    due.updatedBy = isUuid(userId) ? userId : null;
-    await dueRepo.save(due);
+      const invoice = await invoiceRepo
+        .createQueryBuilder('inv')
+        .setLock('pessimistic_write')
+        .where('inv.invoiceId = :invId AND inv.organizationId = :orgId AND inv.isDeleted = false', {
+          invId: due.invoiceId,
+          orgId: due.organizationId,
+        })
+        .getOne();
 
-    // 2. Sync corresponding Invoice
-    const invoice = await invoiceRepo.findOne({
-      where: { invoiceId: due.invoiceId },
+      if (invoice && invoice.status === 'Cancelled') {
+        return { kind: 'cancelled' as const };
+      }
+
+      const nowEpoch = Math.floor(Date.now() / 1000);
+      const actorId = isUuid(userId) ? userId : null;
+
+      if (invoice) {
+        const currentInvPaidPaise = toPaise(Number(invoice.amountPaid) || 0);
+        const invTotalPaise = toPaise(Number(invoice.grandTotal) || 0);
+        const currentInvBalancePaise = Math.max(0, invTotalPaise - currentInvPaidPaise);
+        if (invTotalPaise > 0 && payPaise > currentInvBalancePaise) {
+          return {
+            kind: 'overpay' as const,
+            maxAllowed: fromPaise(currentInvBalancePaise),
+          };
+        }
+
+        const newInvPaidPaise = currentInvPaidPaise + payPaise;
+        const newInvBalancePaise = Math.max(0, invTotalPaise - newInvPaidPaise);
+        const newInvPaid = fromPaise(newInvPaidPaise);
+        const newInvBalance = fromPaise(newInvBalancePaise);
+
+        invoice.amountPaid = newInvPaid;
+        invoice.balanceDue = newInvBalance;
+        invoice.status = newInvBalancePaise === 0 ? 'Paid' : 'Partially Paid';
+        invoice.updatedDate = nowEpoch;
+        invoice.updatedBy = actorId;
+        await invoiceRepo.save(invoice);
+
+        due.originalAmount = Number(invoice.grandTotal) || due.originalAmount;
+        due.paidAmount = newInvPaid;
+        due.outstandingAmount = newInvBalance;
+        due.status = newInvBalancePaise === 0 ? 'Settled' : 'Partially Paid';
+        due.updatedDate = nowEpoch;
+        due.updatedBy = actorId;
+        await dueRepo.save(due);
+
+        const payment = paymentRepo.create({
+          organizationId: due.organizationId,
+          invoiceId: invoice.invoiceId,
+          customerId: invoice.customerId,
+          amount: fromPaise(payPaise),
+          paymentDate: nowEpoch,
+          paymentMode,
+          referenceNo: transactionReference || null,
+          paymentSource: 'due_settlement',
+          notes: notes || 'Due Payment settlement',
+          createdDate: nowEpoch,
+          updatedDate: nowEpoch,
+          createdBy: actorId,
+          updatedBy: actorId,
+        });
+        await paymentRepo.save(payment);
+      } else {
+        const currentPaidPaise = toPaise(Number(due.paidAmount) || 0);
+        const originalPaise = toPaise(Number(due.originalAmount) || 0);
+        const currentOutstandingPaise = Math.max(0, originalPaise - currentPaidPaise);
+        if (payPaise > currentOutstandingPaise) {
+          return {
+            kind: 'overpay' as const,
+            maxAllowed: fromPaise(currentOutstandingPaise),
+          };
+        }
+
+        const newPaidPaise = currentPaidPaise + payPaise;
+        const newOutstandingPaise = Math.max(0, originalPaise - newPaidPaise);
+        due.paidAmount = fromPaise(newPaidPaise);
+        due.outstandingAmount = fromPaise(newOutstandingPaise);
+        due.status = newOutstandingPaise === 0 ? 'Settled' : 'Partially Paid';
+        due.updatedDate = nowEpoch;
+        due.updatedBy = actorId;
+        await dueRepo.save(due);
+      }
+
+      return { kind: 'ok' as const, due, invoice };
     });
 
-    if (invoice) {
-      invoice.amountPaid = newPaid;
-      invoice.balanceDue = newOutstanding;
-      invoice.status = newOutstanding === 0 ? 'Paid' : 'Partially Paid';
-      invoice.updatedDate = nowEpoch;
-      invoice.updatedBy = isUuid(userId) ? userId : null;
-      await invoiceRepo.save(invoice);
-
-      // 3. Record Invoice Payment log
-      const payment = paymentRepo.create({
-        organizationId: due.organizationId,
-        invoiceId: invoice.invoiceId,
-        customerId: invoice.customerId,
-        amount: payAmount,
-        paymentDate: nowEpoch,
-        paymentMode,
-        referenceNo: transactionReference || null,
-        notes: notes || 'Due Payment settlement',
-        createdDate: nowEpoch,
-        updatedDate: nowEpoch,
-        createdBy: isUuid(userId) ? userId : null,
-        updatedBy: isUuid(userId) ? userId : null,
+    if (result.kind === 'not_found') {
+      res.status(404).json({ success: false, message: 'Due payment record not found' });
+      return;
+    }
+    if (result.kind === 'cancelled') {
+      res.status(400).json({ success: false, message: 'Cannot settle a cancelled invoice' });
+      return;
+    }
+    if (result.kind === 'overpay') {
+      res.status(400).json({
+        success: false,
+        message: `Settlement amount exceeds outstanding due (₹${result.maxAllowed.toFixed(2)})`,
       });
-      await paymentRepo.save(payment);
+      return;
     }
 
     res.json({
       success: true,
       data: {
-        duePayment: { ...due, id: due.duePaymentId },
-        invoice: invoice ? { ...invoice, id: invoice.invoiceId } : null,
+        duePayment: { ...result.due, id: result.due.duePaymentId },
+        invoice: result.invoice ? { ...result.invoice, id: result.invoice.invoiceId } : null,
       },
     });
   } catch (err: unknown) {
@@ -229,12 +305,17 @@ router.post('/:id/settle', async (req: Request, res: Response) => {
  */
 router.post('/:id/reminder', async (req: Request, res: Response) => {
   try {
+    const orgId = getOrgId(res, req);
     const userId = getUserId(res);
     const { id } = req.params;
+    if (!isUuid(id)) {
+      res.status(400).json({ success: false, message: 'Invalid due payment ID' });
+      return;
+    }
     const dueRepo = dbConfig.getRepository(DuePayment);
 
     const due = await dueRepo.findOne({
-      where: { duePaymentId: id, isDeleted: false },
+      where: { duePaymentId: id, organizationId: orgId, isDeleted: false },
     });
 
     if (!due) {

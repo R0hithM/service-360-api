@@ -7,6 +7,8 @@ import { User } from './user';
 @Entity({ name: 'expenses' })
 @Index('uq_expenses_org_number', ['organizationId', 'expenseNumber'], { unique: true })
 @Index('idx_expenses_organization_id', ['organizationId'])
+@Index('idx_expenses_created_date', ['organizationId', 'createdDate'])
+@Index('idx_expenses_expense_date', ['organizationId', 'expenseDate'])
 @Index('idx_expenses_category', ['organizationId', 'expenseCategory'])
 @Index('idx_expenses_technician', ['organizationId', 'technicianId'])
 export class Expense {

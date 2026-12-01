@@ -542,6 +542,7 @@ export class PaymentsService {
           referenceNo: input.transactionReference || null,
           paymentTransactionId: savedTx.paymentTransactionId,
           receiptNumber,
+          paymentSource: 'receipt_allocation',
           isReversed: false,
           notes: alloc.notes || input.notes || 'Payment Allocation',
           createdDate: nowEpoch,

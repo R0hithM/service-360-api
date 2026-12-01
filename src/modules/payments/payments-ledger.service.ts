@@ -1,0 +1,1593 @@
+import { Between, In, LessThanOrEqual, MoreThanOrEqual, type FindOperator } from 'typeorm';
+import { dbConfig } from '../../config/db';
+import { CreditNote } from '../../models/entities/credit-note';
+import { Customer } from '../../models/entities/customer';
+import { CustomerRefund } from '../../models/entities/customer-refund';
+import { DuePayment } from '../../models/entities/due-payment';
+import { Expense } from '../../models/entities/expense';
+import { Invoice } from '../../models/entities/invoice';
+import { InvoicePayment } from '../../models/entities/invoice-payment';
+import { PaymentAllocation } from '../../models/entities/payment-allocation';
+import { PaymentMode } from '../../models/entities/payment-mode';
+import { PaymentTransaction } from '../../models/entities/payment-transaction';
+import { PurchaseOrder } from '../../models/entities/purchase-order';
+import { PurchaseOrderPayment } from '../../models/entities/purchase-order-payment';
+import { SalesOrder } from '../../models/entities/sales-order';
+import { SalesOrderPayment } from '../../models/entities/sales-order-payment';
+import { SalesReturn } from '../../models/entities/sales-return';
+import { fromPaise, toPaise } from '../../utils/currency';
+import { buildWalkInCustomerKey } from './payments.service';
+import type {
+  NormalizedPaymentChannel,
+  OrgChannelSummaryDto,
+  OrgDayWiseLedgerRowDto,
+  OrgDuesQuery,
+  OrgLedgerQuery,
+  OrgLedgerResponseDto,
+  OrgPaymentsSummaryDto,
+  OrgPendingDueItemDto,
+  OrgTransactionCategory,
+  OrgTransactionsQuery,
+  OrgUnifiedTransactionDto,
+} from './payments.schema';
+
+const CHANNEL_ORDER: NormalizedPaymentChannel[] = [
+  'Cash',
+  'UPI',
+  'Card',
+  'Bank Transfer',
+  'Cheque',
+  'Other',
+];
+
+const ELIGIBLE_CN_STATUSES = new Set([
+  'Issued',
+  'Adjusted',
+  'Partially Refunded',
+  'Refunded',
+  'Refund Issued',
+  'Partially Settled',
+  'Invoiced',
+]);
+
+export interface OrgLedgerDataset {
+  paymentTransactions: PaymentTransaction[];
+  allocations: PaymentAllocation[];
+  invoices: Invoice[];
+  invoicePayments: InvoicePayment[];
+  salesOrders: SalesOrder[];
+  salesOrderPayments: SalesOrderPayment[];
+  purchaseOrders: PurchaseOrder[];
+  purchaseOrderPayments: PurchaseOrderPayment[];
+  paymentModes: PaymentMode[];
+  expenses: Expense[];
+  creditNotes: CreditNote[];
+  customerRefunds: CustomerRefund[];
+  salesReturns: SalesReturn[];
+  customers: Customer[];
+}
+
+export function normalizePaymentChannel(rawMode?: string | null): NormalizedPaymentChannel {
+  const m = (rawMode || '').trim().toLowerCase();
+  if (!m || m === 'cash') return 'Cash';
+  if (m.includes('upi') || m.includes('gpay') || m.includes('phonepe') || m.includes('paytm') || m.includes('bhim')) {
+    return 'UPI';
+  }
+  if (m.includes('card') || m.includes('debit') || m.includes('credit')) return 'Card';
+  if (
+    m.includes('bank') ||
+    m.includes('neft') ||
+    m.includes('rtgs') ||
+    m.includes('imps') ||
+    m.includes('transfer') ||
+    m === 'online'
+  ) {
+    return 'Bank Transfer';
+  }
+  if (m.includes('cheque') || m.includes('check') || m.includes('chq')) return 'Cheque';
+  return 'Other';
+}
+
+export function epochToDateKey(epochSec: number, tzOffsetMinutes = 330): string {
+  const safeEpoch = Number.isFinite(epochSec) && epochSec > 0 ? epochSec : Math.floor(Date.now() / 1000);
+  const shiftedMs = (safeEpoch + tzOffsetMinutes * 60) * 1000;
+  return new Date(shiftedMs).toISOString().slice(0, 10);
+}
+
+export function resolveExpenseTimestamps(
+  expenseDateStr: string | null | undefined,
+  createdDate: number,
+  tzOffsetMinutes = 330,
+): { transactionDate: number; dateKey: string } {
+  const trimmed = (expenseDateStr || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const createdKey = epochToDateKey(createdDate, tzOffsetMinutes);
+    if (createdKey === trimmed) {
+      return { transactionDate: createdDate, dateKey: trimmed };
+    }
+    const [y, m, d] = trimmed.split('-').map(Number);
+    const noonEpoch = Math.floor(Date.UTC(y, m - 1, d, 12, 0, 0) / 1000) - tzOffsetMinutes * 60;
+    return { transactionDate: noonEpoch, dateKey: trimmed };
+  }
+  return {
+    transactionDate: createdDate,
+    dateKey: epochToDateKey(createdDate, tzOffsetMinutes),
+  };
+}
+
+function isServiceInvoiceMeta(category?: string | null, sourceType?: string | null): boolean {
+  const cat = (category || '').trim().toLowerCase();
+  const src = (sourceType || '').trim().toLowerCase();
+  return (
+    cat === 'service booking' ||
+    cat === 'service charge' ||
+    cat === 'amc' ||
+    cat === 'amc subscription' ||
+    cat === 'amc renewal' ||
+    src === 'service_booking' ||
+    src === 'service_call' ||
+    src === 'amc_contract'
+  );
+}
+
+function isAmcInvoiceMeta(category?: string | null, sourceType?: string | null): boolean {
+  const cat = (category || '').trim().toLowerCase();
+  const src = (sourceType || '').trim().toLowerCase();
+  return cat === 'amc' || cat === 'amc subscription' || cat === 'amc renewal' || src === 'amc_contract';
+}
+
+function isDueSettlementNote(notes?: string | null): boolean {
+  const lower = (notes || '').trim().toLowerCase();
+  if (!lower) return false;
+  if (lower.includes('initial')) return false;
+  return lower.includes('due payment') || lower.includes('settlement');
+}
+
+function parseBoundToEpoch(
+  bound: string | undefined,
+  isUpper: boolean,
+  tzOffsetMinutes: number,
+): number | undefined {
+  if (!bound || !bound.trim()) return undefined;
+  const trimmed = bound.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const [y, m, d] = trimmed.split('-').map(Number);
+    const utcMs = isUpper
+      ? Date.UTC(y, m - 1, d, 23, 59, 59)
+      : Date.UTC(y, m - 1, d, 0, 0, 0);
+    return Math.floor(utcMs / 1000) - tzOffsetMinutes * 60;
+  }
+  if (/^\d+$/.test(trimmed)) {
+    const num = Number(trimmed);
+    return num > 10_000_000_000 ? Math.floor(num / 1000) : num;
+  }
+  const parsed = Date.parse(trimmed);
+  if (!Number.isNaN(parsed)) {
+    return Math.floor(parsed / 1000);
+  }
+  return undefined;
+}
+
+function buildEpochFilter(
+  lowerEpoch?: number,
+  upperEpoch?: number,
+): FindOperator<number> | undefined {
+  if (lowerEpoch !== undefined && upperEpoch !== undefined && lowerEpoch <= upperEpoch) {
+    return Between(lowerEpoch, upperEpoch);
+  }
+  if (lowerEpoch !== undefined) {
+    return MoreThanOrEqual(lowerEpoch);
+  }
+  if (upperEpoch !== undefined) {
+    return LessThanOrEqual(upperEpoch);
+  }
+  return undefined;
+}
+
+function parseDateBound(
+  bound: string | undefined,
+  isUpper: boolean,
+  tzOffsetMinutes: number,
+): { kind: 'dateKey'; value: string } | { kind: 'epoch'; value: number } | null {
+  if (!bound || !bound.trim()) return null;
+  const trimmed = bound.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return { kind: 'dateKey', value: trimmed };
+  }
+  if (/^\d+$/.test(trimmed)) {
+    const num = Number(trimmed);
+    const epoch = num > 10_000_000_000 ? Math.floor(num / 1000) : num;
+    return { kind: 'epoch', value: epoch };
+  }
+  const parsed = Date.parse(trimmed);
+  if (!Number.isNaN(parsed)) {
+    const epoch = Math.floor(parsed / 1000);
+    if (trimmed.length <= 10) {
+      return { kind: 'dateKey', value: epochToDateKey(epoch, tzOffsetMinutes) };
+    }
+    return { kind: 'epoch', value: isUpper ? epoch : epoch };
+  }
+  return null;
+}
+
+export function matchesDateBounds(
+  tx: Pick<OrgUnifiedTransactionDto, 'transactionDate' | 'dateKey'>,
+  fromDate?: string,
+  toDate?: string,
+  tzOffsetMinutes = 330,
+): boolean {
+  const lower = parseDateBound(fromDate, false, tzOffsetMinutes);
+  const upper = parseDateBound(toDate, true, tzOffsetMinutes);
+
+  if (lower) {
+    if (lower.kind === 'dateKey' && tx.dateKey < lower.value) return false;
+    if (lower.kind === 'epoch' && tx.transactionDate < lower.value) return false;
+  }
+  if (upper) {
+    if (upper.kind === 'dateKey' && tx.dateKey > upper.value) return false;
+    if (upper.kind === 'epoch' && tx.transactionDate > upper.value) return false;
+  }
+  return true;
+}
+
+export function matchesCategoryFilter(
+  tx: OrgUnifiedTransactionDto,
+  categoryFilter: string,
+  allocInvoiceMetaMap?: Map<string, { categories: string[]; sourceTypes: string[] }>,
+): boolean {
+  if (!categoryFilter || categoryFilter === 'all') return true;
+  const normalized = categoryFilter.trim().toLowerCase();
+  if (normalized === 'credit') return tx.direction === 'Credit';
+  if (normalized === 'debit') return tx.direction === 'Debit';
+  if (normalized === 'due_cleared') return tx.isDueCleared;
+  if (normalized === 'due_collection') return tx.category === 'Due Collection' || tx.category === 'Due Cleared';
+  if (normalized === 'expenses') return tx.category === 'Operating Expense';
+  if (normalized === 'purchase') return tx.category === 'Supplier Purchase';
+  if (normalized === 'refund') return tx.category === 'Customer Refund' || tx.category === 'Sales Return Refund';
+
+  if (normalized === 'service') {
+    if (tx.moduleGroup === 'service' || tx.category === 'Service Payment' || tx.category === 'AMC Subscription') {
+      return true;
+    }
+    if (tx.sourceModule === 'expense' && (tx.remarks || '').toLowerCase().includes('service ')) {
+      return true;
+    }
+    const allocMeta = allocInvoiceMetaMap?.get(tx.id);
+    if (allocMeta) {
+      return allocMeta.categories.some((cat, idx) => isServiceInvoiceMeta(cat, allocMeta.sourceTypes[idx]));
+    }
+    return false;
+  }
+
+  if (normalized === 'product') {
+    if (
+      tx.moduleGroup === 'product' ||
+      tx.category === 'Product Sale' ||
+      tx.category === 'Supplier Purchase'
+    ) {
+      return true;
+    }
+    if (tx.category === 'Sale Payment') return true;
+    const allocMeta = allocInvoiceMetaMap?.get(tx.id);
+    if (allocMeta) {
+      return allocMeta.categories.some((cat) => {
+        const lowerCat = cat.toLowerCase();
+        return lowerCat === 'product sale' || lowerCat === 'spare part sale' || lowerCat === 'combined sale';
+      });
+    }
+    return false;
+  }
+
+  return tx.category.toLowerCase() === normalized;
+}
+
+/**
+ * Pure deterministic projection of all organization financial events into a
+ * deduplicated chronological ledger list with exact paise safety.
+ */
+export function projectOrgTransactions(
+  dataset: OrgLedgerDataset,
+  tzOffsetMinutes = 330,
+): {
+  transactions: OrgUnifiedTransactionDto[];
+  allocInvoiceMetaMap: Map<string, { categories: string[]; sourceTypes: string[] }>;
+} {
+  const modeMap = new Map<string, string>(
+    dataset.paymentModes.map((m) => [m.paymentModeId, m.name]),
+  );
+  const customerMap = new Map<string, Customer>(
+    dataset.customers.map((c) => [c.customerId, c]),
+  );
+  const invoiceMap = new Map<string, Invoice>(
+    dataset.invoices.map((inv) => [inv.invoiceId, inv]),
+  );
+  const purchaseOrderMap = new Map<string, PurchaseOrder>(
+    dataset.purchaseOrders.map((po) => [po.purchaseOrderId, po]),
+  );
+  const salesOrderMap = new Map<string, SalesOrder>(
+    dataset.salesOrders.map((so) => [so.salesOrderId, so]),
+  );
+  const creditNoteCodeSet = new Set<string>(
+    dataset.creditNotes.map((cn) => cn.code),
+  );
+
+  // Map PaymentAllocations by paymentTransactionId
+  const allocsByTxId = new Map<string, PaymentAllocation[]>();
+  for (const alloc of dataset.allocations) {
+    const list = allocsByTxId.get(alloc.paymentTransactionId) ?? [];
+    list.push(alloc);
+    allocsByTxId.set(alloc.paymentTransactionId, list);
+  }
+
+  // Build deduplication sets matching CustomerLedger behavior
+  const completedPtReceipts = new Set<string>();
+  const completedPtIds = new Set<string>();
+  for (const pt of dataset.paymentTransactions) {
+    if (pt.status === 'Completed') {
+      completedPtReceipts.add(pt.receiptNumber);
+      completedPtIds.add(pt.paymentTransactionId);
+    }
+  }
+
+  // Track Invoices keyed by sourceId and uppercased invoiceNumber for SalesOrder dedup
+  const invoiceBySourceOrCode = new Map<string, Invoice>();
+  for (const inv of dataset.invoices) {
+    if (inv.sourceId && inv.sourceType === 'sales_order') {
+      invoiceBySourceOrCode.set(inv.sourceId, inv);
+    }
+    if (inv.invoiceNumber) {
+      invoiceBySourceOrCode.set(inv.invoiceNumber.trim().toUpperCase(), inv);
+    }
+  }
+
+  // Sum non-reversed InvoicePayment amounts per invoice
+  const invoicePaymentsTotalPaiseByInvId = new Map<string, number>();
+  for (const ip of dataset.invoicePayments) {
+    if (ip.isReversed) continue;
+    const prev = invoicePaymentsTotalPaiseByInvId.get(ip.invoiceId) ?? 0;
+    invoicePaymentsTotalPaiseByInvId.set(ip.invoiceId, prev + toPaise(Number(ip.amount || 0)));
+  }
+
+  const results: OrgUnifiedTransactionDto[] = [];
+  const allocInvoiceMetaMap = new Map<string, { categories: string[]; sourceTypes: string[] }>();
+
+  // 1. PaymentTransaction receipts (REC-xxxxx)
+  for (const pt of dataset.paymentTransactions) {
+    const amountPaise = toPaise(Number(pt.totalAmount || 0));
+    if (amountPaise <= 0) continue;
+
+    const allocs = allocsByTxId.get(pt.paymentTransactionId) ?? [];
+    const invNumbers: string[] = [];
+    const invIds: string[] = [];
+    const invCats: string[] = [];
+    const invSources: string[] = [];
+    let clearedCount = 0;
+
+    for (const alloc of allocs) {
+      const inv = invoiceMap.get(alloc.invoiceId);
+      if (inv) {
+        invNumbers.push(inv.invoiceNumber);
+        invIds.push(inv.invoiceId);
+        invCats.push(inv.invoiceCategory || 'General');
+        invSources.push(inv.sourceType || 'sales_order');
+      }
+      if (toPaise(Number(alloc.newBalanceDue || 0)) <= 0) {
+        clearedCount += 1;
+      }
+    }
+
+    if (invCats.length > 0) {
+      allocInvoiceMetaMap.set(pt.paymentTransactionId, {
+        categories: invCats,
+        sourceTypes: invSources,
+      });
+    }
+
+    const isDueCleared = pt.status === 'Completed' && clearedCount > 0;
+    const allocatedPaise = toPaise(Number(pt.allocatedAmount || 0));
+    let category: OrgTransactionCategory = 'Due Collection';
+    if (isDueCleared) {
+      category = 'Due Cleared';
+    } else if (allocatedPaise <= 0) {
+      category = 'Advance Payment';
+    }
+
+    const allService = invCats.length > 0 && invCats.every((cat, i) => isServiceInvoiceMeta(cat, invSources[i]));
+    const allProduct = invCats.length > 0 && invCats.every((cat) => cat.toLowerCase() === 'product sale');
+    const moduleGroup: OrgUnifiedTransactionDto['moduleGroup'] = allService
+      ? 'service'
+      : allProduct
+        ? 'product'
+        : allocatedPaise <= 0
+          ? 'advance'
+          : 'due';
+
+    const docDisplay = invNumbers.length > 0 ? invNumbers.join(', ') : pt.receiptNumber;
+    const normalizedStatus: OrgUnifiedTransactionDto['status'] =
+      pt.status === 'Reversed' ? 'Reversed' : pt.status === 'Cancelled' ? 'Cancelled' : 'Completed';
+
+    results.push({
+      id: pt.paymentTransactionId,
+      code: pt.receiptNumber,
+      direction: 'Credit',
+      category,
+      moduleGroup,
+      sourceModule: 'payment_transaction',
+      partyType: 'Customer',
+      partyId: pt.customerId,
+      partyName: pt.customerName,
+      partyPhone: pt.customerPhone || null,
+      documentType: 'receipt',
+      documentId: invIds[0] || pt.paymentTransactionId,
+      documentNumber: docDisplay,
+      receiptNumber: pt.receiptNumber,
+      paymentMode: pt.paymentMode,
+      channel: normalizePaymentChannel(pt.paymentMode),
+      referenceNo: pt.transactionReference || null,
+      amount: fromPaise(amountPaise),
+      transactionDate: pt.paymentDate,
+      dateKey: epochToDateKey(pt.paymentDate, tzOffsetMinutes),
+      status: normalizedStatus,
+      isRealized: normalizedStatus === 'Completed',
+      isDueCleared,
+      clearedInvoicesCount: isDueCleared ? clearedCount : 0,
+      allocatedInvoiceNumbers: invNumbers,
+      remarks: pt.notes || (isDueCleared ? `Cleared ${invNumbers.join(', ')}` : null),
+      attachmentUrl: null,
+    });
+  }
+
+  // 2. Unlinked InvoicePayment entries (Sales billing, Customer Product adding, Service Booking, AMC, legacy settlements)
+  for (const ip of dataset.invoicePayments) {
+    if (ip.isReversed) continue;
+    if (ip.paymentTransactionId || ip.receiptNumber) continue;
+    if (ip.paymentMode === 'Credit Note') continue;
+    if (
+      ip.referenceNo &&
+      (completedPtReceipts.has(ip.referenceNo) ||
+        completedPtIds.has(ip.referenceNo) ||
+        creditNoteCodeSet.has(ip.referenceNo))
+    ) {
+      continue;
+    }
+
+    const amountPaise = toPaise(Number(ip.amount || 0));
+    if (amountPaise <= 0) continue;
+
+    const inv = invoiceMap.get(ip.invoiceId);
+    const invCategory = inv?.invoiceCategory || 'General';
+    const invSourceType = inv?.sourceType || 'sales_order';
+    const invBalancePaise = inv ? toPaise(Number(inv.balanceDue || 0)) : -1;
+
+    let category: OrgTransactionCategory = 'Sale Payment';
+    let moduleGroup: OrgUnifiedTransactionDto['moduleGroup'] = 'sales';
+    let isDueCleared = false;
+
+    const explicitSource = ip.paymentSource || null;
+    const isDueSettlement =
+      explicitSource === 'due_settlement' ||
+      (!explicitSource && isDueSettlementNote(ip.notes));
+
+    if (isDueSettlement) {
+      isDueCleared = invBalancePaise === 0;
+      category = isDueCleared ? 'Due Cleared' : 'Due Collection';
+      moduleGroup = isServiceInvoiceMeta(invCategory, invSourceType) ? 'service' : 'due';
+    } else if (explicitSource === 'amc_activation' || isAmcInvoiceMeta(invCategory, invSourceType)) {
+      category = 'AMC Subscription';
+      moduleGroup = 'service';
+    } else if (explicitSource === 'service_closure' || isServiceInvoiceMeta(invCategory, invSourceType)) {
+      category = 'Service Payment';
+      moduleGroup = 'service';
+    } else if (invCategory.toLowerCase() === 'product sale') {
+      category = 'Product Sale';
+      moduleGroup = 'product';
+    }
+
+    const cust = (inv?.customerId && customerMap.get(inv.customerId)) || (ip.customerId ? customerMap.get(ip.customerId) : undefined);
+    const partyName = inv?.customerName || cust?.name || 'Customer';
+    const partyPhone = inv?.customerPhone || cust?.phone || null;
+    const invNumber = inv?.invoiceNumber || 'INVOICE';
+
+    results.push({
+      id: ip.paymentId,
+      code: `${invNumber}-PAY`,
+      direction: 'Credit',
+      category,
+      moduleGroup,
+      sourceModule: 'invoice_payment',
+      partyType: 'Customer',
+      partyId: inv?.customerId ?? ip.customerId ?? null,
+      partyName,
+      partyPhone,
+      documentType: 'invoice',
+      documentId: inv?.invoiceId ?? ip.invoiceId,
+      documentNumber: invNumber,
+      receiptNumber: null,
+      paymentMode: ip.paymentMode,
+      channel: normalizePaymentChannel(ip.paymentMode),
+      referenceNo: ip.referenceNo || null,
+      amount: fromPaise(amountPaise),
+      transactionDate: ip.paymentDate,
+      dateKey: epochToDateKey(ip.paymentDate, tzOffsetMinutes),
+      status: 'Completed',
+      isRealized: true,
+      isDueCleared,
+      clearedInvoicesCount: isDueCleared ? 1 : 0,
+      allocatedInvoiceNumbers: inv ? [inv.invoiceNumber] : [],
+      remarks: ip.notes || `${invCategory} payment`,
+      attachmentUrl: null,
+    });
+  }
+
+  // 3. Direct SalesOrderPayment fallback ONLY when not covered by unified Invoice / InvoicePayment (prevents NewBillingPage double counting)
+  const sopSumBySoId = new Map<string, number>();
+  for (const sop of dataset.salesOrderPayments) {
+    sopSumBySoId.set(
+      sop.salesOrderId,
+      (sopSumBySoId.get(sop.salesOrderId) ?? 0) + toPaise(Number(sop.amount || 0)),
+    );
+  }
+  for (const sop of dataset.salesOrderPayments) {
+    const amountPaise = toPaise(Number(sop.amount || 0));
+    if (amountPaise <= 0) continue;
+
+    const so = salesOrderMap.get(sop.salesOrderId);
+    if (!so) continue;
+
+    const matchedInv =
+      invoiceBySourceOrCode.get(so.salesOrderId) ||
+      invoiceBySourceOrCode.get(so.code.trim().toUpperCase());
+
+    if (matchedInv) {
+      const invPaidFromIp = invoicePaymentsTotalPaiseByInvId.get(matchedInv.invoiceId) ?? 0;
+      const invPaidHeader = toPaise(Number(matchedInv.amountPaid || 0));
+      const sopTotalForOrder = sopSumBySoId.get(so.salesOrderId) ?? 0;
+      if (Math.max(invPaidFromIp, invPaidHeader) >= sopTotalForOrder && Math.max(invPaidFromIp, invPaidHeader) > 0) {
+        continue;
+      }
+    }
+
+    const modeName = modeMap.get(sop.paymentModeId) || 'Cash';
+    results.push({
+      id: sop.salesOrderPaymentId,
+      code: `${so.code}-PAY`,
+      direction: 'Credit',
+      category: 'Sale Payment',
+      moduleGroup: 'sales',
+      sourceModule: 'sales_order_payment',
+      partyType: 'Customer',
+      partyId: so.customerId,
+      partyName: so.customerName,
+      partyPhone: so.customerPhone || null,
+      documentType: 'invoice',
+      documentId: so.salesOrderId,
+      documentNumber: so.code,
+      receiptNumber: null,
+      paymentMode: modeName,
+      channel: normalizePaymentChannel(modeName),
+      referenceNo: sop.referenceNo || null,
+      amount: fromPaise(amountPaise),
+      transactionDate: sop.paymentDate,
+      dateKey: epochToDateKey(sop.paymentDate, tzOffsetMinutes),
+      status: 'Completed',
+      isRealized: true,
+      isDueCleared: false,
+      clearedInvoicesCount: 0,
+      allocatedInvoiceNumbers: [so.code],
+      remarks: sop.notes || `Sales Order ${so.code} payment`,
+      attachmentUrl: null,
+    });
+  }
+
+  // 4. Non-converted Credit Note advance receipts (CN-xxxxx without PaymentTransaction)
+  for (const cn of dataset.creditNotes) {
+    if (!ELIGIBLE_CN_STATUSES.has(cn.status)) continue;
+    if (cn.paymentTransactionId) continue;
+    const creditPaise = toPaise(Number(cn.creditAmount || 0));
+    if (creditPaise <= 0) continue;
+
+    const txDate = cn.issueDate || cn.createdDate;
+    const modeName = cn.paymentMode || 'Cash';
+
+    results.push({
+      id: cn.creditNoteId,
+      code: cn.code,
+      direction: 'Credit',
+      category: 'Credit Note Advance',
+      moduleGroup: 'advance',
+      sourceModule: 'credit_note',
+      partyType: 'Customer',
+      partyId: cn.customerId,
+      partyName: cn.customerName,
+      partyPhone: cn.customerPhone || null,
+      documentType: 'credit_note',
+      documentId: cn.creditNoteId,
+      documentNumber: cn.code,
+      receiptNumber: null,
+      paymentMode: modeName,
+      channel: normalizePaymentChannel(modeName),
+      referenceNo: cn.referenceNo || null,
+      amount: fromPaise(creditPaise),
+      transactionDate: txDate,
+      dateKey: epochToDateKey(txDate, tzOffsetMinutes),
+      status: 'Completed',
+      isRealized: true,
+      isDueCleared: false,
+      clearedInvoicesCount: 0,
+      allocatedInvoiceNumbers: [],
+      remarks: cn.notes || cn.reason,
+      attachmentUrl: null,
+    });
+  }
+
+  // 5. Supplier Purchase Order payments (Product / Stock Adding Outflows)
+  for (const pop of dataset.purchaseOrderPayments) {
+    const amountPaise = toPaise(Number(pop.amount || 0));
+    if (amountPaise <= 0) continue;
+
+    const po = purchaseOrderMap.get(pop.purchaseOrderId);
+    if (!po) continue;
+
+    const modeName = modeMap.get(pop.paymentModeId) || 'Bank Transfer';
+    const poCleared = toPaise(Number(po.balanceDue || 0)) <= 0;
+
+    results.push({
+      id: pop.purchaseOrderPaymentId,
+      code: `${po.code}-PAY`,
+      direction: 'Debit',
+      category: 'Supplier Purchase',
+      moduleGroup: 'purchase',
+      sourceModule: 'purchase_order_payment',
+      partyType: 'Supplier',
+      partyId: po.supplierId,
+      partyName: po.supplierName,
+      partyPhone: po.supplierPhone || null,
+      documentType: 'purchase_order',
+      documentId: po.purchaseOrderId,
+      documentNumber: po.code,
+      receiptNumber: null,
+      paymentMode: modeName,
+      channel: normalizePaymentChannel(modeName),
+      referenceNo: pop.referenceNo || null,
+      amount: fromPaise(amountPaise),
+      transactionDate: pop.paymentDate,
+      dateKey: epochToDateKey(pop.paymentDate, tzOffsetMinutes),
+      status: 'Completed',
+      isRealized: true,
+      isDueCleared: poCleared,
+      clearedInvoicesCount: poCleared ? 1 : 0,
+      allocatedInvoiceNumbers: [po.code],
+      remarks: pop.notes || `Stock procurement payment (${po.code})`,
+      attachmentUrl: null,
+    });
+  }
+
+  // 6. Operating & Technician Expenses (EXP-xxxxx)
+  for (const exp of dataset.expenses) {
+    const amountPaise = toPaise(Number(exp.amount || 0));
+    if (amountPaise <= 0) continue;
+
+    const { transactionDate, dateKey } = resolveExpenseTimestamps(
+      exp.expenseDate,
+      exp.createdDate,
+      tzOffsetMinutes,
+    );
+    const partyDisplay =
+      exp.paidTo || exp.technicianName || `${exp.expenseFor || 'Office'} · ${exp.expenseCategory}`;
+    const isServiceShortfall = (exp.notes || '').toLowerCase().includes('service ');
+
+    results.push({
+      id: exp.expenseId,
+      code: exp.code || exp.expenseNumber,
+      direction: 'Debit',
+      category: 'Operating Expense',
+      moduleGroup: isServiceShortfall ? 'service' : 'expense',
+      sourceModule: 'expense',
+      partyType: exp.expenseFor === 'Technician' ? 'Staff' : 'Expense',
+      partyId: exp.technicianId,
+      partyName: partyDisplay,
+      partyPhone: null,
+      documentType: 'expense',
+      documentId: exp.expenseId,
+      documentNumber: exp.code || exp.expenseNumber,
+      receiptNumber: null,
+      paymentMode: exp.paymentMode,
+      channel: normalizePaymentChannel(exp.paymentMode),
+      referenceNo: exp.paidBy || null,
+      amount: fromPaise(amountPaise),
+      transactionDate,
+      dateKey,
+      status: 'Completed',
+      isRealized: true,
+      isDueCleared: false,
+      clearedInvoicesCount: 0,
+      allocatedInvoiceNumbers: [],
+      remarks: exp.description || exp.notes || exp.expenseCategory,
+      attachmentUrl: exp.receiptUrl || null,
+    });
+  }
+
+  // 7. Customer Advance / Credit Note Refunds (RFD-xxxxx)
+  for (const rfd of dataset.customerRefunds) {
+    const amountPaise = toPaise(Number(rfd.refundAmount || 0));
+    if (amountPaise <= 0) continue;
+
+    const cust = rfd.customerId ? customerMap.get(rfd.customerId) : undefined;
+    const txDate = rfd.refundDate || rfd.createdDate;
+    const normalizedStatus: OrgUnifiedTransactionDto['status'] =
+      rfd.status === 'Reversed' ? 'Reversed' : rfd.status === 'Cancelled' ? 'Cancelled' : 'Completed';
+
+    results.push({
+      id: rfd.refundId,
+      code: rfd.code,
+      direction: 'Debit',
+      category: 'Customer Refund',
+      moduleGroup: 'refund',
+      sourceModule: 'customer_refund',
+      partyType: 'Customer',
+      partyId: rfd.customerId,
+      partyName: cust?.name || 'Customer',
+      partyPhone: cust?.phone || null,
+      documentType: 'refund',
+      documentId: rfd.refundId,
+      documentNumber: rfd.code,
+      receiptNumber: rfd.code,
+      paymentMode: rfd.paymentMode,
+      channel: normalizePaymentChannel(rfd.paymentMode),
+      referenceNo: rfd.referenceNo || null,
+      amount: fromPaise(amountPaise),
+      transactionDate: txDate,
+      dateKey: epochToDateKey(txDate, tzOffsetMinutes),
+      status: normalizedStatus,
+      isRealized: normalizedStatus === 'Completed',
+      isDueCleared: false,
+      clearedInvoicesCount: 0,
+      allocatedInvoiceNumbers: [],
+      remarks: rfd.notes || `Advance refund (${rfd.refundSource})`,
+      attachmentUrl: null,
+    });
+  }
+
+  // 8. Sales Returns issued as Cash/Digital Refund (SRTN-xxxxx)
+  for (const sr of dataset.salesReturns) {
+    if (sr.resolution !== 'Refund' || sr.status === 'Cancelled') continue;
+    const amountPaise = toPaise(Number(sr.totalReturnAmount || 0));
+    if (amountPaise <= 0) continue;
+
+    const modeName = (sr.paymentModeId && modeMap.get(sr.paymentModeId)) || 'Cash';
+    const txDate = sr.returnDate || sr.createdDate;
+
+    results.push({
+      id: sr.salesReturnId,
+      code: sr.code,
+      direction: 'Debit',
+      category: 'Sales Return Refund',
+      moduleGroup: 'refund',
+      sourceModule: 'sales_return',
+      partyType: 'Customer',
+      partyId: sr.customerId,
+      partyName: sr.customerName,
+      partyPhone: sr.customerPhone || null,
+      documentType: 'sales_return',
+      documentId: sr.salesOrderId,
+      documentNumber: `${sr.salesOrderCode} (${sr.code})`,
+      receiptNumber: null,
+      paymentMode: modeName,
+      channel: normalizePaymentChannel(modeName),
+      referenceNo: sr.refundReference || null,
+      amount: fromPaise(amountPaise),
+      transactionDate: txDate,
+      dateKey: epochToDateKey(txDate, tzOffsetMinutes),
+      status: 'Completed',
+      isRealized: true,
+      isDueCleared: false,
+      clearedInvoicesCount: 0,
+      allocatedInvoiceNumbers: [sr.salesOrderCode],
+      remarks: sr.notes || `Sales Return Refund (${sr.code})`,
+      attachmentUrl: null,
+    });
+  }
+
+  results.sort((a, b) => b.transactionDate - a.transactionDate);
+  return { transactions: results, allocInvoiceMetaMap };
+}
+
+export function buildOrgDayWiseLedger(
+  allTransactions: OrgUnifiedTransactionDto[],
+  query: OrgLedgerQuery,
+  allocInvoiceMetaMap?: Map<string, { categories: string[]; sourceTypes: string[] }>,
+): OrgLedgerResponseDto {
+  const tzOffset = query.tzOffsetMinutes ?? 330;
+  const realized = allTransactions.filter((t) => {
+    if (!t.isRealized) return false;
+    if (query.direction !== 'all' && t.direction !== query.direction) return false;
+    if (!matchesCategoryFilter(t, query.category, allocInvoiceMetaMap)) return false;
+    return true;
+  });
+
+  // Sort strictly ascending for cumulative running balance calculation
+  const chronological = [...realized].sort((a, b) => a.transactionDate - b.transactionDate);
+
+  const lower = parseDateBound(query.fromDate, false, tzOffset);
+  let openingPaise = 0;
+  const inRange: OrgUnifiedTransactionDto[] = [];
+
+  for (const tx of chronological) {
+    const txSignedPaise =
+      tx.direction === 'Credit'
+        ? toPaise(tx.amount)
+        : -toPaise(tx.amount);
+
+    const isBeforeLower =
+      lower &&
+      ((lower.kind === 'dateKey' && tx.dateKey < lower.value) ||
+        (lower.kind === 'epoch' && tx.transactionDate < lower.value));
+
+    if (isBeforeLower) {
+      openingPaise += txSignedPaise;
+      continue;
+    }
+
+    if (matchesDateBounds(tx, query.fromDate, query.toDate, tzOffset)) {
+      inRange.push(tx);
+    }
+  }
+
+  const byDay = new Map<string, OrgUnifiedTransactionDto[]>();
+  for (const tx of inRange) {
+    const list = byDay.get(tx.dateKey) ?? [];
+    list.push(tx);
+    byDay.set(tx.dateKey, list);
+  }
+
+  const sortedDays = Array.from(byDay.keys()).sort((a, b) => a.localeCompare(b));
+  let runningPaise = openingPaise;
+  let totalCreditPaise = 0;
+  let totalDebitPaise = 0;
+
+  const days: OrgDayWiseLedgerRowDto[] = sortedDays.map((dateKey) => {
+    const dayTxns = byDay.get(dateKey) ?? [];
+    const dayOpeningPaise = runningPaise;
+    let dayCreditPaise = 0;
+    let dayDebitPaise = 0;
+
+    for (const tx of dayTxns) {
+      const amtPaise = toPaise(tx.amount);
+      if (tx.direction === 'Credit') {
+        dayCreditPaise += amtPaise;
+      } else {
+        dayDebitPaise += amtPaise;
+      }
+    }
+
+    const dayNetPaise = dayCreditPaise - dayDebitPaise;
+    const dayClosingPaise = dayOpeningPaise + dayNetPaise;
+    runningPaise = dayClosingPaise;
+    totalCreditPaise += dayCreditPaise;
+    totalDebitPaise += dayDebitPaise;
+
+    return {
+      dateKey,
+      openingBalance: fromPaise(dayOpeningPaise),
+      totalCredit: fromPaise(dayCreditPaise),
+      totalDebit: fromPaise(dayDebitPaise),
+      netChange: fromPaise(dayNetPaise),
+      closingBalance: fromPaise(dayClosingPaise),
+      transactionCount: dayTxns.length,
+      transactions: [...dayTxns].sort((a, b) => b.transactionDate - a.transactionDate),
+    };
+  });
+
+  // Display newest day first in UI table while preserving cumulative chronological balances
+  const daysDescending = [...days].reverse();
+
+  return {
+    openingBalanceBeforeRange: fromPaise(openingPaise),
+    totalCredit: fromPaise(totalCreditPaise),
+    totalDebit: fromPaise(totalDebitPaise),
+    netChange: fromPaise(totalCreditPaise - totalDebitPaise),
+    finalClosingBalance: fromPaise(runningPaise),
+    days: daysDescending,
+  };
+}
+
+export function computeOrgPaymentsSummary(
+  allTransactions: OrgUnifiedTransactionDto[],
+  dueItems: OrgPendingDueItemDto[],
+  tzOffsetMinutes = 330,
+  fromDate?: string,
+  toDate?: string,
+  nowEpoch = Math.floor(Date.now() / 1000),
+): OrgPaymentsSummaryDto {
+  const monthPrefix = epochToDateKey(nowEpoch, tzOffsetMinutes).slice(0, 7);
+
+  let totalCreditPaise = 0;
+  let totalDebitPaise = 0;
+  let realizedCreditCount = 0;
+  let realizedDebitCount = 0;
+  let monthCollectedPaise = 0;
+  let monthOutflowPaise = 0;
+  let dueClearedCount = 0;
+  let dueClearedPaise = 0;
+  let reversedCount = 0;
+  let serviceCollectedPaise = 0;
+  let productCollectedPaise = 0;
+  let purchasePaidPaise = 0;
+  let expensePaidPaise = 0;
+
+  const channelMap = new Map<
+    NormalizedPaymentChannel,
+    { creditPaise: number; debitPaise: number; count: number }
+  >(CHANNEL_ORDER.map((ch) => [ch, { creditPaise: 0, debitPaise: 0, count: 0 }]));
+
+  for (const tx of allTransactions) {
+    if (!matchesDateBounds(tx, fromDate, toDate, tzOffsetMinutes)) continue;
+
+    if (tx.status === 'Reversed') {
+      reversedCount += 1;
+    }
+    if (!tx.isRealized) continue;
+
+    const amtPaise = toPaise(tx.amount);
+    const chBucket = channelMap.get(tx.channel) ?? channelMap.get('Other')!;
+    chBucket.count += 1;
+
+    if (tx.direction === 'Credit') {
+      totalCreditPaise += amtPaise;
+      realizedCreditCount += 1;
+      chBucket.creditPaise += amtPaise;
+
+      if (tx.dateKey.startsWith(monthPrefix)) {
+        monthCollectedPaise += amtPaise;
+      }
+      if (tx.isDueCleared) {
+        dueClearedCount += 1;
+        dueClearedPaise += amtPaise;
+      }
+      if (tx.moduleGroup === 'service' || tx.category === 'Service Payment' || tx.category === 'AMC Subscription') {
+        serviceCollectedPaise += amtPaise;
+      }
+      if (tx.moduleGroup === 'product' || tx.category === 'Product Sale' || tx.category === 'Sale Payment') {
+        productCollectedPaise += amtPaise;
+      }
+    } else {
+      totalDebitPaise += amtPaise;
+      realizedDebitCount += 1;
+      chBucket.debitPaise += amtPaise;
+
+      if (tx.dateKey.startsWith(monthPrefix)) {
+        monthOutflowPaise += amtPaise;
+      }
+      if (tx.category === 'Supplier Purchase') {
+        purchasePaidPaise += amtPaise;
+      } else if (tx.category === 'Operating Expense') {
+        expensePaidPaise += amtPaise;
+      }
+    }
+  }
+
+  let pendingCustPaise = 0;
+  let pendingCustCount = 0;
+  let overdueCustPaise = 0;
+  let overdueCustCount = 0;
+  let pendingSupplierPaise = 0;
+  let pendingSupplierCount = 0;
+
+  for (const item of dueItems) {
+    const outPaise = toPaise(item.outstandingAmount);
+    if (outPaise <= 0) continue;
+
+    if (item.dueType === 'customer_due') {
+      pendingCustPaise += outPaise;
+      pendingCustCount += 1;
+      if (item.status === 'Overdue') {
+        overdueCustPaise += outPaise;
+        overdueCustCount += 1;
+      }
+    } else {
+      pendingSupplierPaise += outPaise;
+      pendingSupplierCount += 1;
+    }
+  }
+
+  const channels: OrgChannelSummaryDto[] = CHANNEL_ORDER.map((channel) => {
+    const bucket = channelMap.get(channel)!;
+    return {
+      channel,
+      creditAmount: fromPaise(bucket.creditPaise),
+      debitAmount: fromPaise(bucket.debitPaise),
+      netAmount: fromPaise(bucket.creditPaise - bucket.debitPaise),
+      count: bucket.count,
+    };
+  });
+
+  return {
+    totalCredit: fromPaise(totalCreditPaise),
+    totalDebit: fromPaise(totalDebitPaise),
+    netCashflow: fromPaise(totalCreditPaise - totalDebitPaise),
+    realizedCreditCount,
+    realizedDebitCount,
+    monthCollected: fromPaise(monthCollectedPaise),
+    monthOutflow: fromPaise(monthOutflowPaise),
+    monthNetCashflow: fromPaise(monthCollectedPaise - monthOutflowPaise),
+    dueClearedCount,
+    dueClearedAmount: fromPaise(dueClearedPaise),
+    pendingCustomerDueAmount: fromPaise(pendingCustPaise),
+    pendingCustomerDueCount: pendingCustCount,
+    overdueCustomerDueAmount: fromPaise(overdueCustPaise),
+    overdueCustomerDueCount: overdueCustCount,
+    pendingSupplierPayableAmount: fromPaise(pendingSupplierPaise),
+    pendingSupplierPayableCount: pendingSupplierCount,
+    reversedCount,
+    serviceCollectedAmount: fromPaise(serviceCollectedPaise),
+    productCollectedAmount: fromPaise(productCollectedPaise),
+    purchasePaidAmount: fromPaise(purchasePaidPaise),
+    expensePaidAmount: fromPaise(expensePaidPaise),
+    channels,
+  };
+}
+
+function escapeCsvCell(raw: string | number | null | undefined): string {
+  let str = raw === null || raw === undefined ? '' : String(raw);
+  // Neutralize spreadsheet formula injection characters
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function formatOrgLedgerCsv(
+  ledger: OrgLedgerResponseDto,
+): string {
+  const header = [
+    'Date',
+    'Code / Ref',
+    'Document #',
+    'Party / Account',
+    'Direction',
+    'Category',
+    'Payment Mode',
+    'Status',
+    'Due Cleared',
+    'Credit (INR)',
+    'Debit (INR)',
+    'Day Opening (INR)',
+    'Day Closing (INR)',
+    'Remarks',
+  ]
+    .map(escapeCsvCell)
+    .join(',');
+
+  const lines: string[] = [header];
+  const chronologicalDays = [...ledger.days].reverse();
+
+  for (const day of chronologicalDays) {
+    const sortedTxns = [...day.transactions].sort((a, b) => a.transactionDate - b.transactionDate);
+    for (let i = 0; i < sortedTxns.length; i += 1) {
+      const tx = sortedTxns[i];
+      const creditVal = tx.direction === 'Credit' ? tx.amount.toFixed(2) : '';
+      const debitVal = tx.direction === 'Debit' ? tx.amount.toFixed(2) : '';
+      lines.push(
+        [
+          day.dateKey,
+          tx.code,
+          tx.documentNumber,
+          tx.partyName,
+          tx.direction,
+          tx.category,
+          tx.paymentMode,
+          tx.status,
+          tx.isDueCleared ? 'Yes' : 'No',
+          creditVal,
+          debitVal,
+          i === 0 ? day.openingBalance.toFixed(2) : '',
+          i === sortedTxns.length - 1 ? day.closingBalance.toFixed(2) : '',
+          tx.remarks || '',
+        ]
+          .map(escapeCsvCell)
+          .join(','),
+      );
+    }
+  }
+
+  return `\uFEFF${lines.join('\r\n')}`;
+}
+
+export class PaymentsLedgerService {
+  private static async loadFilteredExpenses(
+    organizationId: string,
+    lowerEpoch: number | undefined,
+    upperEpoch: number | undefined,
+    tzOffset: number,
+  ): Promise<Expense[]> {
+    const repo = dbConfig.getRepository(Expense);
+    if (lowerEpoch === undefined && upperEpoch === undefined) {
+      return repo.find({ where: { organizationId } });
+    }
+
+    const qb = repo
+      .createQueryBuilder('exp')
+      .where('exp.organizationId = :organizationId', { organizationId });
+
+    const isoClauses: string[] = ["exp.expenseDate ~ '^\\d{4}-\\d{2}-\\d{2}$'"];
+    const fallbackClauses: string[] = ["exp.expenseDate !~ '^\\d{4}-\\d{2}-\\d{2}$'"];
+    const params: Record<string, string | number> = {};
+
+    if (lowerEpoch !== undefined) {
+      isoClauses.push('exp.expenseDate >= :expFromDateKey');
+      fallbackClauses.push('exp.createdDate >= :expLowerEpoch');
+      params.expFromDateKey = epochToDateKey(lowerEpoch, tzOffset);
+      params.expLowerEpoch = lowerEpoch;
+    }
+    if (upperEpoch !== undefined) {
+      isoClauses.push('exp.expenseDate <= :expToDateKey');
+      fallbackClauses.push('exp.createdDate <= :expUpperEpoch');
+      params.expToDateKey = epochToDateKey(upperEpoch, tzOffset);
+      params.expUpperEpoch = upperEpoch;
+    }
+
+    qb.andWhere(
+      `((${isoClauses.join(' AND ')}) OR (${fallbackClauses.join(' AND ')}))`,
+      params,
+    );
+
+    return qb.getMany();
+  }
+
+  private static async loadOrgDataset(
+    organizationId: string,
+    opts?: { fromDate?: string; toDate?: string; tzOffsetMinutes?: number; includePreRange?: boolean },
+  ): Promise<OrgLedgerDataset> {
+    const tzOffset = opts?.tzOffsetMinutes ?? 330;
+    const lowerEpoch = opts?.includePreRange
+      ? undefined
+      : parseBoundToEpoch(opts?.fromDate, false, tzOffset);
+    const upperEpoch = parseBoundToEpoch(opts?.toDate, true, tzOffset);
+    const dateFilter = buildEpochFilter(lowerEpoch, upperEpoch);
+
+    const [
+      paymentTransactions,
+      invoicePayments,
+      salesOrderPayments,
+      purchaseOrderPayments,
+      paymentModes,
+      expenses,
+      creditNotes,
+      customerRefunds,
+      salesReturns,
+    ] = await Promise.all([
+      dbConfig.getRepository(PaymentTransaction).find({
+        where: dateFilter
+          ? { organizationId, isDeleted: false, paymentDate: dateFilter }
+          : { organizationId, isDeleted: false },
+      }),
+      dbConfig.getRepository(InvoicePayment).find({
+        where: dateFilter
+          ? { organizationId, paymentDate: dateFilter }
+          : { organizationId },
+      }),
+      dbConfig.getRepository(SalesOrderPayment).find({
+        where: dateFilter
+          ? { organizationId, paymentDate: dateFilter }
+          : { organizationId },
+      }),
+      dbConfig.getRepository(PurchaseOrderPayment).find({
+        where: dateFilter
+          ? { organizationId, paymentDate: dateFilter }
+          : { organizationId },
+      }),
+      dbConfig.getRepository(PaymentMode).find({
+        where: { organizationId },
+      }),
+      this.loadFilteredExpenses(
+        organizationId,
+        dateFilter ? lowerEpoch : undefined,
+        dateFilter ? upperEpoch : undefined,
+        tzOffset,
+      ),
+      dbConfig.getRepository(CreditNote).find({
+        where: dateFilter
+          ? { organizationId, isDeleted: false, issueDate: dateFilter }
+          : { organizationId, isDeleted: false },
+      }),
+      dbConfig.getRepository(CustomerRefund).find({
+        where: dateFilter
+          ? { organizationId, isDeleted: false, refundDate: dateFilter }
+          : { organizationId, isDeleted: false },
+      }),
+      dbConfig.getRepository(SalesReturn).find({
+        where: dateFilter
+          ? { organizationId, isDeleted: false, returnDate: dateFilter }
+          : { organizationId, isDeleted: false },
+      }),
+    ]);
+
+    const txIds = paymentTransactions.map((t) => t.paymentTransactionId);
+    const allocations =
+      txIds.length > 0
+        ? await dbConfig.getRepository(PaymentAllocation).find({
+            where: { organizationId, paymentTransactionId: In(txIds) },
+          })
+        : [];
+
+    const isBoundedRange = Boolean(dateFilter);
+    const soIds = Array.from(new Set(salesOrderPayments.map((s) => s.salesOrderId)));
+    const poIds = Array.from(new Set(purchaseOrderPayments.map((p) => p.purchaseOrderId)));
+
+    const [salesOrders, purchaseOrders] = await Promise.all([
+      isBoundedRange
+        ? soIds.length > 0
+          ? dbConfig.getRepository(SalesOrder).find({
+              where: { organizationId, isDeleted: false, salesOrderId: In(soIds) },
+            })
+          : Promise.resolve([])
+        : dbConfig.getRepository(SalesOrder).find({
+            where: { organizationId, isDeleted: false },
+          }),
+      isBoundedRange
+        ? poIds.length > 0
+          ? dbConfig.getRepository(PurchaseOrder).find({
+              where: { organizationId, isDeleted: false, purchaseOrderId: In(poIds) },
+            })
+          : Promise.resolve([])
+        : dbConfig.getRepository(PurchaseOrder).find({
+            where: { organizationId, isDeleted: false },
+          }),
+    ]);
+
+    const invIds = Array.from(
+      new Set([
+        ...allocations.map((a) => a.invoiceId),
+        ...invoicePayments.map((ip) => ip.invoiceId),
+      ]),
+    );
+    const soCodes = salesOrders.map((so) => so.code);
+
+    let invoices: Invoice[] = [];
+    if (!isBoundedRange) {
+      invoices = await dbConfig.getRepository(Invoice).find({
+        where: { organizationId, isDeleted: false },
+      });
+    } else if (invIds.length > 0 || soIds.length > 0 || soCodes.length > 0) {
+      const invQb = dbConfig
+        .getRepository(Invoice)
+        .createQueryBuilder('inv')
+        .where('inv.organizationId = :organizationId AND inv.isDeleted = false', { organizationId });
+      const clauses: string[] = [];
+      const params: Record<string, string[]> = {};
+      if (invIds.length > 0) {
+        clauses.push('inv.invoiceId IN (:...invIds)');
+        params.invIds = invIds;
+      }
+      if (soIds.length > 0) {
+        clauses.push("(inv.sourceType = 'sales_order' AND inv.sourceId IN (:...soIds))");
+        params.soIds = soIds;
+      }
+      if (soCodes.length > 0) {
+        clauses.push('inv.invoiceNumber IN (:...soCodes)');
+        params.soCodes = soCodes;
+      }
+      invQb.andWhere(`(${clauses.join(' OR ')})`, params);
+      invoices = await invQb.getMany();
+    }
+
+    const custIds = Array.from(
+      new Set(
+        [
+          ...invoices.map((i) => i.customerId),
+          ...invoicePayments.map((ip) => ip.customerId),
+          ...customerRefunds.map((r) => r.customerId),
+        ].filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const customers =
+      custIds.length > 0
+        ? await dbConfig.getRepository(Customer).find({
+            where: { organizationId, customerId: In(custIds) },
+          })
+        : [];
+
+    return {
+      paymentTransactions,
+      allocations,
+      invoices,
+      invoicePayments,
+      salesOrders,
+      salesOrderPayments,
+      purchaseOrders,
+      purchaseOrderPayments,
+      paymentModes,
+      expenses,
+      creditNotes,
+      customerRefunds,
+      salesReturns,
+      customers,
+    };
+  }
+
+  private static buildDueExposureItems(
+    duePayments: DuePayment[],
+    invoices: Invoice[],
+    purchaseOrders: PurchaseOrder[],
+    nowEpoch = Math.floor(Date.now() / 1000),
+  ): OrgPendingDueItemDto[] {
+    const todayMidnightEpoch = nowEpoch - (nowEpoch % 86400);
+    const items: OrgPendingDueItemDto[] = [];
+    const seenInvoiceIds = new Set<string>();
+    const invMap = new Map(invoices.map((i) => [i.invoiceId, i]));
+
+    for (const dp of duePayments) {
+      seenInvoiceIds.add(dp.invoiceId);
+      const inv = invMap.get(dp.invoiceId);
+      const originalAmount = Number(dp.originalAmount || inv?.grandTotal || 0);
+      const paidAmount = Number(dp.paidAmount || inv?.amountPaid || 0);
+      const outstandingAmount = Number(dp.outstandingAmount ?? inv?.balanceDue ?? 0);
+      const outPaise = toPaise(outstandingAmount);
+      const paidPaise = toPaise(paidAmount);
+
+      let status: OrgPendingDueItemDto['status'] = 'Pending';
+      if (outPaise <= 0) {
+        status = 'Settled';
+      } else if (dp.dueDate && dp.dueDate < todayMidnightEpoch) {
+        status = 'Overdue';
+      } else if (paidPaise > 0) {
+        status = 'Partially Paid';
+      }
+
+      const partyKey = dp.customerId
+        ? dp.customerId
+        : buildWalkInCustomerKey(dp.customerPhone, dp.customerName, dp.invoiceId);
+
+      items.push({
+        id: dp.duePaymentId,
+        dueType: 'customer_due',
+        documentId: dp.invoiceId,
+        documentNumber: inv?.invoiceNumber || dp.invoiceId,
+        partyKey,
+        partyId: dp.customerId,
+        partyName: dp.customerName,
+        partyPhone: dp.customerPhone,
+        category: dp.invoiceCategory || inv?.invoiceCategory || 'General',
+        originalAmount,
+        paidAmount,
+        outstandingAmount,
+        issueDate: inv?.invoiceDate || dp.createdDate,
+        dueDate: dp.dueDate,
+        status,
+        notes: dp.notes || null,
+      });
+    }
+
+    // Fallback: include any open invoice lacking a due_payments row
+    for (const inv of invoices) {
+      if (seenInvoiceIds.has(inv.invoiceId)) continue;
+      if (inv.status === 'Cancelled' || inv.status === 'Draft') continue;
+      const outPaise = toPaise(Number(inv.balanceDue || 0));
+      if (outPaise <= 0) continue;
+
+      const paidPaise = toPaise(Number(inv.amountPaid || 0));
+      let status: OrgPendingDueItemDto['status'] = 'Pending';
+      if (inv.dueDate && inv.dueDate < todayMidnightEpoch) {
+        status = 'Overdue';
+      } else if (paidPaise > 0) {
+        status = 'Partially Paid';
+      }
+
+      const partyKey = inv.customerId
+        ? inv.customerId
+        : buildWalkInCustomerKey(inv.customerPhone, inv.customerName, inv.invoiceId);
+
+      items.push({
+        id: inv.invoiceId,
+        dueType: 'customer_due',
+        documentId: inv.invoiceId,
+        documentNumber: inv.invoiceNumber,
+        partyKey,
+        partyId: inv.customerId,
+        partyName: inv.customerName,
+        partyPhone: inv.customerPhone,
+        category: inv.invoiceCategory || 'General',
+        originalAmount: Number(inv.grandTotal || 0),
+        paidAmount: Number(inv.amountPaid || 0),
+        outstandingAmount: Number(inv.balanceDue || 0),
+        issueDate: inv.invoiceDate,
+        dueDate: inv.dueDate,
+        status,
+        notes: inv.notes || null,
+      });
+    }
+
+    // Include supplier Purchase Orders with open/settled balance context
+    for (const po of purchaseOrders) {
+      const grandPaise = toPaise(Number(po.grandTotal || 0));
+      if (grandPaise <= 0) continue;
+      const outPaise = toPaise(Number(po.balanceDue || 0));
+      const paidPaise = toPaise(Number(po.amountPaid || 0));
+
+      let status: OrgPendingDueItemDto['status'] = 'Settled';
+      if (outPaise > 0) {
+        status = paidPaise > 0 ? 'Partially Paid' : 'Pending';
+      }
+
+      items.push({
+        id: po.purchaseOrderId,
+        dueType: 'supplier_payable',
+        documentId: po.purchaseOrderId,
+        documentNumber: po.code,
+        partyKey: po.supplierId || po.code,
+        partyId: po.supplierId,
+        partyName: po.supplierName,
+        partyPhone: po.supplierPhone,
+        category: 'Supplier Purchase Order',
+        originalAmount: Number(po.grandTotal || 0),
+        paidAmount: Number(po.amountPaid || 0),
+        outstandingAmount: Number(po.balanceDue || 0),
+        issueDate: po.poDate,
+        dueDate: null,
+        status,
+        notes: po.notes || null,
+      });
+    }
+
+    return items;
+  }
+
+  static async getOverview(
+    organizationId: string,
+    opts?: { fromDate?: string; toDate?: string; tzOffsetMinutes?: number },
+  ): Promise<OrgPaymentsSummaryDto> {
+    const [dataset, duePayments] = await Promise.all([
+      this.loadOrgDataset(organizationId),
+      dbConfig.getRepository(DuePayment).find({ where: { organizationId, isDeleted: false } }),
+    ]);
+
+    const tzOffset = opts?.tzOffsetMinutes ?? 330;
+    const { transactions } = projectOrgTransactions(dataset, tzOffset);
+    const dueItems = this.buildDueExposureItems(duePayments, dataset.invoices, dataset.purchaseOrders);
+
+    return computeOrgPaymentsSummary(
+      transactions,
+      dueItems,
+      tzOffset,
+      opts?.fromDate,
+      opts?.toDate,
+    );
+  }
+
+  static async listTransactions(
+    organizationId: string,
+    query: OrgTransactionsQuery,
+  ): Promise<{
+    data: OrgUnifiedTransactionDto[];
+    total: number;
+    page: number;
+    limit: number;
+    totalPages: number;
+  }> {
+    const tzOffset = query.tzOffsetMinutes ?? 330;
+    const dataset = await this.loadOrgDataset(organizationId, {
+      fromDate: query.fromDate,
+      toDate: query.toDate,
+      tzOffsetMinutes: tzOffset,
+      includePreRange: false,
+    });
+    const { transactions, allocInvoiceMetaMap } = projectOrgTransactions(dataset, tzOffset);
+
+    const searchLower = (query.search || '').trim().toLowerCase();
+    const filtered = transactions.filter((tx) => {
+      if (query.direction !== 'all' && tx.direction !== query.direction) return false;
+      if (query.status !== 'all' && tx.status !== query.status) return false;
+      if (!matchesCategoryFilter(tx, query.category, allocInvoiceMetaMap)) return false;
+      if (query.source !== 'all' && tx.sourceModule !== query.source) return false;
+      if (
+        query.paymentMode !== 'all' &&
+        tx.channel.toLowerCase() !== query.paymentMode.trim().toLowerCase() &&
+        tx.paymentMode.toLowerCase() !== query.paymentMode.trim().toLowerCase()
+      ) {
+        return false;
+      }
+      if (!matchesDateBounds(tx, query.fromDate, query.toDate, tzOffset)) return false;
+
+      if (searchLower) {
+        const haystack = [
+          tx.code,
+          tx.documentNumber,
+          tx.partyName,
+          tx.partyPhone || '',
+          tx.paymentMode,
+          tx.referenceNo || '',
+          tx.category,
+          tx.remarks || '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(searchLower)) return false;
+      }
+      return true;
+    });
+
+    if (query.sortOrder === 'asc') {
+      filtered.sort((a, b) => a.transactionDate - b.transactionDate);
+    }
+
+    const total = filtered.length;
+    const page = Math.max(1, query.page || 1);
+    const limit = Math.max(1, Math.min(200, query.limit || 20));
+    const totalPages = Math.ceil(total / limit) || 1;
+    const offset = (page - 1) * limit;
+
+    return {
+      data: filtered.slice(offset, offset + limit),
+      total,
+      page,
+      limit,
+      totalPages,
+    };
+  }
+
+  static async getDayWiseLedger(
+    organizationId: string,
+    query: OrgLedgerQuery,
+  ): Promise<OrgLedgerResponseDto> {
+    const tzOffset = query.tzOffsetMinutes ?? 330;
+    const dataset = await this.loadOrgDataset(organizationId, {
+      toDate: query.toDate,
+      tzOffsetMinutes: tzOffset,
+      includePreRange: true,
+    });
+    const { transactions, allocInvoiceMetaMap } = projectOrgTransactions(dataset, tzOffset);
+
+    return buildOrgDayWiseLedger(transactions, query, allocInvoiceMetaMap);
+  }
+
+  static async listDues(
+    organizationId: string,
+    query: OrgDuesQuery,
+  ): Promise<OrgPendingDueItemDto[]> {
+    const [duePayments, invoices, purchaseOrders] = await Promise.all([
+      dbConfig.getRepository(DuePayment).find({ where: { organizationId, isDeleted: false } }),
+      dbConfig.getRepository(Invoice).find({ where: { organizationId, isDeleted: false } }),
+      dbConfig.getRepository(PurchaseOrder).find({ where: { organizationId, isDeleted: false } }),
+    ]);
+
+    const items = this.buildDueExposureItems(duePayments, invoices, purchaseOrders);
+    const searchLower = (query.search || '').trim().toLowerCase();
+    const catFilter = (query.category || 'all').trim().toLowerCase();
+
+    const filtered = items.filter((item) => {
+      if (query.dueType !== 'all' && item.dueType !== query.dueType) return false;
+      if (query.status === 'active' && item.outstandingAmount <= 0) return false;
+      if (query.status === 'overdue' && item.status !== 'Overdue') return false;
+      if (query.status === 'settled' && item.outstandingAmount > 0) return false;
+
+      if (catFilter !== 'all' && item.category.toLowerCase() !== catFilter) {
+        return false;
+      }
+      if (searchLower) {
+        const haystack = [
+          item.documentNumber,
+          item.partyName,
+          item.partyPhone || '',
+          item.category,
+          item.notes || '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(searchLower)) return false;
+      }
+      return true;
+    });
+
+    filtered.sort((a, b) => {
+      if (a.status === 'Overdue' && b.status !== 'Overdue') return -1;
+      if (b.status === 'Overdue' && a.status !== 'Overdue') return 1;
+      return (b.issueDate || 0) - (a.issueDate || 0);
+    });
+
+    return filtered;
+  }
+}
+
