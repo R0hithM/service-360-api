@@ -38,14 +38,18 @@ describe('Document Share Module - Unit Tests', () => {
     assert.equal(invalidExpiry.success, false);
   });
 
-  it('sanitizes scripts/iframes/handlers from PDF HTML and preserves safe invoice markup', () => {
+  it('sanitizes scripts/iframes/handlers/srcdoc/css-expressions from PDF HTML and preserves safe invoice markup', () => {
     const dirty =
-      '<div onclick="alert(1)"><script>fetch("http://169.254.169.254")</script><iframe src="http://localhost:8000"></iframe><a href="javascript:alert(1)">Link</a><h1>TAX INVOICE</h1></div>';
+      '<div onclick="alert(1)"><script>fetch("http://169.254.169.254")</script><iframe src="http://localhost:8000" srcdoc="<script>1</script>"></iframe><link rel="import" href="http://evil.com/x.html" /><a href="javascript:alert(1)">Link</a><img src="data:text/html,<script>1</script>" /><span style="background:url(javascript:alert(1));width:expression(alert(1))">Bad</span><h1>TAX INVOICE</h1></div>';
     const clean = sanitizePdfHtml(dirty);
     assert.equal(clean.includes('<script'), false);
     assert.equal(clean.includes('<iframe'), false);
+    assert.equal(clean.includes('srcdoc='), false);
+    assert.equal(clean.includes('rel="import"'), false);
     assert.equal(clean.includes('onclick'), false);
     assert.equal(clean.includes('javascript:'), false);
+    assert.equal(clean.includes('data:text/html'), false);
+    assert.equal(clean.includes('expression('), false);
     assert.equal(clean.includes('<h1>TAX INVOICE</h1>'), true);
   });
 

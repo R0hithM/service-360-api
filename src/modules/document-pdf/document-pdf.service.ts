@@ -24,9 +24,13 @@ export function sanitizePdfHtml(html: string): string {
     .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
     .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>|<iframe\b[^>]*\/?>/gi, '')
     .replace(/<(object|embed)\b[^>]*>[\s\S]*?<\/\1>|<(object|embed)\b[^>]*\/?>/gi, '')
+    .replace(/<link\b[^>]*rel\s*=\s*["']?import["']?[^>]*>/gi, '')
     .replace(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/gi, '')
+    .replace(/\ssrcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/(href|src)\s*=\s*["']\s*javascript:[^"']*["']/gi, '$1="#"');
+    .replace(/(href|src)\s*=\s*["']\s*(?:javascript:|vbscript:|data\s*:\s*text\/html)[^"']*["']/gi, '$1="#"')
+    .replace(/url\(\s*["']?\s*(?:javascript|vbscript):[^)]*\)/gi, 'url(about:blank)')
+    .replace(/expression\s*\([^)]*\)/gi, 'none');
 }
 
 /**
@@ -214,10 +218,14 @@ export class DocumentPdfService {
           }
         });
         await page.setContent(sanitizedHtml, { waitUntil: 'load', timeout: 15000 });
+        const isPosTemplate = input.templateName === 'pos-thermal-receipt';
         const raw = await page.pdf({
-          format: 'A4',
+          format: isPosTemplate ? undefined : 'A4',
+          preferCSSPageSize: true,
           printBackground: true,
-          margin: { top: '12mm', right: '12mm', bottom: '12mm', left: '12mm' },
+          margin: isPosTemplate
+            ? { top: '2mm', right: '2mm', bottom: '2mm', left: '2mm' }
+            : { top: '12mm', right: '12mm', bottom: '12mm', left: '12mm' },
         });
         return Buffer.from(raw);
       } finally {
