@@ -16,25 +16,32 @@ export interface CreateDocumentSnapshotInput {
 @Service()
 export class DocumentSnapshotsService {
   public async createSnapshot(input: CreateDocumentSnapshotInput): Promise<DocumentSnapshot> {
-    const repo = dbConfig.getRepository(DocumentSnapshot);
-    const latest = await this.getLatestSnapshot(
-      input.organizationId,
-      input.documentType,
-      input.documentId,
-    );
-    const nextVersion = (latest?.version ?? 0) + 1;
-    const entity = repo.create({
-      organizationId: input.organizationId,
-      documentType: input.documentType,
-      documentId: input.documentId,
-      version: nextVersion,
-      templateName: input.templateName,
-      templateVersion: input.templateVersion,
-      brandingSnapshotJson: input.brandingSnapshotJson,
-      documentDataJson: input.documentDataJson,
-      createdDate: unixSeconds(),
+    return dbConfig.transaction(async (manager) => {
+      const lockKey = `${input.organizationId}:${input.documentType}:${input.documentId}`;
+      await manager.query('SELECT pg_advisory_xact_lock(hashtext($1))', [lockKey]);
+
+      const rows = (await manager.query(
+        `SELECT COALESCE(MAX(version), 0) AS max_version
+         FROM document_snapshots
+         WHERE organization_id = $1 AND document_type = $2 AND document_id = $3`,
+        [input.organizationId, input.documentType, input.documentId],
+      )) as Array<{ max_version: string | number }>;
+
+      const nextVersion = Number(rows[0]?.max_version ?? 0) + 1;
+      const repo = manager.getRepository(DocumentSnapshot);
+      const entity = repo.create({
+        organizationId: input.organizationId,
+        documentType: input.documentType,
+        documentId: input.documentId,
+        version: nextVersion,
+        templateName: input.templateName,
+        templateVersion: input.templateVersion,
+        brandingSnapshotJson: input.brandingSnapshotJson,
+        documentDataJson: input.documentDataJson,
+        createdDate: unixSeconds(),
+      });
+      return repo.save(entity);
     });
-    return repo.save(entity);
   }
 
   public async getLatestSnapshot(

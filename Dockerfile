@@ -1,6 +1,17 @@
 FROM node:22-alpine
 
-RUN mkdir -p /home/node/app/node_modules &&  mkdir -p /home/node/app/public && chown -R node:node /home/node/app 
+RUN apk add --no-cache \
+  chromium \
+  nss \
+  freetype \
+  harfbuzz \
+  ca-certificates \
+  ttf-freefont
+
+ENV PUPPETEER_SKIP_DOWNLOAD=true \
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser
+
+RUN mkdir -p /home/node/app/node_modules && mkdir -p /home/node/app/public && mkdir -p /home/node/app/.cache/pdf && chown -R node:node /home/node/app
 
 RUN addgroup app && adduser -S -G app app
 
