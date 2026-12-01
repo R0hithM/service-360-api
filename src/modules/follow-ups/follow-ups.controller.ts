@@ -14,11 +14,13 @@ import type {
 @Security('bearerAuth')
 export class FollowUpsController {
   private getOrgId(req: express.Request): string {
-    return (
+    const raw =
       (req as express.Request & { user?: { organizationId?: string } }).user?.organizationId ||
-      (req.headers['x-organization-id'] as string) ||
-      '69fcc13f-7399-44f6-a17d-edd409bf5a3e'
-    );
+      (req.headers['x-organization-id'] as string | undefined);
+    if (!raw || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw.trim())) {
+      throw new Error('Organization context is required');
+    }
+    return raw.trim();
   }
 
   private getUserId(req: express.Request): string | null {

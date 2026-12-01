@@ -11,12 +11,15 @@ const router = Router();
 const isUuid = (val?: string | null): boolean =>
   Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
 
-function getOrgId(res: Response, req: Request): string {
-  return (
+function requireOrgId(res: Response, req: Request): string | null {
+  const raw =
     res.locals.user?.organizationId ||
-    (req.headers['x-organization-id'] as string) ||
-    '69fcc13f-7399-44f6-a17d-edd409bf5a3e'
-  );
+    (req.headers['x-organization-id'] as string | undefined);
+  if (!isUuid(raw)) {
+    res.status(401).json({ success: false, message: 'Organization context is required' });
+    return null;
+  }
+  return String(raw).trim();
 }
 
 function getUserId(res: Response): string | null {
@@ -25,6 +28,8 @@ function getUserId(res: Response): string | null {
 
 router.get('/', async (req: Request, res: Response) => {
   try {
+    const orgId = requireOrgId(res, req);
+    if (!orgId) return;
     const parsed = ListFollowUpsQuerySchema.safeParse(req.query);
     if (!parsed.success) {
       res.status(400).json({
@@ -34,7 +39,7 @@ router.get('/', async (req: Request, res: Response) => {
       });
       return;
     }
-    const result = await FollowUpsService.list(getOrgId(res, req), parsed.data);
+    const result = await FollowUpsService.list(orgId, parsed.data);
     res.json({ success: true, ...result });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -44,6 +49,8 @@ router.get('/', async (req: Request, res: Response) => {
 
 router.post('/', async (req: Request, res: Response) => {
   try {
+    const orgId = requireOrgId(res, req);
+    if (!orgId) return;
     const parsed = CreateFollowUpSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -54,7 +61,7 @@ router.post('/', async (req: Request, res: Response) => {
       return;
     }
     const created = await FollowUpsService.create(
-      getOrgId(res, req),
+      orgId,
       getUserId(res),
       parsed.data,
     );
@@ -68,6 +75,8 @@ router.post('/', async (req: Request, res: Response) => {
 
 router.patch('/:followUpId/outcome', async (req: Request, res: Response) => {
   try {
+    const orgId = requireOrgId(res, req);
+    if (!orgId) return;
     const { followUpId } = req.params;
     if (!isUuid(followUpId)) {
       res.status(400).json({ success: false, message: 'Invalid followUpId' });
@@ -83,7 +92,7 @@ router.patch('/:followUpId/outcome', async (req: Request, res: Response) => {
       return;
     }
     const updated = await FollowUpsService.logOutcome(
-      getOrgId(res, req),
+      orgId,
       getUserId(res),
       followUpId,
       parsed.data,
@@ -98,13 +107,15 @@ router.patch('/:followUpId/outcome', async (req: Request, res: Response) => {
 
 router.post('/:followUpId/convert-to-lead', async (req: Request, res: Response) => {
   try {
+    const orgId = requireOrgId(res, req);
+    if (!orgId) return;
     const { followUpId } = req.params;
     if (!isUuid(followUpId)) {
       res.status(400).json({ success: false, message: 'Invalid followUpId' });
       return;
     }
     const result = await FollowUpsService.convertToLead(
-      getOrgId(res, req),
+      orgId,
       getUserId(res),
       followUpId,
     );
@@ -118,16 +129,19 @@ router.post('/:followUpId/convert-to-lead', async (req: Request, res: Response) 
 
 router.delete('/:followUpId', async (req: Request, res: Response) => {
   try {
+    const orgId = requireOrgId(res, req);
+    if (!orgId) return;
     const { followUpId } = req.params;
     if (!isUuid(followUpId)) {
       res.status(400).json({ success: false, message: 'Invalid followUpId' });
       return;
     }
-    await FollowUpsService.softDelete(getOrgId(res, req), getUserId(res), followUpId);
+    await FollowUpsService.softDelete(orgId, getUserId(res), followUpId);
     res.json({ success: true });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ success: false, message: msg });
+    const status = msg.includes('not found') ? 404 : 500;
+    res.status(status).json({ success: false, message: msg });
   }
 });
 

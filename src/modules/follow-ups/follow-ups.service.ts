@@ -201,9 +201,15 @@ export class FollowUpsService {
       let leadFollowupId: string | null = null;
 
       if (input.sourceType === 'lead' && input.sourceId) {
-        const lead = await manager.getRepository(Lead).findOne({
-          where: { organizationId, leadId: input.sourceId, isDeleted: false },
-        });
+        const lead = await manager
+          .getRepository(Lead)
+          .createQueryBuilder('l')
+          .setLock('pessimistic_write')
+          .where('l.organizationId = :organizationId AND l.leadId = :leadId AND l.isDeleted = false', {
+            organizationId,
+            leadId: input.sourceId,
+          })
+          .getOne();
         if (!lead) {
           throw new Error('Selected lead not found for this organization');
         }
@@ -373,9 +379,15 @@ export class FollowUpsService {
 
       // Sync outcome back to Lead Profile ONLY when linked to a Lead (never for customers or unconverted manual)
       if (followUp.sourceType === 'lead' && followUp.leadId) {
-        const lead = await manager.getRepository(Lead).findOne({
-          where: { organizationId, leadId: followUp.leadId, isDeleted: false },
-        });
+        const lead = await manager
+          .getRepository(Lead)
+          .createQueryBuilder('l')
+          .setLock('pessimistic_write')
+          .where('l.organizationId = :organizationId AND l.leadId = :leadId AND l.isDeleted = false', {
+            organizationId,
+            leadId: followUp.leadId,
+          })
+          .getOne();
         if (lead) {
           const lfRepo = manager.getRepository(LeadFollowup);
           const targetLf = followUp.leadFollowupId
@@ -582,9 +594,74 @@ export class FollowUpsService {
     followUpId: string,
   ): Promise<void> {
     const now = unixSeconds();
-    await dbConfig.getRepository(FollowUp).update(
-      { organizationId, followUpId, isDeleted: false },
-      { isDeleted: true, updatedBy: userId, updatedDate: now },
-    );
+    await dbConfig.transaction(async (manager) => {
+      const followUp = await manager.getRepository(FollowUp).findOne({
+        where: { organizationId, followUpId, isDeleted: false },
+      });
+      if (!followUp) {
+        throw new Error('Follow-up record not found');
+      }
+
+      followUp.isDeleted = true;
+      followUp.updatedBy = userId;
+      followUp.updatedDate = now;
+      await manager.getRepository(FollowUp).save(followUp);
+
+      if (followUp.sourceType === 'lead' && followUp.leadId) {
+        const lead = await manager
+          .getRepository(Lead)
+          .createQueryBuilder('l')
+          .setLock('pessimistic_write')
+          .where('l.organizationId = :organizationId AND l.leadId = :leadId AND l.isDeleted = false', {
+            organizationId,
+            leadId: followUp.leadId,
+          })
+          .getOne();
+
+        if (lead) {
+          const lfRepo = manager.getRepository(LeadFollowup);
+          const targetLf = followUp.leadFollowupId
+            ? await lfRepo.findOne({
+                where: { organizationId, leadFollowupId: followUp.leadFollowupId },
+              })
+            : await lfRepo.findOne({
+                where: { organizationId, leadId: lead.leadId, status: 'Scheduled' },
+              });
+
+          if (targetLf && targetLf.status === 'Scheduled') {
+            targetLf.status = 'Cancelled';
+            targetLf.outcomeNotes = 'Follow-up deleted';
+            targetLf.updatedDate = now;
+            await lfRepo.save(targetLf);
+          }
+
+          const remainingOpen = await lfRepo.findOne({
+            where: { organizationId, leadId: lead.leadId, status: 'Scheduled' },
+          });
+          await manager.getRepository(Lead).update(
+            { organizationId, leadId: lead.leadId },
+            {
+              nextFollowUpAt: remainingOpen ? remainingOpen.scheduledAt : null,
+              updatedBy: userId,
+              updatedDate: now,
+            },
+          );
+
+          await manager.getRepository(LeadLog).insert({
+            organizationId,
+            leadId: lead.leadId,
+            logType: 'follow_up',
+            message: `Follow-up ${followUp.code} deleted`,
+            metadata: {
+              followUpId: followUp.followUpId,
+              leadFollowupId: followUp.leadFollowupId || '',
+            },
+            performedBy: userId,
+            createdDate: now,
+            updatedDate: now,
+          });
+        }
+      }
+    });
   }
 }

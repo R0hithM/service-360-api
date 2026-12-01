@@ -277,6 +277,50 @@ describe('Follow-Ups Module - Live PostgreSQL Integration Tests', () => {
         .findOneByOrFail({ leadFollowupId: directJson.data.leadFollowupId! });
       assert.equal(directLf.status, 'Completed');
       assert.equal(directLf.outcomeNotes, 'Spoke on call, shared brochure');
+
+      // 6. Soft-deleting a scheduled lead follow-up cancels lead_followups and clears leads.next_follow_up_at
+      const schedDelRes = await fetch(base, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sourceType: 'lead',
+          sourceId: leadId,
+          contactName: 'Lead Sync Target',
+          phone: '9876500001',
+          channel: 'Call',
+          scheduledAt: scheduledAt + 7200,
+        }),
+      });
+      assert.equal(schedDelRes.status, 201);
+      const schedDelJson = (await schedDelRes.json()) as {
+        data: { id: string; leadFollowupId: string | null };
+      };
+      assert.ok(schedDelJson.data.leadFollowupId);
+
+      const delRes = await fetch(`${base}/${schedDelJson.data.id}`, { method: 'DELETE' });
+      assert.equal(delRes.status, 200);
+
+      const leadAfterDel = await dbConfig.getRepository(Lead).findOneByOrFail({ leadId });
+      assert.equal(leadAfterDel.nextFollowUpAt, null);
+      const lfAfterDel = await dbConfig
+        .getRepository(LeadFollowup)
+        .findOneByOrFail({ leadFollowupId: schedDelJson.data.leadFollowupId! });
+      assert.equal(lfAfterDel.status, 'Cancelled');
+
+      // 7. Missing organization context must return 401 instead of falling back to a hardcoded orgId
+      const noOrgApp = express();
+      noOrgApp.use(express.json());
+      noOrgApp.use('/api/follow-ups', followUpsRouter);
+      const noOrgServer = http.createServer(noOrgApp);
+      await new Promise<void>((resolve) => noOrgServer.listen(0, '127.0.0.1', () => resolve()));
+      try {
+        const noOrgAddr = noOrgServer.address();
+        assert.ok(noOrgAddr && typeof noOrgAddr === 'object');
+        const unauthRes = await fetch(`http://127.0.0.1:${noOrgAddr.port}/api/follow-ups`);
+        assert.equal(unauthRes.status, 401);
+      } finally {
+        await new Promise<void>((resolve) => noOrgServer.close(() => resolve()));
+      }
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
