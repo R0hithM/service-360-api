@@ -10,6 +10,7 @@ import { unixTimestampTransformer } from '../../utils/unix-time';
 @Entity({ name: 'sales_returns' })
 @Index('uq_sales_returns_org_code', ['organizationId', 'code'], { unique: true })
 @Index('idx_sales_returns_organization_id', ['organizationId'])
+@Index('idx_sales_returns_return_date', ['organizationId', 'returnDate'], { where: 'is_deleted = FALSE' })
 @Index('idx_sales_returns_sales_order', ['salesOrderId'])
 @Index('idx_sales_returns_customer', ['customerId'])
 export class SalesReturn {

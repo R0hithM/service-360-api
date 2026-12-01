@@ -1097,6 +1097,46 @@ export function formatOrgLedgerCsv(
 }
 
 export class PaymentsLedgerService {
+  private static async loadFilteredExpenses(
+    organizationId: string,
+    lowerEpoch: number | undefined,
+    upperEpoch: number | undefined,
+    tzOffset: number,
+  ): Promise<Expense[]> {
+    const repo = dbConfig.getRepository(Expense);
+    if (lowerEpoch === undefined && upperEpoch === undefined) {
+      return repo.find({ where: { organizationId } });
+    }
+
+    const qb = repo
+      .createQueryBuilder('exp')
+      .where('exp.organizationId = :organizationId', { organizationId });
+
+    const isoClauses: string[] = ["exp.expenseDate ~ '^\\d{4}-\\d{2}-\\d{2}$'"];
+    const fallbackClauses: string[] = ["exp.expenseDate !~ '^\\d{4}-\\d{2}-\\d{2}$'"];
+    const params: Record<string, string | number> = {};
+
+    if (lowerEpoch !== undefined) {
+      isoClauses.push('exp.expenseDate >= :expFromDateKey');
+      fallbackClauses.push('exp.createdDate >= :expLowerEpoch');
+      params.expFromDateKey = epochToDateKey(lowerEpoch, tzOffset);
+      params.expLowerEpoch = lowerEpoch;
+    }
+    if (upperEpoch !== undefined) {
+      isoClauses.push('exp.expenseDate <= :expToDateKey');
+      fallbackClauses.push('exp.createdDate <= :expUpperEpoch');
+      params.expToDateKey = epochToDateKey(upperEpoch, tzOffset);
+      params.expUpperEpoch = upperEpoch;
+    }
+
+    qb.andWhere(
+      `((${isoClauses.join(' AND ')}) OR (${fallbackClauses.join(' AND ')}))`,
+      params,
+    );
+
+    return qb.getMany();
+  }
+
   private static async loadOrgDataset(
     organizationId: string,
     opts?: { fromDate?: string; toDate?: string; tzOffsetMinutes?: number; includePreRange?: boolean },
@@ -1142,9 +1182,12 @@ export class PaymentsLedgerService {
       dbConfig.getRepository(PaymentMode).find({
         where: { organizationId },
       }),
-      dbConfig.getRepository(Expense).find({
-        where: { organizationId },
-      }),
+      this.loadFilteredExpenses(
+        organizationId,
+        dateFilter ? lowerEpoch : undefined,
+        dateFilter ? upperEpoch : undefined,
+        tzOffset,
+      ),
       dbConfig.getRepository(CreditNote).find({
         where: dateFilter
           ? { organizationId, isDeleted: false, issueDate: dateFilter }

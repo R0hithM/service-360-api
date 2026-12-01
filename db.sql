@@ -3671,7 +3671,8 @@ CREATE TABLE IF NOT EXISTS expenses (
 
 CREATE INDEX IF NOT EXISTS idx_expenses_organization_id ON expenses (organization_id);
 CREATE INDEX IF NOT EXISTS idx_expenses_technician_id ON expenses (technician_id);
-CREATE INDEX IF NOT EXISTS idx_expenses_expense_date ON expenses (expense_date);
+CREATE INDEX IF NOT EXISTS idx_expenses_created_date ON expenses (organization_id, created_date DESC);
+CREATE INDEX IF NOT EXISTS idx_expenses_expense_date ON expenses (organization_id, expense_date DESC);
 
 -- ===========================================================================
 -- exchange_transactions

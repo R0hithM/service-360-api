@@ -1869,4 +1869,127 @@ describe('Payments Module - Live PostgreSQL Integration Tests', () => {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
+
+  it('pushes expense date filtering to PostgreSQL for getDayWiseLedger and listTransactions (in-range, backdated, non-ISO fallback, future excluded)', async () => {
+    if (!isDbConnected) return;
+    const expRepo = dbConfig.getRepository(Expense);
+    const createdIds: string[] = [];
+
+    const app = express();
+    app.use(express.json());
+    app.use((_req, res, next) => {
+      res.locals.user = { userId: '00000000-0000-4000-8000-000000000001', organizationId: org1Id, role: 'admin' };
+      next();
+    });
+    app.use('/payments', paymentsRouter);
+
+    const server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    const base = `http://127.0.0.1:${port}/payments`;
+
+    try {
+      const nov15Epoch = Math.floor(Date.UTC(2026, 10, 15, 10, 0, 0) / 1000);
+      const nov20Epoch = Math.floor(Date.UTC(2026, 10, 20, 10, 0, 0) / 1000);
+      const dec05Epoch = Math.floor(Date.UTC(2026, 11, 5, 10, 0, 0) / 1000);
+      const dec10Epoch = Math.floor(Date.UTC(2026, 11, 10, 10, 0, 0) / 1000);
+
+      const saved = await expRepo.save([
+        expRepo.create({
+          organizationId: org1Id,
+          expenseNumber: 'EXP-DBFILT-1',
+          code: 'EXP-DBFILT-1',
+          expenseDate: '2026-11-15',
+          expenseCategory: 'Fuel',
+          expenseFor: 'Office',
+          paymentMode: 'Cash',
+          amount: 100,
+          paidBy: 'Admin',
+          createdDate: nov15Epoch,
+          updatedDate: nov15Epoch,
+        }),
+        expRepo.create({
+          organizationId: org1Id,
+          expenseNumber: 'EXP-DBFILT-2',
+          code: 'EXP-DBFILT-2',
+          expenseDate: '2026-11-10',
+          expenseCategory: 'Travel',
+          expenseFor: 'Office',
+          paymentMode: 'Cash',
+          amount: 200,
+          paidBy: 'Admin',
+          createdDate: dec05Epoch,
+          updatedDate: dec05Epoch,
+        }),
+        expRepo.create({
+          organizationId: org1Id,
+          expenseNumber: 'EXP-DBFILT-3',
+          code: 'EXP-DBFILT-3',
+          expenseDate: 'N/A',
+          expenseCategory: 'Supplies',
+          expenseFor: 'Office',
+          paymentMode: 'Cash',
+          amount: 300,
+          paidBy: 'Admin',
+          createdDate: nov20Epoch,
+          updatedDate: nov20Epoch,
+        }),
+        expRepo.create({
+          organizationId: org1Id,
+          expenseNumber: 'EXP-DBFILT-4',
+          code: 'EXP-DBFILT-4',
+          expenseDate: '2026-12-10',
+          expenseCategory: 'Fuel',
+          expenseFor: 'Office',
+          paymentMode: 'Cash',
+          amount: 999,
+          paidBy: 'Admin',
+          createdDate: dec10Epoch,
+          updatedDate: dec10Epoch,
+        }),
+      ]);
+      createdIds.push(...saved.map((e) => e.expenseId));
+
+      const txRes = await fetch(
+        `${base}/transactions?fromDate=2026-11-01&toDate=2026-11-30&source=expense`,
+      );
+      assert.equal(txRes.status, 200);
+      const txJson = (await txRes.json()) as { data: Array<{ code: string }> };
+      const txCodes = new Set(txJson.data.map((t) => t.code));
+      assert.equal(txCodes.has('EXP-DBFILT-1'), true);
+      assert.equal(txCodes.has('EXP-DBFILT-2'), true);
+      assert.equal(txCodes.has('EXP-DBFILT-3'), false);
+      assert.equal(txCodes.has('EXP-DBFILT-4'), false);
+
+      const ledgerRes = await fetch(`${base}/ledger?fromDate=2026-11-01&toDate=2026-11-30`);
+      assert.equal(ledgerRes.status, 200);
+      const ledgerJson = (await ledgerRes.json()) as {
+        data: { days: Array<{ transactions: Array<{ code: string }> }> };
+      };
+      const ledgerCodes = new Set(
+        ledgerJson.data.days.flatMap((d) => d.transactions.map((t) => t.code)),
+      );
+      assert.equal(ledgerCodes.has('EXP-DBFILT-1'), true);
+      assert.equal(ledgerCodes.has('EXP-DBFILT-2'), true);
+      assert.equal(ledgerCodes.has('EXP-DBFILT-3'), false);
+      assert.equal(ledgerCodes.has('EXP-DBFILT-4'), false);
+
+      // Non-ISO expenseDate falls back to createdDate (set by trg_expenses_ts to today in IST)
+      const todayIst = new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
+      const fallbackRes = await fetch(
+        `${base}/transactions?fromDate=${todayIst}&toDate=${todayIst}&source=expense`,
+      );
+      assert.equal(fallbackRes.status, 200);
+      const fallbackJson = (await fallbackRes.json()) as { data: Array<{ code: string }> };
+      const fallbackCodes = new Set(fallbackJson.data.map((t) => t.code));
+      assert.equal(fallbackCodes.has('EXP-DBFILT-3'), true);
+      assert.equal(fallbackCodes.has('EXP-DBFILT-4'), false);
+    } finally {
+      if (createdIds.length > 0) {
+        await expRepo.delete(createdIds);
+      }
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });
