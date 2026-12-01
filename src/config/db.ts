@@ -13,6 +13,7 @@ import { DuePayment } from '../models/entities/due-payment';
 import { PaymentTransaction } from '../models/entities/payment-transaction';
 import { PaymentAllocation } from '../models/entities/payment-allocation';
 import { Lead } from '../models/entities/lead';
+import { FollowUp } from '../models/entities/follow-up';
 import { LeadFollowup } from '../models/entities/lead-followup';
 import { LeadLog } from '../models/entities/lead-log';
 import { LeadProduct } from '../models/entities/lead-product';
@@ -142,6 +143,7 @@ export const dbConfig = new DataSource({
     PaymentMode,
     MasterAuditLog,
     Lead,
+    FollowUp,
     LeadProduct,
     LeadFollowup,
     LeadLog,
