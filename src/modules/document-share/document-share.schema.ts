@@ -9,7 +9,7 @@ export const documentShareSchemas = {
     templateVersion: z.string().trim().min(1).max(32).optional().default('1.0.0'),
     brandingSnapshot: z.record(z.unknown()),
     documentData: z.record(z.unknown()),
-    html: z.string().min(1).max(2_000_000),
+    html: z.string().min(1).max(10_000_000),
     expiresInDays: z.coerce.number().int().min(1).max(90).optional().default(7),
   }),
 };
