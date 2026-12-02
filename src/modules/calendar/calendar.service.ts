@@ -62,12 +62,34 @@ function buildDateStrFilter(
   fromDate?: string,
   toDate?: string,
 ): FindOperator<string> | undefined {
-  if (fromDate && toDate && fromDate <= toDate) {
+  if (fromDate && toDate) {
+    if (fromDate > toDate) {
+      throw new Error('fromDate must be less than or equal to toDate');
+    }
     return Between(fromDate, toDate);
   }
   if (fromDate) return MoreThanOrEqual(fromDate);
   if (toDate) return LessThanOrEqual(toDate);
   return undefined;
+}
+
+async function syncAmcContractCompletedVisits(
+  manager: EntityManager,
+  organizationId: string,
+  amcContractId: string,
+  delta: 1 | -1,
+  now: number,
+): Promise<void> {
+  const contractRepo = manager.getRepository(CustomerAmcContract);
+  const contract = await contractRepo.findOne({
+    where: { organizationId, amcContractId },
+    lock: { mode: 'pessimistic_write' },
+  });
+  if (contract) {
+    contract.completedVisits = Math.max(0, (contract.completedVisits || 0) + delta);
+    contract.updatedDate = now;
+    await contractRepo.save(contract);
+  }
 }
 
 async function allocateEventCode(
@@ -418,18 +440,13 @@ export class CalendarService {
 
         const isNowCompleted = saved.status === 'Completed';
         if (wasCompleted !== isNowCompleted) {
-          const contractRepo = manager.getRepository(CustomerAmcContract);
-          const contract = await contractRepo.findOne({
-            where: { organizationId, amcContractId: saved.amcContractId },
-            lock: { mode: 'pessimistic_write' },
-          });
-          if (contract) {
-            contract.completedVisits = isNowCompleted
-              ? (contract.completedVisits || 0) + 1
-              : Math.max(0, (contract.completedVisits || 0) - 1);
-            contract.updatedDate = now;
-            await contractRepo.save(contract);
-          }
+          await syncAmcContractCompletedVisits(
+            manager,
+            organizationId,
+            saved.amcContractId,
+            isNowCompleted ? 1 : -1,
+            now,
+          );
         }
 
         return toAmcVisitDto(saved);
@@ -498,16 +515,29 @@ export class CalendarService {
       }
 
       if (sourceType === 'amc_visit') {
-        const res = await manager.getRepository(AmcServiceVisit).update(
-          { organizationId, amcServiceVisitId: id, isDeleted: false },
-          {
-            status: 'Cancelled',
-            cancellationReason: 'Cancelled from Calendar',
-            updatedBy: userId,
-            updatedDate: now,
-          },
-        );
-        if (!res.affected) throw new Error('AMC visit not found');
+        const visitRepo = manager.getRepository(AmcServiceVisit);
+        const existing = await visitRepo.findOne({
+          where: { organizationId, amcServiceVisitId: id, isDeleted: false },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!existing) throw new Error('AMC visit not found');
+
+        const wasCompleted = existing.status === 'Completed';
+        existing.status = 'Cancelled';
+        existing.cancellationReason = 'Cancelled from Calendar';
+        existing.updatedBy = userId;
+        existing.updatedDate = now;
+        await visitRepo.save(existing);
+
+        if (wasCompleted) {
+          await syncAmcContractCompletedVisits(
+            manager,
+            organizationId,
+            existing.amcContractId,
+            -1,
+            now,
+          );
+        }
         return;
       }
 

@@ -446,6 +446,27 @@ describe('Calendar Module - Live PostgreSQL Integration Tests', () => {
         data: Array<{ sourceId: string }>;
       };
       assert.ok(!listAfterDelJson.data.some((e) => e.sourceId === customEventId));
+
+      // 8. Reversed date range (fromDate > toDate) must fail with 400
+      const reversedRangeRes = await fetch(
+        `${baseUrl}/api/calendar/events?fromDate=2026-12-10&toDate=2026-12-01`,
+      );
+      assert.equal(reversedRangeRes.status, 400);
+
+      // 9. Deleting/cancelling a Completed AMC visit must decrement CustomerAmcContract.completedVisits
+      const delVisitRes = await fetch(
+        `${baseUrl}/api/calendar/events/amc_visit/${visit.amcServiceVisitId}`,
+        { method: 'DELETE' },
+      );
+      assert.equal(delVisitRes.status, 200);
+      const cancelledVisit = await visitRepo.findOneByOrFail({
+        amcServiceVisitId: visit.amcServiceVisitId,
+      });
+      assert.equal(cancelledVisit.status, 'Cancelled');
+      const contractAfterVisitDelete = await dbConfig
+        .getRepository(CustomerAmcContract)
+        .findOneByOrFail({ amcContractId });
+      assert.equal(contractAfterVisitDelete.completedVisits, 0);
     } finally {
       server.close();
     }

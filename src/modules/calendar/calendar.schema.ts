@@ -19,18 +19,23 @@ export const CalendarEventStatusSchema = z.enum([
   'Cancelled',
 ]);
 
-export const ListCalendarEventsQuerySchema = z.object({
-  fromDate: z
-    .string()
-    .trim()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'fromDate must be YYYY-MM-DD')
-    .optional(),
-  toDate: z
-    .string()
-    .trim()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, 'toDate must be YYYY-MM-DD')
-    .optional(),
-});
+export const ListCalendarEventsQuerySchema = z
+  .object({
+    fromDate: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'fromDate must be YYYY-MM-DD')
+      .optional(),
+    toDate: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'toDate must be YYYY-MM-DD')
+      .optional(),
+  })
+  .refine((q) => !q.fromDate || !q.toDate || q.fromDate <= q.toDate, {
+    message: 'fromDate must be less than or equal to toDate',
+    path: ['fromDate'],
+  });
 
 export const CreateCalendarEventSchema = z.object({
   title: z.string().trim().min(1, 'Event title is required').max(255),
