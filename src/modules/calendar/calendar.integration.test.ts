@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import express from 'express';
 import { dbConfig, initializeDatabase } from '../../config/db';
+import { AmcPlan } from '../../models/entities/amc-plan';
 import { AmcServiceVisit } from '../../models/entities/amc-service-visit';
 import { CalendarEvent } from '../../models/entities/calendar-event';
 import { Complaint } from '../../models/entities/complaint';
 import { Customer } from '../../models/entities/customer';
+import { CustomerAmcContract } from '../../models/entities/customer-amc-contract';
+import { CustomerProduct } from '../../models/entities/customer-product';
 import { CustomerServiceRequest } from '../../models/entities/customer-service-request';
 import { Organization } from '../../models/entities/organization';
 import { unixSeconds } from '../../utils/unix-time';
@@ -14,10 +17,10 @@ import calendarRouter from './calendar.router';
 
 describe('Calendar Module - Live PostgreSQL Integration Tests', () => {
   const orgId = '99990000-2222-4222-8222-222200009999';
-  const dummyUuid1 = '99990000-2222-4222-8222-222200000001';
-  const dummyUuid2 = '99990000-2222-4222-8222-222200000002';
   let isDbConnected = false;
   let customerId = '';
+  let customerProductId = '';
+  let amcContractId = '';
 
   async function cleanup() {
     if (!isDbConnected) return;
@@ -25,6 +28,9 @@ describe('Calendar Module - Live PostgreSQL Integration Tests', () => {
     await dbConfig.getRepository(CustomerServiceRequest).delete({ organizationId: orgId });
     await dbConfig.getRepository(AmcServiceVisit).delete({ organizationId: orgId });
     await dbConfig.getRepository(Complaint).delete({ organizationId: orgId });
+    await dbConfig.getRepository(CustomerAmcContract).delete({ organizationId: orgId });
+    await dbConfig.getRepository(AmcPlan).delete({ organizationId: orgId });
+    await dbConfig.getRepository(CustomerProduct).delete({ organizationId: orgId });
     await dbConfig.getRepository(Customer).delete({ organizationId: orgId });
   }
 
@@ -67,6 +73,64 @@ describe('Calendar Module - Live PostgreSQL Integration Tests', () => {
       }),
     );
     customerId = customer.customerId;
+
+    const cpRepo = dbConfig.getRepository(CustomerProduct);
+    const customerProduct = await cpRepo.save(
+      cpRepo.create({
+        organizationId: orgId,
+        customerId,
+        productType: 'existing',
+        productName: 'Calendar Test RO',
+        quantity: 1,
+        price: 12000,
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      }),
+    );
+    customerProductId = customerProduct.customerProductId;
+
+    const planRepo = dbConfig.getRepository(AmcPlan);
+    const amcPlan = await planRepo.save(
+      planRepo.create({
+        organizationId: orgId,
+        code: `AMC-CAL-PLAN-${Date.now()}`,
+        name: `Calendar Test AMC Plan ${Date.now()}`,
+        visits: 4,
+        price: 2000,
+        validityMonths: 12,
+        includeUnderWarranty: true,
+        isActive: true,
+        createdDate: now,
+        updatedDate: now,
+      }),
+    );
+
+    const contractRepo = dbConfig.getRepository(CustomerAmcContract);
+    const contract = await contractRepo.save(
+      contractRepo.create({
+        organizationId: orgId,
+        contractNumber: `AMC-CAL-${Date.now()}`,
+        customerId,
+        customerProductId,
+        amcPlanId: amcPlan.amcPlanId,
+        startDate: '2026-01-01',
+        endDate: '2026-12-31',
+        basePrice: 2000,
+        taxAmount: 0,
+        discountAmount: 0,
+        grandTotal: 2000,
+        amountPaid: 2000,
+        balanceDue: 0,
+        totalVisits: 4,
+        completedVisits: 0,
+        status: 'Active',
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+      }),
+    );
+    amcContractId = contract.amcContractId;
   });
 
   after(async () => {
@@ -155,9 +219,9 @@ describe('Calendar Module - Live PostgreSQL Integration Tests', () => {
       const visit = await visitRepo.save(
         visitRepo.create({
           organizationId: orgId,
-          amcContractId: dummyUuid1,
+          amcContractId,
           customerId,
-          customerProductId: dummyUuid2,
+          customerProductId,
           visitNumber: `VIS-CAL-${Date.now()}`,
           sequenceNumber: 1,
           serviceType: 'AMC Routine Service',
@@ -316,6 +380,36 @@ describe('Calendar Module - Live PostgreSQL Integration Tests', () => {
       });
       assert.equal(updatedVisit.scheduledDate, '2026-12-06');
       assert.equal(updatedVisit.status, 'Completed');
+      const updatedContract = await dbConfig
+        .getRepository(CustomerAmcContract)
+        .findOneByOrFail({ amcContractId });
+      assert.equal(updatedContract.completedVisits, 1);
+
+      // Repeated Completed transition must be idempotent (never double-increment completedVisits)
+      const repeatVisitRes = await fetch(
+        `${baseUrl}/api/calendar/events/amc_visit/${visit.amcServiceVisitId}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: 'Completed' }),
+        },
+      );
+      assert.equal(repeatVisitRes.status, 200);
+      const contractAfterRepeat = await dbConfig
+        .getRepository(CustomerAmcContract)
+        .findOneByOrFail({ amcContractId });
+      assert.equal(contractAfterRepeat.completedVisits, 1);
+
+      // Invalid status for sourceType must fail with 400
+      const invalidStatusRes = await fetch(
+        `${baseUrl}/api/calendar/events/service_request/${sr.serviceRequestId}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: 'Resolved' }),
+        },
+      );
+      assert.equal(invalidStatusRes.status, 400);
 
       // 6. Reschedule + Resolve complaint
       const patchCompRes = await fetch(

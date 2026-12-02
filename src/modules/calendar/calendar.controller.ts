@@ -75,6 +75,13 @@ export class CalendarController {
     return { success: true, data };
   }
 
+  /**
+   * Source-dependent delete/cancel behavior:
+   * - `calendar_event`: soft-deleted (`is_deleted = TRUE`)
+   * - `service_request`: status set to `Cancelled`
+   * - `amc_visit`: status set to `Cancelled`
+   * - `complaint`: status set to `Cancelled`
+   */
   @Delete('events/{sourceType}/{id}')
   public async deleteEvent(
     @Request() req: express.Request,

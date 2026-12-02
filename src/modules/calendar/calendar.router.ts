@@ -104,6 +104,11 @@ router.patch('/events/:sourceType/:id', async (req: Request, res: Response) => {
   }
 });
 
+/**
+ * DELETE /api/calendar/events/:sourceType/:id
+ * - calendar_event -> soft-deletes row (`is_deleted = TRUE`)
+ * - service_request | amc_visit | complaint -> sets status to `Cancelled`
+ */
 router.delete('/events/:sourceType/:id', async (req: Request, res: Response) => {
   try {
     const orgId = requireOrgId(res, req);

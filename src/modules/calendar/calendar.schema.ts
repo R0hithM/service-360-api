@@ -63,6 +63,13 @@ export type CalendarEventSourceType =
   | 'service_request'
   | 'amc_visit'
   | 'complaint';
+export const VALID_STATUSES_BY_SOURCE: Record<CalendarEventSourceType, ReadonlySet<string>> = {
+  calendar_event: new Set(['Pending', 'Scheduled', 'In Progress', 'Completed', 'Cancelled']),
+  service_request: new Set(['Scheduled', 'Assigned', 'In Progress', 'Completed', 'Cancelled']),
+  amc_visit: new Set(['Upcoming', 'Assigned', 'In Progress', 'Completed', 'Cancelled']),
+  complaint: new Set(['Open', 'Assigned', 'In Progress', 'Resolved', 'Cancelled']),
+};
+
 export type ListCalendarEventsQuery = z.infer<typeof ListCalendarEventsQuerySchema>;
 export type CreateCalendarEventInput = z.infer<typeof CreateCalendarEventSchema>;
 export type UpdateCalendarEventInput = z.infer<typeof UpdateCalendarEventSchema>;

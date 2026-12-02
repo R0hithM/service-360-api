@@ -10,12 +10,13 @@ import {
 } from '../../models/entities/customer-service-request';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { unixSeconds } from '../../utils/unix-time';
-import type {
-  CalendarEventDto,
-  CalendarEventSourceType,
-  CreateCalendarEventInput,
-  ListCalendarEventsQuery,
-  UpdateCalendarEventInput,
+import {
+  VALID_STATUSES_BY_SOURCE,
+  type CalendarEventDto,
+  type CalendarEventSourceType,
+  type CreateCalendarEventInput,
+  type ListCalendarEventsQuery,
+  type UpdateCalendarEventInput,
 } from './calendar.schema';
 
 function resolveCategoryTone(category: string, status?: string): string {
@@ -306,6 +307,10 @@ export class CalendarService {
     id: string,
     input: UpdateCalendarEventInput,
   ): Promise<CalendarEventDto> {
+    if (input.status !== undefined && !VALID_STATUSES_BY_SOURCE[sourceType].has(input.status)) {
+      throw new Error(`Invalid status "${input.status}" for sourceType "${sourceType}"`);
+    }
+
     const now = unixSeconds();
 
     return dbConfig.transaction(async (manager) => {
@@ -313,6 +318,7 @@ export class CalendarService {
         const repo = manager.getRepository(CalendarEvent);
         const existing = await repo.findOne({
           where: { organizationId, calendarEventId: id, isDeleted: false },
+          lock: { mode: 'pessimistic_write' },
         });
         if (!existing) throw new Error('Calendar event not found');
 
@@ -350,6 +356,7 @@ export class CalendarService {
         const repo = manager.getRepository(CustomerServiceRequest);
         const existing = await repo.findOne({
           where: { organizationId, serviceRequestId: id, isDeleted: false },
+          lock: { mode: 'pessimistic_write' },
         });
         if (!existing) throw new Error('Service request not found');
 
@@ -359,16 +366,7 @@ export class CalendarService {
         if (input.techId !== undefined) existing.technicianId = input.techId ?? null;
         if (input.category !== undefined) existing.serviceCategory = input.category;
         if (input.status !== undefined) {
-          const validSrStatuses: ReadonlySet<string> = new Set([
-            'Scheduled',
-            'Assigned',
-            'In Progress',
-            'Completed',
-            'Cancelled',
-          ]);
-          if (validSrStatuses.has(input.status)) {
-            existing.status = input.status as ServiceRequestStatus;
-          }
+          existing.status = input.status as ServiceRequestStatus;
           if (input.status === 'Completed') {
             existing.completedDate = new Date(now * 1000).toISOString().slice(0, 10);
           }
@@ -392,6 +390,7 @@ export class CalendarService {
         const repo = manager.getRepository(AmcServiceVisit);
         const existing = await repo.findOne({
           where: { organizationId, amcServiceVisitId: id, isDeleted: false },
+          lock: { mode: 'pessimistic_write' },
         });
         if (!existing) throw new Error('AMC visit not found');
 
@@ -400,21 +399,8 @@ export class CalendarService {
         if (input.tech !== undefined) existing.technicianName = input.tech;
         if (input.techId !== undefined) existing.technicianId = input.techId ?? null;
         if (input.status !== undefined) {
-          const mappedStatus =
-            input.status === 'Scheduled' || input.status === 'Pending'
-              ? 'Assigned'
-              : input.status;
-          const validAmcStatuses: ReadonlySet<string> = new Set([
-            'Upcoming',
-            'Assigned',
-            'In Progress',
-            'Completed',
-            'Cancelled',
-          ]);
-          if (validAmcStatuses.has(mappedStatus)) {
-            existing.status = mappedStatus as AmcVisitStatus;
-          }
-          if (mappedStatus === 'Completed') {
+          existing.status = input.status as AmcVisitStatus;
+          if (input.status === 'Completed') {
             existing.completedDate = new Date(now * 1000).toISOString().slice(0, 10);
             existing.completedBy = existing.technicianName || 'Office Admin';
           }
@@ -435,6 +421,7 @@ export class CalendarService {
           const contractRepo = manager.getRepository(CustomerAmcContract);
           const contract = await contractRepo.findOne({
             where: { organizationId, amcContractId: saved.amcContractId },
+            lock: { mode: 'pessimistic_write' },
           });
           if (contract) {
             contract.completedVisits = isNowCompleted
@@ -451,6 +438,7 @@ export class CalendarService {
       const compRepo = manager.getRepository(Complaint);
       const existingComp = await compRepo.findOne({
         where: { organizationId, complaintId: id, isDeleted: false },
+        lock: { mode: 'pessimistic_write' },
       });
       if (!existingComp) throw new Error('Complaint not found');
 
@@ -460,32 +448,15 @@ export class CalendarService {
       if (input.techId !== undefined) existingComp.assignedAgentId = input.techId ?? null;
       if (input.remarks !== undefined) existingComp.remarks = input.remarks ?? '';
       if (input.status !== undefined) {
-        const mappedCompStatus =
-          input.status === 'Completed'
-            ? 'Resolved'
-            : input.status === 'Scheduled'
-              ? 'Assigned'
-              : input.status === 'Pending'
-                ? 'Open'
-                : input.status;
-        const validCompStatuses: ReadonlySet<string> = new Set([
-          'Open',
-          'Assigned',
-          'In Progress',
-          'Resolved',
-          'Cancelled',
-        ]);
-        if (validCompStatuses.has(mappedCompStatus)) {
-          existingComp.status = mappedCompStatus as ComplaintStatus;
-          existingComp.history = [
-            ...(existingComp.history || []),
-            {
-              status: mappedCompStatus as ComplaintStatus,
-              note: input.rescheduleReason || input.remarks || 'Updated from Calendar',
-              date: new Date(now * 1000).toISOString().slice(0, 10),
-            },
-          ];
-        }
+        existingComp.status = input.status as ComplaintStatus;
+        existingComp.history = [
+          ...(existingComp.history || []),
+          {
+            status: input.status as ComplaintStatus,
+            note: input.rescheduleReason || input.remarks || 'Updated from Calendar',
+            date: new Date(now * 1000).toISOString().slice(0, 10),
+          },
+        ];
       }
       existingComp.updatedBy = userId;
       existingComp.updatedDate = now;
