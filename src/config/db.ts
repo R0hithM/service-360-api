@@ -14,6 +14,7 @@ import { PaymentTransaction } from '../models/entities/payment-transaction';
 import { PaymentAllocation } from '../models/entities/payment-allocation';
 import { Lead } from '../models/entities/lead';
 import { FollowUp } from '../models/entities/follow-up';
+import { CalendarEvent } from '../models/entities/calendar-event';
 import { LeadFollowup } from '../models/entities/lead-followup';
 import { LeadLog } from '../models/entities/lead-log';
 import { LeadProduct } from '../models/entities/lead-product';
@@ -144,6 +145,7 @@ export const dbConfig = new DataSource({
     MasterAuditLog,
     Lead,
     FollowUp,
+    CalendarEvent,
     LeadProduct,
     LeadFollowup,
     LeadLog,
@@ -769,6 +771,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'document_snapshots.sql',
     'document_pdf_cache.sql',
     'document_share_tokens.sql',
+    'calendar_events.sql',
   ]) {
     try {
       const candidates = [
