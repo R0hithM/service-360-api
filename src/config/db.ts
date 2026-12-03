@@ -15,6 +15,9 @@ import { PaymentAllocation } from '../models/entities/payment-allocation';
 import { Lead } from '../models/entities/lead';
 import { FollowUp } from '../models/entities/follow-up';
 import { CalendarEvent } from '../models/entities/calendar-event';
+import { Referral } from '../models/entities/referral';
+import { ReferralCommission } from '../models/entities/referral-commission';
+import { ReferralPayout } from '../models/entities/referral-payout';
 import { LeadFollowup } from '../models/entities/lead-followup';
 import { LeadLog } from '../models/entities/lead-log';
 import { LeadProduct } from '../models/entities/lead-product';
@@ -86,6 +89,7 @@ import { CustomerRefund } from '../models/entities/customer-refund';
 import { CustomerRefundAllocation } from '../models/entities/customer-refund-allocation';
 import { MediaAsset } from '../models/entities/media-asset';
 import { CreateStaffSparePartsTables1732274400000 } from '../migrations/1732274400000-CreateStaffSparePartsTables';
+import { AddEnterpriseReferralModule1733220000000 } from '../migrations/1733220000000-AddEnterpriseReferralModule';
 import { Supplier } from '../models/entities/supplier';
 import { Tax } from '../models/entities/tax';
 import { User } from '../models/entities/user';
@@ -146,6 +150,9 @@ export const dbConfig = new DataSource({
     Lead,
     FollowUp,
     CalendarEvent,
+    Referral,
+    ReferralCommission,
+    ReferralPayout,
     LeadProduct,
     LeadFollowup,
     LeadLog,
@@ -187,7 +194,10 @@ export const dbConfig = new DataSource({
     CustomerRefundAllocation,
     MediaAsset,
   ],
-  migrations: [CreateStaffSparePartsTables1732274400000],
+  migrations: [
+    CreateStaffSparePartsTables1732274400000,
+    AddEnterpriseReferralModule1733220000000,
+  ],
   logging: false,
 });
 
@@ -787,6 +797,9 @@ export async function initializeDatabase(): Promise<DataSource> {
       console.warn(`${schemaFile} schema bootstrap check:`, schemaErr);
     }
   }
+
+  // Run tracked TypeORM migrations (each migration executes atomically in its own transaction)
+  await dbConfig.runMigrations({ transaction: 'each' });
 
   return dbConfig;
 }

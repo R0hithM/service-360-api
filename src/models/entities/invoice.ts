@@ -78,6 +78,18 @@ export class Invoice {
   @Column({ type: 'text', nullable: true })
   notes!: string | null;
 
+  @Column({ type: 'varchar', length: 20, name: 'sales_source_type', nullable: true })
+  salesSourceType!: 'lead_source' | 'referral' | null;
+
+  @Column({ type: 'uuid', name: 'sales_lead_source_id', nullable: true })
+  salesLeadSourceId!: string | null;
+
+  @Column({ type: 'uuid', name: 'sales_referral_id', nullable: true })
+  salesReferralId!: string | null;
+
+  @Column({ type: 'varchar', length: 255, name: 'sales_source_name', nullable: true })
+  salesSourceName!: string | null;
+
   @Column({ type: 'boolean', name: 'is_deleted', default: false })
   isDeleted!: boolean;
 

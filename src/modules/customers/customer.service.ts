@@ -108,13 +108,39 @@ export class CustomerService {
     await this.requireCategory(scope, organizationId, input.customerCategoryId);
     await this.requireTag(scope, organizationId, input.customerTagId);
     await this.requireZone(scope, organizationId, input.zoneId, input.mainArea ?? null);
-    await this.requireSource(scope, organizationId, input.customerSourceId);
 
+    let sourceLead = null;
     if (input.sourceLeadId) {
-      const lead = await this.customerRepository.findSourceLead(organizationId, input.sourceLeadId);
-      if (!lead) {
+      sourceLead = await this.customerRepository.findSourceLead(organizationId, input.sourceLeadId);
+      if (!sourceLead) {
         throw new ApiError(scope, 'Source lead not found for this organization');
       }
+    }
+
+    const hasExplicitSource =
+      input.customerSourceType !== undefined ||
+      input.customerSourceId !== undefined ||
+      input.referralId !== undefined;
+
+    const effectiveSourceType: 'lead_source' | 'referral' = hasExplicitSource
+      ? (input.customerSourceType ?? (input.referralId ? 'referral' : 'lead_source'))
+      : (sourceLead?.sourceType ?? 'lead_source');
+
+    let effectiveCustomerSourceId: string | null = null;
+    let effectiveReferralId: string | null = null;
+
+    if (effectiveSourceType === 'referral') {
+      const targetReferralId = hasExplicitSource
+        ? (input.referralId ?? null)
+        : (sourceLead?.referralId ?? null);
+      await this.requireReferral(scope, organizationId, targetReferralId);
+      effectiveReferralId = targetReferralId;
+    } else {
+      const targetSourceId = hasExplicitSource
+        ? (input.customerSourceId ?? null)
+        : (sourceLead?.leadSourceId ?? null);
+      await this.requireSource(scope, organizationId, targetSourceId);
+      effectiveCustomerSourceId = targetSourceId;
     }
 
     const customer = await this.customerRepository.create(organizationId, userId, unixSeconds(), {
@@ -137,7 +163,9 @@ export class CustomerService {
       customerTagId: input.customerTagId ?? null,
       zoneId: input.zoneId ?? null,
       mainArea: input.mainArea ?? null,
-      customerSourceId: input.customerSourceId ?? null,
+      customerSourceId: effectiveCustomerSourceId,
+      customerSourceType: effectiveSourceType,
+      referralId: effectiveReferralId,
       houseNumber: input.houseNumber ?? null,
       buildingName: input.buildingName ?? null,
       landmark: input.landmark ?? null,
@@ -219,9 +247,33 @@ export class CustomerService {
       await this.requireTag(scope, organizationId, input.customerTagId);
       patch.customerTagId = input.customerTagId ?? null;
     }
-    if (input.customerSourceId !== undefined) {
-      await this.requireSource(scope, organizationId, input.customerSourceId);
-      patch.customerSourceId = input.customerSourceId ?? null;
+    if (
+      input.customerSourceType !== undefined ||
+      input.customerSourceId !== undefined ||
+      input.referralId !== undefined
+    ) {
+      const nextSourceType: 'lead_source' | 'referral' =
+        input.customerSourceType ??
+        (input.referralId
+          ? 'referral'
+          : input.customerSourceId
+            ? 'lead_source'
+            : (customer.customerSourceType ?? 'lead_source'));
+      if (nextSourceType === 'referral') {
+        const nextReferralId =
+          input.referralId !== undefined ? input.referralId : customer.referralId;
+        await this.requireReferral(scope, organizationId, nextReferralId);
+        patch.customerSourceType = 'referral';
+        patch.referralId = nextReferralId ?? null;
+        patch.customerSourceId = null;
+      } else {
+        const nextSourceId =
+          input.customerSourceId !== undefined ? input.customerSourceId : customer.customerSourceId;
+        await this.requireSource(scope, organizationId, nextSourceId);
+        patch.customerSourceType = 'lead_source';
+        patch.customerSourceId = nextSourceId ?? null;
+        patch.referralId = null;
+      }
     }
 
     // zone/main_area are validated together against the effective pair so a
@@ -357,6 +409,20 @@ export class CustomerService {
     }
   }
 
+  private async requireReferral(
+    scope: string,
+    organizationId: string,
+    referralId: string | null | undefined,
+  ): Promise<void> {
+    if (!referralId) {
+      return;
+    }
+    const referral = await this.customerRepository.findReferral(organizationId, referralId);
+    if (!referral || referral.status !== 'Active') {
+      throw new ApiError(scope, 'Active referral not found for this organization');
+    }
+  }
+
   // ------------------------------------------------------------------ mappers
 
   /**
@@ -390,11 +456,19 @@ export class CustomerService {
       gstin: customer.gstin,
       zone: customer.zone ? { id: customer.zone.locationId, name: customer.zone.name } : null,
       mainArea: customer.mainArea,
+      customerSourceType: customer.customerSourceType ?? 'lead_source',
       customerSource: customer.customerSource
         ? {
             id: customer.customerSource.leadSourceId,
             name: customer.customerSource.name,
             color: customer.customerSource.color,
+          }
+        : null,
+      referral: customer.referral
+        ? {
+            id: customer.referral.referralId,
+            code: customer.referral.code,
+            name: customer.referral.name,
           }
         : null,
       houseNumber: customer.houseNumber,

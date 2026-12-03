@@ -24,6 +24,7 @@ import {
   LeadListFilter,
   LeadListResult,
   LeadLogsResult,
+  LeadReferralRef,
   LeadSourceRef,
   LeadStatusRef,
   LeadStats,
@@ -52,10 +53,14 @@ export class LeadService {
   async list(filter: LeadListFilter): Promise<LeadListResult> {
     const { rows, total } = await this.leadRepository.list(filter);
 
-    const [sourcesById, statusesById, productsByLeadId] = await Promise.all([
+    const [sourcesById, referralsById, statusesById, productsByLeadId] = await Promise.all([
       this.leadRepository.findSourceRefs(
         filter.organizationId,
         rows.map((lead) => lead.leadSourceId),
+      ),
+      this.leadRepository.findReferralRefs(
+        filter.organizationId,
+        rows.map((lead) => lead.referralId),
       ),
       this.leadRepository.findStatusRefs(
         filter.organizationId,
@@ -70,7 +75,8 @@ export class LeadService {
     const data = rows.map((lead) =>
       this.toListDto(
         lead,
-        sourcesById.get(lead.leadSourceId) ?? null,
+        lead.leadSourceId ? (sourcesById.get(lead.leadSourceId) ?? null) : null,
+        lead.referralId ? (referralsById.get(lead.referralId) ?? null) : null,
         statusesById.get(lead.leadStatusId) ?? null,
         buildProductsSummary(productsByLeadId.get(lead.leadId) ?? []),
       ),
@@ -104,9 +110,29 @@ export class LeadService {
     organizationId: string,
     userId: string,
   ): Promise<LeadDetailDto> {
-    const source = await this.leadRepository.findSource(organizationId, input.leadSourceId);
-    if (!source || !source.isActive) {
-      throw new ApiError('Leads.create', 'Lead source not found for this organization');
+    const sourceType: 'lead_source' | 'referral' =
+      input.sourceType ?? (input.referralId ? 'referral' : 'lead_source');
+    let leadSourceId: string | null = null;
+    let referralId: string | null = null;
+
+    if (sourceType === 'referral') {
+      if (!input.referralId) {
+        throw new ApiError('Leads.create', 'Referral is required when sourceType is referral');
+      }
+      const referral = await this.leadRepository.findReferral(organizationId, input.referralId);
+      if (!referral || referral.status !== 'Active') {
+        throw new ApiError('Leads.create', 'Active referral not found for this organization');
+      }
+      referralId = referral.referralId;
+    } else {
+      if (!input.leadSourceId) {
+        throw new ApiError('Leads.create', 'Lead source is required');
+      }
+      const source = await this.leadRepository.findSource(organizationId, input.leadSourceId);
+      if (!source || !source.isActive) {
+        throw new ApiError('Leads.create', 'Lead source not found for this organization');
+      }
+      leadSourceId = source.leadSourceId;
     }
 
     let leadStatusId = input.leadStatusId;
@@ -167,7 +193,9 @@ export class LeadService {
       phone: input.phone,
       email: input.email ?? null,
       address: input.address,
-      leadSourceId: input.leadSourceId,
+      sourceType,
+      leadSourceId,
+      referralId,
       referrerName: input.referrerName ?? null,
       referrerPhone: input.referrerPhone ?? null,
       leadStatusId,
@@ -189,9 +217,10 @@ export class LeadService {
     }
 
     const followUps = await this.leadRepository.findFollowUps(organizationId, lead.leadId);
-    const [sourceMap, statusMap, productLines, logs, valueAdjustments, typeNames, resultNames] =
+    const [sourceMap, referralMap, statusMap, productLines, logs, valueAdjustments, typeNames, resultNames] =
       await Promise.all([
         this.leadRepository.findSourceRefs(organizationId, [lead.leadSourceId]),
+        this.leadRepository.findReferralRefs(organizationId, [lead.referralId]),
         this.leadRepository.findStatusRefs(organizationId, [lead.leadStatusId]),
         this.leadRepository.findProductLinesForLeads(organizationId, [lead.leadId]),
         this.leadRepository.findLogs(organizationId, lead.leadId),
@@ -216,7 +245,9 @@ export class LeadService {
       phone: lead.phone,
       email: lead.email,
       address: lead.address,
-      source: sourceMap.get(lead.leadSourceId) ?? null,
+      sourceType: lead.sourceType ?? 'lead_source',
+      source: lead.leadSourceId ? (sourceMap.get(lead.leadSourceId) ?? null) : null,
+      referral: lead.referralId ? (referralMap.get(lead.referralId) ?? null) : null,
       referrerName: lead.referrerName,
       referrerPhone: lead.referrerPhone,
       status: statusMap.get(lead.leadStatusId) ?? null,
@@ -325,12 +356,45 @@ export class LeadService {
       }
       track('priorityId', input.priorityId ?? null, lead.priorityId);
     }
-    if (input.leadSourceId !== undefined) {
-      const source = await this.leadRepository.findSource(organizationId, input.leadSourceId);
-      if (!source || !source.isActive) {
-        throw new ApiError('Leads.update', 'Lead source not found for this organization');
+    if (
+      input.sourceType !== undefined ||
+      input.leadSourceId !== undefined ||
+      input.referralId !== undefined
+    ) {
+      const nextSourceType: 'lead_source' | 'referral' =
+        input.sourceType ??
+        (input.referralId ? 'referral' : input.leadSourceId ? 'lead_source' : lead.sourceType);
+      if (nextSourceType === 'referral') {
+        const nextReferralId =
+          input.referralId !== undefined ? input.referralId : lead.referralId;
+        if (!nextReferralId) {
+          throw new ApiError('Leads.update', 'Referral is required when sourceType is referral');
+        }
+        const referral = await this.leadRepository.findReferral(organizationId, nextReferralId);
+        if (!referral || referral.status !== 'Active') {
+          throw new ApiError('Leads.update', 'Active referral not found for this organization');
+        }
+        track('sourceType', 'referral', lead.sourceType);
+        track('referralId', referral.referralId, lead.referralId);
+        if (lead.leadSourceId !== null) {
+          track('leadSourceId', null, lead.leadSourceId);
+        }
+      } else {
+        const nextLeadSourceId =
+          input.leadSourceId !== undefined ? input.leadSourceId : lead.leadSourceId;
+        if (!nextLeadSourceId) {
+          throw new ApiError('Leads.update', 'Lead source is required');
+        }
+        const source = await this.leadRepository.findSource(organizationId, nextLeadSourceId);
+        if (!source || !source.isActive) {
+          throw new ApiError('Leads.update', 'Lead source not found for this organization');
+        }
+        track('sourceType', 'lead_source', lead.sourceType);
+        track('leadSourceId', source.leadSourceId, lead.leadSourceId);
+        if (lead.referralId !== null) {
+          track('referralId', null, lead.referralId);
+        }
       }
-      track('leadSourceId', input.leadSourceId, lead.leadSourceId);
     }
 
     let valueAdjustment: ValueAdjustmentRow | null = null;
@@ -938,6 +1002,7 @@ export class LeadService {
   private toListDto(
     lead: Lead,
     source: LeadSourceRef | null,
+    referral: LeadReferralRef | null,
     status: LeadStatusRef | null,
     productsSummary: string,
   ): LeadListDto {
@@ -947,7 +1012,9 @@ export class LeadService {
       customerName: lead.customerName,
       phone: lead.phone,
       address: lead.address,
+      sourceType: lead.sourceType ?? 'lead_source',
       source,
+      referral,
       productsSummary,
       estimatedValue: lead.estimatedValue,
       catalogMrp: lead.catalogMrp,

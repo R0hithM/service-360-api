@@ -6,7 +6,20 @@ import { InvoicePayment } from '../../models/entities/invoice-payment';
 import { DuePayment } from '../../models/entities/due-payment';
 import { Customer } from '../../models/entities/customer';
 import { ExchangeTransaction } from '../../models/entities/exchange-transaction';
+import { LeadSource } from '../../models/entities/lead-source';
+import { Product } from '../../models/entities/product';
+import { Referral } from '../../models/entities/referral';
+import { ReferralCommission } from '../../models/entities/referral-commission';
+import { SalesOrderItem } from '../../models/entities/sales-order-item';
 import { fromPaise, toPaise } from '../../utils/currency';
+import { computeProductCommissionPaise } from '../referrals/referrals.service';
+
+class InvoiceValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvoiceValidationError';
+  }
+}
 
 const router = Router();
 
@@ -64,6 +77,10 @@ router.get('/', async (req: Request, res: Response) => {
     const invoices = await qb.getMany();
     res.json({ success: true, data: invoices.map((i) => ({ ...i, id: i.invoiceId })), total: invoices.length });
   } catch (err: unknown) {
+    if (err instanceof InvoiceValidationError) {
+      res.status(400).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -85,6 +102,10 @@ router.get('/due-payments', async (req: Request, res: Response) => {
 
     res.json({ success: true, data: dueInvoices.map((i) => ({ ...i, id: i.invoiceId })), total: dueInvoices.length });
   } catch (err: unknown) {
+    if (err instanceof InvoiceValidationError) {
+      res.status(400).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -130,6 +151,10 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
       }))
     );
   } catch (err: unknown) {
+    if (err instanceof InvoiceValidationError) {
+      res.status(400).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -187,6 +212,10 @@ router.get('/:id', async (req: Request, res: Response) => {
       },
     });
   } catch (err: unknown) {
+    if (err instanceof InvoiceValidationError) {
+      res.status(400).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -227,6 +256,11 @@ router.post('/', async (req: Request, res: Response) => {
       notes,
       paymentMode = 'Cash',
       initialPayment,
+      salesSourceType,
+      salesLeadSourceId,
+      salesReferralId,
+      salesSourceName,
+      commissionItems,
     } = req.body;
 
     const resolved = rawCustId ? await resolveCustomerUuid(rawCustId) : { customerId: '' };
@@ -236,43 +270,6 @@ router.post('/', async (req: Request, res: Response) => {
 
     const effectiveExchangeAmount =
       Number(exchangeAmount) || (exchangeDetails?.offerPrice ? Number(exchangeDetails.offerPrice) : 0);
-
-    // Backend Idempotency: return existing invoice if invoiceNumber already exists in org
-    if (invoiceNumber) {
-      const existingInv = await invoiceRepo.findOne({
-        where: { organizationId: effOrgId, invoiceNumber, isDeleted: false },
-      });
-      if (existingInv) {
-        let existingEx = null;
-        try {
-          const exRepo = dbConfig.getRepository(ExchangeTransaction);
-          const foundEx = await exRepo.findOne({
-            where: { invoiceId: existingInv.invoiceId, isDeleted: false },
-          });
-          if (foundEx) {
-            existingEx = {
-              id: foundEx.exchangeTransactionId,
-              exchangeProductName: foundEx.exchangeProductName,
-              offerPrice: Number(foundEx.offerPrice || 0),
-              exchangeImageUrl: foundEx.exchangeImageUrl,
-              status: foundEx.status,
-            };
-          }
-        } catch {}
-
-        res.json({
-          success: true,
-          data: {
-            ...existingInv,
-            id: existingInv.invoiceId,
-            exchangeAmount: Number(existingInv.exchangeAmount || 0),
-            exchangeDetails: existingEx,
-          },
-          isDuplicate: true,
-        });
-        return;
-      }
-    }
 
     const effectivePaid = Number(amountPaid ?? paidAmount) || (initialPayment ? Number(initialPayment) : 0);
     const effectiveTotal = Number(grandTotal ?? totalAmount) || 0;
@@ -286,35 +283,294 @@ router.post('/', async (req: Request, res: Response) => {
     }
 
     const nowEpoch = Math.floor(Date.now() / 1000);
-    const newInvoice = invoiceRepo.create({
-      organizationId: effOrgId,
-      invoiceNumber: invoiceNumber || `INV-${Math.floor(10000 + Math.random() * 90000)}`,
-      customerId: effCustId,
-      customerName: effectiveCustomerName,
-      customerPhone: customerPhone || null,
-      customerEmail: customerEmail || null,
-      customerAddress: customerAddress || null,
-      invoiceCategory: invoiceCategory || 'General',
-      sourceType: sourceType || 'sales_order',
-      sourceId: isUuid(sourceId) ? sourceId : null,
-      invoiceDate: nowEpoch,
-      dueDate: dueDate ? (typeof dueDate === 'number' ? dueDate : Math.floor(new Date(dueDate).getTime() / 1000)) : null,
-      subtotal: Number(subtotal) || effectiveTotal,
-      taxAmount: Number(taxAmount) || 0,
-      discountAmount: Number(discountAmount) || 0,
-      exchangeAmount: effectiveExchangeAmount,
-      grandTotal: effectiveTotal,
-      amountPaid: effectivePaid,
-      balanceDue,
-      status,
-      notes: notes || null,
-      createdDate: nowEpoch,
-      updatedDate: nowEpoch,
-      createdBy: isUuid(userId) ? userId : null,
-      updatedBy: isUuid(userId) ? userId : null,
-    });
 
-    const savedInvoice = await invoiceRepo.save(newInvoice);
+    const effSalesSourceType: 'lead_source' | 'referral' =
+      salesSourceType === 'referral' || (isUuid(salesReferralId) && salesSourceType !== 'lead_source')
+        ? 'referral'
+        : 'lead_source';
+    const effSalesLeadSourceId: string | null =
+      effSalesSourceType === 'lead_source' && isUuid(salesLeadSourceId) ? salesLeadSourceId : null;
+    const effSalesReferralId: string | null =
+      effSalesSourceType === 'referral' && isUuid(salesReferralId) ? salesReferralId : null;
+
+    let resolvedSalesSourceName: string | null =
+      salesSourceName && String(salesSourceName).trim() ? String(salesSourceName).trim() : null;
+
+    const buildDuplicateResponse = async (existingInv: Invoice) => {
+      let existingEx = null;
+      try {
+        const exRepo = dbConfig.getRepository(ExchangeTransaction);
+        const foundEx = await exRepo.findOne({
+          where: { invoiceId: existingInv.invoiceId, isDeleted: false },
+        });
+        if (foundEx) {
+          existingEx = {
+            id: foundEx.exchangeTransactionId,
+            exchangeProductName: foundEx.exchangeProductName,
+            offerPrice: Number(foundEx.offerPrice || 0),
+            exchangeImageUrl: foundEx.exchangeImageUrl,
+            status: foundEx.status,
+          };
+        }
+      } catch {}
+
+      res.json({
+        success: true,
+        data: {
+          ...existingInv,
+          id: existingInv.invoiceId,
+          exchangeAmount: Number(existingInv.exchangeAmount || 0),
+          exchangeDetails: existingEx,
+        },
+        isDuplicate: true,
+      });
+    };
+
+    let txResult: { invoice: Invoice; isDuplicate: boolean };
+    try {
+      txResult = await dbConfig.transaction(async (manager) => {
+        const txInvoiceRepo = manager.getRepository(Invoice);
+
+        // Transactional idempotency check: return existing invoice if invoiceNumber already exists in org
+        if (invoiceNumber) {
+          const existingInv = await txInvoiceRepo.findOne({
+            where: { organizationId: effOrgId, invoiceNumber, isDeleted: false },
+          });
+          if (existingInv) {
+            return { invoice: existingInv, isDuplicate: true };
+          }
+        }
+
+        if (effSalesSourceType === 'referral' && effSalesReferralId) {
+          const refRow = await manager.getRepository(Referral).findOne({
+            where: { organizationId: effOrgId, referralId: effSalesReferralId, isDeleted: false },
+          });
+          if (!refRow || refRow.status !== 'Active') {
+            throw new InvoiceValidationError('Active referral not found for this organization');
+          }
+          if (!resolvedSalesSourceName) {
+            resolvedSalesSourceName = refRow.name;
+          }
+        } else if (effSalesLeadSourceId && !resolvedSalesSourceName) {
+          const lsRow = await manager.getRepository(LeadSource).findOne({
+            where: { organizationId: effOrgId, leadSourceId: effSalesLeadSourceId },
+          });
+          if (lsRow) {
+            resolvedSalesSourceName = lsRow.name;
+          }
+        }
+
+        const newInvoice = txInvoiceRepo.create({
+        organizationId: effOrgId,
+        invoiceNumber: invoiceNumber || `INV-${Math.floor(10000 + Math.random() * 90000)}`,
+        customerId: effCustId,
+        customerName: effectiveCustomerName,
+        customerPhone: customerPhone || null,
+        customerEmail: customerEmail || null,
+        customerAddress: customerAddress || null,
+        invoiceCategory: invoiceCategory || 'General',
+        sourceType: sourceType || 'sales_order',
+        sourceId: isUuid(sourceId) ? sourceId : null,
+        salesSourceType: effSalesSourceType,
+        salesLeadSourceId: effSalesLeadSourceId,
+        salesReferralId: effSalesReferralId,
+        salesSourceName: resolvedSalesSourceName,
+        invoiceDate: nowEpoch,
+        dueDate: dueDate ? (typeof dueDate === 'number' ? dueDate : Math.floor(new Date(dueDate).getTime() / 1000)) : null,
+        subtotal: Number(subtotal) || effectiveTotal,
+        taxAmount: Number(taxAmount) || 0,
+        discountAmount: Number(discountAmount) || 0,
+        exchangeAmount: effectiveExchangeAmount,
+        grandTotal: effectiveTotal,
+        amountPaid: effectivePaid,
+        balanceDue,
+        status,
+        notes: notes || null,
+        createdDate: nowEpoch,
+        updatedDate: nowEpoch,
+        createdBy: isUuid(userId) ? userId : null,
+        updatedBy: isUuid(userId) ? userId : null,
+      });
+
+      const persistedInvoice = await txInvoiceRepo.save(newInvoice);
+
+      if (
+        effSalesSourceType === 'referral' &&
+        effSalesReferralId &&
+        Array.isArray(commissionItems) &&
+        commissionItems.length > 0
+      ) {
+        const productIds = [
+          ...new Set(
+            commissionItems
+              .map((item: { productId?: string | null }) => item?.productId)
+              .filter((pid: unknown): pid is string => typeof pid === 'string' && isUuid(pid)),
+          ),
+        ];
+
+        const products =
+          productIds.length > 0
+            ? await manager.getRepository(Product).find({
+                where: { organizationId: effOrgId, productId: In(productIds) },
+              })
+            : [];
+        const productsById = new Map(products.map((p) => [p.productId, p]));
+
+        // When linked to a sales order, verify commissioned product quantities against actual order lines
+        const orderProductQtyMap = new Map<string, number>();
+        if ((sourceType || 'sales_order') === 'sales_order' && isUuid(sourceId)) {
+          const orderItems = await manager.getRepository(SalesOrderItem).find({
+            where: { organizationId: effOrgId, salesOrderId: sourceId },
+          });
+          for (const oi of orderItems) {
+            if (oi.productId) {
+              orderProductQtyMap.set(
+                oi.productId,
+                (orderProductQtyMap.get(oi.productId) ?? 0) + Number(oi.quantity || 0),
+              );
+            }
+          }
+        }
+
+        const claimedQtyByProduct = new Map<string, number>();
+        let totalCommissionTaxablePaise = 0;
+        const maxInvoiceTaxablePaise = toPaise(
+          Math.max(Number(subtotal) || 0, effectiveTotal) + effectiveExchangeAmount,
+        );
+        const commRepo = manager.getRepository(ReferralCommission);
+        const saleDateStr = new Date(nowEpoch * 1000).toISOString().slice(0, 10);
+
+        for (let idx = 0; idx < commissionItems.length; idx++) {
+          const rawItem = commissionItems[idx] as {
+            productId?: string | null;
+            productName?: string | null;
+            sku?: string | null;
+            quantity?: number;
+            unitPrice?: number;
+            taxableAmount?: number;
+            gstAmount?: number;
+            totalAmount?: number;
+            customerProductId?: string | null;
+          };
+          if (!rawItem?.productId || !isUuid(rawItem.productId)) continue;
+
+          if (rawItem.quantity !== undefined && rawItem.quantity !== null) {
+            const parsedQty = Number(rawItem.quantity);
+            if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+              throw new InvoiceValidationError('Commission item quantity must be a positive number');
+            }
+          }
+          if (rawItem.unitPrice !== undefined && rawItem.unitPrice !== null) {
+            const parsedUnitPrice = Number(rawItem.unitPrice);
+            if (!Number.isFinite(parsedUnitPrice) || parsedUnitPrice < 0) {
+              throw new InvoiceValidationError('Commission item unitPrice cannot be negative');
+            }
+          }
+          if (rawItem.taxableAmount !== undefined && rawItem.taxableAmount !== null) {
+            const parsedTaxable = Number(rawItem.taxableAmount);
+            if (!Number.isFinite(parsedTaxable) || parsedTaxable < 0) {
+              throw new InvoiceValidationError('Commission item taxableAmount cannot be negative');
+            }
+          }
+
+          const product = productsById.get(rawItem.productId);
+          if (
+            !product ||
+            !product.referralCommissionEnabled ||
+            !product.referralRewardType ||
+            product.referralRewardValue === null ||
+            Number(product.referralRewardValue) <= 0
+          ) {
+            continue;
+          }
+
+          const qty = Math.max(1, Math.floor(Number(rawItem.quantity) || 1));
+          if (orderProductQtyMap.size > 0) {
+            const allowedQty = orderProductQtyMap.get(product.productId) ?? 0;
+            const nextClaimed = (claimedQtyByProduct.get(product.productId) ?? 0) + qty;
+            if (nextClaimed > allowedQty) {
+              throw new InvoiceValidationError(
+                `Commission quantity (${nextClaimed}) for ${product.name} exceeds sales order quantity (${allowedQty})`,
+              );
+            }
+            claimedQtyByProduct.set(product.productId, nextClaimed);
+          }
+
+          const unitSellingPrice = Math.max(0, Number(rawItem.unitPrice) || 0);
+          const taxableValue =
+            rawItem.taxableAmount !== undefined && rawItem.taxableAmount !== null
+              ? Math.max(0, Number(rawItem.taxableAmount) || 0)
+              : unitSellingPrice * qty;
+
+          totalCommissionTaxablePaise += toPaise(taxableValue);
+          if (maxInvoiceTaxablePaise > 0 && totalCommissionTaxablePaise > maxInvoiceTaxablePaise + 1) {
+            throw new InvoiceValidationError(
+              'Commission items taxable value exceeds the invoice total',
+            );
+          }
+
+          const commissionPaise = computeProductCommissionPaise(
+            taxableValue,
+            qty,
+            product.referralRewardType,
+            Number(product.referralRewardValue),
+          );
+          if (commissionPaise <= 0) continue;
+
+          await commRepo.save(
+            commRepo.create({
+              organizationId: effOrgId,
+              referralId: effSalesReferralId,
+              customerId: effCustId,
+              invoiceId: persistedInvoice.invoiceId,
+              invoiceNumber: persistedInvoice.invoiceNumber,
+              customerProductId:
+                rawItem.customerProductId && isUuid(rawItem.customerProductId)
+                  ? rawItem.customerProductId
+                  : null,
+              productId: product.productId,
+              productName: rawItem.productName?.trim() || product.name,
+              sku: rawItem.sku?.trim() || product.sku || null,
+              invoiceLineKey: `${product.productId}:${idx}`,
+              quantity: qty,
+              unitSellingPrice,
+              taxableValue,
+              commissionType: product.referralRewardType,
+              commissionRateOrAmount: Number(product.referralRewardValue),
+              commissionAmount: fromPaise(commissionPaise),
+              status: 'Pending',
+              saleDate: saleDateStr,
+              createdDate: nowEpoch,
+              updatedDate: nowEpoch,
+              createdBy: isUuid(userId) ? userId : null,
+              updatedBy: isUuid(userId) ? userId : null,
+            }),
+          );
+        }
+      }
+
+        return { invoice: persistedInvoice, isDuplicate: false };
+      });
+    } catch (txErr: unknown) {
+      const pgErr = txErr as { code?: string; driverError?: { code?: string } };
+      const errCode = pgErr?.code || pgErr?.driverError?.code;
+      if (errCode === '23505' && invoiceNumber) {
+        const existingInv = await invoiceRepo.findOne({
+          where: { organizationId: effOrgId, invoiceNumber, isDeleted: false },
+        });
+        if (existingInv) {
+          await buildDuplicateResponse(existingInv);
+          return;
+        }
+      }
+      throw txErr;
+    }
+
+    if (txResult.isDuplicate) {
+      await buildDuplicateResponse(txResult.invoice);
+      return;
+    }
+    const savedInvoice = txResult.invoice;
 
     // Save linked exchange transaction record if exchange details provided
     let savedExchangeRecord: ExchangeTransaction | null = null;
@@ -413,6 +669,10 @@ router.post('/', async (req: Request, res: Response) => {
       },
     });
   } catch (err: unknown) {
+    if (err instanceof InvoiceValidationError) {
+      res.status(400).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -553,6 +813,10 @@ router.post('/:id/payments', async (req: Request, res: Response) => {
       },
     });
   } catch (err: unknown) {
+    if (err instanceof InvoiceValidationError) {
+      res.status(400).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -652,6 +916,82 @@ router.patch('/:id/due-date', async (req: Request, res: Response) => {
       },
     });
   } catch (err: unknown) {
+    if (err instanceof InvoiceValidationError) {
+      res.status(400).json({ success: false, message: err.message });
+      return;
+    }
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, error: msg });
+  }
+});
+
+/**
+ * PATCH /api/invoices/:id/cancel
+ * Cancel an invoice and automatically reverse any pending/approved/paid referral commissions.
+ */
+router.patch('/:id/cancel', async (req: Request, res: Response) => {
+  try {
+    const orgId = getOrgId(res, req);
+    const userId = getUserId(res);
+    const { id } = req.params;
+    const { reason } = (req.body || {}) as { reason?: string | null };
+
+    if (!isUuid(id)) {
+      res.status(400).json({ success: false, message: 'Invalid invoice ID' });
+      return;
+    }
+
+    const result = await dbConfig.transaction(async (manager) => {
+      const txInvoiceRepo = manager.getRepository(Invoice);
+      const invoice = await txInvoiceRepo.findOne({
+        where: { invoiceId: id, organizationId: orgId, isDeleted: false },
+      });
+      if (!invoice) {
+        return null;
+      }
+
+      const nowEpoch = Math.floor(Date.now() / 1000);
+      invoice.status = 'Cancelled';
+      invoice.updatedDate = nowEpoch;
+      invoice.updatedBy = isUuid(userId) ? userId : invoice.updatedBy;
+      await txInvoiceRepo.save(invoice);
+
+      await manager
+        .getRepository(ReferralCommission)
+        .createQueryBuilder()
+        .update()
+        .set({
+          status: 'Reversed',
+          reversedAt: nowEpoch,
+          reversalReason: reason && String(reason).trim() ? String(reason).trim() : 'Invoice cancelled',
+          reversedBy: isUuid(userId) ? userId : null,
+          updatedDate: nowEpoch,
+          updatedBy: isUuid(userId) ? userId : null,
+        })
+        .where('organization_id = :orgId AND invoice_id = :invoiceId AND status != :reversed', {
+          orgId,
+          invoiceId: invoice.invoiceId,
+          reversed: 'Reversed',
+        })
+        .execute();
+
+      return invoice;
+    });
+
+    if (!result) {
+      res.status(404).json({ success: false, message: 'Invoice not found' });
+      return;
+    }
+
+    res.json({
+      success: true,
+      data: { ...result, id: result.invoiceId },
+    });
+  } catch (err: unknown) {
+    if (err instanceof InvoiceValidationError) {
+      res.status(400).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }

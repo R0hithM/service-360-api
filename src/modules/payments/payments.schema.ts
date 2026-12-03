@@ -66,7 +66,8 @@ export type OrgTransactionCategory =
   | 'Supplier Purchase'
   | 'Operating Expense'
   | 'Customer Refund'
-  | 'Sales Return Refund';
+  | 'Sales Return Refund'
+  | 'Referral Payout';
 
 export type OrgTransactionSourceModule =
   | 'payment_transaction'
@@ -76,7 +77,8 @@ export type OrgTransactionSourceModule =
   | 'expense'
   | 'customer_refund'
   | 'credit_note'
-  | 'sales_return';
+  | 'sales_return'
+  | 'referral_commission';
 
 export type NormalizedPaymentChannel = 'Cash' | 'UPI' | 'Card' | 'Bank Transfer' | 'Cheque' | 'Other';
 
@@ -85,13 +87,13 @@ export interface OrgUnifiedTransactionDto {
   code: string;
   direction: OrgTransactionDirection;
   category: OrgTransactionCategory;
-  moduleGroup: 'sales' | 'product' | 'service' | 'due' | 'expense' | 'purchase' | 'refund' | 'advance';
+  moduleGroup: 'sales' | 'product' | 'service' | 'due' | 'expense' | 'purchase' | 'refund' | 'advance' | 'referral';
   sourceModule: OrgTransactionSourceModule;
-  partyType: 'Customer' | 'Supplier' | 'Staff' | 'Expense';
+  partyType: 'Customer' | 'Supplier' | 'Staff' | 'Expense' | 'Referral';
   partyId: string | null;
   partyName: string;
   partyPhone: string | null;
-  documentType: 'invoice' | 'purchase_order' | 'expense' | 'credit_note' | 'refund' | 'sales_return' | 'receipt';
+  documentType: 'invoice' | 'purchase_order' | 'expense' | 'credit_note' | 'refund' | 'sales_return' | 'receipt' | 'referral_payout';
   documentId: string | null;
   documentNumber: string;
   receiptNumber: string | null;
@@ -140,6 +142,7 @@ export interface OrgPaymentsSummaryDto {
   productCollectedAmount: number;
   purchasePaidAmount: number;
   expensePaidAmount: number;
+  referralPayoutAmount: number;
   channels: OrgChannelSummaryDto[];
 }
 

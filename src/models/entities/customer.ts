@@ -1,6 +1,7 @@
 import { Column, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
 import { LeadSource } from './lead-source';
 import { Location } from './location';
+import { Referral } from './referral';
 import { CustomerCategory, CustomerTag, CustomerType } from './simple-masters';
 import { requiredNumericTransformer } from '../../utils/numeric';
 import { unixTimestampTransformer } from '../../utils/unix-time';
@@ -119,10 +120,20 @@ export class Customer {
   @Column({ type: 'uuid', name: 'customer_source_id', nullable: true })
   customerSourceId!: string | null;
 
+  @Column({ type: 'varchar', length: 20, name: 'customer_source_type', default: 'lead_source' })
+  customerSourceType!: 'lead_source' | 'referral';
+
+  @Column({ type: 'uuid', name: 'referral_id', nullable: true })
+  referralId!: string | null;
+
   /** lead_sources master row backing customer_source_id (reused as customer source). */
   @ManyToOne(() => LeadSource, { createForeignKeyConstraints: false })
   @JoinColumn({ name: 'customer_source_id' })
   customerSource?: LeadSource | null;
+
+  @ManyToOne(() => Referral, { createForeignKeyConstraints: false })
+  @JoinColumn({ name: 'referral_id' })
+  referral?: Referral | null;
 
   @Column({ type: 'text', name: 'house_number', nullable: true })
   houseNumber!: string | null;

@@ -43,6 +43,9 @@ CREATE TABLE IF NOT EXISTS customer_products (
     notes                        TEXT,
     image_url                    TEXT,
     is_deleted                   BOOLEAN NOT NULL DEFAULT FALSE,
+    source_type                  VARCHAR(20),
+    lead_source_id               UUID,
+    referral_id                  UUID,
     created_by                   UUID,
     updated_by                   UUID,
     created_date                 BIGINT NOT NULL,
@@ -82,3 +85,6 @@ ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS warranty_timeline VARCHAR
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS warranty_start_date VARCHAR(30);
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS warranty_end_date VARCHAR(30);
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS first_service_date VARCHAR(30);
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS source_type VARCHAR(20);
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS lead_source_id UUID;
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS referral_id UUID;

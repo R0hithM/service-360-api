@@ -5,6 +5,7 @@ import { Customer } from '../../models/entities/customer';
 import { Lead } from '../../models/entities/lead';
 import { LeadSource } from '../../models/entities/lead-source';
 import { Location } from '../../models/entities/location';
+import { Referral } from '../../models/entities/referral';
 import { CustomerCategory, CustomerTag, CustomerType } from '../../models/entities/simple-masters';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { CustomerListFilter, CustomerOptionOrderBy } from './customers.schema';
@@ -28,6 +29,7 @@ const CUSTOMER_RELATIONS: FindOptionsRelations<Customer> = {
   customerTag: true,
   zone: true,
   customerSource: true,
+  referral: true,
 };
 
 /** Entity property names accepted by find options order (no alias prefix). */
@@ -60,6 +62,8 @@ export interface CreateCustomerRow {
   zoneId: string | null;
   mainArea: string | null;
   customerSourceId: string | null;
+  customerSourceType: 'lead_source' | 'referral';
+  referralId: string | null;
   houseNumber: string | null;
   buildingName: string | null;
   landmark: string | null;
@@ -338,6 +342,12 @@ export class CustomerRepository {
       .findOneBy({ organizationId, leadSourceId: customerSourceId });
   }
 
+  async findReferral(organizationId: string, referralId: string): Promise<Referral | null> {
+    return dbConfig
+      .getRepository(Referral)
+      .findOneBy({ organizationId, referralId, isDeleted: false });
+  }
+
   /** Converting lead referenced by source_lead_id (any state, same tenant). */
   async findSourceLead(organizationId: string, leadId: string): Promise<Lead | null> {
     return dbConfig.getRepository(Lead).findOneBy({ organizationId, leadId });
@@ -383,6 +393,8 @@ export class CustomerRepository {
           zoneId: row.zoneId,
           mainArea: row.mainArea,
           customerSourceId: row.customerSourceId,
+          customerSourceType: row.customerSourceType,
+          referralId: row.referralId,
           houseNumber: row.houseNumber,
           buildingName: row.buildingName,
           landmark: row.landmark,

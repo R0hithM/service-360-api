@@ -12,6 +12,9 @@ import { PaymentMode } from '../../models/entities/payment-mode';
 import { PaymentTransaction } from '../../models/entities/payment-transaction';
 import { PurchaseOrder } from '../../models/entities/purchase-order';
 import { PurchaseOrderPayment } from '../../models/entities/purchase-order-payment';
+import { Referral } from '../../models/entities/referral';
+import { ReferralCommission } from '../../models/entities/referral-commission';
+import { ReferralPayout } from '../../models/entities/referral-payout';
 import { SalesOrder } from '../../models/entities/sales-order';
 import { SalesOrderPayment } from '../../models/entities/sales-order-payment';
 import { SalesReturn } from '../../models/entities/sales-return';
@@ -65,6 +68,9 @@ export interface OrgLedgerDataset {
   customerRefunds: CustomerRefund[];
   salesReturns: SalesReturn[];
   customers: Customer[];
+  referralCommissions?: ReferralCommission[];
+  referralPayouts?: ReferralPayout[];
+  referrals?: Referral[];
 }
 
 export function normalizePaymentChannel(rawMode?: string | null): NormalizedPaymentChannel {
@@ -244,6 +250,7 @@ export function matchesCategoryFilter(
   if (normalized === 'expenses') return tx.category === 'Operating Expense';
   if (normalized === 'purchase') return tx.category === 'Supplier Purchase';
   if (normalized === 'refund') return tx.category === 'Customer Refund' || tx.category === 'Sales Return Refund';
+  if (normalized === 'referral' || normalized === 'referral payout') return tx.category === 'Referral Payout';
 
   if (normalized === 'service') {
     if (tx.moduleGroup === 'service' || tx.category === 'Service Payment' || tx.category === 'AMC Subscription') {
@@ -788,6 +795,96 @@ export function projectOrgTransactions(
     });
   }
 
+  // 9. Paid Referral Commissions & Wallet Payouts (Referral Payouts)
+  const referralMap = new Map((dataset.referrals || []).map((r) => [r.referralId, r]));
+  for (const payout of dataset.referralPayouts || []) {
+    const isCompleted = payout.status === 'Completed';
+    const isReversed = payout.status === 'Reversed';
+    if (!isCompleted && !isReversed) continue;
+
+    const amountPaise = toPaise(Number(payout.amount || 0));
+    if (amountPaise <= 0) continue;
+
+    const ref = referralMap.get(payout.referralId);
+    const txDate = payout.paidAt || payout.updatedDate || payout.createdDate;
+    const payMode = payout.paymentMode || 'Bank Transfer';
+
+    results.push({
+      id: payout.referralPayoutId,
+      code: payout.payoutCode,
+      direction: 'Debit',
+      category: 'Referral Payout',
+      moduleGroup: 'referral',
+      sourceModule: 'referral_commission',
+      partyType: 'Referral',
+      partyId: payout.referralId,
+      partyName: ref?.name || 'Referral Partner',
+      partyPhone: ref?.phone || null,
+      documentType: 'referral_payout',
+      documentId: payout.referralId,
+      documentNumber: payout.payoutCode,
+      receiptNumber: payout.paymentReference || null,
+      paymentMode: payMode,
+      channel: normalizePaymentChannel(payMode),
+      referenceNo: payout.paymentReference || null,
+      amount: fromPaise(amountPaise),
+      transactionDate: txDate,
+      dateKey: epochToDateKey(txDate, tzOffsetMinutes),
+      status: isReversed ? 'Reversed' : 'Completed',
+      isRealized: isCompleted,
+      isDueCleared: false,
+      clearedInvoicesCount: 0,
+      allocatedInvoiceNumbers: [],
+      remarks: payout.notes || `Referral commission payout (${payout.payoutCode})`,
+      attachmentUrl: null,
+    });
+  }
+
+  for (const comm of dataset.referralCommissions || []) {
+    const isPaid = comm.status === 'Paid';
+    const isPostPaidReversed = comm.status === 'Reversed' && Boolean(comm.paidAt);
+    if (!isPaid && !isPostPaidReversed) continue;
+
+    const amountPaise = toPaise(Number(comm.commissionAmount || 0));
+    if (amountPaise <= 0) continue;
+
+    const ref = referralMap.get(comm.referralId);
+    const txDate = comm.paidAt || comm.updatedDate || comm.createdDate;
+    const payMode = comm.paymentMode || 'Bank Transfer';
+
+    results.push({
+      id: comm.referralCommissionId,
+      code: ref?.code || comm.invoiceNumber || comm.referralCommissionId.slice(0, 8),
+      direction: 'Debit',
+      category: 'Referral Payout',
+      moduleGroup: 'referral',
+      sourceModule: 'referral_commission',
+      partyType: 'Referral',
+      partyId: comm.referralId,
+      partyName: ref?.name || 'Referral Partner',
+      partyPhone: ref?.phone || null,
+      documentType: 'referral_payout',
+      documentId: comm.referralId,
+      documentNumber: comm.invoiceNumber || ref?.code || 'Commission Payout',
+      receiptNumber: comm.paymentReference || null,
+      paymentMode: payMode,
+      channel: normalizePaymentChannel(payMode),
+      referenceNo: comm.paymentReference || null,
+      amount: fromPaise(amountPaise),
+      transactionDate: txDate,
+      dateKey: epochToDateKey(txDate, tzOffsetMinutes),
+      status: isPostPaidReversed ? 'Reversed' : 'Completed',
+      isRealized: isPaid,
+      isDueCleared: false,
+      clearedInvoicesCount: 0,
+      allocatedInvoiceNumbers: comm.invoiceNumber ? [comm.invoiceNumber] : [],
+      remarks:
+        comm.paymentNotes ||
+        `Referral commission for ${comm.productName}${comm.invoiceNumber ? ` (${comm.invoiceNumber})` : ''}`,
+      attachmentUrl: null,
+    });
+  }
+
   results.sort((a, b) => b.transactionDate - a.transactionDate);
   return { transactions: results, allocInvoiceMetaMap };
 }
@@ -914,6 +1011,7 @@ export function computeOrgPaymentsSummary(
   let productCollectedPaise = 0;
   let purchasePaidPaise = 0;
   let expensePaidPaise = 0;
+  let referralPayoutPaise = 0;
 
   const channelMap = new Map<
     NormalizedPaymentChannel,
@@ -962,6 +1060,8 @@ export function computeOrgPaymentsSummary(
         purchasePaidPaise += amtPaise;
       } else if (tx.category === 'Operating Expense') {
         expensePaidPaise += amtPaise;
+      } else if (tx.category === 'Referral Payout') {
+        referralPayoutPaise += amtPaise;
       }
     }
   }
@@ -1023,6 +1123,7 @@ export function computeOrgPaymentsSummary(
     productCollectedAmount: fromPaise(productCollectedPaise),
     purchasePaidAmount: fromPaise(purchasePaidPaise),
     expensePaidAmount: fromPaise(expensePaidPaise),
+    referralPayoutAmount: fromPaise(referralPayoutPaise),
     channels,
   };
 }
@@ -1158,6 +1259,8 @@ export class PaymentsLedgerService {
       creditNotes,
       customerRefunds,
       salesReturns,
+      referralCommissions,
+      referralPayouts,
     ] = await Promise.all([
       dbConfig.getRepository(PaymentTransaction).find({
         where: dateFilter
@@ -1202,6 +1305,22 @@ export class PaymentsLedgerService {
         where: dateFilter
           ? { organizationId, isDeleted: false, returnDate: dateFilter }
           : { organizationId, isDeleted: false },
+      }),
+      dbConfig.getRepository(ReferralCommission).find({
+        where: dateFilter
+          ? [
+              { organizationId, status: 'Paid', paidAt: dateFilter },
+              { organizationId, status: 'Reversed', paidAt: dateFilter },
+            ]
+          : [
+              { organizationId, status: 'Paid' },
+              { organizationId, status: 'Reversed' },
+            ],
+      }),
+      dbConfig.getRepository(ReferralPayout).find({
+        where: dateFilter
+          ? { organizationId, paidAt: dateFilter }
+          : { organizationId },
       }),
     ]);
 
@@ -1290,6 +1409,21 @@ export class PaymentsLedgerService {
           })
         : [];
 
+    const referralIds = Array.from(
+      new Set(
+        [
+          ...referralCommissions.map((rc) => rc.referralId),
+          ...referralPayouts.map((rp) => rp.referralId),
+        ].filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const referrals =
+      referralIds.length > 0
+        ? await dbConfig.getRepository(Referral).find({
+            where: { organizationId, referralId: In(referralIds) },
+          })
+        : [];
+
     return {
       paymentTransactions,
       allocations,
@@ -1305,6 +1439,9 @@ export class PaymentsLedgerService {
       customerRefunds,
       salesReturns,
       customers,
+      referralCommissions,
+      referralPayouts,
+      referrals,
     };
   }
 

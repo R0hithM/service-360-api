@@ -110,6 +110,8 @@ export interface CreateCustomerInput {
   mainArea?: string | null;
   /** Reuses the lead_sources master. */
   customerSourceId?: string | null;
+  customerSourceType?: 'lead_source' | 'referral';
+  referralId?: string | null;
   houseNumber?: string | null;
   buildingName?: string | null;
   landmark?: string | null;
@@ -149,6 +151,8 @@ export interface UpdateCustomerInput {
   zoneId?: string | null;
   mainArea?: string | null;
   customerSourceId?: string | null;
+  customerSourceType?: 'lead_source' | 'referral';
+  referralId?: string | null;
   houseNumber?: string | null;
   buildingName?: string | null;
   landmark?: string | null;
@@ -171,6 +175,13 @@ export interface CustomerMasterRef {
 /** Zone reference resolved from the locations master. */
 export interface CustomerZoneRef {
   id: string;
+  name: string;
+}
+
+/** Light reference to an attribution referral profile. */
+export interface CustomerReferralRef {
+  id: string;
+  code: string;
   name: string;
 }
 
@@ -213,7 +224,9 @@ export interface CustomerDetailDto {
   gstin: string | null;
   zone: CustomerZoneRef | null;
   mainArea: string | null;
+  customerSourceType: 'lead_source' | 'referral';
   customerSource: CustomerMasterRef | null;
+  referral: CustomerReferralRef | null;
   houseNumber: string | null;
   buildingName: string | null;
   landmark: string | null;
@@ -336,6 +349,8 @@ export const createCustomerSchema: z.ZodType<CreateCustomerInput> = z
     zoneId: z.string().uuid().nullable().optional(),
     mainArea: optionalNullableText(),
     customerSourceId: z.string().uuid().nullable().optional(),
+    customerSourceType: z.enum(['lead_source', 'referral']).optional(),
+    referralId: z.string().uuid().nullable().optional(),
     houseNumber: optionalNullableText(),
     buildingName: optionalNullableText(),
     landmark: optionalNullableText(),
@@ -392,6 +407,8 @@ export const updateCustomerSchema: z.ZodType<UpdateCustomerInput> = z
     zoneId: z.string().uuid().nullable().optional(),
     mainArea: optionalNullableText(),
     customerSourceId: z.string().uuid().nullable().optional(),
+    customerSourceType: z.enum(['lead_source', 'referral']).optional(),
+    referralId: z.string().uuid().nullable().optional(),
     houseNumber: optionalNullableText(),
     buildingName: optionalNullableText(),
     landmark: optionalNullableText(),

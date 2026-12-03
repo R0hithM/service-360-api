@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS invoices (
     status                  VARCHAR(50) NOT NULL DEFAULT 'Pending',      -- 'Paid', 'Partially Paid', 'Pending', 'Overdue', 'Cancelled'
     payment_terms           VARCHAR(100),                                -- e.g. 'Net 15', 'Due on Receipt', 'Net 30'
     notes                   TEXT,
+    sales_source_type       VARCHAR(20),
+    sales_lead_source_id    UUID,
+    sales_referral_id       UUID,
+    sales_source_name       VARCHAR(255),
     is_deleted              BOOLEAN NOT NULL DEFAULT FALSE,
     created_by              UUID,
     updated_by              UUID,
@@ -108,6 +112,10 @@ CREATE INDEX IF NOT EXISTS idx_invoice_payments_date ON invoice_payments (paymen
 -- ---------------------------------------------------------------------------
 ALTER TABLE invoices ALTER COLUMN customer_id DROP NOT NULL;
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS exchange_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sales_source_type VARCHAR(20);
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sales_lead_source_id UUID;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sales_referral_id UUID;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sales_source_name VARCHAR(255);
 ALTER TABLE due_payments ALTER COLUMN customer_id DROP NOT NULL;
 ALTER TABLE payment_transactions ALTER COLUMN customer_id DROP NOT NULL;
 ALTER TABLE invoice_payments ALTER COLUMN customer_id DROP NOT NULL;

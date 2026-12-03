@@ -55,7 +55,9 @@ export interface CreateLeadInput {
   phone: string;
   email?: string | null;
   address: string;
-  leadSourceId: string;
+  sourceType?: 'lead_source' | 'referral';
+  leadSourceId?: string | null;
+  referralId?: string | null;
   referrerName?: string | null;
   referrerPhone?: string | null;
   /** Defaults to the organization's default lead status when omitted. */
@@ -75,7 +77,9 @@ export interface UpdateLeadInput {
   phone?: string;
   email?: string | null;
   address?: string;
-  leadSourceId?: string;
+  sourceType?: 'lead_source' | 'referral';
+  leadSourceId?: string | null;
+  referralId?: string | null;
   referrerName?: string | null;
   referrerPhone?: string | null;
   initialNote?: string | null;
@@ -157,6 +161,12 @@ export interface LeadSourceRef {
   name: string;
 }
 
+export interface LeadReferralRef {
+  id: string;
+  code: string;
+  name: string;
+}
+
 export interface LeadStatusRef {
   id: string;
   name: string;
@@ -170,7 +180,9 @@ export interface LeadListDto {
   customerName: string;
   phone: string;
   address: string;
+  sourceType: 'lead_source' | 'referral';
   source: LeadSourceRef | null;
+  referral: LeadReferralRef | null;
   productsSummary: string;
   estimatedValue: number;
   catalogMrp: number;
@@ -285,7 +297,9 @@ export interface LeadDetailDto {
   phone: string;
   email: string | null;
   address: string;
+  sourceType: 'lead_source' | 'referral';
   source: LeadSourceRef | null;
+  referral: LeadReferralRef | null;
   referrerName: string | null;
   referrerPhone: string | null;
   status: LeadStatusRef | null;
@@ -365,7 +379,9 @@ export const createLeadSchema: z.ZodType<CreateLeadInput> = z
     phone: z.string().min(1, 'Phone is required').max(20),
     email: z.string().email('A valid email is required').max(255).nullable().optional(),
     address: z.string().min(1, 'Address is required'),
-    leadSourceId: z.string().uuid('A valid lead source is required'),
+    sourceType: z.enum(['lead_source', 'referral']).optional(),
+    leadSourceId: z.string().uuid('A valid lead source is required').nullable().optional(),
+    referralId: z.string().uuid('A valid referral is required').nullable().optional(),
     referrerName: z.string().max(255).nullable().optional(),
     referrerPhone: z.string().max(20).nullable().optional(),
     leadStatusId: z.string().uuid().optional(),
@@ -384,7 +400,23 @@ export const createLeadSchema: z.ZodType<CreateLeadInput> = z
     initialNote: z.string().nullable().optional(),
     assignedTo: z.string().uuid().optional(),
   })
-  .strict() as z.ZodType<CreateLeadInput>;
+  .strict()
+  .superRefine((value, ctx) => {
+    const type = value.sourceType ?? (value.referralId ? 'referral' : 'lead_source');
+    if (type === 'referral' && !value.referralId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['referralId'],
+        message: 'A valid referral is required when sourceType is referral',
+      });
+    } else if (type === 'lead_source' && !value.leadSourceId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['leadSourceId'],
+        message: 'A valid lead source is required',
+      });
+    }
+  }) as z.ZodType<CreateLeadInput>;
 
 export const updateLeadSchema: z.ZodType<UpdateLeadInput> = z
   .object({
@@ -392,7 +424,9 @@ export const updateLeadSchema: z.ZodType<UpdateLeadInput> = z
     phone: z.string().min(1).max(20).optional(),
     email: z.string().email().max(255).nullable().optional(),
     address: z.string().min(1).optional(),
-    leadSourceId: z.string().uuid().optional(),
+    sourceType: z.enum(['lead_source', 'referral']).optional(),
+    leadSourceId: z.string().uuid().nullable().optional(),
+    referralId: z.string().uuid().nullable().optional(),
     referrerName: z.string().max(255).nullable().optional(),
     referrerPhone: z.string().max(20).nullable().optional(),
     initialNote: z.string().nullable().optional(),

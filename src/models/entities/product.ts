@@ -94,6 +94,9 @@ export class Product extends TenantMaster {
   @Column({ type: 'varchar', length: 50, nullable: true })
   barcode!: string | null;
 
+  @Column({ type: 'boolean', name: 'referral_commission_enabled', default: false })
+  referralCommissionEnabled!: boolean;
+
   @Column({ type: 'varchar', length: 20, name: 'referral_reward_type', nullable: true })
   referralRewardType!: 'Fixed Amount' | 'Percentage' | null;
 
