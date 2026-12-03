@@ -4728,25 +4728,11 @@ CREATE INDEX IF NOT EXISTS idx_ref_payout_org_paid_at
     ON referral_payouts (organization_id, paid_at);
 
 ALTER TABLE referral_commissions ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(50);
-
-DO $$
-DECLARE
-    c RECORD;
-BEGIN
-    FOR c IN
-        SELECT conname
-        FROM pg_constraint
-        WHERE conrelid = 'referral_commissions'::regclass
-          AND contype = 'c'
-          AND pg_get_constraintdef(oid) ILIKE '%status%'
-    LOOP
-        EXECUTE format('ALTER TABLE referral_commissions DROP CONSTRAINT IF EXISTS %I', c.conname);
-    END LOOP;
-
-    ALTER TABLE referral_commissions
-        ADD CONSTRAINT chk_ref_comm_status
-        CHECK (status IN ('Pending', 'Approved', 'Completed', 'Paid', 'On Hold', 'Reversed'));
-END $$;
+ALTER TABLE referral_commissions DROP CONSTRAINT IF EXISTS referral_commissions_status_check;
+ALTER TABLE referral_commissions DROP CONSTRAINT IF EXISTS chk_ref_comm_status;
+ALTER TABLE referral_commissions
+    ADD CONSTRAINT chk_ref_comm_status
+    CHECK (status IN ('Pending', 'Approved', 'Completed', 'Paid', 'On Hold', 'Reversed'));
 
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS source_type VARCHAR(20) NOT NULL DEFAULT 'lead_source';
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS referral_id UUID;
@@ -4765,3 +4751,37 @@ ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sales_source_name VARCHAR(255);
 ALTER TABLE products ADD COLUMN IF NOT EXISTS referral_commission_enabled BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE products ADD COLUMN IF NOT EXISTS referral_reward_type VARCHAR(20);
 ALTER TABLE products ADD COLUMN IF NOT EXISTS referral_reward_value NUMERIC(12, 2);
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_leads_referral') THEN
+        UPDATE leads l SET referral_id = NULL
+        WHERE l.referral_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM referrals r WHERE r.referral_id = l.referral_id);
+        ALTER TABLE leads ADD CONSTRAINT fk_leads_referral FOREIGN KEY (referral_id) REFERENCES referrals (referral_id) ON DELETE SET NULL;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_customers_referral') THEN
+        UPDATE customers c SET referral_id = NULL
+        WHERE c.referral_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM referrals r WHERE r.referral_id = c.referral_id);
+        ALTER TABLE customers ADD CONSTRAINT fk_customers_referral FOREIGN KEY (referral_id) REFERENCES referrals (referral_id) ON DELETE SET NULL;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_customer_products_lead_source') THEN
+        UPDATE customer_products cp SET lead_source_id = NULL
+        WHERE cp.lead_source_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lead_sources ls WHERE ls.lead_source_id = cp.lead_source_id);
+        ALTER TABLE customer_products ADD CONSTRAINT fk_customer_products_lead_source FOREIGN KEY (lead_source_id) REFERENCES lead_sources (lead_source_id) ON DELETE SET NULL;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_customer_products_referral') THEN
+        UPDATE customer_products cp SET referral_id = NULL
+        WHERE cp.referral_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM referrals r WHERE r.referral_id = cp.referral_id);
+        ALTER TABLE customer_products ADD CONSTRAINT fk_customer_products_referral FOREIGN KEY (referral_id) REFERENCES referrals (referral_id) ON DELETE SET NULL;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_invoices_sales_lead_source') THEN
+        UPDATE invoices i SET sales_lead_source_id = NULL
+        WHERE i.sales_lead_source_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM lead_sources ls WHERE ls.lead_source_id = i.sales_lead_source_id);
+        ALTER TABLE invoices ADD CONSTRAINT fk_invoices_sales_lead_source FOREIGN KEY (sales_lead_source_id) REFERENCES lead_sources (lead_source_id) ON DELETE SET NULL;
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'fk_invoices_sales_referral') THEN
+        UPDATE invoices i SET sales_referral_id = NULL
+        WHERE i.sales_referral_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM referrals r WHERE r.referral_id = i.sales_referral_id);
+        ALTER TABLE invoices ADD CONSTRAINT fk_invoices_sales_referral FOREIGN KEY (sales_referral_id) REFERENCES referrals (referral_id) ON DELETE SET NULL;
+    END IF;
+END $$;

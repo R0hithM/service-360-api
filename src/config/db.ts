@@ -89,6 +89,7 @@ import { CustomerRefund } from '../models/entities/customer-refund';
 import { CustomerRefundAllocation } from '../models/entities/customer-refund-allocation';
 import { MediaAsset } from '../models/entities/media-asset';
 import { CreateStaffSparePartsTables1732274400000 } from '../migrations/1732274400000-CreateStaffSparePartsTables';
+import { AddEnterpriseReferralModule1733220000000 } from '../migrations/1733220000000-AddEnterpriseReferralModule';
 import { Supplier } from '../models/entities/supplier';
 import { Tax } from '../models/entities/tax';
 import { User } from '../models/entities/user';
@@ -193,7 +194,10 @@ export const dbConfig = new DataSource({
     CustomerRefundAllocation,
     MediaAsset,
   ],
-  migrations: [CreateStaffSparePartsTables1732274400000],
+  migrations: [
+    CreateStaffSparePartsTables1732274400000,
+    AddEnterpriseReferralModule1733220000000,
+  ],
   logging: false,
 });
 
@@ -778,9 +782,6 @@ export async function initializeDatabase(): Promise<DataSource> {
     'document_pdf_cache.sql',
     'document_share_tokens.sql',
     'calendar_events.sql',
-    'referrals.sql',
-    'referral_commissions.sql',
-    'referral_payouts.sql',
   ]) {
     try {
       const candidates = [
@@ -797,30 +798,8 @@ export async function initializeDatabase(): Promise<DataSource> {
     }
   }
 
-  // Referral attribution & commission columns on existing tables
-  try {
-    await dbConfig.query(`
-      ALTER TABLE leads ADD COLUMN IF NOT EXISTS source_type VARCHAR(20) NOT NULL DEFAULT 'lead_source';
-      ALTER TABLE leads ADD COLUMN IF NOT EXISTS referral_id UUID;
-      ALTER TABLE leads ALTER COLUMN lead_source_id DROP NOT NULL;
-      ALTER TABLE customers ADD COLUMN IF NOT EXISTS customer_source_type VARCHAR(20) NOT NULL DEFAULT 'lead_source';
-      ALTER TABLE customers ADD COLUMN IF NOT EXISTS referral_id UUID;
-      ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS source_type VARCHAR(20);
-      ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS lead_source_id UUID;
-      ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS referral_id UUID;
-      ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sales_source_type VARCHAR(20);
-      ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sales_lead_source_id UUID;
-      ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sales_referral_id UUID;
-      ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sales_source_name VARCHAR(255);
-      ALTER TABLE products ADD COLUMN IF NOT EXISTS referral_commission_enabled BOOLEAN NOT NULL DEFAULT FALSE;
-      ALTER TABLE referral_commissions ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(50);
-      ALTER TABLE referral_commissions DROP CONSTRAINT IF EXISTS referral_commissions_status_check;
-      ALTER TABLE referral_commissions ADD CONSTRAINT referral_commissions_status_check CHECK (status IN ('Pending', 'Approved', 'Completed', 'Paid', 'On Hold', 'Reversed'));
-      UPDATE products SET referral_commission_enabled = TRUE WHERE referral_reward_value IS NOT NULL AND referral_reward_value > 0;
-    `);
-  } catch (refAlterErr) {
-    console.warn('Referral attribution schema alter check:', refAlterErr);
-  }
+  // Run tracked TypeORM migrations (each migration executes atomically in its own transaction)
+  await dbConfig.runMigrations({ transaction: 'each' });
 
   return dbConfig;
 }

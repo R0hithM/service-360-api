@@ -10,8 +10,16 @@ import { LeadSource } from '../../models/entities/lead-source';
 import { Product } from '../../models/entities/product';
 import { Referral } from '../../models/entities/referral';
 import { ReferralCommission } from '../../models/entities/referral-commission';
+import { SalesOrderItem } from '../../models/entities/sales-order-item';
 import { fromPaise, toPaise } from '../../utils/currency';
 import { computeProductCommissionPaise } from '../referrals/referrals.service';
+
+class InvoiceValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InvoiceValidationError';
+  }
+}
 
 const router = Router();
 
@@ -69,6 +77,10 @@ router.get('/', async (req: Request, res: Response) => {
     const invoices = await qb.getMany();
     res.json({ success: true, data: invoices.map((i) => ({ ...i, id: i.invoiceId })), total: invoices.length });
   } catch (err: unknown) {
+    if (err instanceof InvoiceValidationError) {
+      res.status(400).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -90,6 +102,10 @@ router.get('/due-payments', async (req: Request, res: Response) => {
 
     res.json({ success: true, data: dueInvoices.map((i) => ({ ...i, id: i.invoiceId })), total: dueInvoices.length });
   } catch (err: unknown) {
+    if (err instanceof InvoiceValidationError) {
+      res.status(400).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -135,6 +151,10 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
       }))
     );
   } catch (err: unknown) {
+    if (err instanceof InvoiceValidationError) {
+      res.status(400).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -192,6 +212,10 @@ router.get('/:id', async (req: Request, res: Response) => {
       },
     });
   } catch (err: unknown) {
+    if (err instanceof InvoiceValidationError) {
+      res.status(400).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -308,27 +332,27 @@ router.post('/', async (req: Request, res: Response) => {
 
     let resolvedSalesSourceName: string | null =
       salesSourceName && String(salesSourceName).trim() ? String(salesSourceName).trim() : null;
-    if (effSalesSourceType === 'referral' && effSalesReferralId) {
-      const refRow = await dbConfig.getRepository(Referral).findOne({
-        where: { organizationId: effOrgId, referralId: effSalesReferralId, isDeleted: false },
-      });
-      if (!refRow || refRow.status !== 'Active') {
-        res.status(400).json({ success: false, message: 'Active referral not found for this organization' });
-        return;
-      }
-      if (!resolvedSalesSourceName) {
-        resolvedSalesSourceName = refRow.name;
-      }
-    } else if (effSalesLeadSourceId && !resolvedSalesSourceName) {
-      const lsRow = await dbConfig.getRepository(LeadSource).findOne({
-        where: { organizationId: effOrgId, leadSourceId: effSalesLeadSourceId },
-      });
-      if (lsRow) {
-        resolvedSalesSourceName = lsRow.name;
-      }
-    }
 
     const savedInvoice = await dbConfig.transaction(async (manager) => {
+      if (effSalesSourceType === 'referral' && effSalesReferralId) {
+        const refRow = await manager.getRepository(Referral).findOne({
+          where: { organizationId: effOrgId, referralId: effSalesReferralId, isDeleted: false },
+        });
+        if (!refRow || refRow.status !== 'Active') {
+          throw new InvoiceValidationError('Active referral not found for this organization');
+        }
+        if (!resolvedSalesSourceName) {
+          resolvedSalesSourceName = refRow.name;
+        }
+      } else if (effSalesLeadSourceId && !resolvedSalesSourceName) {
+        const lsRow = await manager.getRepository(LeadSource).findOne({
+          where: { organizationId: effOrgId, leadSourceId: effSalesLeadSourceId },
+        });
+        if (lsRow) {
+          resolvedSalesSourceName = lsRow.name;
+        }
+      }
+
       const txInvoiceRepo = manager.getRepository(Invoice);
       const newInvoice = txInvoiceRepo.create({
         organizationId: effOrgId,
@@ -385,6 +409,28 @@ router.post('/', async (req: Request, res: Response) => {
               })
             : [];
         const productsById = new Map(products.map((p) => [p.productId, p]));
+
+        // When linked to a sales order, verify commissioned product quantities against actual order lines
+        const orderProductQtyMap = new Map<string, number>();
+        if ((sourceType || 'sales_order') === 'sales_order' && isUuid(sourceId)) {
+          const orderItems = await manager.getRepository(SalesOrderItem).find({
+            where: { organizationId: effOrgId, salesOrderId: sourceId },
+          });
+          for (const oi of orderItems) {
+            if (oi.productId) {
+              orderProductQtyMap.set(
+                oi.productId,
+                (orderProductQtyMap.get(oi.productId) ?? 0) + Number(oi.quantity || 0),
+              );
+            }
+          }
+        }
+
+        const claimedQtyByProduct = new Map<string, number>();
+        let totalCommissionTaxablePaise = 0;
+        const maxInvoiceTaxablePaise = toPaise(
+          Math.max(Number(subtotal) || 0, effectiveTotal) + effectiveExchangeAmount,
+        );
         const commRepo = manager.getRepository(ReferralCommission);
         const saleDateStr = new Date(nowEpoch * 1000).toISOString().slice(0, 10);
 
@@ -401,6 +447,26 @@ router.post('/', async (req: Request, res: Response) => {
             customerProductId?: string | null;
           };
           if (!rawItem?.productId || !isUuid(rawItem.productId)) continue;
+
+          if (rawItem.quantity !== undefined && rawItem.quantity !== null) {
+            const parsedQty = Number(rawItem.quantity);
+            if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+              throw new InvoiceValidationError('Commission item quantity must be a positive number');
+            }
+          }
+          if (rawItem.unitPrice !== undefined && rawItem.unitPrice !== null) {
+            const parsedUnitPrice = Number(rawItem.unitPrice);
+            if (!Number.isFinite(parsedUnitPrice) || parsedUnitPrice < 0) {
+              throw new InvoiceValidationError('Commission item unitPrice cannot be negative');
+            }
+          }
+          if (rawItem.taxableAmount !== undefined && rawItem.taxableAmount !== null) {
+            const parsedTaxable = Number(rawItem.taxableAmount);
+            if (!Number.isFinite(parsedTaxable) || parsedTaxable < 0) {
+              throw new InvoiceValidationError('Commission item taxableAmount cannot be negative');
+            }
+          }
+
           const product = productsById.get(rawItem.productId);
           if (
             !product ||
@@ -413,11 +479,29 @@ router.post('/', async (req: Request, res: Response) => {
           }
 
           const qty = Math.max(1, Math.floor(Number(rawItem.quantity) || 1));
+          if (orderProductQtyMap.size > 0) {
+            const allowedQty = orderProductQtyMap.get(product.productId) ?? 0;
+            const nextClaimed = (claimedQtyByProduct.get(product.productId) ?? 0) + qty;
+            if (nextClaimed > allowedQty) {
+              throw new InvoiceValidationError(
+                `Commission quantity (${nextClaimed}) for ${product.name} exceeds sales order quantity (${allowedQty})`,
+              );
+            }
+            claimedQtyByProduct.set(product.productId, nextClaimed);
+          }
+
           const unitSellingPrice = Math.max(0, Number(rawItem.unitPrice) || 0);
           const taxableValue =
             rawItem.taxableAmount !== undefined && rawItem.taxableAmount !== null
               ? Math.max(0, Number(rawItem.taxableAmount) || 0)
               : unitSellingPrice * qty;
+
+          totalCommissionTaxablePaise += toPaise(taxableValue);
+          if (maxInvoiceTaxablePaise > 0 && totalCommissionTaxablePaise > maxInvoiceTaxablePaise + 1) {
+            throw new InvoiceValidationError(
+              'Commission items taxable value exceeds the invoice total',
+            );
+          }
 
           const commissionPaise = computeProductCommissionPaise(
             taxableValue,
@@ -559,6 +643,10 @@ router.post('/', async (req: Request, res: Response) => {
       },
     });
   } catch (err: unknown) {
+    if (err instanceof InvoiceValidationError) {
+      res.status(400).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -699,6 +787,10 @@ router.post('/:id/payments', async (req: Request, res: Response) => {
       },
     });
   } catch (err: unknown) {
+    if (err instanceof InvoiceValidationError) {
+      res.status(400).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -798,6 +890,10 @@ router.patch('/:id/due-date', async (req: Request, res: Response) => {
       },
     });
   } catch (err: unknown) {
+    if (err instanceof InvoiceValidationError) {
+      res.status(400).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -866,6 +962,10 @@ router.patch('/:id/cancel', async (req: Request, res: Response) => {
       data: { ...result, id: result.invoiceId },
     });
   } catch (err: unknown) {
+    if (err instanceof InvoiceValidationError) {
+      res.status(400).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }

@@ -58,22 +58,8 @@ CREATE INDEX IF NOT EXISTS idx_ref_comm_invoice
 -- Idempotent migration snippet for existing databases
 -- ---------------------------------------------------------------------------
 ALTER TABLE referral_commissions ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(50);
-
-DO $$
-DECLARE
-    c RECORD;
-BEGIN
-    FOR c IN
-        SELECT conname
-        FROM pg_constraint
-        WHERE conrelid = 'referral_commissions'::regclass
-          AND contype = 'c'
-          AND pg_get_constraintdef(oid) ILIKE '%status%'
-    LOOP
-        EXECUTE format('ALTER TABLE referral_commissions DROP CONSTRAINT IF EXISTS %I', c.conname);
-    END LOOP;
-
-    ALTER TABLE referral_commissions
-        ADD CONSTRAINT chk_ref_comm_status
-        CHECK (status IN ('Pending', 'Approved', 'Completed', 'Paid', 'On Hold', 'Reversed'));
-END $$;
+ALTER TABLE referral_commissions DROP CONSTRAINT IF EXISTS referral_commissions_status_check;
+ALTER TABLE referral_commissions DROP CONSTRAINT IF EXISTS chk_ref_comm_status;
+ALTER TABLE referral_commissions
+    ADD CONSTRAINT chk_ref_comm_status
+    CHECK (status IN ('Pending', 'Approved', 'Completed', 'Paid', 'On Hold', 'Reversed'));

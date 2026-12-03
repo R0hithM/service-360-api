@@ -594,4 +594,131 @@ describe('Referrals & Combined Lead Source - Live PostgreSQL Integration Tests',
     assert.ok(txAfterCancel.data.some((t) => t.status === 'Reversed'));
     assert.ok(txAfterCancel.data.some((t) => t.status === 'Completed' && t.amount === 500));
   });
+
+  it('enforces transaction rollback, commissionItems validation, idempotency, and concurrent redemption safety', async (t) => {
+    if (!isDbConnected) {
+      t.skip('PostgreSQL not reachable');
+      return;
+    }
+
+    // Create an active referral partner
+    const createRefRes = await fetch(`${baseUrl}/api/referrals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Concurrency & Rollback Partner',
+        referralCategory: 'Architect',
+        phone: '9888877777',
+      }),
+    });
+    assert.equal(createRefRes.status, 201);
+    const refJson = (await createRefRes.json()) as { data: { id: string } };
+    const referralId = refJson.data.id;
+
+    // 1. Tampered commissionItems (negative quantity) must fail with 400 and roll back invoice creation
+    const badInvNumber = `INV-ROLLBACK-${Date.now()}`;
+    const badInvRes = await fetch(`${baseUrl}/api/invoices`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        invoiceNumber: badInvNumber,
+        customerName: 'Rollback Test Customer',
+        invoiceCategory: 'Product Sale',
+        grandTotal: 10000,
+        amountPaid: 10000,
+        salesSourceType: 'referral',
+        salesReferralId: referralId,
+        commissionItems: [
+          { productId: fixedProductId, productName: 'Fixed Prod', quantity: -2, taxableAmount: 10000 },
+        ],
+      }),
+    });
+    assert.equal(badInvRes.status, 400);
+    const rolledBackInv = await dbConfig.getRepository(Invoice).findOne({
+      where: { organizationId: orgId, invoiceNumber: badInvNumber },
+    });
+    assert.equal(rolledBackInv, null);
+
+    // 2. CommissionItems exceeding invoice total must fail with 400 and roll back
+    const inflatedInvNumber = `INV-INFLATED-${Date.now()}`;
+    const inflatedInvRes = await fetch(`${baseUrl}/api/invoices`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        invoiceNumber: inflatedInvNumber,
+        customerName: 'Inflated Test Customer',
+        invoiceCategory: 'Product Sale',
+        grandTotal: 5000,
+        amountPaid: 5000,
+        salesSourceType: 'referral',
+        salesReferralId: referralId,
+        commissionItems: [
+          { productId: pctProductId, productName: 'Pct Prod', quantity: 1, taxableAmount: 25000 },
+        ],
+      }),
+    });
+    assert.equal(inflatedInvRes.status, 400);
+    const inflatedInv = await dbConfig.getRepository(Invoice).findOne({
+      where: { organizationId: orgId, invoiceNumber: inflatedInvNumber },
+    });
+    assert.equal(inflatedInv, null);
+
+    // 3. Valid invoice + idempotent re-submission must not create duplicate commissions
+    const validInvNumber = `INV-IDEMP-${Date.now()}`;
+    const validPayload = {
+      invoiceNumber: validInvNumber,
+      customerName: 'Valid Concurrent Customer',
+      invoiceCategory: 'Product Sale',
+      grandTotal: 10000,
+      amountPaid: 10000,
+      salesSourceType: 'referral',
+      salesReferralId: referralId,
+      commissionItems: [
+        { productId: fixedProductId, productName: 'Fixed Prod', quantity: 2, taxableAmount: 10000 },
+      ],
+    };
+    const invRes1 = await fetch(`${baseUrl}/api/invoices`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(validPayload),
+    });
+    assert.equal(invRes1.status, 201);
+    const invJson1 = (await invRes1.json()) as { data: { id: string } };
+
+    const invRes2 = await fetch(`${baseUrl}/api/invoices`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(validPayload),
+    });
+    assert.equal(invRes2.status, 200);
+    const invJson2 = (await invRes2.json()) as { isDuplicate?: boolean };
+    assert.equal(invJson2.isDuplicate, true);
+
+    const commsForInv = await dbConfig.getRepository(ReferralCommission).find({
+      where: { organizationId: orgId, invoiceId: invJson1.data.id },
+    });
+    assert.equal(commsForInv.length, 1);
+
+    // 4. Concurrent wallet redemption: two parallel full-balance redemptions (1000 each) -> only 1 succeeds
+    const [r1, r2] = await Promise.all([
+      fetch(`${baseUrl}/api/referrals/${referralId}/redeem`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount: 1000, paymentMode: 'Bank Transfer', paymentReference: 'CONC-1' }),
+      }),
+      fetch(`${baseUrl}/api/referrals/${referralId}/redeem`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ amount: 1000, paymentMode: 'Bank Transfer', paymentReference: 'CONC-2' }),
+      }),
+    ]);
+    const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+    assert.deepEqual(statuses, [201, 400]);
+
+    const perfAfterConc = (await (await fetch(`${baseUrl}/api/referrals/${referralId}`)).json()) as {
+      data: { overview: { redeemableCommission: number; paidCommission: number } };
+    };
+    assert.equal(perfAfterConc.data.overview.redeemableCommission, 0);
+    assert.equal(perfAfterConc.data.overview.paidCommission, 1000);
+  });
 });
