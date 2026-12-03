@@ -128,6 +128,7 @@ export interface ProductRecord {
   warrantyId: string | null;
   barcodeOption: BarcodeOption;
   barcode: string | null;
+  referralCommissionEnabled: boolean;
   referralRewardType: ReferralRewardType | null;
   referralRewardValue: number | null;
   /** Resolved brand details (null when `brandId` is null or brand was deleted). */
@@ -178,6 +179,7 @@ export interface CreateProductInput {
   warrantyId?: string | null;
   barcodeOption?: BarcodeOption;
   barcode?: string | null;
+  referralCommissionEnabled?: boolean;
   referralRewardType?: ReferralRewardType | null;
   referralRewardValue?: number | null;
 }
@@ -205,6 +207,7 @@ export interface UpdateProductInput {
   warrantyId?: string | null;
   barcodeOption?: BarcodeOption;
   barcode?: string | null;
+  referralCommissionEnabled?: boolean;
   referralRewardType?: ReferralRewardType | null;
   referralRewardValue?: number | null;
 }

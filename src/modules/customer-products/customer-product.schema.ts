@@ -20,6 +20,9 @@ export interface CustomerProductDto {
   serialNumber: string | null;
   purchaseYear: string | null;
   purchaseDate: string | null;
+  sourceType: 'lead_source' | 'referral';
+  leadSourceId: string | null;
+  referralId: string | null;
   referenceBy: string | null;
   warrantyCode: string | null;
   warrantyTimeline: string | null;
@@ -58,6 +61,9 @@ export interface CreateCustomerProductInput {
   serialNumber?: string | null;
   purchaseYear?: string | null;
   purchaseDate?: string | null;
+  sourceType?: 'lead_source' | 'referral';
+  leadSourceId?: string | null;
+  referralId?: string | null;
   referenceBy?: string | null;
   warrantyCode?: string | null;
   warrantyTimeline?: string | null;
@@ -93,6 +99,9 @@ export interface UpdateCustomerProductInput {
   serialNumber?: string | null;
   purchaseYear?: string | null;
   purchaseDate?: string | null;
+  sourceType?: 'lead_source' | 'referral';
+  leadSourceId?: string | null;
+  referralId?: string | null;
   referenceBy?: string | null;
   warrantyCode?: string | null;
   warrantyTimeline?: string | null;
@@ -147,6 +156,9 @@ export const customerProductSchemas = {
     serialNumber: z.string().nullable().optional(),
     purchaseYear: z.string().nullable().optional(),
     purchaseDate: z.string().nullable().optional(),
+    sourceType: z.enum(['lead_source', 'referral']).optional(),
+    leadSourceId: z.string().uuid().nullable().optional(),
+    referralId: z.string().uuid().nullable().optional(),
     referenceBy: z.string().nullable().optional(),
     warrantyCode: z.string().nullable().optional(),
     warrantyTimeline: z.string().nullable().optional(),
@@ -182,6 +194,9 @@ export const customerProductSchemas = {
     serialNumber: z.string().nullable().optional(),
     purchaseYear: z.string().nullable().optional(),
     purchaseDate: z.string().nullable().optional(),
+    sourceType: z.enum(['lead_source', 'referral']).optional(),
+    leadSourceId: z.string().uuid().nullable().optional(),
+    referralId: z.string().uuid().nullable().optional(),
     referenceBy: z.string().nullable().optional(),
     warrantyCode: z.string().nullable().optional(),
     warrantyTimeline: z.string().nullable().optional(),

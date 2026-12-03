@@ -41,8 +41,14 @@ export class Lead {
   @Column({ type: 'text' })
   address!: string;
 
-  @Column({ type: 'uuid', name: 'lead_source_id' })
-  leadSourceId!: string;
+  @Column({ type: 'varchar', length: 20, name: 'source_type', default: 'lead_source' })
+  sourceType!: 'lead_source' | 'referral';
+
+  @Column({ type: 'uuid', name: 'lead_source_id', nullable: true })
+  leadSourceId!: string | null;
+
+  @Column({ type: 'uuid', name: 'referral_id', nullable: true })
+  referralId!: string | null;
 
   @Column({ type: 'varchar', length: 255, name: 'referrer_name', nullable: true })
   referrerName!: string | null;

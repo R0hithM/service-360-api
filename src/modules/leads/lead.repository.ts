@@ -9,10 +9,11 @@ import { LeadSource } from '../../models/entities/lead-source';
 import { LeadValueAdjustment } from '../../models/entities/lead-value-adjustment';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { Product } from '../../models/entities/product';
+import { Referral } from '../../models/entities/referral';
 import { FollowUpResult, FollowUpType, LeadStatus, LostReason, Priority } from '../../models/entities/simple-masters';
 import { User } from '../../models/entities/user';
 import { unixSeconds } from '../../utils/unix-time';
-import { LeadListFilter, LeadSourceRef, LeadStatusRef } from './leads.schema';
+import { LeadListFilter, LeadReferralRef, LeadSourceRef, LeadStatusRef } from './leads.schema';
 
 /** Lead codes are allocated per organization from organization_code_sequences. */
 const LEAD_CODE_PREFIX = 'LD';
@@ -64,7 +65,9 @@ export interface CreateLeadRow {
   phone: string;
   email: string | null;
   address: string;
-  leadSourceId: string;
+  sourceType: 'lead_source' | 'referral';
+  leadSourceId: string | null;
+  referralId: string | null;
   referrerName: string | null;
   referrerPhone: string | null;
   leadStatusId: string;
@@ -240,6 +243,12 @@ export class LeadRepository {
     return dbConfig.getRepository(LeadSource).findOne({ where: { organizationId, leadSourceId } });
   }
 
+  async findReferral(organizationId: string, referralId: string): Promise<Referral | null> {
+    return dbConfig
+      .getRepository(Referral)
+      .findOne({ where: { organizationId, referralId, isDeleted: false } });
+  }
+
   async findStatus(organizationId: string, leadStatusId: string): Promise<LeadStatus | null> {
     return dbConfig.getRepository(LeadStatus).findOne({ where: { organizationId, leadStatusId } });
   }
@@ -331,9 +340,12 @@ export class LeadRepository {
 
   // ------------------------------------------------- refs + detail child data
 
-  async findSourceRefs(organizationId: string, ids: string[]): Promise<Map<string, LeadSourceRef>> {
+  async findSourceRefs(
+    organizationId: string,
+    ids: Array<string | null>,
+  ): Promise<Map<string, LeadSourceRef>> {
     const map = new Map<string, LeadSourceRef>();
-    const unique = [...new Set(ids)];
+    const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))];
     if (unique.length === 0) {
       return map;
     }
@@ -342,6 +354,24 @@ export class LeadRepository {
       .find({ where: { organizationId, leadSourceId: In(unique) } });
     for (const row of rows) {
       map.set(row.leadSourceId, { id: row.leadSourceId, name: row.name });
+    }
+    return map;
+  }
+
+  async findReferralRefs(
+    organizationId: string,
+    ids: Array<string | null>,
+  ): Promise<Map<string, LeadReferralRef>> {
+    const map = new Map<string, LeadReferralRef>();
+    const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))];
+    if (unique.length === 0) {
+      return map;
+    }
+    const rows = await dbConfig
+      .getRepository(Referral)
+      .find({ where: { organizationId, referralId: In(unique) } });
+    for (const row of rows) {
+      map.set(row.referralId, { id: row.referralId, code: row.code, name: row.name });
     }
     return map;
   }
@@ -522,7 +552,9 @@ export class LeadRepository {
           phone: row.phone,
           email: row.email,
           address: row.address,
+          sourceType: row.sourceType,
           leadSourceId: row.leadSourceId,
+          referralId: row.referralId,
           referrerName: row.referrerName,
           referrerPhone: row.referrerPhone,
           leadStatusId: row.leadStatusId,
@@ -568,7 +600,9 @@ export class LeadRepository {
           logType: 'system',
           message: `Lead ${code} created`,
           metadata: {
+            sourceType: row.sourceType,
             sourceId: row.leadSourceId,
+            referralId: row.referralId,
             statusId: row.leadStatusId,
             catalogMrp,
             estimatedValue: row.estimatedValue,

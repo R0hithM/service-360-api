@@ -139,6 +139,15 @@ export class CustomerProduct {
   @Column({ type: 'boolean', name: 'is_deleted', default: false })
   isDeleted!: boolean;
 
+  @Column({ type: 'varchar', length: 20, name: 'source_type', nullable: true })
+  sourceType!: 'lead_source' | 'referral' | null;
+
+  @Column({ type: 'uuid', name: 'lead_source_id', nullable: true })
+  leadSourceId!: string | null;
+
+  @Column({ type: 'uuid', name: 'referral_id', nullable: true })
+  referralId!: string | null;
+
   @Column({ type: 'uuid', name: 'created_by', nullable: true })
   createdBy!: string | null;
 

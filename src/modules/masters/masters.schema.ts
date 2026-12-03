@@ -77,6 +77,7 @@ export interface CreateMasterInput extends CreateSimpleMasterInput {
   warrantyId?: string | null;
   barcodeOption?: BarcodeOption;
   barcode?: string | null;
+  referralCommissionEnabled?: boolean;
   referralRewardType?: ReferralRewardType | null;
   referralRewardValue?: number | null;
   renewalMonths?: number | null;
@@ -134,6 +135,7 @@ export interface UpdateMasterInput extends UpdateSimpleMasterInput {
   warrantyId?: string | null;
   barcodeOption?: BarcodeOption;
   barcode?: string | null;
+  referralCommissionEnabled?: boolean;
   referralRewardType?: ReferralRewardType | null;
   referralRewardValue?: number | null;
   renewalMonths?: number | null;
@@ -269,6 +271,7 @@ export interface MasterRecord {
   warrantyMonths?: number | null;
   barcodeOption?: BarcodeOption;
   barcode?: string | null;
+  referralCommissionEnabled?: boolean;
   referralRewardType?: ReferralRewardType | null;
   referralRewardValue?: number | null;
   renewalMonths?: number | null;
@@ -561,6 +564,7 @@ const productFields = {
   warrantyId: optionalUuid,
   barcodeOption: z.enum(['auto', 'manual']).optional(),
   barcode: z.string().max(50).nullable().optional(),
+  referralCommissionEnabled: z.boolean().optional(),
   referralRewardType: z.enum(['Fixed Amount', 'Percentage']).nullable().optional(),
   referralRewardValue: z.number().min(0).nullable().optional(),
 };
@@ -594,6 +598,7 @@ export const updateProductSchema: z.ZodType<UpdateMasterInput> = z
     warrantyId: optionalUuid,
     barcodeOption: z.enum(['auto', 'manual']).optional(),
     barcode: z.string().max(50).nullable().optional(),
+    referralCommissionEnabled: z.boolean().optional(),
     referralRewardType: z.enum(['Fixed Amount', 'Percentage']).nullable().optional(),
     referralRewardValue: z.number().min(0).nullable().optional(),
   })
