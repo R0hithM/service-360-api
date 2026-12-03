@@ -271,43 +271,6 @@ router.post('/', async (req: Request, res: Response) => {
     const effectiveExchangeAmount =
       Number(exchangeAmount) || (exchangeDetails?.offerPrice ? Number(exchangeDetails.offerPrice) : 0);
 
-    // Backend Idempotency: return existing invoice if invoiceNumber already exists in org
-    if (invoiceNumber) {
-      const existingInv = await invoiceRepo.findOne({
-        where: { organizationId: effOrgId, invoiceNumber, isDeleted: false },
-      });
-      if (existingInv) {
-        let existingEx = null;
-        try {
-          const exRepo = dbConfig.getRepository(ExchangeTransaction);
-          const foundEx = await exRepo.findOne({
-            where: { invoiceId: existingInv.invoiceId, isDeleted: false },
-          });
-          if (foundEx) {
-            existingEx = {
-              id: foundEx.exchangeTransactionId,
-              exchangeProductName: foundEx.exchangeProductName,
-              offerPrice: Number(foundEx.offerPrice || 0),
-              exchangeImageUrl: foundEx.exchangeImageUrl,
-              status: foundEx.status,
-            };
-          }
-        } catch {}
-
-        res.json({
-          success: true,
-          data: {
-            ...existingInv,
-            id: existingInv.invoiceId,
-            exchangeAmount: Number(existingInv.exchangeAmount || 0),
-            exchangeDetails: existingEx,
-          },
-          isDuplicate: true,
-        });
-        return;
-      }
-    }
-
     const effectivePaid = Number(amountPaid ?? paidAmount) || (initialPayment ? Number(initialPayment) : 0);
     const effectiveTotal = Number(grandTotal ?? totalAmount) || 0;
     const balanceDue = Math.max(0, effectiveTotal - effectivePaid);
@@ -333,28 +296,71 @@ router.post('/', async (req: Request, res: Response) => {
     let resolvedSalesSourceName: string | null =
       salesSourceName && String(salesSourceName).trim() ? String(salesSourceName).trim() : null;
 
-    const savedInvoice = await dbConfig.transaction(async (manager) => {
-      if (effSalesSourceType === 'referral' && effSalesReferralId) {
-        const refRow = await manager.getRepository(Referral).findOne({
-          where: { organizationId: effOrgId, referralId: effSalesReferralId, isDeleted: false },
+    const buildDuplicateResponse = async (existingInv: Invoice) => {
+      let existingEx = null;
+      try {
+        const exRepo = dbConfig.getRepository(ExchangeTransaction);
+        const foundEx = await exRepo.findOne({
+          where: { invoiceId: existingInv.invoiceId, isDeleted: false },
         });
-        if (!refRow || refRow.status !== 'Active') {
-          throw new InvoiceValidationError('Active referral not found for this organization');
+        if (foundEx) {
+          existingEx = {
+            id: foundEx.exchangeTransactionId,
+            exchangeProductName: foundEx.exchangeProductName,
+            offerPrice: Number(foundEx.offerPrice || 0),
+            exchangeImageUrl: foundEx.exchangeImageUrl,
+            status: foundEx.status,
+          };
         }
-        if (!resolvedSalesSourceName) {
-          resolvedSalesSourceName = refRow.name;
-        }
-      } else if (effSalesLeadSourceId && !resolvedSalesSourceName) {
-        const lsRow = await manager.getRepository(LeadSource).findOne({
-          where: { organizationId: effOrgId, leadSourceId: effSalesLeadSourceId },
-        });
-        if (lsRow) {
-          resolvedSalesSourceName = lsRow.name;
-        }
-      }
+      } catch {}
 
-      const txInvoiceRepo = manager.getRepository(Invoice);
-      const newInvoice = txInvoiceRepo.create({
+      res.json({
+        success: true,
+        data: {
+          ...existingInv,
+          id: existingInv.invoiceId,
+          exchangeAmount: Number(existingInv.exchangeAmount || 0),
+          exchangeDetails: existingEx,
+        },
+        isDuplicate: true,
+      });
+    };
+
+    let txResult: { invoice: Invoice; isDuplicate: boolean };
+    try {
+      txResult = await dbConfig.transaction(async (manager) => {
+        const txInvoiceRepo = manager.getRepository(Invoice);
+
+        // Transactional idempotency check: return existing invoice if invoiceNumber already exists in org
+        if (invoiceNumber) {
+          const existingInv = await txInvoiceRepo.findOne({
+            where: { organizationId: effOrgId, invoiceNumber, isDeleted: false },
+          });
+          if (existingInv) {
+            return { invoice: existingInv, isDuplicate: true };
+          }
+        }
+
+        if (effSalesSourceType === 'referral' && effSalesReferralId) {
+          const refRow = await manager.getRepository(Referral).findOne({
+            where: { organizationId: effOrgId, referralId: effSalesReferralId, isDeleted: false },
+          });
+          if (!refRow || refRow.status !== 'Active') {
+            throw new InvoiceValidationError('Active referral not found for this organization');
+          }
+          if (!resolvedSalesSourceName) {
+            resolvedSalesSourceName = refRow.name;
+          }
+        } else if (effSalesLeadSourceId && !resolvedSalesSourceName) {
+          const lsRow = await manager.getRepository(LeadSource).findOne({
+            where: { organizationId: effOrgId, leadSourceId: effSalesLeadSourceId },
+          });
+          if (lsRow) {
+            resolvedSalesSourceName = lsRow.name;
+          }
+        }
+
+        const newInvoice = txInvoiceRepo.create({
         organizationId: effOrgId,
         invoiceNumber: invoiceNumber || `INV-${Math.floor(10000 + Math.random() * 90000)}`,
         customerId: effCustId,
@@ -543,8 +549,28 @@ router.post('/', async (req: Request, res: Response) => {
         }
       }
 
-      return persistedInvoice;
-    });
+        return { invoice: persistedInvoice, isDuplicate: false };
+      });
+    } catch (txErr: unknown) {
+      const pgErr = txErr as { code?: string; driverError?: { code?: string } };
+      const errCode = pgErr?.code || pgErr?.driverError?.code;
+      if (errCode === '23505' && invoiceNumber) {
+        const existingInv = await invoiceRepo.findOne({
+          where: { organizationId: effOrgId, invoiceNumber, isDeleted: false },
+        });
+        if (existingInv) {
+          await buildDuplicateResponse(existingInv);
+          return;
+        }
+      }
+      throw txErr;
+    }
+
+    if (txResult.isDuplicate) {
+      await buildDuplicateResponse(txResult.invoice);
+      return;
+    }
+    const savedInvoice = txResult.invoice;
 
     // Save linked exchange transaction record if exchange details provided
     let savedExchangeRecord: ExchangeTransaction | null = null;

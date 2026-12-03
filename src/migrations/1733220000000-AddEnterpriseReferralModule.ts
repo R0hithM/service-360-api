@@ -114,11 +114,28 @@ export class AddEnterpriseReferralModule1733220000000 implements MigrationInterf
           ON referral_payouts (organization_id, paid_at);
 
       ALTER TABLE referral_commissions ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(50);
-      ALTER TABLE referral_commissions DROP CONSTRAINT IF EXISTS referral_commissions_status_check;
-      ALTER TABLE referral_commissions DROP CONSTRAINT IF EXISTS chk_ref_comm_status;
-      ALTER TABLE referral_commissions
-          ADD CONSTRAINT chk_ref_comm_status
-          CHECK (status IN ('Pending', 'Approved', 'Completed', 'Paid', 'On Hold', 'Reversed'));
+
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1
+          FROM pg_constraint
+          WHERE conrelid = 'referral_commissions'::regclass
+            AND conname = 'chk_ref_comm_status'
+            AND pg_get_constraintdef(oid) ILIKE '%Completed%'
+        ) THEN
+          UPDATE referral_commissions
+             SET status = 'Pending'
+           WHERE status IS NULL
+              OR status NOT IN ('Pending', 'Approved', 'Completed', 'Paid', 'On Hold', 'Reversed');
+
+          ALTER TABLE referral_commissions DROP CONSTRAINT IF EXISTS referral_commissions_status_check;
+          ALTER TABLE referral_commissions DROP CONSTRAINT IF EXISTS chk_ref_comm_status;
+          ALTER TABLE referral_commissions
+              ADD CONSTRAINT chk_ref_comm_status
+              CHECK (status IN ('Pending', 'Approved', 'Completed', 'Paid', 'On Hold', 'Reversed'));
+        END IF;
+      END $$;
 
       ALTER TABLE leads ADD COLUMN IF NOT EXISTS source_type VARCHAR(20) NOT NULL DEFAULT 'lead_source';
       ALTER TABLE leads ADD COLUMN IF NOT EXISTS referral_id UUID;
@@ -223,6 +240,34 @@ export class AddEnterpriseReferralModule1733220000000 implements MigrationInterf
       DROP TABLE IF EXISTS referral_payouts;
       DROP TABLE IF EXISTS referral_commissions;
       DROP TABLE IF EXISTS referrals;
+
+      ALTER TABLE products DROP COLUMN IF EXISTS referral_reward_value;
+      ALTER TABLE products DROP COLUMN IF EXISTS referral_reward_type;
+      ALTER TABLE products DROP COLUMN IF EXISTS referral_commission_enabled;
+
+      ALTER TABLE invoices DROP COLUMN IF EXISTS sales_source_name;
+      ALTER TABLE invoices DROP COLUMN IF EXISTS sales_referral_id;
+      ALTER TABLE invoices DROP COLUMN IF EXISTS sales_lead_source_id;
+      ALTER TABLE invoices DROP COLUMN IF EXISTS sales_source_type;
+
+      ALTER TABLE customer_products DROP COLUMN IF EXISTS referral_id;
+      ALTER TABLE customer_products DROP COLUMN IF EXISTS lead_source_id;
+      ALTER TABLE customer_products DROP COLUMN IF EXISTS source_type;
+
+      ALTER TABLE customers DROP COLUMN IF EXISTS referral_id;
+      ALTER TABLE customers DROP COLUMN IF EXISTS customer_source_type;
+
+      ALTER TABLE leads DROP COLUMN IF EXISTS referrer_phone;
+      ALTER TABLE leads DROP COLUMN IF EXISTS referrer_name;
+      ALTER TABLE leads DROP COLUMN IF EXISTS referral_id;
+      ALTER TABLE leads DROP COLUMN IF EXISTS source_type;
+
+      DO $$
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM leads WHERE lead_source_id IS NULL) THEN
+          ALTER TABLE leads ALTER COLUMN lead_source_id SET NOT NULL;
+        END IF;
+      END $$;
     `);
   }
 }

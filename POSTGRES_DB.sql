@@ -4731,11 +4731,28 @@ CREATE INDEX IF NOT EXISTS idx_ref_payout_org_paid_at
     ON referral_payouts (organization_id, paid_at);
 
 ALTER TABLE referral_commissions ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(50);
-ALTER TABLE referral_commissions DROP CONSTRAINT IF EXISTS referral_commissions_status_check;
-ALTER TABLE referral_commissions DROP CONSTRAINT IF EXISTS chk_ref_comm_status;
-ALTER TABLE referral_commissions
-    ADD CONSTRAINT chk_ref_comm_status
-    CHECK (status IN ('Pending', 'Approved', 'Completed', 'Paid', 'On Hold', 'Reversed'));
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conrelid = 'referral_commissions'::regclass
+          AND conname = 'chk_ref_comm_status'
+          AND pg_get_constraintdef(oid) ILIKE '%Completed%'
+    ) THEN
+        UPDATE referral_commissions
+           SET status = 'Pending'
+         WHERE status IS NULL
+            OR status NOT IN ('Pending', 'Approved', 'Completed', 'Paid', 'On Hold', 'Reversed');
+
+        ALTER TABLE referral_commissions DROP CONSTRAINT IF EXISTS referral_commissions_status_check;
+        ALTER TABLE referral_commissions DROP CONSTRAINT IF EXISTS chk_ref_comm_status;
+        ALTER TABLE referral_commissions
+            ADD CONSTRAINT chk_ref_comm_status
+            CHECK (status IN ('Pending', 'Approved', 'Completed', 'Paid', 'On Hold', 'Reversed'));
+    END IF;
+END $$;
 
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS source_type VARCHAR(20) NOT NULL DEFAULT 'lead_source';
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS referral_id UUID;
