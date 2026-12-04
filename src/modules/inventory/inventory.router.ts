@@ -28,39 +28,42 @@ inventoryRouter.get('/overview', async (req, res, next) => {
     const { organizationId } = currentUser(res);
     const tab = req.query.tab === 'products' ? 'products' : req.query.tab === 'spares' ? 'spares' : 'all';
 
-    const queryForTable = (table: 'products' | 'spare_parts') =>
-      dbConfig.query(
-        `SELECT
-           COUNT(*)::int AS "totalSkus",
-           COALESCE(SUM(COALESCE(stock, 0) * COALESCE(NULLIF(cost, 0), sell_price, 0)), 0)::numeric AS "inventoryValue",
-           COUNT(*) FILTER (WHERE COALESCE(stock, 0) > 0 AND COALESCE(stock, 0) <= COALESCE(reorder_level, 0))::int AS "lowStockCount",
-           COUNT(*) FILTER (WHERE COALESCE(stock, 0) > COALESCE(reorder_level, 0))::int AS "inStockCount"
-         FROM ${table}
-         WHERE organization_id = $1 AND is_active = TRUE`,
-        [organizationId],
-      ) as Promise<Array<{ totalSkus: number; inventoryValue: string | number; lowStockCount: number; inStockCount: number }>>;
+    const selectCols = `
+      COUNT(*)::int AS "totalSkus",
+      COALESCE(SUM(COALESCE(stock, 0) * COALESCE(NULLIF(cost, 0), sell_price, 0)), 0)::numeric AS "inventoryValue",
+      COUNT(*) FILTER (WHERE COALESCE(stock, 0) > 0 AND COALESCE(stock, 0) <= COALESCE(reorder_level, 0))::int AS "lowStockCount",
+      COUNT(*) FILTER (WHERE COALESCE(stock, 0) > COALESCE(reorder_level, 0))::int AS "inStockCount"
+    `;
 
-    const results =
+    const sql =
       tab === 'products'
-        ? await queryForTable('products')
+        ? `SELECT ${selectCols} FROM products WHERE organization_id = $1 AND is_active = TRUE`
         : tab === 'spares'
-          ? await queryForTable('spare_parts')
-          : [...(await queryForTable('products')), ...(await queryForTable('spare_parts'))];
+          ? `SELECT ${selectCols} FROM spare_parts WHERE organization_id = $1 AND is_active = TRUE`
+          : `SELECT
+               COALESCE(SUM("totalSkus"), 0)::int AS "totalSkus",
+               COALESCE(SUM("inventoryValue"), 0)::numeric AS "inventoryValue",
+               COALESCE(SUM("lowStockCount"), 0)::int AS "lowStockCount",
+               COALESCE(SUM("inStockCount"), 0)::int AS "inStockCount"
+             FROM (
+               SELECT ${selectCols} FROM products WHERE organization_id = $1 AND is_active = TRUE
+               UNION ALL
+               SELECT ${selectCols} FROM spare_parts WHERE organization_id = $1 AND is_active = TRUE
+             ) combined`;
 
-    const totals = results.reduce<{
+    const rows = (await dbConfig.query(sql, [organizationId])) as Array<{
       totalSkus: number;
-      inventoryValue: number;
+      inventoryValue: string | number;
       lowStockCount: number;
       inStockCount: number;
-    }>(
-      (acc, r) => ({
-        totalSkus: acc.totalSkus + Number(r.totalSkus || 0),
-        inventoryValue: acc.inventoryValue + Number(r.inventoryValue || 0),
-        lowStockCount: acc.lowStockCount + Number(r.lowStockCount || 0),
-        inStockCount: acc.inStockCount + Number(r.inStockCount || 0),
-      }),
-      { totalSkus: 0, inventoryValue: 0, lowStockCount: 0, inStockCount: 0 },
-    );
+    }>;
+    const row = rows[0] ?? { totalSkus: 0, inventoryValue: 0, lowStockCount: 0, inStockCount: 0 };
+    const totals = {
+      totalSkus: Number(row.totalSkus || 0),
+      inventoryValue: Number(row.inventoryValue || 0),
+      lowStockCount: Number(row.lowStockCount || 0),
+      inStockCount: Number(row.inStockCount || 0),
+    };
 
     res.json({
       success: true,

@@ -1,5 +1,6 @@
-import { Request, Response, Router } from 'express';
+import { NextFunction, Request, Response, Router } from 'express';
 import { dbConfig } from '../../config/db';
+import { ApiError } from '../../models/api-error';
 import { CustomerSparePart } from '../../models/entities/customer-spare-part';
 import { Customer } from '../../models/entities/customer';
 
@@ -34,7 +35,7 @@ async function resolveCustomerUuid(idOrCode: string): Promise<{ customerId: stri
  * GET /api/customer-spares/overview
  * Lightweight KPIs for Service Parts Tracker overview cards.
  */
-router.get('/overview', async (req: Request, res: Response) => {
+router.get('/overview', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const orgId = getOrgId(res, req);
     const rows = (await dbConfig.query(
@@ -58,8 +59,8 @@ router.get('/overview', async (req: Request, res: Response) => {
       },
     });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ success: false, message: msg });
+    if (err instanceof ApiError) return next(err);
+    next(new ApiError('CustomerSpares.overview', err instanceof Error ? err.message : String(err)));
   }
 });
 
