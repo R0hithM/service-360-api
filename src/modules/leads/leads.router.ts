@@ -49,6 +49,31 @@ leadsRouter.get('/', validate({ query: leadsSchemas.list }), async (req, res, ne
   }
 });
 
+// GET /api/leads/overview — lightweight KPIs for Leads overview cards.
+leadsRouter.get('/overview', async (_req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const stats = await leadController.stats(organizationId);
+    const quotationShared = (stats.byStatus ?? [])
+      .filter((s) => /quot/i.test(s.name))
+      .reduce((sum, s) => sum + Number(s.count || 0), 0);
+    res.json({
+      success: true,
+      data: {
+        totalLeads: Number(stats.total || 0),
+        quotationShared,
+        missedFollowUps: Number(stats.missedFollowUps || 0),
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(wrapError('Leads.overview', error));
+  }
+});
+
 // GET /api/leads/stats — list KPIs. Registered before /:id.
 leadsRouter.get('/stats', async (_req, res, next) => {
   try {

@@ -48,6 +48,28 @@ creditNotesRouter.get(
   },
 );
 
+creditNotesRouter.get('/overview', async (_req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const stats = await controller.stats(organizationId);
+    res.json({
+      success: true,
+      data: {
+        totalNotes: Number(stats.totalNotes || 0),
+        totalAdvanceHeld: Number(stats.totalAdvanceHeld || 0),
+        totalAdjustedToInvoice: Number(stats.totalAdjustedToInvoice || 0),
+        pendingConversion: Number(stats.pendingConversionCount || 0),
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(wrapError('CreditNotes.overview', error));
+  }
+});
+
 creditNotesRouter.get('/stats', async (_req, res, next) => {
   try {
     const { organizationId } = currentUser(res);

@@ -43,6 +43,31 @@ staffRouter.get('/', validate({ query: staffSchemas.list }), async (req, res, ne
   }
 });
 
+// GET /api/staff/overview — lightweight KPIs for Staff List overview cards.
+staffRouter.get('/overview', async (_req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const stats = await staffController.stats(organizationId);
+    const fieldAgents = stats.byStaffType?.find((t) => t.staffType === 'Field Agent')?.count ?? 0;
+    const officeSalesStaff = stats.byStaffType?.find((t) => t.staffType === 'Office / Sales Staff')?.count ?? 0;
+    res.json({
+      success: true,
+      data: {
+        total: Number(stats.total || 0),
+        fieldAgents: Number(fieldAgents),
+        officeSalesStaff: Number(officeSalesStaff),
+        active: Number(stats.active || 0),
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(wrapError('Staff.overview', error));
+  }
+});
+
 // GET /api/staff/stats — list KPIs. Registered before /:id.
 staffRouter.get('/stats', async (_req, res, next) => {
   try {

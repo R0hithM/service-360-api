@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import { Container } from 'typedi';
+import { dbConfig } from '../../config/db';
 import { JwtPayload } from '../../middlewares/auth';
 import { adminMiddleware } from '../../middlewares/admin';
 import { validate } from '../../middlewares/validation';
@@ -25,6 +26,37 @@ const mastersRouter = Router();
 function currentUser(res: Response): JwtPayload {
   return res.locals.user as JwtPayload;
 }
+
+// Lightweight KPIs for Supplier Directory overview cards.
+mastersRouter.get('/suppliers/overview', async (_req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const rows = (await dbConfig.query(
+      `SELECT
+         COUNT(*)::int AS "totalCount",
+         COUNT(*) FILTER (WHERE is_active = TRUE)::int AS "activeCount",
+         COUNT(*) FILTER (WHERE is_default = TRUE)::int AS "defaultCount"
+       FROM suppliers
+       WHERE organization_id = $1`,
+      [organizationId],
+    )) as Array<{ totalCount: number; activeCount: number; defaultCount: number }>;
+    const row = rows[0] ?? { totalCount: 0, activeCount: 0, defaultCount: 0 };
+    res.json({
+      success: true,
+      data: {
+        totalCount: Number(row.totalCount || 0),
+        activeCount: Number(row.activeCount || 0),
+        defaultCount: Number(row.defaultCount || 0),
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(new ApiError('Masters.suppliersOverview', error instanceof Error ? error.message : String(error)));
+  }
+});
 
 // Aggregate row counts for every master table in the caller's organization.
 // Mounted before the per-resource loop so it is registered as a top-level

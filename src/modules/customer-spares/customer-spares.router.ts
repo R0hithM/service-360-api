@@ -31,6 +31,39 @@ async function resolveCustomerUuid(idOrCode: string): Promise<{ customerId: stri
 }
 
 /**
+ * GET /api/customer-spares/overview
+ * Lightweight KPIs for Service Parts Tracker overview cards.
+ */
+router.get('/overview', async (req: Request, res: Response) => {
+  try {
+    const orgId = getOrgId(res, req);
+    const rows = (await dbConfig.query(
+      `SELECT
+         COUNT(*)::int AS total,
+         COUNT(*) FILTER (WHERE status IN ('Due for Replacement', 'Upcoming Due'))::int AS "dueOrUpcoming",
+         COUNT(*) FILTER (WHERE status = 'Overdue')::int AS overdue,
+         COUNT(*) FILTER (WHERE status = 'Replacement Completed')::int AS completed
+       FROM customer_spare_parts
+       WHERE organization_id = $1 AND is_deleted = FALSE`,
+      [orgId],
+    )) as Array<{ total: number; dueOrUpcoming: number; overdue: number; completed: number }>;
+    const row = rows[0] ?? { total: 0, dueOrUpcoming: 0, overdue: 0, completed: 0 };
+    res.json({
+      success: true,
+      data: {
+        total: Number(row.total || 0),
+        dueOrUpcoming: Number(row.dueOrUpcoming || 0),
+        overdue: Number(row.overdue || 0),
+        completed: Number(row.completed || 0),
+      },
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, message: msg });
+  }
+});
+
+/**
  * GET /api/customer-spares
  * Organization-wide Service Parts Tracker feed across Onboarded, Service Guest, and Walk-in buyers.
  */

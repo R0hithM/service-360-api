@@ -87,6 +87,41 @@ router.get('/', async (req: Request, res: Response) => {
 });
 
 /**
+ * GET /api/invoices/due-payments/overview
+ * Lightweight KPIs for Due Payments overview cards
+ */
+router.get('/due-payments/overview', async (req: Request, res: Response) => {
+  try {
+    const orgId = getOrgId(res, req);
+    const rows = (await dbConfig.query(
+      `SELECT
+         COUNT(DISTINCT COALESCE(customer_id::text, LOWER(TRIM(customer_name))))::int AS "totalDueCustomersCount",
+         COALESCE(SUM(balance_due), 0)::numeric AS "totalDueValue",
+         COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < EXTRACT(EPOCH FROM NOW())::BIGINT THEN balance_due ELSE 0 END), 0)::numeric AS "totalOverdueValue"
+       FROM invoices
+       WHERE organization_id = $1 AND is_deleted = FALSE AND balance_due > 0`,
+      [orgId],
+    )) as Array<{
+      totalDueCustomersCount: number;
+      totalDueValue: string | number;
+      totalOverdueValue: string | number;
+    }>;
+    const row = rows[0] ?? { totalDueCustomersCount: 0, totalDueValue: 0, totalOverdueValue: 0 };
+    res.json({
+      success: true,
+      data: {
+        totalDueCustomersCount: Number(row.totalDueCustomersCount || 0),
+        totalDueValue: Number(row.totalDueValue || 0),
+        totalOverdueValue: Number(row.totalOverdueValue || 0),
+      },
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, error: msg });
+  }
+});
+
+/**
  * GET /api/invoices/due-payments
  * List all outstanding due invoices across all categories
  */

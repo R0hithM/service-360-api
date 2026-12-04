@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import { Container } from 'typedi';
+import { dbConfig } from '../../config/db';
 import { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
@@ -44,6 +45,59 @@ customersRouter.get('/', validate({ query: customersSchemas.list }), async (req,
       return;
     }
     next(wrapError('Customers.list', error));
+  }
+});
+
+// GET /api/customers/overview — lightweight KPIs for All Customer List overview cards.
+customersRouter.get('/overview', async (_req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const stats = await customerController.stats(organizationId);
+    const active = stats.byStatus?.find((s) => s.status.toLowerCase() === 'active')?.count ?? 0;
+    const inactive = stats.byStatus?.find((s) => s.status.toLowerCase() === 'inactive')?.count ?? 0;
+    res.json({
+      success: true,
+      data: {
+        total: Number(stats.total || 0),
+        active: Number(active),
+        inactive: Number(inactive),
+        newThisMonth: Number(stats.newThisMonth || 0),
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(wrapError('Customers.overview', error));
+  }
+});
+
+// GET /api/customers/guests/overview — Guest Customers Directory KPIs.
+customersRouter.get('/guests/overview', async (_req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const rows = (await dbConfig.query(
+      `SELECT
+         COUNT(*)::int AS "guestTotal",
+         COALESCE(SUM(products_count), 0)::int AS "guestServiceCalls",
+         COALESCE(SUM(total_spent), 0)::numeric AS "guestSpendTotal"
+       FROM customers
+       WHERE organization_id = $1 AND is_deleted = FALSE AND is_guest = TRUE`,
+      [organizationId],
+    )) as Array<{ guestTotal: number; guestServiceCalls: number; guestSpendTotal: string | number }>;
+    const row = rows[0] ?? { guestTotal: 0, guestServiceCalls: 0, guestSpendTotal: 0 };
+    res.json({
+      guestTotal: Number(row.guestTotal || 0),
+      guestServiceCalls: Number(row.guestServiceCalls || 0),
+      guestSpendTotal: Number(row.guestSpendTotal || 0),
+    });
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(wrapError('Customers.guestsOverview', error));
   }
 });
 

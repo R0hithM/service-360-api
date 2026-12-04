@@ -46,6 +46,28 @@ orderRequestsRouter.post(
   },
 );
 
+// GET /api/order-requests/overview
+orderRequestsRouter.get('/overview', async (_req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const stats = await orderRequestController.stats(organizationId);
+    res.json({
+      success: true,
+      data: {
+        total: Number(stats.total || 0),
+        pending: Number(stats.pending || 0),
+        convertedToPo: Number(stats.convertedToPo || 0),
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(wrapError('OrderRequest.overview', error));
+  }
+});
+
 // GET /api/order-requests/stats
 orderRequestsRouter.get('/stats', async (_req, res, next) => {
   try {

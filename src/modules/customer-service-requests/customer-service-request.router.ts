@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { Container } from 'typedi';
+import { dbConfig } from '../../config/db';
 import { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
@@ -76,6 +77,56 @@ customerServiceRequestsRouter.get(
     }
   }
 );
+
+// GET /api/customer-service-requests/management-overview - Lightweight KPIs for Service Management cards
+customerServiceRequestsRouter.get('/management-overview', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const rows = (await dbConfig.query(
+      `SELECT
+         COUNT(*) FILTER (WHERE status NOT IN ('Completed', 'Cancelled'))::int AS "activeCalls",
+         COUNT(*) FILTER (WHERE status = 'In Progress')::int AS "inProgress",
+         COUNT(*) FILTER (WHERE status = 'Completed')::int AS completed,
+         COUNT(*) FILTER (WHERE status NOT IN ('Completed', 'Cancelled') AND LOWER(COALESCE(priority, '')) IN ('critical', 'urgent', 'high'))::int AS "slaBreachRisk"
+       FROM customer_service_requests
+       WHERE organization_id = $1 AND is_deleted = FALSE`,
+      [organizationId],
+    )) as Array<{ activeCalls: number; inProgress: number; completed: number; slaBreachRisk: number }>;
+    const row = rows[0] ?? { activeCalls: 0, inProgress: 0, completed: 0, slaBreachRisk: 0 };
+    res.json({
+      success: true,
+      data: {
+        activeCalls: Number(row.activeCalls || 0),
+        inProgress: Number(row.inProgress || 0),
+        completed: Number(row.completed || 0),
+        slaBreachRisk: Number(row.slaBreachRisk || 0),
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof ApiError) return next(error);
+    next(wrapError('CustomerServiceRequests.managementOverview', error));
+  }
+});
+
+// GET /api/customer-service-requests/overview - Lightweight KPIs for Service List cards
+customerServiceRequestsRouter.get('/overview', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const stats = await controller.stats(organizationId);
+    res.json({
+      success: true,
+      data: {
+        total: Number(stats.total || 0),
+        scheduled: Number(stats.scheduled || 0),
+        inProgress: Number(stats.inProgress || 0),
+        completed: Number(stats.completed || 0),
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof ApiError) return next(error);
+    next(wrapError('CustomerServiceRequests.overview', error));
+  }
+});
 
 // GET /api/customer-service-requests/stats - Aggregate service KPIs
 customerServiceRequestsRouter.get('/stats', async (_req: Request, res: Response, next: NextFunction) => {

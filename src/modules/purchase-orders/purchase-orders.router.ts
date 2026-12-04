@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import { Container } from 'typedi';
+import { dbConfig } from '../../config/db';
 import { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
@@ -47,6 +48,44 @@ purchaseOrdersRouter.get(
     }
   },
 );
+
+// GET /api/purchase-orders/overview — lightweight KPIs for Purchase & Procurement overview cards.
+purchaseOrdersRouter.get('/overview', async (_req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const rows = (await dbConfig.query(
+      `SELECT
+         COUNT(*) FILTER (WHERE status = 'Draft')::int AS "pendingDelivery",
+         COALESCE(SUM(grand_total) FILTER (WHERE status = 'Completed'), 0)::numeric AS "totalSpent",
+         COUNT(*)::int AS "totalCount",
+         COALESCE(SUM(balance_due) FILTER (WHERE status <> 'Draft'), 0)::numeric AS "unpaidAmount"
+       FROM purchase_orders
+       WHERE organization_id = $1 AND is_deleted = FALSE`,
+      [organizationId],
+    )) as Array<{
+      pendingDelivery: number;
+      totalSpent: string | number;
+      totalCount: number;
+      unpaidAmount: string | number;
+    }>;
+    const row = rows[0] ?? { pendingDelivery: 0, totalSpent: 0, totalCount: 0, unpaidAmount: 0 };
+    res.json({
+      success: true,
+      data: {
+        pendingDelivery: Number(row.pendingDelivery || 0),
+        totalSpent: Number(row.totalSpent || 0),
+        totalCount: Number(row.totalCount || 0),
+        unpaidAmount: Number(row.unpaidAmount || 0),
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(wrapError('PurchaseOrders.overview', error));
+  }
+});
 
 // GET /api/purchase-orders/stats — list KPIs. Registered before /:id.
 purchaseOrdersRouter.get('/stats', async (_req, res, next) => {

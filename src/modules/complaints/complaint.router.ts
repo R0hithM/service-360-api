@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { Container } from 'typedi';
+import { dbConfig } from '../../config/db';
 import { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
@@ -16,6 +17,36 @@ function currentUser(res: Response): JwtPayload {
 function wrapError(scope: string, error: unknown): ApiError {
   return new ApiError(scope, error instanceof Error ? error.message : String(error));
 }
+
+// GET /api/complaints/overview - Lightweight KPIs for Complaints overview cards
+complaintRouter.get('/overview', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const rows = (await dbConfig.query(
+      `SELECT
+         COUNT(*) FILTER (WHERE status IN ('Open', 'Assigned', 'In Progress'))::int AS open,
+         COUNT(*) FILTER (WHERE LOWER(COALESCE(priority, '')) = 'critical' AND status NOT IN ('Resolved', 'Cancelled'))::int AS critical,
+         COUNT(*) FILTER (WHERE status = 'Resolved' AND updated_date IS NOT NULL AND updated_date >= EXTRACT(EPOCH FROM date_trunc('month', NOW()))::BIGINT)::int AS "resolvedMtd",
+         COALESCE(ROUND(AVG(CASE WHEN status = 'Resolved' AND updated_date IS NOT NULL AND updated_date >= created_date THEN (updated_date - created_date) / 3600.0 END)::numeric, 1), 0)::numeric AS "avgResolutionHours"
+       FROM complaints
+       WHERE organization_id = $1 AND is_deleted = FALSE`,
+      [organizationId],
+    )) as Array<{ open: number; critical: number; resolvedMtd: number; avgResolutionHours: string | number }>;
+    const row = rows[0] ?? { open: 0, critical: 0, resolvedMtd: 0, avgResolutionHours: 0 };
+    res.json({
+      success: true,
+      data: {
+        open: Number(row.open || 0),
+        critical: Number(row.critical || 0),
+        resolvedMtd: Number(row.resolvedMtd || 0),
+        avgResolutionHours: Number(row.avgResolutionHours || 0),
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof ApiError) return next(error);
+    next(wrapError('Complaints.overview', error));
+  }
+});
 
 // POST /api/complaints - Create complaint
 complaintRouter.post(

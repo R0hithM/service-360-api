@@ -46,6 +46,29 @@ quotationsRouter.get('/', validate({ query: quotationsSchemas.list }), async (re
   }
 });
 
+// GET /api/quotations/overview — lightweight KPIs for Quotations overview cards.
+quotationsRouter.get('/overview', async (_req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const stats = await quotationController.stats(organizationId);
+    res.json({
+      success: true,
+      data: {
+        totalCount: Number(stats.total || 0),
+        totalQuotedValue: Number(stats.totalQuotedValue || 0),
+        acceptedValue: Number(stats.acceptedValue || 0),
+        newThisMonth: Number(stats.newThisMonth || 0),
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(wrapError('Quotations.overview', error));
+  }
+});
+
 // GET /api/quotations/stats — list KPIs. Registered before /:id.
 quotationsRouter.get('/stats', async (_req, res, next) => {
   try {

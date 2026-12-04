@@ -17,6 +17,35 @@ function wrapError(scope: string, error: unknown): ApiError {
   return new ApiError(scope, error instanceof Error ? error.message : String(error));
 }
 
+// GET /api/customer-warranties/overview - Lightweight KPIs for Warranty Management overview cards
+customerWarrantiesRouter.get('/overview', async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const result = await customerWarrantyController.getOrganizationWarranties(
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      1,
+      1,
+      organizationId
+    );
+    res.json({
+      success: true,
+      data: {
+        activeCount: Number(result.summary?.activeCount || 0),
+        expiringCount: Number(result.summary?.expiringCount || 0),
+        expiredCount: Number(result.summary?.expiredCount || 0),
+        totalRegisteredCount: Number(result.summary?.totalRegisteredProducts || 0),
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof ApiError) return next(error);
+    next(wrapError('CustomerWarranties.overview', error));
+  }
+});
+
 // GET /api/customer-warranties
 customerWarrantiesRouter.get(
   '/',
