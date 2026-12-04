@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import { Container } from 'typedi';
+import { dbConfig } from '../../config/db';
 import { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
@@ -48,6 +49,53 @@ salesOrdersRouter.get(
     }
   },
 );
+
+// GET /api/sales-orders/overview — lightweight KPIs for Billing & Invoices overview cards.
+salesOrdersRouter.get('/overview', async (_req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const rows = (await dbConfig.query(
+      `SELECT
+         COUNT(*)::int AS "totalOrders",
+         COALESCE(SUM(grand_total), 0)::numeric AS "totalInvoiced",
+         COALESCE(SUM(amount_paid), 0)::numeric AS "totalCollected",
+         COALESCE(SUM(balance_due), 0)::numeric AS "totalOutstanding",
+         COUNT(*) FILTER (WHERE status = 'Completed')::int AS "completedOrders"
+       FROM sales_orders
+       WHERE organization_id = $1 AND is_deleted = FALSE`,
+      [organizationId],
+    )) as Array<{
+      totalOrders: number;
+      totalInvoiced: string | number;
+      totalCollected: string | number;
+      totalOutstanding: string | number;
+      completedOrders: number;
+    }>;
+    const row = rows[0] ?? {
+      totalOrders: 0,
+      totalInvoiced: 0,
+      totalCollected: 0,
+      totalOutstanding: 0,
+      completedOrders: 0,
+    };
+    res.json({
+      success: true,
+      data: {
+        totalOrders: Number(row.totalOrders || 0),
+        totalInvoiced: Number(row.totalInvoiced || 0),
+        totalCollected: Number(row.totalCollected || 0),
+        totalOutstanding: Number(row.totalOutstanding || 0),
+        completedOrders: Number(row.completedOrders || 0),
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(wrapError('SalesOrders.overview', error));
+  }
+});
 
 // GET /api/sales-orders/stats — list KPIs. Registered before /:id.
 salesOrdersRouter.get('/stats', async (_req, res, next) => {

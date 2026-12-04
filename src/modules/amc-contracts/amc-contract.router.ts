@@ -37,6 +37,26 @@ amcContractsRouter.post(
   }
 );
 
+// GET /api/amc-contracts/overview - Lightweight KPIs for AMC overview cards
+amcContractsRouter.get('/overview', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const result = await amcContractController.listContracts(undefined, undefined, 1, 1, organizationId);
+    res.json({
+      success: true,
+      data: {
+        activeCount: Number(result.summary?.totalActive || 0),
+        expiringCount: Number(result.summary?.totalExpiring || 0),
+        expiredCount: Number(result.summary?.totalExpired || 0),
+        totalRegisteredCount: Number(result.summary?.totalContracts || 0),
+      },
+    });
+  } catch (error: unknown) {
+    if (error instanceof ApiError) return next(error);
+    next(wrapError('AmcContracts.overview', error));
+  }
+});
+
 // GET /api/amc-contracts - Organization-wide listing for AMC dashboard
 amcContractsRouter.get(
   '/',

@@ -1,4 +1,5 @@
 import { Request, Response, Router } from 'express';
+import { dbConfig } from '../../config/db';
 import {
   CreateFollowUpSchema,
   ListFollowUpsQuerySchema,
@@ -25,6 +26,38 @@ function requireOrgId(res: Response, req: Request): string | null {
 function getUserId(res: Response): string | null {
   return res.locals.user?.userId || null;
 }
+
+router.get('/overview', async (req: Request, res: Response) => {
+  try {
+    const orgId = requireOrgId(res, req);
+    if (!orgId) return;
+    const rows = (await dbConfig.query(
+      `SELECT
+         COUNT(*)::int AS total,
+         COUNT(*) FILTER (WHERE status = 'Scheduled')::int AS scheduled,
+         COUNT(*) FILTER (WHERE status = 'Missed')::int AS missed,
+         COUNT(*) FILTER (WHERE status = 'Completed')::int AS completed,
+         COUNT(*) FILTER (WHERE status = 'Pending')::int AS pending
+       FROM follow_ups
+       WHERE organization_id = $1 AND is_deleted = FALSE`,
+      [orgId],
+    )) as Array<{ total: number; scheduled: number; missed: number; completed: number; pending: number }>;
+    const row = rows[0] ?? { total: 0, scheduled: 0, missed: 0, completed: 0, pending: 0 };
+    res.json({
+      success: true,
+      data: {
+        total: Number(row.total || 0),
+        scheduled: Number(row.scheduled || 0),
+        missed: Number(row.missed || 0),
+        completed: Number(row.completed || 0),
+        pending: Number(row.pending || 0),
+      },
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    res.status(500).json({ success: false, message: msg });
+  }
+});
 
 router.get('/', async (req: Request, res: Response) => {
   try {
