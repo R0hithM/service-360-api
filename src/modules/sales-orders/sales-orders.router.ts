@@ -57,9 +57,9 @@ salesOrdersRouter.get('/overview', async (_req, res, next) => {
     const rows = (await dbConfig.query(
       `SELECT
          COUNT(*)::int AS "totalOrders",
-         COALESCE(SUM(grand_total), 0)::numeric AS "totalInvoiced",
-         COALESCE(SUM(amount_paid), 0)::numeric AS "totalCollected",
-         COALESCE(SUM(balance_due), 0)::numeric AS "totalOutstanding",
+         COALESCE(SUM(grand_total) FILTER (WHERE status <> 'Draft'), 0)::numeric AS "totalInvoiced",
+         COALESCE(SUM(amount_paid) FILTER (WHERE status <> 'Draft'), 0)::numeric AS "totalCollected",
+         COALESCE(SUM(balance_due) FILTER (WHERE status <> 'Draft'), 0)::numeric AS "totalOutstanding",
          COUNT(*) FILTER (WHERE status = 'Completed')::int AS "completedOrders"
        FROM sales_orders
        WHERE organization_id = $1 AND is_deleted = FALSE`,

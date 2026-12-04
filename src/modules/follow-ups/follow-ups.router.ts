@@ -1,5 +1,6 @@
-import { Request, Response, Router } from 'express';
+import { NextFunction, Request, Response, Router } from 'express';
 import { dbConfig } from '../../config/db';
+import { ApiError } from '../../models/api-error';
 import {
   CreateFollowUpSchema,
   ListFollowUpsQuerySchema,
@@ -27,7 +28,7 @@ function getUserId(res: Response): string | null {
   return res.locals.user?.userId || null;
 }
 
-router.get('/overview', async (req: Request, res: Response) => {
+router.get('/overview', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const orgId = requireOrgId(res, req);
     if (!orgId) return;
@@ -54,8 +55,8 @@ router.get('/overview', async (req: Request, res: Response) => {
       },
     });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ success: false, message: msg });
+    if (err instanceof ApiError) return next(err);
+    next(new ApiError('FollowUps.overview', err instanceof Error ? err.message : String(err)));
   }
 });
 

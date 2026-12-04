@@ -88,9 +88,12 @@ customersRouter.get('/guests/overview', async (_req, res, next) => {
     )) as Array<{ guestTotal: number; guestServiceCalls: number; guestSpendTotal: string | number }>;
     const row = rows[0] ?? { guestTotal: 0, guestServiceCalls: 0, guestSpendTotal: 0 };
     res.json({
-      guestTotal: Number(row.guestTotal || 0),
-      guestServiceCalls: Number(row.guestServiceCalls || 0),
-      guestSpendTotal: Number(row.guestSpendTotal || 0),
+      success: true,
+      data: {
+        guestTotal: Number(row.guestTotal || 0),
+        guestServiceCalls: Number(row.guestServiceCalls || 0),
+        guestSpendTotal: Number(row.guestSpendTotal || 0),
+      },
     });
   } catch (error: unknown) {
     if (error instanceof ApiError) {

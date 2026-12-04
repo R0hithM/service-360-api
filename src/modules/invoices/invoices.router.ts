@@ -1,6 +1,7 @@
-import { Request, Response, Router } from 'express';
+import { NextFunction, Request, Response, Router } from 'express';
 import { In } from 'typeorm';
 import { dbConfig } from '../../config/db';
+import { ApiError } from '../../models/api-error';
 import { Invoice } from '../../models/entities/invoice';
 import { InvoicePayment } from '../../models/entities/invoice-payment';
 import { DuePayment } from '../../models/entities/due-payment';
@@ -90,7 +91,7 @@ router.get('/', async (req: Request, res: Response) => {
  * GET /api/invoices/due-payments/overview
  * Lightweight KPIs for Due Payments overview cards
  */
-router.get('/due-payments/overview', async (req: Request, res: Response) => {
+router.get('/due-payments/overview', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const orgId = getOrgId(res, req);
     const rows = (await dbConfig.query(
@@ -99,7 +100,10 @@ router.get('/due-payments/overview', async (req: Request, res: Response) => {
          COALESCE(SUM(balance_due), 0)::numeric AS "totalDueValue",
          COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < EXTRACT(EPOCH FROM NOW())::BIGINT THEN balance_due ELSE 0 END), 0)::numeric AS "totalOverdueValue"
        FROM invoices
-       WHERE organization_id = $1 AND is_deleted = FALSE AND balance_due > 0`,
+       WHERE organization_id = $1
+         AND is_deleted = FALSE
+         AND balance_due > 0
+         AND COALESCE(status, '') NOT IN ('Cancelled', 'Void')`,
       [orgId],
     )) as Array<{
       totalDueCustomersCount: number;
@@ -116,8 +120,8 @@ router.get('/due-payments/overview', async (req: Request, res: Response) => {
       },
     });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    res.status(500).json({ success: false, error: msg });
+    if (err instanceof ApiError) return next(err);
+    next(new ApiError('Invoices.duePaymentsOverview', err instanceof Error ? err.message : String(err)));
   }
 });
 
