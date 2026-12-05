@@ -7,6 +7,14 @@ import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { ItemSearchController } from './item-search.controller';
 import { ItemSearchQuery, itemSearchQuerySchema } from './item-search.schema';
+import {
+  BarcodeMasterService,
+  ListBarcodesQuery,
+  UpdateBarcodeBody,
+  listBarcodesQuerySchema,
+  updateBarcodeBodySchema,
+  updateBarcodeParamsSchema,
+} from './barcode-master.service';
 import { MastersController } from './masters.controller';
 import { SpecializedMastersController } from './specialized-masters.controller';
 import {
@@ -21,6 +29,7 @@ import { ListMastersQuery, MasterOptionOrderBy, mastersSchemas, schemasForResour
 const mastersController = Container.get(MastersController);
 const specializedMastersController = Container.get(SpecializedMastersController);
 const itemSearchController = Container.get(ItemSearchController);
+const barcodeMasterService = Container.get(BarcodeMasterService);
 const mastersRouter = Router();
 
 function currentUser(res: Response): JwtPayload {
@@ -95,6 +104,61 @@ mastersRouter.get(
       }
       next(
         new ApiError('Masters.itemSearch', error instanceof Error ? error.message : String(error)),
+      );
+    }
+  },
+);
+
+// Lightweight Barcode Management Master endpoints replicating Inventory
+// products and spare parts without duplicating tables.
+mastersRouter.get(
+  '/barcodes',
+  validate({ query: listBarcodesQuerySchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const query = req.query as unknown as ListBarcodesQuery;
+      res.json(await barcodeMasterService.list(organizationId, query));
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(
+        new ApiError('Masters.listBarcodes', error instanceof Error ? error.message : String(error)),
+      );
+    }
+  },
+);
+
+mastersRouter.patch(
+  '/barcodes/:itemType/:id',
+  adminMiddleware,
+  validate({ params: updateBarcodeParamsSchema, body: updateBarcodeBodySchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const params = req.params as { itemType: 'product' | 'spare_part'; id: string };
+      const body = req.body as UpdateBarcodeBody;
+      res.json(
+        await barcodeMasterService.updateBarcode(
+          organizationId,
+          userId,
+          params.itemType,
+          params.id,
+          body,
+        ),
+      );
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(
+        new ApiError(
+          'Masters.updateBarcode',
+          error instanceof Error ? error.message : String(error),
+        ),
       );
     }
   },

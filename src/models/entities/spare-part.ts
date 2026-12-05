@@ -7,6 +7,10 @@ import { TenantMaster } from './master-base';
 @Index('uq_spare_parts_org_code', ['organizationId', 'code'], { unique: true })
 @Index('uq_spare_parts_org_sku', ['organizationId', 'sku'], { unique: true })
 @Index('uq_spare_parts_org_name', ['organizationId', 'name'], { unique: true })
+@Index('uq_spare_parts_org_barcode', ['organizationId', 'barcode'], {
+  unique: true,
+  where: "barcode IS NOT NULL AND barcode <> ''",
+})
 @Index('idx_spare_parts_organization_id', ['organizationId'])
 @Index('idx_spare_parts_is_active', ['isActive'])
 @Index('idx_spare_parts_reorder_level', ['reorderLevel'])

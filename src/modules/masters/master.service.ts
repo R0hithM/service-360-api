@@ -12,7 +12,7 @@ import {
   MasterEntity,
   MasterResourceKey,
 } from './masters.config';
-import { AUDIT_FIELDS, buildUpdatePatch } from './masters.mapper';
+import { AUDIT_FIELDS, buildUpdatePatch, generateAutoBarcode } from './masters.mapper';
 import { MediaService } from '../media/media.service';
 import { MediaRef } from '../media/media.schema';
 import {
@@ -399,18 +399,35 @@ export class MasterService {
   ): Promise<MasterRecord> {
     const config = MASTER_CONFIGS[resource];
     const now = unixSeconds();
-    try {
-      const saved = await this.masterRepository.createWithAudit(
-        config,
-        organizationId,
-        userId,
-        now,
-        input,
-      );
-      return toRecord(saved);
-    } catch (error) {
-      this.rethrowUniqueConflict('Masters.create', error);
+    const isBarcodeResource = resource === 'products' || resource === 'spare-parts';
+    const isAutoBarcode =
+      isBarcodeResource &&
+      (input.barcodeOption ?? 'auto') === 'auto' &&
+      !(typeof input.barcode === 'string' && input.barcode.trim());
+    const maxAttempts = isAutoBarcode ? 3 : 1;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const attemptInput =
+        attempt === 1 || !isAutoBarcode
+          ? input
+          : { ...input, barcode: generateAutoBarcode() };
+      try {
+        const saved = await this.masterRepository.createWithAudit(
+          config,
+          organizationId,
+          userId,
+          now,
+          attemptInput,
+        );
+        return toRecord(saved);
+      } catch (error) {
+        if (isAutoBarcode && attempt < maxAttempts && isUniqueConflict(error, '_org_barcode')) {
+          continue;
+        }
+        this.rethrowUniqueConflict('Masters.create', error);
+      }
     }
+    throw new ApiError('Masters.create', 'Failed to generate a unique barcode');
   }
 
   async update(
@@ -431,35 +448,52 @@ export class MasterService {
       throw new ApiError('Masters.update', 'Master record not found');
     }
 
-    const patch = buildUpdatePatch(config, userId, input);
-    const after = { ...existing, ...patch };
-    const fieldChanges = diffMasterFields(existing, after);
+    const isBarcodeResource = resource === 'products' || resource === 'spare-parts';
+    const isAutoBarcode =
+      isBarcodeResource &&
+      input.barcodeOption === 'auto' &&
+      !(typeof input.barcode === 'string' && input.barcode.trim());
+    const maxAttempts = isAutoBarcode ? 3 : 1;
     const now = unixSeconds();
 
-    try {
-      const saved = await this.masterRepository.updateWithAudit(
-        config.entity,
-        config.pk,
-        organizationId,
-        id,
-        patch,
-        fieldChanges
-          ? {
-              organizationId,
-              masterTable: config.tableName,
-              recordId: id,
-              action: 'UPDATE',
-              fieldChanges,
-              performedBy: userId,
-              performedDate: now,
-            }
-          : null,
-        { clearOtherDefaults: Boolean(config.hasIsDefault && patch.isDefault === true) },
-      );
-      return toRecord(saved);
-    } catch (error) {
-      this.rethrowUniqueConflict('Masters.update', error);
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const attemptInput =
+        attempt === 1 || !isAutoBarcode
+          ? input
+          : { ...input, barcode: generateAutoBarcode() };
+      const patch = buildUpdatePatch(config, userId, attemptInput);
+      const after = { ...existing, ...patch };
+      const fieldChanges = diffMasterFields(existing, after);
+
+      try {
+        const saved = await this.masterRepository.updateWithAudit(
+          config.entity,
+          config.pk,
+          organizationId,
+          id,
+          patch,
+          fieldChanges
+            ? {
+                organizationId,
+                masterTable: config.tableName,
+                recordId: id,
+                action: 'UPDATE',
+                fieldChanges,
+                performedBy: userId,
+                performedDate: now,
+              }
+            : null,
+          { clearOtherDefaults: Boolean(config.hasIsDefault && patch.isDefault === true) },
+        );
+        return toRecord(saved);
+      } catch (error) {
+        if (isAutoBarcode && attempt < maxAttempts && isUniqueConflict(error, '_org_barcode')) {
+          continue;
+        }
+        this.rethrowUniqueConflict('Masters.update', error);
+      }
     }
+    throw new ApiError('Masters.update', 'Failed to generate a unique barcode');
   }
 
   async softDelete(
@@ -512,6 +546,9 @@ export class MasterService {
     }
     if (isUniqueConflict(error, '_org_code')) {
       throw new ApiError(type, 'Code already exists for this organization');
+    }
+    if (isUniqueConflict(error, '_org_barcode')) {
+      throw new ApiError(type, 'Barcode already exists for this organization');
     }
     if (isForeignKeyViolation(error)) {
       throw new ApiError(type, 'Referenced record not found in this organization');

@@ -1,5 +1,20 @@
+import crypto from 'node:crypto';
 import { MasterEntity, MasterExtraKind, MasterResourceConfig } from './masters.config';
 import { CreateMasterInput, UpdateMasterInput } from './masters.schema';
+
+export function generateAutoBarcode(): string {
+  return `BC${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+}
+
+export function resolveBarcodeValue(
+  barcodeOption: 'auto' | 'manual' | undefined,
+  barcode: string | null | undefined,
+): string | null {
+  const trimmed = typeof barcode === 'string' ? barcode.trim() : '';
+  if (trimmed) return trimmed;
+  if (barcodeOption === 'auto') return generateAutoBarcode();
+  return null;
+}
 
 export const AUDIT_FIELDS: { prop: keyof MasterEntity | string; col: string }[] = [
   { prop: 'code', col: 'code' },
@@ -110,7 +125,7 @@ function applyCreateExtras(
       row.warrantyTypeId = input.warrantyTypeId ?? null;
       row.warrantyId = input.warrantyId ?? null;
       row.barcodeOption = input.barcodeOption ?? 'auto';
-      row.barcode = input.barcode ?? null;
+      row.barcode = resolveBarcodeValue(row.barcodeOption, input.barcode);
       row.referralCommissionEnabled = input.referralCommissionEnabled ?? true;
       row.referralRewardType = input.referralRewardType ?? null;
       row.referralRewardValue = input.referralRewardValue ?? null;
@@ -129,7 +144,7 @@ function applyCreateExtras(
       row.taxId = input.taxId ?? null;
       row.hsn = input.hsn ?? null;
       row.barcodeOption = input.barcodeOption ?? 'auto';
-      row.barcode = input.barcode ?? null;
+      row.barcode = resolveBarcodeValue(row.barcodeOption, input.barcode);
       row.specs = input.specs ?? null;
       row.renewalMonths = input.renewalMonths ?? null;
       row.renewalType = input.renewalType ?? null;
@@ -222,7 +237,12 @@ function applyUpdateExtras(
       setIfDefined(patch, 'warrantyTypeId', input.warrantyTypeId);
       setIfDefined(patch, 'warrantyId', input.warrantyId);
       setIfDefined(patch, 'barcodeOption', input.barcodeOption);
-      setIfDefined(patch, 'barcode', input.barcode);
+      if (input.barcode !== undefined || input.barcodeOption === 'auto') {
+        const resolved = resolveBarcodeValue(input.barcodeOption, input.barcode);
+        if (resolved !== null || input.barcode !== undefined) {
+          patch.barcode = resolved;
+        }
+      }
       setIfDefined(patch, 'referralCommissionEnabled', input.referralCommissionEnabled);
       setIfDefined(patch, 'referralRewardType', input.referralRewardType);
       setIfDefined(patch, 'referralRewardValue', input.referralRewardValue);
@@ -241,7 +261,12 @@ function applyUpdateExtras(
       setIfDefined(patch, 'taxId', input.taxId);
       setIfDefined(patch, 'hsn', input.hsn);
       setIfDefined(patch, 'barcodeOption', input.barcodeOption);
-      setIfDefined(patch, 'barcode', input.barcode);
+      if (input.barcode !== undefined || input.barcodeOption === 'auto') {
+        const resolved = resolveBarcodeValue(input.barcodeOption, input.barcode);
+        if (resolved !== null || input.barcode !== undefined) {
+          patch.barcode = resolved;
+        }
+      }
       setIfDefined(patch, 'specs', input.specs);
       setIfDefined(patch, 'renewalMonths', input.renewalMonths);
       setIfDefined(patch, 'renewalType', input.renewalType);
