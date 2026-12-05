@@ -915,6 +915,7 @@ CREATE INDEX IF NOT EXISTS idx_products_name_trgm    ON products USING gin (name
 CREATE INDEX IF NOT EXISTS idx_products_code_trgm    ON products USING gin (code gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_products_sku_trgm     ON products USING gin (sku gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_products_barcode_trgm ON products USING gin (barcode gin_trgm_ops);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_products_org_barcode ON products (organization_id, barcode) WHERE barcode IS NOT NULL AND barcode <> '';
 DROP TRIGGER IF EXISTS trg_products_ts ON products;
 CREATE TRIGGER trg_products_ts BEFORE INSERT OR UPDATE ON products
     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
@@ -982,6 +983,7 @@ CREATE INDEX IF NOT EXISTS idx_spare_parts_name_trgm    ON spare_parts USING gin
 CREATE INDEX IF NOT EXISTS idx_spare_parts_code_trgm    ON spare_parts USING gin (code gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_spare_parts_sku_trgm     ON spare_parts USING gin (sku gin_trgm_ops);
 CREATE INDEX IF NOT EXISTS idx_spare_parts_barcode_trgm ON spare_parts USING gin (barcode gin_trgm_ops);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_spare_parts_org_barcode ON spare_parts (organization_id, barcode) WHERE barcode IS NOT NULL AND barcode <> '';
 DROP TRIGGER IF EXISTS trg_spare_parts_ts ON spare_parts;
 CREATE TRIGGER trg_spare_parts_ts BEFORE INSERT OR UPDATE ON spare_parts
     FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
