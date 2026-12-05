@@ -3,6 +3,7 @@ import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { CustomerActivityLog } from '../../models/entities/customer-activity-log';
 import { CustomerNote } from '../../models/entities/customer-note';
+import { logger } from '../../utils/logger';
 import { unixSeconds } from '../../utils/unix-time';
 
 export interface CustomerOverviewDto {
@@ -138,8 +139,14 @@ export class CustomerProfileService {
           createdDate: params.createdDate ?? unixSeconds(),
         }),
       );
-    } catch {
-      // Activity logging should never fail the primary business transaction
+    } catch (error: unknown) {
+      // Activity logging should never fail the primary business transaction, but must be observable
+      logger.warn('Customers.recordActivity failed', {
+        organizationId: params.organizationId,
+        customerId: params.customerId,
+        category: params.category,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -240,6 +247,8 @@ export class CustomerProfileService {
     const customer = await this.ensureCustomerExists(customerId, organizationId);
     const safePage = Math.max(1, Math.trunc(page));
     const safeLimit = Math.min(Math.max(1, Math.trunc(limit)), 50);
+    // Bound each source query to page*limit+1 so Postgres never transfers unbounded history while keeping hasMore accurate
+    const fetchCap = safePage * safeLimit + 1;
 
     const [
       activityLogs,
@@ -264,8 +273,9 @@ export class CustomerProfileService {
          FROM customer_activity_logs l
          LEFT JOIN users u ON u.user_id = l.performed_by
          WHERE l.organization_id = $1 AND l.customer_id = $2
-         ORDER BY l.created_date DESC`,
-        [organizationId, customerId],
+         ORDER BY l.created_date DESC
+         LIMIT $3`,
+        [organizationId, customerId, fetchCap],
       ) as Promise<CustomerTimelineItemDto[]>,
       dbConfig.query(
         `SELECT
@@ -278,8 +288,10 @@ export class CustomerProfileService {
            cp.created_date AS "createdDate"
          FROM customer_products cp
          LEFT JOIN users u ON u.user_id = cp.created_by
-         WHERE cp.organization_id = $1 AND cp.customer_id = $2 AND cp.is_deleted = FALSE`,
-        [organizationId, customerId],
+         WHERE cp.organization_id = $1 AND cp.customer_id = $2 AND cp.is_deleted = FALSE
+         ORDER BY cp.created_date DESC
+         LIMIT $3`,
+        [organizationId, customerId, fetchCap],
       ) as Promise<
         Array<{
           id: string;
@@ -302,8 +314,10 @@ export class CustomerProfileService {
            i.created_date AS "createdDate"
          FROM invoices i
          LEFT JOIN users u ON u.user_id = i.created_by
-         WHERE i.organization_id = $1 AND i.customer_id = $2 AND i.is_deleted = FALSE`,
-        [organizationId, customerId],
+         WHERE i.organization_id = $1 AND i.customer_id = $2 AND i.is_deleted = FALSE
+         ORDER BY i.created_date DESC
+         LIMIT $3`,
+        [organizationId, customerId, fetchCap],
       ) as Promise<
         Array<{
           id: string;
@@ -326,8 +340,10 @@ export class CustomerProfileService {
            p.created_date AS "createdDate"
          FROM payment_transactions p
          LEFT JOIN users u ON u.user_id = p.created_by
-         WHERE p.organization_id = $1 AND p.customer_id = $2 AND p.is_deleted = FALSE`,
-        [organizationId, customerId],
+         WHERE p.organization_id = $1 AND p.customer_id = $2 AND p.is_deleted = FALSE
+         ORDER BY p.created_date DESC
+         LIMIT $3`,
+        [organizationId, customerId, fetchCap],
       ) as Promise<
         Array<{
           id: string;
@@ -351,8 +367,10 @@ export class CustomerProfileService {
            sr.closure_timestamp AS "completedAt"
          FROM customer_service_requests sr
          LEFT JOIN users u ON u.user_id = sr.created_by
-         WHERE sr.organization_id = $1 AND sr.customer_id = $2 AND sr.is_deleted = FALSE`,
-        [organizationId, customerId],
+         WHERE sr.organization_id = $1 AND sr.customer_id = $2 AND sr.is_deleted = FALSE
+         ORDER BY sr.created_date DESC
+         LIMIT $3`,
+        [organizationId, customerId, fetchCap],
       ) as Promise<
         Array<{
           id: string;
@@ -376,8 +394,10 @@ export class CustomerProfileService {
            f.created_date AS "createdDate"
          FROM follow_ups f
          LEFT JOIN users u ON u.user_id = f.created_by
-         WHERE f.organization_id = $1 AND f.customer_id = $2 AND f.is_deleted = FALSE`,
-        [organizationId, customerId],
+         WHERE f.organization_id = $1 AND f.customer_id = $2 AND f.is_deleted = FALSE
+         ORDER BY f.created_date DESC
+         LIMIT $3`,
+        [organizationId, customerId, fetchCap],
       ) as Promise<
         Array<{
           id: string;
@@ -402,8 +422,10 @@ export class CustomerProfileService {
          WHERE m.organization_id = $1
            AND m.entity_type = 'customer_document'
            AND m.entity_id = $2
-           AND m.is_deleted = FALSE`,
-        [organizationId, customerId],
+           AND m.is_deleted = FALSE
+         ORDER BY m.created_date DESC
+         LIMIT $3`,
+        [organizationId, customerId, fetchCap],
       ) as Promise<
         Array<{
           id: string;
@@ -424,8 +446,10 @@ export class CustomerProfileService {
            n.created_date AS "createdDate"
          FROM customer_notes n
          LEFT JOIN users u ON u.user_id = n.created_by
-         WHERE n.organization_id = $1 AND n.customer_id = $2 AND n.is_deleted = FALSE`,
-        [organizationId, customerId],
+         WHERE n.organization_id = $1 AND n.customer_id = $2 AND n.is_deleted = FALSE
+         ORDER BY n.created_date DESC
+         LIMIT $3`,
+        [organizationId, customerId, fetchCap],
       ) as Promise<
         Array<{
           id: string;
@@ -438,6 +462,8 @@ export class CustomerProfileService {
       >,
     ]);
 
+    // Deduplicate on category:referenceId so explicit customer_activity_logs entries
+    // supersede synthesized fallback entries from domain tables.
     const seenKeys = new Set<string>();
     const items: CustomerTimelineItemDto[] = [];
 

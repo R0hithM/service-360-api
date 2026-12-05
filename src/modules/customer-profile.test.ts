@@ -37,6 +37,8 @@ describe('Customer Profile Overview, Timeline, Notes & Media PDF Validation', ()
   const originalGetTimeline = CustomerProfileService.prototype.getTimeline;
   const originalListNotes = CustomerProfileService.prototype.listNotes;
   const originalCreateNote = CustomerProfileService.prototype.createNote;
+  const originalUpdateNote = CustomerProfileService.prototype.updateNote;
+  const originalDeleteNote = CustomerProfileService.prototype.deleteNote;
 
   before(async () => {
     CustomerProfileService.prototype.getOverview = async (cid, oid) => ({
@@ -96,6 +98,23 @@ describe('Customer Profile Overview, Timeline, Notes & Media PDF Validation', ()
       updatedDate: 1733390000,
     });
 
+    CustomerProfileService.prototype.updateNote = async (cid, nid, _oid, uid, input) => ({
+      id: nid,
+      customerId: cid,
+      title: input.title ?? 'Updated',
+      description: input.description ?? 'Updated description',
+      createdBy: uid,
+      createdByName: 'Admin',
+      updatedBy: uid,
+      createdDate: 1733390000,
+      updatedDate: 1733390100,
+    });
+
+    CustomerProfileService.prototype.deleteNote = async (_cid, nid) => ({
+      deleted: true,
+      id: nid,
+    });
+
     const app = express();
     app.use(express.json());
     app.use((_req: Request, res: Response, next: NextFunction) => {
@@ -103,6 +122,9 @@ describe('Customer Profile Overview, Timeline, Notes & Media PDF Validation', ()
       next();
     });
     app.use('/api/customers', customersRouter);
+    app.use((err: Error & { statusCode?: number; status?: number }, _req: Request, res: Response, _next: NextFunction) => {
+      res.status(err.statusCode || err.status || 400).json({ success: false, message: err.message });
+    });
 
     await new Promise<void>((resolve) => {
       server = app.listen(0, '127.0.0.1', () => resolve());
@@ -115,6 +137,8 @@ describe('Customer Profile Overview, Timeline, Notes & Media PDF Validation', ()
     CustomerProfileService.prototype.getTimeline = originalGetTimeline;
     CustomerProfileService.prototype.listNotes = originalListNotes;
     CustomerProfileService.prototype.createNote = originalCreateNote;
+    CustomerProfileService.prototype.updateNote = originalUpdateNote;
+    CustomerProfileService.prototype.deleteNote = originalDeleteNote;
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
     });
@@ -163,7 +187,7 @@ describe('Customer Profile Overview, Timeline, Notes & Media PDF Validation', ()
     assert.equal(res.body.hasMore, false);
   });
 
-  it('GET and POST /api/customers/:id/notes handle customer notes CRUD', async () => {
+  it('GET, POST, PUT, and DELETE /api/customers/:id/notes handle customer notes CRUD and UUID validation', async () => {
     const listRes = await requestJson(server, 'GET', `/api/customers/${customerId}/notes`);
     assert.equal(listRes.status, 200);
     assert.equal((listRes.body.data as unknown[]).length, 1);
@@ -174,5 +198,19 @@ describe('Customer Profile Overview, Timeline, Notes & Media PDF Validation', ()
     });
     assert.equal(createRes.status, 201);
     assert.equal(createRes.body.success, true);
+
+    const updateRes = await requestJson(server, 'PUT', `/api/customers/${customerId}/notes/${noteId}`, {
+      title: 'Updated title',
+      description: 'Updated notes body',
+    });
+    assert.equal(updateRes.status, 200);
+    assert.equal(updateRes.body.success, true);
+
+    const deleteRes = await requestJson(server, 'DELETE', `/api/customers/${customerId}/notes/${noteId}`);
+    assert.equal(deleteRes.status, 200);
+    assert.equal((deleteRes.body.data as Record<string, unknown>).deleted, true);
+
+    const badUuidRes = await requestJson(server, 'GET', '/api/customers/not-a-uuid/notes');
+    assert.equal(badUuidRes.status, 400);
   });
 });
