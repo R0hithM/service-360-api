@@ -18,6 +18,27 @@ function wrapError(scope: string, error: unknown): ApiError {
   return new ApiError(scope, error instanceof Error ? error.message : String(error));
 }
 
+const LATEST_AMC_LATERAL_JOIN = `
+  LEFT JOIN LATERAL (
+    SELECT
+      c.contract_number,
+      p.name AS plan_name,
+      p.coverage AS plan_coverage,
+      c.status,
+      c.start_date,
+      c.end_date
+    FROM customer_amc_contracts c
+    LEFT JOIN amc_plans p ON p.amc_plan_id = c.amc_plan_id
+    WHERE c.organization_id = cp.organization_id
+      AND c.customer_product_id = cp.customer_product_id
+      AND c.is_deleted = FALSE
+    ORDER BY
+      CASE WHEN c.status = 'Active' THEN 0 ELSE 1 END,
+      c.end_date DESC NULLS LAST
+    LIMIT 1
+  ) amc ON TRUE
+`;
+
 // POST /api/customer-products — register/add a product
 customerProductsRouter.post(
   '/',
@@ -106,22 +127,7 @@ customerProductsRouter.get(
            amc.plan_coverage AS "amcPlanCoverage",
            amc.contract_number AS "amcContractNumber"
          FROM customer_products cp
-         LEFT JOIN LATERAL (
-           SELECT
-             c.status,
-             p.name AS plan_name,
-             p.coverage AS plan_coverage,
-             c.contract_number
-           FROM customer_amc_contracts c
-           LEFT JOIN amc_plans p ON p.amc_plan_id = c.amc_plan_id
-           WHERE c.organization_id = cp.organization_id
-             AND c.customer_product_id = cp.customer_product_id
-             AND c.is_deleted = FALSE
-           ORDER BY
-             CASE WHEN c.status = 'Active' THEN 0 ELSE 1 END,
-             c.end_date DESC NULLS LAST
-           LIMIT 1
-         ) amc ON TRUE
+         ${LATEST_AMC_LATERAL_JOIN}
          WHERE cp.organization_id = $1
            AND cp.customer_id = $2
            AND cp.is_deleted = FALSE
@@ -187,10 +193,16 @@ customerProductsRouter.get(
            cp.warranty_start_date AS "warrantyStartDate",
            cp.warranty_end_date AS "warrantyEndDate",
            CASE
-             WHEN cp.warranty_end_date IS NOT NULL AND cp.warranty_end_date >= TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD')
-                  AND (cp.warranty_start_date IS NULL OR cp.warranty_start_date <= TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD'))
+             WHEN NULLIF(TRIM(cp.warranty_end_date), '') ~ '^\\d{4}-\\d{2}-\\d{2}'
+                  AND SUBSTRING(TRIM(cp.warranty_end_date) FROM 1 FOR 10)::date >= CURRENT_DATE
+                  AND (
+                    NULLIF(TRIM(cp.warranty_start_date), '') IS NULL
+                    OR NOT (TRIM(cp.warranty_start_date) ~ '^\\d{4}-\\d{2}-\\d{2}')
+                    OR SUBSTRING(TRIM(cp.warranty_start_date) FROM 1 FOR 10)::date <= CURRENT_DATE
+                  )
              THEN 'Active'
-             WHEN cp.warranty_end_date IS NOT NULL AND cp.warranty_end_date < TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD')
+             WHEN NULLIF(TRIM(cp.warranty_end_date), '') ~ '^\\d{4}-\\d{2}-\\d{2}'
+                  AND SUBSTRING(TRIM(cp.warranty_end_date) FROM 1 FOR 10)::date < CURRENT_DATE
              THEN 'Expired'
              ELSE NULL
            END AS "warrantyStatus",
@@ -200,23 +212,7 @@ customerProductsRouter.get(
            amc.start_date AS "amcStartDate",
            amc.end_date AS "amcEndDate"
          FROM customer_products cp
-         LEFT JOIN LATERAL (
-           SELECT
-             c.contract_number,
-             p.name AS plan_name,
-             c.status,
-             c.start_date,
-             c.end_date
-           FROM customer_amc_contracts c
-           LEFT JOIN amc_plans p ON p.amc_plan_id = c.amc_plan_id
-           WHERE c.organization_id = cp.organization_id
-             AND c.customer_product_id = cp.customer_product_id
-             AND c.is_deleted = FALSE
-           ORDER BY
-             CASE WHEN c.status = 'Active' THEN 0 ELSE 1 END,
-             c.end_date DESC NULLS LAST
-           LIMIT 1
-         ) amc ON TRUE
+         ${LATEST_AMC_LATERAL_JOIN}
          WHERE cp.organization_id = $1
            AND cp.customer_id = $2
            AND cp.is_deleted = FALSE
