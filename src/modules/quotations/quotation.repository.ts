@@ -164,7 +164,8 @@ export class QuotationRepository {
       qb.andWhere(
         `EXISTS (
           SELECT 1 FROM quotation_items qi
-          WHERE qi.quotation_id = q.quotation_id
+          WHERE qi.organization_id = q.organization_id
+            AND qi.quotation_id = q.quotation_id
             AND qi.product_id = :productId
         )`,
         { productId: filter.productId },

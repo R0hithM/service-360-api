@@ -1,13 +1,12 @@
+import crypto from 'node:crypto';
 import { MasterEntity, MasterExtraKind, MasterResourceConfig } from './masters.config';
 import { CreateMasterInput, UpdateMasterInput } from './masters.schema';
 
 export function generateAutoBarcode(): string {
-  const ts = Date.now().toString().slice(-8);
-  const rand = Math.floor(1000 + Math.random() * 9000);
-  return `BC${ts}${rand}`;
+  return `BC${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
 }
 
-function resolveBarcodeValue(
+export function resolveBarcodeValue(
   barcodeOption: 'auto' | 'manual' | undefined,
   barcode: string | null | undefined,
 ): string | null {

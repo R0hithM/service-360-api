@@ -193,15 +193,42 @@ export class BarcodeMasterService {
     id: string,
     body: UpdateBarcodeBody,
   ): Promise<BarcodeMasterItem> {
-    if (body.barcodeOption === 'manual' && body.barcode !== undefined && !body.barcode?.trim()) {
-      throw new ApiError('Masters.updateBarcode', 'Barcode value is required when barcodeOption is manual');
+    const resource = itemType === 'product' ? 'products' : 'spare-parts';
+    const existing = (await this.masterService.getById(
+      resource,
+      organizationId,
+      id,
+    )) as unknown as ProductRecord | SparePartRecord;
+
+    const effectiveOption = body.barcodeOption ?? existing.barcodeOption;
+    const trimmedIncoming =
+      body.barcode !== undefined ? (body.barcode?.trim() || null) : undefined;
+    const effectiveBarcode =
+      trimmedIncoming !== undefined ? trimmedIncoming : (existing.barcode?.trim() || null);
+
+    if (effectiveOption === 'manual' && !effectiveBarcode) {
+      throw new ApiError(
+        'Masters.updateBarcode',
+        'Barcode value is required when barcodeOption is manual',
+      );
     }
 
-    const resource = itemType === 'product' ? 'products' : 'spare-parts';
-    const updated = (await this.masterService.update(resource, organizationId, userId, id, {
-      barcodeOption: body.barcodeOption,
-      barcode: body.barcode ?? null,
-    })) as unknown as ProductRecord | SparePartRecord;
+    const updatePayload: { barcodeOption?: 'auto' | 'manual'; barcode?: string | null } = {
+      ...(body.barcodeOption !== undefined ? { barcodeOption: body.barcodeOption } : {}),
+      ...(trimmedIncoming !== undefined
+        ? { barcode: trimmedIncoming }
+        : effectiveOption === 'auto' && !effectiveBarcode
+          ? { barcode: null }
+          : {}),
+    };
+
+    const updated = (await this.masterService.update(
+      resource,
+      organizationId,
+      userId,
+      id,
+      updatePayload,
+    )) as unknown as ProductRecord | SparePartRecord;
 
     return {
       id,
