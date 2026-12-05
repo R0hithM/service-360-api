@@ -4393,6 +4393,7 @@ CREATE TABLE IF NOT EXISTS media_assets (
     content_type      VARCHAR(100)  NOT NULL,
     size_bytes        INTEGER       NOT NULL DEFAULT 0,
     original_name     VARCHAR(255),
+    category          VARCHAR(100),
     sort_order        INTEGER       NOT NULL DEFAULT 0,
     is_primary        BOOLEAN       NOT NULL DEFAULT FALSE,
     is_deleted        BOOLEAN       NOT NULL DEFAULT FALSE,
@@ -4400,6 +4401,8 @@ CREATE TABLE IF NOT EXISTS media_assets (
     created_date      BIGINT        NOT NULL,
     updated_date      BIGINT        NOT NULL
 );
+
+ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS category VARCHAR(100);
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_media_assets_storage_key
     ON media_assets (storage_key);
@@ -4411,6 +4414,51 @@ CREATE INDEX IF NOT EXISTS idx_media_assets_entity
 CREATE INDEX IF NOT EXISTS idx_media_assets_pending
     ON media_assets (created_date)
     WHERE entity_id IS NULL AND is_deleted = FALSE;
+
+-- ===========================================================================
+-- Customer Notes & Customer Activity Logs
+-- ===========================================================================
+CREATE TABLE IF NOT EXISTS customer_notes (
+    customer_note_id  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id   UUID          NOT NULL,
+    customer_id       UUID          NOT NULL,
+    title             VARCHAR(200),
+    description       TEXT          NOT NULL,
+    created_by        UUID,
+    created_by_name   VARCHAR(150),
+    updated_by        UUID,
+    is_deleted        BOOLEAN       NOT NULL DEFAULT FALSE,
+    created_date      BIGINT        NOT NULL,
+    updated_date      BIGINT        NOT NULL,
+    CONSTRAINT fk_customer_notes_org FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_customer_notes_customer FOREIGN KEY (organization_id, customer_id)
+        REFERENCES customers (organization_id, customer_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_customer_notes_customer
+    ON customer_notes (organization_id, customer_id, created_date DESC)
+    WHERE is_deleted = FALSE;
+
+CREATE TABLE IF NOT EXISTS customer_activity_logs (
+    customer_activity_log_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id          UUID          NOT NULL,
+    customer_id              UUID          NOT NULL,
+    category                 VARCHAR(50)   NOT NULL,
+    title                    VARCHAR(200)  NOT NULL,
+    description              TEXT          NOT NULL,
+    reference_id             VARCHAR(120),
+    performed_by             UUID,
+    performed_by_name        VARCHAR(150),
+    created_date             BIGINT        NOT NULL,
+    CONSTRAINT fk_customer_activity_logs_org FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_customer_activity_logs_customer FOREIGN KEY (organization_id, customer_id)
+        REFERENCES customers (organization_id, customer_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_customer_activity_logs_customer
+    ON customer_activity_logs (organization_id, customer_id, created_date DESC);
 
 
 -- ============================================================

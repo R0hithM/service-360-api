@@ -75,6 +75,7 @@ mediaRouter.post(
         fields.entityType,
         (req.files as Express.Multer.File[]) ?? [],
         fields.entityId,
+        fields.category,
         organizationId,
         userId,
       );

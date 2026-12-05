@@ -88,6 +88,8 @@ import { CreditNoteItem } from '../models/entities/credit-note-item';
 import { CustomerRefund } from '../models/entities/customer-refund';
 import { CustomerRefundAllocation } from '../models/entities/customer-refund-allocation';
 import { MediaAsset } from '../models/entities/media-asset';
+import { CustomerNote } from '../models/entities/customer-note';
+import { CustomerActivityLog } from '../models/entities/customer-activity-log';
 import { CreateStaffSparePartsTables1732274400000 } from '../migrations/1732274400000-CreateStaffSparePartsTables';
 import { AddEnterpriseReferralModule1733220000000 } from '../migrations/1733220000000-AddEnterpriseReferralModule';
 import { Supplier } from '../models/entities/supplier';
@@ -158,6 +160,8 @@ export const dbConfig = new DataSource({
     LeadLog,
     LeadValueAdjustment,
     Customer,
+    CustomerNote,
+    CustomerActivityLog,
     CustomerProduct,
     CustomerSparePart,
     CustomerWarrantyService,
@@ -777,6 +781,8 @@ export async function initializeDatabase(): Promise<DataSource> {
   // there never prevents them from being created).
   for (const schemaFile of [
     'media_assets.sql',
+    'customer_notes.sql',
+    'customer_activity_logs.sql',
     'organization_invoice_settings.sql',
     'document_snapshots.sql',
     'document_pdf_cache.sql',

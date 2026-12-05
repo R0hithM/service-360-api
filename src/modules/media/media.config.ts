@@ -6,8 +6,9 @@
  * or endpoint changes are needed.
  */
 export const IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+export const DOCUMENT_MIME_TYPES = [...IMAGE_MIME_TYPES, 'application/pdf'] as const;
 
-export type AllowedMimeType = (typeof IMAGE_MIME_TYPES)[number];
+export type AllowedMimeType = (typeof DOCUMENT_MIME_TYPES)[number];
 
 export interface MediaEntityTypeConfig {
   /** Max files that may be attached to one entity. */
@@ -20,8 +21,7 @@ export interface MediaEntityTypeConfig {
 
 export const MEDIA_ENTITY_TYPES = {
   product: { maxFiles: 8, maxSizeMb: 10, mimeTypes: IMAGE_MIME_TYPES },
-  // customer: { maxFiles: 5, maxSizeMb: 10, mimeTypes: IMAGE_MIME_TYPES },
-  // damage: { maxFiles: 10, maxSizeMb: 10, mimeTypes: IMAGE_MIME_TYPES },
+  customer_document: { maxFiles: 10, maxSizeMb: 10, mimeTypes: DOCUMENT_MIME_TYPES },
 } as const satisfies Record<string, MediaEntityTypeConfig>;
 
 export type MediaEntityType = keyof typeof MEDIA_ENTITY_TYPES;

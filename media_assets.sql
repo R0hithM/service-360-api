@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS media_assets (
     content_type      VARCHAR(100)  NOT NULL,
     size_bytes        INTEGER       NOT NULL DEFAULT 0,
     original_name     VARCHAR(255),
+    category          VARCHAR(100),
     sort_order        INTEGER       NOT NULL DEFAULT 0,
     is_primary        BOOLEAN       NOT NULL DEFAULT FALSE,
     is_deleted        BOOLEAN       NOT NULL DEFAULT FALSE,
@@ -30,6 +31,8 @@ CREATE TABLE IF NOT EXISTS media_assets (
     created_date      BIGINT        NOT NULL,
     updated_date      BIGINT        NOT NULL
 );
+
+ALTER TABLE media_assets ADD COLUMN IF NOT EXISTS category VARCHAR(100);
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_media_assets_storage_key
     ON media_assets (storage_key);

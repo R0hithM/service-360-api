@@ -10,6 +10,7 @@ import { MediaAsset } from '../../models/entities/media-asset';
  */
 const OWNER_TABLES: Record<string, { table: string; idColumn: string }> = {
   product: { table: 'products', idColumn: 'product_id' },
+  customer_document: { table: 'customers', idColumn: 'customer_id' },
 };
 
 @Service()
