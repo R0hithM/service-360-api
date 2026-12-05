@@ -344,6 +344,11 @@ export interface MasterOption {
   sku?: string;
   warrantyMonths?: number | null;
   taxId?: string | null;
+  visits?: number;
+  price?: number;
+  coverage?: string | null;
+  validityMonths?: number;
+  description?: string | null;
 }
 
 

@@ -17,6 +17,28 @@ function wrapError(scope: string, error: unknown): ApiError {
   return new ApiError(scope, error instanceof Error ? error.message : String(error));
 }
 
+// GET /api/roles/options — lightweight active roles for dropdowns (no permissions matrix).
+rolesRouter.get('/options', async (_req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const roles = await roleController.list(organizationId);
+    const options = roles
+      .filter((r) => r.isActive !== false)
+      .map((r) => ({
+        id: r.id,
+        name: r.name,
+        isSystem: r.isSystem,
+      }));
+    res.json({ success: true, data: options });
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(wrapError('Roles.options', error));
+  }
+});
+
 // GET /api/roles — all roles for the organization (no pagination).
 rolesRouter.get('/', async (_req, res, next) => {
   try {
