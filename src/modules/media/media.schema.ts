@@ -16,6 +16,7 @@ export const mediaSchemas = {
     .object({
       entityType: entityTypeSchema,
       entityId: optionalUuid,
+      category: z.string().trim().max(100).optional(),
     })
     .strict(),
   list: z
@@ -58,9 +59,11 @@ export interface MediaAssetDto {
   contentType: string;
   sizeBytes: number;
   originalName: string | null;
+  category?: string | null;
   sortOrder: number;
   isPrimary: boolean;
   createdDate: number;
+  createdByName?: string | null;
 }
 
 /** Compact image reference embedded in other records (e.g. ProductRecord.images). */

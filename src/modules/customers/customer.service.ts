@@ -4,6 +4,7 @@ import { Customer } from '../../models/entities/customer';
 import { Location } from '../../models/entities/location';
 import { CustomerCategory, CustomerTag, CustomerType } from '../../models/entities/simple-masters';
 import { unixSeconds } from '../../utils/unix-time';
+import { CustomerProfileService } from './customer-profile.service';
 import { CreateCustomerRow, CustomerRepository } from './customer.repository';
 import {
   CreateCustomerInput,
@@ -21,7 +22,10 @@ const CUSTOMER_STATUSES: CustomerStatus[] = ['Active', 'Inactive', 'Blocked'];
 
 @Service()
 export class CustomerService {
-  constructor(private readonly customerRepository: CustomerRepository) {}
+  constructor(
+    private readonly customerRepository: CustomerRepository,
+    private readonly customerProfileService: CustomerProfileService,
+  ) {}
 
   /** Paginated, filterable customer list for the caller's organization. */
   async list(filter: CustomerListFilter): Promise<CustomerListResult> {
@@ -185,6 +189,15 @@ export class CustomerService {
     if (!saved) {
       throw new ApiError(scope, 'Customer not found');
     }
+    await this.customerProfileService.recordActivity({
+      organizationId,
+      customerId: saved.customerId,
+      category: 'profile',
+      title: 'Customer Created',
+      description: `Customer profile ${saved.name} (${saved.code}) created.`,
+      referenceId: saved.code,
+      performedBy: userId,
+    });
     return this.toDetailDto(saved);
   }
 
@@ -291,6 +304,18 @@ export class CustomerService {
 
     if (Object.keys(patch).length > 0) {
       await this.customerRepository.update(organizationId, userId, customerId, patch);
+      const isStatusChange = input.status !== undefined && input.status !== customer.status;
+      await this.customerProfileService.recordActivity({
+        organizationId,
+        customerId,
+        category: isStatusChange ? 'status' : 'profile',
+        title: isStatusChange ? 'Customer Status Updated' : 'Customer Information Updated',
+        description: isStatusChange
+          ? `Status changed from ${customer.status} to ${input.status}.`
+          : `Customer profile details updated.`,
+        referenceId: customer.code,
+        performedBy: userId,
+      });
     }
 
     const updated = await this.customerRepository.findById(organizationId, customerId);

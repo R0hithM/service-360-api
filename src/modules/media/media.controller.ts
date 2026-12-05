@@ -46,6 +46,7 @@ export class MediaController {
     @FormField() entityType: MediaEntityType,
     @UploadedFiles('files') files: Express.Multer.File[],
     @FormField() entityId?: string,
+    @FormField() category?: string,
     @Hidden() @Query() organizationId = '',
     @Hidden() @Query() userId = '',
   ): Promise<MediaListResponse> {
@@ -54,6 +55,7 @@ export class MediaController {
       userId,
       entityType,
       entityId,
+      category,
       files: (files ?? []) as IncomingFile[],
     });
     return { success: true, data };

@@ -41,6 +41,9 @@ export class MediaAsset {
   @Column({ type: 'varchar', length: 255, name: 'original_name', nullable: true })
   originalName!: string | null;
 
+  @Column({ type: 'varchar', length: 100, nullable: true })
+  category!: string | null;
+
   @Column({ type: 'int', name: 'sort_order', default: 0 })
   sortOrder!: number;
 

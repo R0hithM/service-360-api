@@ -1,4 +1,5 @@
 import { Service } from 'typedi';
+import { dbConfig } from '../../config/db';
 import { env } from '../../config/env';
 import { ApiError } from '../../models/api-error';
 import { MediaAsset } from '../../models/entities/media-asset';
@@ -16,7 +17,7 @@ import { buildStorageKey, detectImageMime, sanitizeOriginalName } from './media.
 import { R2StorageProvider } from './storage/r2.storage';
 import { StorageProvider } from './storage/storage.provider';
 
-export function toMediaAssetDto(row: MediaAsset): MediaAssetDto {
+export function toMediaAssetDto(row: MediaAsset, createdByName?: string | null): MediaAssetDto {
   return {
     mediaId: row.mediaId,
     entityType: row.entityType,
@@ -25,9 +26,11 @@ export function toMediaAssetDto(row: MediaAsset): MediaAssetDto {
     contentType: row.contentType,
     sizeBytes: Number(row.sizeBytes) || 0,
     originalName: row.originalName,
+    category: row.category ?? null,
     sortOrder: row.sortOrder,
     isPrimary: row.isPrimary,
     createdDate: row.createdDate,
+    createdByName: createdByName ?? null,
   };
 }
 
@@ -60,9 +63,12 @@ export function validateFile(entityType: MediaEntityType, file: IncomingFile): s
   }
   const detected = detectImageMime(file.buffer);
   if (!detected || !config.mimeTypes.includes(detected)) {
+    const allowedLabel = config.mimeTypes.includes('application/pdf' as never)
+      ? 'JPG, PNG, WEBP, PDF'
+      : 'JPG, PNG, WEBP';
     throw new ApiError(
       'Media.unsupportedType',
-      `"${label}" is not a supported image. Allowed: JPG, PNG, WEBP.`,
+      `"${label}" is not a supported file. Allowed: ${allowedLabel}.`,
     );
   }
   return detected;
@@ -89,9 +95,10 @@ export class MediaService {
     userId: string;
     entityType: MediaEntityType;
     entityId?: string;
+    category?: string;
     files: IncomingFile[];
   }): Promise<MediaAssetDto[]> {
-    const { organizationId, userId, entityType, entityId, files } = params;
+    const { organizationId, userId, entityType, entityId, category, files } = params;
     const config = getEntityTypeConfig(entityType);
 
     if (files.length === 0) {
@@ -143,6 +150,7 @@ export class MediaService {
           contentType: mime,
           sizeBytes: file.size,
           originalName: sanitizeOriginalName(file.originalname),
+          category: category?.trim() ? category.trim().slice(0, 100) : null,
           sortOrder: startOrder + i,
           isPrimary: Boolean(entityId) && startOrder + i === 0,
           isDeleted: false,
@@ -166,7 +174,21 @@ export class MediaService {
     entityId: string,
   ): Promise<MediaAssetDto[]> {
     const rows = await this.mediaRepository.findByEntity(organizationId, entityType, entityId);
-    return rows.map(toMediaAssetDto);
+    if (rows.length === 0) return [];
+    const userIds = [...new Set(rows.map((r) => r.createdBy).filter((id): id is string => Boolean(id)))];
+    const userNames = new Map<string, string>();
+    if (userIds.length > 0) {
+      try {
+        const users = (await dbConfig.query(
+          `SELECT user_id AS id, full_name AS name FROM users WHERE organization_id = $1 AND user_id = ANY($2::uuid[])`,
+          [organizationId, userIds],
+        )) as Array<{ id: string; name: string }>;
+        for (const u of users) userNames.set(u.id, u.name);
+      } catch {
+        // ignore user name lookup failure
+      }
+    }
+    return rows.map((row) => toMediaAssetDto(row, row.createdBy ? userNames.get(row.createdBy) : null));
   }
 
   /**

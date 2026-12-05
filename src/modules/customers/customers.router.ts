@@ -4,11 +4,28 @@ import { dbConfig } from '../../config/db';
 import { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
+import { z } from 'zod';
 import { CustomerController } from './customer.controller';
+import { CustomerProfileService } from './customer-profile.service';
 import { CustomerOptionsQuery, ListCustomersQuery, customersSchemas } from './customers.schema';
 
 const customerController = Container.get(CustomerController);
+const customerProfileService = Container.get(CustomerProfileService);
 const customersRouter = Router();
+
+const noteIdParamsSchema = z.object({ id: z.string().uuid(), noteId: z.string().uuid() }).strict();
+const createNoteSchema = z
+  .object({
+    title: z.string().trim().max(200).nullable().optional(),
+    description: z.string().trim().min(1, 'Note description is required').max(5000),
+  })
+  .strict();
+const updateNoteSchema = z
+  .object({
+    title: z.string().trim().max(200).nullable().optional(),
+    description: z.string().trim().min(1, 'Note description cannot be empty').max(5000).optional(),
+  })
+  .strict();
 
 function currentUser(res: Response): JwtPayload {
   return res.locals.user as JwtPayload;
@@ -159,6 +176,126 @@ customersRouter.post('/', validate({ body: customersSchemas.create }), async (re
     next(wrapError('Customers.create', error));
   }
 });
+
+// GET /api/customers/:id/overview — aggregated 4-card overview for Customer Profile.
+customersRouter.get(
+  '/:id/overview',
+  validate({ params: customersSchemas.idParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const data = await customerProfileService.getOverview(req.params.id, organizationId);
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('Customers.profileOverview', error));
+    }
+  },
+);
+
+// GET /api/customers/:id/timeline — paginated live activity timeline for Customer Profile.
+customersRouter.get(
+  '/:id/timeline',
+  validate({ params: customersSchemas.idParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const page = Number(req.query.page ?? 1) || 1;
+      const limit = Number(req.query.limit ?? 20) || 20;
+      const result = await customerProfileService.getTimeline(
+        req.params.id,
+        organizationId,
+        page,
+        limit,
+      );
+      res.json({ success: true, ...result });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('Customers.timeline', error));
+    }
+  },
+);
+
+// GET /api/customers/:id/notes — list customer notes with optional search.
+customersRouter.get(
+  '/:id/notes',
+  validate({ params: customersSchemas.idParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+      const data = await customerProfileService.listNotes(req.params.id, organizationId, search);
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('Customers.notes.list', error));
+    }
+  },
+);
+
+// POST /api/customers/:id/notes — create customer note.
+customersRouter.post(
+  '/:id/notes',
+  validate({ params: customersSchemas.idParams, body: createNoteSchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await customerProfileService.createNote(
+        req.params.id,
+        organizationId,
+        userId,
+        req.body,
+      );
+      res.status(201).json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('Customers.notes.create', error));
+    }
+  },
+);
+
+// PUT /api/customers/:id/notes/:noteId — update customer note.
+customersRouter.put(
+  '/:id/notes/:noteId',
+  validate({ params: noteIdParamsSchema, body: updateNoteSchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await customerProfileService.updateNote(
+        req.params.id,
+        req.params.noteId,
+        organizationId,
+        userId,
+        req.body,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('Customers.notes.update', error));
+    }
+  },
+);
+
+// DELETE /api/customers/:id/notes/:noteId — soft-delete customer note.
+customersRouter.delete(
+  '/:id/notes/:noteId',
+  validate({ params: noteIdParamsSchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await customerProfileService.deleteNote(
+        req.params.id,
+        req.params.noteId,
+        organizationId,
+        userId,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('Customers.notes.delete', error));
+    }
+  },
+);
 
 // GET /api/customers/:id — get a customer profile by ID.
 customersRouter.get(
