@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import { Container } from 'typedi';
+import { dbConfig } from '../../config/db';
 import { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
@@ -46,6 +47,45 @@ leadsRouter.get('/', validate({ query: leadsSchemas.list }), async (req, res, ne
       return;
     }
     next(wrapError('Leads.list', error));
+  }
+});
+
+// GET /api/leads/options — lightweight lead options for autocomplete/dropdowns.
+leadsRouter.get('/options', async (req, res, next) => {
+  try {
+    const { organizationId } = currentUser(res);
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const rawLimit = Number(req.query.limit ?? 20);
+    const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(Math.trunc(rawLimit), 1), 50) : 20;
+
+    const params: Array<string | number> = [organizationId];
+    let searchClause = '';
+    if (search) {
+      params.push(`%${search}%`);
+      searchClause = ` AND (customer_name ILIKE $2 OR code ILIKE $2 OR phone ILIKE $2)`;
+    }
+    params.push(limit);
+
+    const rows = (await dbConfig.query(
+      `SELECT
+         lead_id AS id,
+         code,
+         customer_name AS name,
+         phone
+       FROM leads
+       WHERE organization_id = $1 AND is_deleted = FALSE${searchClause}
+       ORDER BY updated_date DESC
+       LIMIT $${params.length}`,
+      params,
+    )) as Array<{ id: string; code: string; name: string; phone: string }>;
+
+    res.json({ success: true, data: rows });
+  } catch (error: unknown) {
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
+    next(wrapError('Leads.options', error));
   }
 });
 

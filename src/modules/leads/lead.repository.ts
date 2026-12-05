@@ -475,10 +475,11 @@ export class LeadRepository {
     });
   }
 
-  async findLogs(organizationId: string, leadId: string): Promise<LeadLog[]> {
+  async findLogs(organizationId: string, leadId: string, limit = 20): Promise<LeadLog[]> {
     return dbConfig.getRepository(LeadLog).find({
       where: { organizationId, leadId },
-      order: { createdDate: 'DESC' },
+      order: { createdDate: 'DESC', leadLogId: 'DESC' },
+      take: limit,
     });
   }
 

@@ -189,6 +189,14 @@ export class MasterRepository {
           option.taxId = typeof r.taxId === 'string' ? r.taxId : null;
         }
       }
+      if (config.extraKind === 'amc-plan') {
+        const r = row as Record<string, unknown>;
+        if ('visits' in r) option.visits = Number(r.visits ?? 0);
+        if ('price' in r) option.price = Number(r.price ?? 0);
+        if ('coverage' in r) option.coverage = typeof r.coverage === 'string' ? r.coverage : null;
+        if ('validityMonths' in r) option.validityMonths = Number(r.validityMonths ?? 12);
+        if ('description' in r) option.description = typeof r.description === 'string' ? r.description : null;
+      }
       return option;
     });
 
