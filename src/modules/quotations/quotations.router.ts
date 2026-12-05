@@ -30,6 +30,7 @@ quotationsRouter.get('/', validate({ query: quotationsSchemas.list }), async (re
       query.customerId,
       query.leadId,
       query.sourceId,
+      query.productId,
       query.quoteDateFrom,
       query.quoteDateTo,
       query.sortBy,

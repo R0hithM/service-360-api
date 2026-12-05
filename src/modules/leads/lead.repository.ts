@@ -156,22 +156,34 @@ export class LeadRepository {
       qb.andWhere('l.priorityId = :priorityId', { priorityId: filter.priorityId });
     }
 
+    const normalizedNextFollowUpSql =
+      '(CASE WHEN l.nextFollowUpAt > 99999999999 THEN (l.nextFollowUpAt / 1000) ELSE l.nextFollowUpAt END)';
+    const toSeconds = (ts: number): number =>
+      ts > 99999999999 ? Math.floor(ts / 1000) : ts;
+
     if (filter.followUpPreset === 'missed') {
-      qb.andWhere('l.nextFollowUpAt IS NOT NULL AND l.nextFollowUpAt < :missedBefore', {
+      qb.andWhere(`l.nextFollowUpAt IS NOT NULL AND ${normalizedNextFollowUpSql} < :missedBefore`, {
         missedBefore: startOfToday(),
       });
     } else if (filter.followUpPreset) {
       const { from, to } = followUpPresetRange(filter.followUpPreset);
-      qb.andWhere('l.nextFollowUpAt >= :presetFrom AND l.nextFollowUpAt < :presetTo', {
-        presetFrom: from,
-        presetTo: to,
-      });
+      qb.andWhere(
+        `l.nextFollowUpAt IS NOT NULL AND ${normalizedNextFollowUpSql} >= :presetFrom AND ${normalizedNextFollowUpSql} < :presetTo`,
+        {
+          presetFrom: from,
+          presetTo: to,
+        },
+      );
     }
     if (filter.followUpFrom !== undefined) {
-      qb.andWhere('l.nextFollowUpAt >= :followUpFrom', { followUpFrom: filter.followUpFrom });
+      qb.andWhere(`l.nextFollowUpAt IS NOT NULL AND ${normalizedNextFollowUpSql} >= :followUpFrom`, {
+        followUpFrom: toSeconds(filter.followUpFrom),
+      });
     }
     if (filter.followUpTo !== undefined) {
-      qb.andWhere('l.nextFollowUpAt < :followUpTo', { followUpTo: filter.followUpTo });
+      qb.andWhere(`l.nextFollowUpAt IS NOT NULL AND ${normalizedNextFollowUpSql} < :followUpTo`, {
+        followUpTo: toSeconds(filter.followUpTo),
+      });
     }
 
     qb.orderBy(

@@ -33,6 +33,8 @@ export interface ListQuotationsQuery {
   leadId?: string;
   /** Filter by lead source (lead_sources master). */
   sourceId?: string;
+  /** Filter by quoted line-item product (quotation_items.product_id). */
+  productId?: string;
   /** Inclusive lower bound for quote_date (unix seconds). */
   quoteDateFrom?: number;
   /** Inclusive upper bound for quote_date (unix seconds). */
@@ -300,6 +302,7 @@ export const listQuotationsQuerySchema = z
     customerId: z.string().uuid().optional(),
     leadId: z.string().uuid().optional(),
     sourceId: z.string().uuid().optional(),
+    productId: z.string().uuid().optional(),
     quoteDateFrom: z.coerce.number().int().min(0).optional(),
     quoteDateTo: z.coerce.number().int().min(0).optional(),
     sortBy: z

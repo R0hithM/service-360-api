@@ -102,7 +102,7 @@ export class QuotationRepository {
   async list(filter: QuotationListFilter): Promise<{ rows: Quotation[]; total: number }> {
     // Free-text search ORs four ILIKE columns, which find options cannot
     // express - only that path needs the query builder.
-    if (filter.search) {
+    if (filter.search || filter.productId) {
       return this.listWithSearch(filter);
     }
 
@@ -146,8 +146,10 @@ export class QuotationRepository {
       .createQueryBuilder('q')
       .leftJoinAndSelect('q.quotationStatus', 'quotationStatus')
       .where('q.organizationId = :organizationId', { organizationId: filter.organizationId })
-      .andWhere('q.isDeleted = false')
-      .andWhere(
+      .andWhere('q.isDeleted = false');
+
+    if (filter.search) {
+      qb.andWhere(
         `(
           q.code ILIKE :search
           OR q.customerName ILIKE :search
@@ -156,6 +158,18 @@ export class QuotationRepository {
         )`,
         { search: `%${filter.search}%` },
       );
+    }
+
+    if (filter.productId) {
+      qb.andWhere(
+        `EXISTS (
+          SELECT 1 FROM quotation_items qi
+          WHERE qi.quotation_id = q.quotation_id
+            AND qi.product_id = :productId
+        )`,
+        { productId: filter.productId },
+      );
+    }
 
     if (filter.statusId) {
       qb.andWhere('q.quotationStatusId = :statusId', { statusId: filter.statusId });
