@@ -10,6 +10,7 @@ import {
   MoreThanOrEqual,
 } from 'typeorm';
 import { dbConfig } from '../../config/db';
+import { ApiError } from '../../models/api-error';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { PaymentMode } from '../../models/entities/payment-mode';
 import { Product } from '../../models/entities/product';
@@ -394,21 +395,127 @@ export class PurchaseOrderRepository {
     purchaseOrderId: string,
     patch: Partial<PurchaseOrder>,
     items: PurchaseOrderItemInput[] | null,
+    payments: PurchaseOrderPaymentInput[] | null = null,
   ): Promise<boolean> {
     return dbConfig.transaction(async (manager) => {
-      const result = await manager
-        .getRepository(PurchaseOrder)
-        .update(
-          { organizationId, purchaseOrderId, status: DRAFT_STATUS, isDeleted: false },
-          { ...patch, updatedBy: userId },
-        );
-      if (!result.affected) {
+      const existing = await manager.getRepository(PurchaseOrder).findOne({
+        where: { organizationId, purchaseOrderId, isDeleted: false },
+      });
+      if (!existing) {
         return false;
       }
+
+      if (existing.status === COMPLETED_STATUS && items !== null) {
+        const oldItems = await manager.getRepository(PurchaseOrderItem).find({
+          where: { organizationId, purchaseOrderId },
+        });
+        const oldProdQty = new Map<string, number>();
+        const oldSpareQty = new Map<string, number>();
+        for (const item of oldItems) {
+          if (item.productId) {
+            oldProdQty.set(item.productId, (oldProdQty.get(item.productId) ?? 0) + item.quantity);
+          } else if (item.sparePartId) {
+            oldSpareQty.set(item.sparePartId, (oldSpareQty.get(item.sparePartId) ?? 0) + item.quantity);
+          }
+        }
+
+        const newProdQty = new Map<string, number>();
+        const newSpareQty = new Map<string, number>();
+        for (const item of items) {
+          if (item.productId) {
+            newProdQty.set(item.productId, (newProdQty.get(item.productId) ?? 0) + item.quantity);
+          } else if (item.sparePartId) {
+            newSpareQty.set(item.sparePartId, (newSpareQty.get(item.sparePartId) ?? 0) + item.quantity);
+          }
+        }
+
+        const affectedProdIds = Array.from(new Set([...oldProdQty.keys(), ...newProdQty.keys()]));
+        if (affectedProdIds.length > 0) {
+          const prodRows = await manager.getRepository(Product).find({
+            where: { organizationId, productId: In(affectedProdIds) },
+          });
+          for (const p of prodRows) {
+            const nextStock =
+              Number(p.stock || 0) - (oldProdQty.get(p.productId) ?? 0) + (newProdQty.get(p.productId) ?? 0);
+            if (nextStock < 0 && !p.negativeStockAllowed) {
+              throw new ApiError(
+                'PurchaseOrders.update',
+                `Cannot reduce quantity for "${p.name}" because ${Math.abs(nextStock)} unit(s) have already been sold or issued`,
+              );
+            }
+          }
+        }
+
+        const affectedSpareIds = Array.from(new Set([...oldSpareQty.keys(), ...newSpareQty.keys()]));
+        if (affectedSpareIds.length > 0) {
+          const spareRows = await manager.getRepository(SparePart).find({
+            where: { organizationId, sparePartId: In(affectedSpareIds) },
+          });
+          for (const s of spareRows) {
+            const nextStock =
+              Number(s.stock || 0) - (oldSpareQty.get(s.sparePartId) ?? 0) + (newSpareQty.get(s.sparePartId) ?? 0);
+            if (nextStock < 0 && !s.negativeStockAllowed) {
+              throw new ApiError(
+                'PurchaseOrders.update',
+                `Cannot reduce quantity for "${s.name}" because ${Math.abs(nextStock)} unit(s) have already been sold or issued`,
+              );
+            }
+          }
+        }
+
+        for (const [productId, quantity] of oldProdQty) {
+          await manager.decrement(Product, { organizationId, productId }, 'stock', quantity);
+        }
+        for (const [sparePartId, quantity] of oldSpareQty) {
+          await manager.decrement(SparePart, { organizationId, sparePartId }, 'stock', quantity);
+        }
+      }
+
+      const nextGrandTotal =
+        patch.grandTotal !== undefined ? Number(patch.grandTotal) : Number(existing.grandTotal || 0);
+      const nextAmountPaid =
+        payments !== null
+          ? toMoney(payments.reduce((sum, p) => sum + Number(p.amount || 0), 0))
+          : toMoney(Number(existing.amountPaid || 0));
+
+      await manager
+        .getRepository(PurchaseOrder)
+        .update(
+          { organizationId, purchaseOrderId, isDeleted: false },
+          {
+            ...patch,
+            amountPaid: nextAmountPaid,
+            balanceDue: Math.max(0, toMoney(nextGrandTotal - nextAmountPaid)),
+            updatedBy: userId,
+          },
+        );
 
       if (items !== null) {
         await manager.getRepository(PurchaseOrderItem).delete({ organizationId, purchaseOrderId });
         await this.insertItems(manager, organizationId, purchaseOrderId, now, items);
+
+        if (existing.status === COMPLETED_STATUS) {
+          await this.postStock(manager, organizationId, items);
+        }
+      }
+
+      if (payments !== null) {
+        await manager
+          .getRepository(PurchaseOrderPayment)
+          .delete({ organizationId, purchaseOrderId });
+        if (payments.length > 0) {
+          await manager.getRepository(PurchaseOrderPayment).insert(
+            payments.map((payment) => ({
+              organizationId,
+              purchaseOrderId,
+              ...this.toPaymentRow(payment),
+              createdDate: now,
+              updatedDate: now,
+              createdBy: userId,
+              updatedBy: userId,
+            })),
+          );
+        }
       }
 
       await this.recalculatePaymentTotals(manager, organizationId, purchaseOrderId);

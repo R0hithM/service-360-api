@@ -255,6 +255,29 @@ customerServiceRequestsRouter.post(
   }
 );
 
+// PUT /api/customer-service-requests/:id/closure - Edit completed service closure and payment reconciliation
+customerServiceRequestsRouter.put(
+  '/:id/closure',
+  validate({
+    params: customerServiceRequestSchemas.params,
+    body: customerServiceRequestSchemas.completeAndClose,
+  }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const result = await controller.updateClosure(req.params.id, req.body, organizationId, userId);
+      res.json({
+        success: true,
+        message: 'Service closure and payment updated successfully',
+        data: result,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('CustomerServiceRequests.updateClosure', error));
+    }
+  }
+);
+
 // DELETE /api/customer-service-requests/:id - Soft-delete
 customerServiceRequestsRouter.delete(
   '/:id',

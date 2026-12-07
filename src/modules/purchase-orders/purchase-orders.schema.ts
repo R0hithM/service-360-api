@@ -129,6 +129,7 @@ export interface UpdatePurchaseOrderInput {
   grandTotal?: number;
   notes?: string | null;
   items?: PurchaseOrderItemInput[];
+  payments?: PurchaseOrderPaymentInput[];
 }
 
 /** Light reference to the suppliers master row backing supplier_id. */
@@ -376,6 +377,7 @@ export const updatePurchaseOrderSchema: z.ZodType<UpdatePurchaseOrderInput> = z
     grandTotal: money.optional(),
     notes: optionalNullableText(),
     items: z.array(purchaseOrderItemSchema).min(1).max(500).optional(),
+    payments: z.array(purchaseOrderPaymentSchema).max(50).optional(),
   })
   .strict() as z.ZodType<UpdatePurchaseOrderInput>;
 

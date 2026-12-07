@@ -1008,6 +1008,16 @@ describe('Customer Service Request Test Suite', () => {
           }
           if (entityClass === InventoryTransaction) {
             return {
+              find: async ({ where }: any) =>
+                invTransactions.filter((t) => {
+                  if (where?.organizationId && t.organizationId !== where.organizationId) return false;
+                  if (where?.referenceId && t.referenceId !== where.referenceId) return false;
+                  if (where?.referenceType && t.referenceType !== where.referenceType) return false;
+                  if (where?.transactionType?._value && Array.isArray(where.transactionType._value)) {
+                    return where.transactionType._value.includes(t.transactionType);
+                  }
+                  return true;
+                }),
               create: (data: any) => ({
                 transactionId: 'invtx-' + Math.random().toString(36).slice(2, 8),
                 ...data,
@@ -1020,12 +1030,22 @@ describe('Customer Service Request Test Suite', () => {
           }
           if (entityClass === CustomerSparePart) {
             return {
+              find: async ({ where }: any) =>
+                customerSpares.filter((cs) => {
+                  if (where?.organizationId && cs.organizationId !== where.organizationId) return false;
+                  if (where?.serviceRequestId && cs.serviceRequestId !== where.serviceRequestId) return false;
+                  if (where?.sourceType && cs.sourceType !== where.sourceType) return false;
+                  if (where?.isDeleted !== undefined && cs.isDeleted !== where.isDeleted) return false;
+                  return true;
+                }),
               create: (data: any) => ({
                 customerSparePartId: 'csp-' + Math.random().toString(36).slice(2, 8),
                 ...data,
               }),
               save: async (entity: CustomerSparePart) => {
-                customerSpares.push(entity);
+                const idx = customerSpares.findIndex((c) => c.customerSparePartId === entity.customerSparePartId);
+                if (idx >= 0) customerSpares[idx] = entity;
+                else customerSpares.push(entity);
                 return entity;
               },
             };
@@ -1037,6 +1057,8 @@ describe('Customer Service Request Test Suite', () => {
                   if (where.organizationId && inv.organizationId !== where.organizationId) return false;
                   if (where.invoiceId && inv.invoiceId !== where.invoiceId) return false;
                   if (where.invoiceNumber && inv.invoiceNumber !== where.invoiceNumber) return false;
+                  if (where.sourceType && inv.sourceType !== where.sourceType) return false;
+                  if (where.sourceId && inv.sourceId !== where.sourceId) return false;
                   return true;
                 }) || null;
               },
@@ -1054,24 +1076,42 @@ describe('Customer Service Request Test Suite', () => {
           }
           if (entityClass === InvoicePayment) {
             return {
+              find: async ({ where }: any) =>
+                invoicePayments.filter((p) => {
+                  if (where?.organizationId && p.organizationId !== where.organizationId) return false;
+                  if (where?.invoiceId && p.invoiceId !== where.invoiceId) return false;
+                  if (where?.isReversed !== undefined && Boolean(p.isReversed) !== Boolean(where.isReversed)) return false;
+                  return true;
+                }),
               create: (data: any) => ({
                 paymentId: 'pmt-' + Math.random().toString(36).slice(2, 8),
                 ...data,
               }),
               save: async (entity: InvoicePayment) => {
-                invoicePayments.push(entity);
+                const idx = invoicePayments.findIndex((p) => p.paymentId === entity.paymentId);
+                if (idx >= 0) invoicePayments[idx] = entity;
+                else invoicePayments.push(entity);
                 return entity;
               },
             };
           }
           if (entityClass === DuePayment) {
             return {
+              findOne: async ({ where }: any) =>
+                duePayments.find((d) => {
+                  if (where?.organizationId && d.organizationId !== where.organizationId) return false;
+                  if (where?.invoiceId && d.invoiceId !== where.invoiceId) return false;
+                  if (where?.isDeleted !== undefined && Boolean(d.isDeleted) !== Boolean(where.isDeleted)) return false;
+                  return true;
+                }) || null,
               create: (data: any) => ({
                 duePaymentId: 'due-' + Math.random().toString(36).slice(2, 8),
                 ...data,
               }),
               save: async (entity: DuePayment) => {
-                duePayments.push(entity);
+                const idx = duePayments.findIndex((d) => d.duePaymentId === entity.duePaymentId);
+                if (idx >= 0) duePayments[idx] = entity;
+                else duePayments.push(entity);
                 return entity;
               },
             };
@@ -1611,6 +1651,106 @@ describe('Customer Service Request Test Suite', () => {
         assert.strictEqual(harness.customerSpares.length, 0, 'Zero customer spare records must be created');
         assert.strictEqual(harness.invoices.length, 0, 'Zero invoices must be created');
         assert.strictEqual(harness.serviceRequests[0].status, 'Assigned', 'Service request must remain in Assigned status');
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('should restore prior store stock and reconcile invoice, payment, and due balance on updateClosure', async () => {
+      const harness = setupClosureHarness({
+        spareParts: [
+          { sparePartId: testPartId1, stock: 10, negativeStockAllowed: false },
+          { sparePartId: testPartId2, stock: 8, negativeStockAllowed: false },
+        ],
+      });
+
+      try {
+        // Initial closure: 2x Part1 from store (₹500 each) + ₹500 labour = ₹1500, paid ₹1500
+        await harness.service.completeAndClose(orgId, testSrId, {
+          workVerified: true,
+          labourFee: 500,
+          taxMode: 'included',
+          usedParts: [
+            {
+              sparePartId: testPartId1,
+              source: 'store',
+              quantity: 2,
+              unitPrice: 500,
+            },
+          ],
+          customerPaidAmount: 1500,
+          customerPaymentMode: 'Cash',
+          verifiedBy: 'Office Staff',
+        });
+
+        assert.strictEqual(harness.spareParts.find((s) => s.sparePartId === testPartId1)?.stock, 8);
+
+        // Edit closure: switch to 1x Part2 from store (₹400) + ₹600 labour = ₹1000, paid ₹600 (₹400 due)
+        await harness.service.updateClosure(orgId, testSrId, {
+          workVerified: true,
+          labourFee: 600,
+          taxMode: 'included',
+          usedParts: [
+            {
+              sparePartId: testPartId2,
+              source: 'store',
+              quantity: 1,
+              unitPrice: 400,
+            },
+          ],
+          customerPaidAmount: 600,
+          customerPaymentMode: 'Direct Company UPI / QR',
+          verifiedBy: 'Office Staff',
+        });
+
+        assert.strictEqual(
+          harness.spareParts.find((s) => s.sparePartId === testPartId1)?.stock,
+          10,
+          'Prior store stock for Part 1 must be restored'
+        );
+        assert.strictEqual(
+          harness.spareParts.find((s) => s.sparePartId === testPartId2)?.stock,
+          7,
+          'New store stock for Part 2 must be deducted'
+        );
+        assert.strictEqual(harness.invoices[0].grandTotal, 1000);
+        assert.strictEqual(harness.invoices[0].amountPaid, 600);
+        assert.strictEqual(harness.invoices[0].balanceDue, 400);
+        assert.strictEqual(harness.invoices[0].status, 'Partially Paid');
+        assert.strictEqual(harness.duePayments.length, 1);
+        assert.strictEqual(harness.duePayments[0].outstandingAmount, 400);
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('should reject updateClosure when service closure is older than 30 days', async () => {
+      const thirtyOneDaysAgo = Math.floor(Date.now() / 1000) - 31 * 24 * 60 * 60;
+      const harness = setupClosureHarness({
+        serviceRequest: {
+          serviceRequestId: testSrId,
+          status: 'Completed',
+          closureTimestamp: thirtyOneDaysAgo,
+          updatedDate: thirtyOneDaysAgo,
+          createdDate: thirtyOneDaysAgo,
+        },
+      });
+
+      try {
+        await assert.rejects(
+          async () => {
+            await harness.service.updateClosure(orgId, testSrId, {
+              workVerified: true,
+              labourFee: 500,
+              verifiedBy: 'Office Staff',
+            });
+          },
+          (err: any) => {
+            assert.ok(err instanceof ApiError);
+            assert.ok(err.message.includes('older than 30 days'));
+            return true;
+          }
+        );
       } finally {
         harness.restore();
       }

@@ -1,4 +1,5 @@
 import { Service } from 'typedi';
+import { assertWithinEditWindow } from '../../utils/edit-window';
 import { ExpenseRepository } from './expense.repository';
 import {
   CreateExpenseInput,
@@ -39,6 +40,14 @@ export class ExpenseService {
     id: string,
     input: UpdateExpenseInput,
   ): Promise<ExpenseDto | null> {
+    const existing = await this.expenseRepository.getById(id, organizationId);
+    if (existing) {
+      assertWithinEditWindow(
+        'Expenses.update',
+        existing.createdDate,
+        'Expenses',
+      );
+    }
     return this.expenseRepository.update(id, input, organizationId);
   }
 

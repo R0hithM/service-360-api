@@ -129,13 +129,18 @@ export class ExpenseRepository {
    * Retrieves single expense by ID or Number
    */
   public async getById(id: string, organizationId: string): Promise<ExpenseDto | null> {
-    const entity = await this.repo
+    const isUuidId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+    const qb = this.repo
       .createQueryBuilder('e')
       .leftJoinAndSelect('e.technician', 'tech')
       .leftJoinAndSelect('e.creator', 'u')
-      .where('e.organizationId = :organizationId', { organizationId })
-      .andWhere('(e.expenseId = :id OR e.expenseNumber = :id)', { id })
-      .getOne();
+      .where('e.organizationId = :organizationId', { organizationId });
+    if (isUuidId) {
+      qb.andWhere('e.expenseId = :id', { id });
+    } else {
+      qb.andWhere('e.expenseNumber = :id', { id });
+    }
+    const entity = await qb.getOne();
 
     return entity ? this.toDto(entity) : null;
   }
@@ -148,11 +153,9 @@ export class ExpenseRepository {
     input: UpdateExpenseInput,
     organizationId: string,
   ): Promise<ExpenseDto | null> {
+    const isUuidId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
     const entity = await this.repo.findOne({
-      where: [
-        { expenseId: id, organizationId },
-        { expenseNumber: id, organizationId },
-      ],
+      where: isUuidId ? { expenseId: id, organizationId } : { expenseNumber: id, organizationId },
     });
 
     if (!entity) return null;
@@ -185,13 +188,18 @@ export class ExpenseRepository {
    * Deletes an expense
    */
   public async delete(id: string, organizationId: string): Promise<boolean> {
-    const res = await this.repo
+    const isUuidId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+    const qb = this.repo
       .createQueryBuilder()
       .delete()
       .from(Expense)
-      .where('organizationId = :organizationId', { organizationId })
-      .andWhere('(expenseId = :id OR expenseNumber = :id)', { id })
-      .execute();
+      .where('organizationId = :organizationId', { organizationId });
+    if (isUuidId) {
+      qb.andWhere('expenseId = :id', { id });
+    } else {
+      qb.andWhere('expenseNumber = :id', { id });
+    }
+    const res = await qb.execute();
 
     return (res.affected ?? 0) > 0;
   }
