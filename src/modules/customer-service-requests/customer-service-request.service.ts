@@ -18,6 +18,7 @@ import { Expense } from '../../models/entities/expense';
 import { Complaint } from '../../models/entities/complaint';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { unixSeconds } from '../../utils/unix-time';
+import { assertWithinEditWindow } from '../../utils/edit-window';
 import { getSchedulePeriodDates } from '../../utils/date';
 import {
   AssignTechnicianInput,
@@ -657,6 +658,12 @@ export class CustomerServiceRequestService {
             'Only completed service requests can have their closure edited'
           );
         }
+        assertWithinEditWindow(
+          'ServiceRequest.updateClosure',
+          item.closureTimestamp ?? item.updatedDate ?? item.createdDate,
+          'Service closures',
+          now
+        );
       } else {
         if (item.status === 'Completed') {
           throw new ApiError('ServiceRequest.completeAndClose', 'Service request is already marked Completed');

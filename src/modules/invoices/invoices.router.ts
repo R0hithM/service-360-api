@@ -1314,23 +1314,58 @@ router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
       }
 
       const paymentRepo = manager.getRepository(InvoicePayment);
-      await paymentRepo
-        .createQueryBuilder()
-        .delete()
-        .where('organization_id = :orgId AND invoice_id = :invoiceId', {
-          orgId,
-          invoiceId: savedInv.invoiceId,
-        })
-        .andWhere("(payment_source IS NULL OR payment_source = 'initial_invoice')")
-        .andWhere('payment_transaction_id IS NULL')
-        .execute();
-      if (effectivePaid > 0) {
+      const allInvPayments = await paymentRepo.find({
+        where: { organizationId: orgId, invoiceId: savedInv.invoiceId, isReversed: false },
+        order: { createdDate: 'ASC' },
+      });
+      const dueSettlementPayments = allInvPayments.filter(
+        (p) => p.paymentSource === 'due_settlement' || Boolean(p.paymentTransactionId),
+      );
+      const initialPayments = allInvPayments.filter(
+        (p) => p.paymentSource !== 'due_settlement' && !p.paymentTransactionId,
+      );
+      const dueCollectedTotal = dueSettlementPayments.reduce(
+        (sum, p) => sum + Number(p.amount || 0),
+        0,
+      );
+      if (Math.round(effectivePaid * 100) < Math.round(dueCollectedTotal * 100)) {
+        throw new InvoiceValidationError(
+          `Paid amount (₹${effectivePaid.toFixed(2)}) cannot be less than already collected due settlements (₹${dueCollectedTotal.toFixed(2)})`,
+        );
+      }
+
+      const initialPaymentAmount = Math.max(
+        0,
+        Math.round((effectivePaid - dueCollectedTotal) * 100) / 100,
+      );
+      const primaryInitial = initialPayments[0];
+      if (primaryInitial) {
+        if (initialPaymentAmount > 0) {
+          primaryInitial.amount = initialPaymentAmount;
+          if (paymentMode) primaryInitial.paymentMode = paymentMode;
+          primaryInitial.paymentSource = 'initial_invoice';
+          primaryInitial.updatedDate = nowEpoch;
+          primaryInitial.updatedBy = isUuid(userId) ? userId : null;
+          await paymentRepo.save(primaryInitial);
+        } else {
+          primaryInitial.isReversed = true;
+          primaryInitial.updatedDate = nowEpoch;
+          primaryInitial.updatedBy = isUuid(userId) ? userId : null;
+          await paymentRepo.save(primaryInitial);
+        }
+        for (const extra of initialPayments.slice(1)) {
+          extra.isReversed = true;
+          extra.updatedDate = nowEpoch;
+          extra.updatedBy = isUuid(userId) ? userId : null;
+          await paymentRepo.save(extra);
+        }
+      } else if (initialPaymentAmount > 0) {
         await paymentRepo.save(
           paymentRepo.create({
             organizationId: orgId,
             invoiceId: savedInv.invoiceId,
             customerId: savedInv.customerId,
-            amount: effectivePaid,
+            amount: initialPaymentAmount,
             paymentDate: nowEpoch,
             paymentMode: paymentMode || 'Cash',
             paymentSource: 'initial_invoice',
