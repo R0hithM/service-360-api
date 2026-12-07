@@ -48,6 +48,7 @@ export type SalesOrderListFilter = ListSalesOrdersQuery & { organizationId: stri
  * of productId / sparePartId / serviceTypeId must be set, matching itemType.
  */
 export interface SalesOrderItemInput {
+  salesOrderItemId?: string | null;
   itemType: SalesOrderItemType;
   productId?: string | null;
   sparePartId?: string | null;
@@ -365,6 +366,7 @@ export const listSalesOrdersQuerySchema = z
 
 const salesOrderItemSchema = z
   .object({
+    salesOrderItemId: optionalNullableUuid,
     itemType: z.enum(['product', 'spare_part', 'service']),
     productId: optionalNullableUuid,
     sparePartId: optionalNullableUuid,

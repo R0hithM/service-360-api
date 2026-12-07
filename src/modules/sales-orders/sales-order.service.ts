@@ -6,6 +6,7 @@ import { SalesOrderItem } from '../../models/entities/sales-order-item';
 import { SalesOrderPayment } from '../../models/entities/sales-order-payment';
 import { Customer } from '../../models/entities/customer';
 import { unixSeconds } from '../../utils/unix-time';
+import { assertWithinEditWindow } from '../../utils/edit-window';
 import {
   COMPLETED_STATUS,
   CreateSalesOrderRow,
@@ -131,7 +132,13 @@ export class SalesOrderService {
   ): Promise<SalesOrderDetailDto> {
     const scope = 'SalesOrders.update';
     const salesOrder = await this.requireSalesOrder(scope, organizationId, salesOrderId);
-    this.requireDraft(scope, salesOrder, 'Completed sales orders cannot be edited');
+    if (salesOrder.status === 'Completed') {
+      assertWithinEditWindow(
+        scope,
+        salesOrder.completedDate ?? salesOrder.createdDate,
+        'Completed sales invoices',
+      );
+    }
 
     const patch: Partial<SalesOrder> = {};
     if (input.customerId !== undefined) patch.customerId = input.customerId;
@@ -150,9 +157,6 @@ export class SalesOrderService {
     if (input.roundOff !== undefined) patch.roundOff = input.roundOff;
     if (input.notes !== undefined) patch.notes = input.notes;
     if (input.grandTotal !== undefined) {
-      if (Math.round(input.grandTotal * 100) < Math.round(salesOrder.amountPaid * 100)) {
-        throw new ApiError(scope, 'Grand total cannot be less than the amount already paid');
-      }
       patch.grandTotal = input.grandTotal;
     }
 
@@ -166,6 +170,27 @@ export class SalesOrderService {
       items = input.items;
     }
 
+    let payments: SalesOrderPaymentInput[] | null = null;
+    if (input.payments !== undefined) {
+      await this.requirePaymentModes(scope, organizationId, input.payments);
+      payments = input.payments;
+    }
+
+    const effectiveGrandTotal = input.grandTotal ?? salesOrder.grandTotal;
+    const effectivePaid =
+      payments !== null
+        ? payments.reduce((sum, payment) => sum + payment.amount, 0)
+        : salesOrder.amountPaid;
+
+    if (Math.round(effectivePaid * 100) > Math.round(effectiveGrandTotal * 100)) {
+      throw new ApiError(
+        scope,
+        payments !== null
+          ? 'Total payments cannot exceed the sales order grand total'
+          : 'Grand total cannot be less than the amount already paid',
+      );
+    }
+
     const updated = await this.salesOrderRepository.update(
       organizationId,
       userId,
@@ -173,11 +198,12 @@ export class SalesOrderService {
       salesOrderId,
       patch,
       items,
+      payments,
     );
     if (!updated) {
-      throw new ApiError(scope, 'Completed sales orders cannot be edited');
+      throw new ApiError(scope, 'Sales order not found');
     }
-    if (input.status === 'Completed') {
+    if (salesOrder.status === 'Draft' && input.status === 'Completed') {
       return this.complete(salesOrderId, organizationId, userId);
     }
     return this.loadDetail(salesOrderId, organizationId);

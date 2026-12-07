@@ -16,6 +16,7 @@ import { Customer } from '../../models/entities/customer';
 import { CustomerProduct } from '../../models/entities/customer-product';
 import { CustomerSparePart } from '../../models/entities/customer-spare-part';
 import { InventoryTransaction } from '../../models/entities/inventory-transaction';
+import { Invoice } from '../../models/entities/invoice';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { PaymentMode } from '../../models/entities/payment-mode';
 import { Product } from '../../models/entities/product';
@@ -470,24 +471,302 @@ export class SalesOrderRepository {
     salesOrderId: string,
     patch: Partial<SalesOrder>,
     items: SalesOrderItemInput[] | null,
+    payments: SalesOrderPaymentInput[] | null = null,
   ): Promise<boolean> {
     return dbConfig.transaction(async (manager) => {
-      const result = await manager
-        .getRepository(SalesOrder)
-        .update(
-          { organizationId, salesOrderId, status: DRAFT_STATUS, isDeleted: false },
-          { ...patch, updatedBy: userId },
-        );
-      if (!result.affected) {
+      const existing = await manager.getRepository(SalesOrder).findOne({
+        where: { organizationId, salesOrderId, isDeleted: false },
+      });
+      if (!existing) {
         return false;
       }
 
+      const oldItems =
+        items !== null
+          ? await manager.getRepository(SalesOrderItem).find({
+              where: { organizationId, salesOrderId },
+              order: { lineNo: 'ASC' },
+            })
+          : [];
+
+      if (existing.status === COMPLETED_STATUS && items !== null) {
+        const oldQty = aggregateStockLines(oldItems);
+        for (const [productId, quantity] of oldQty.productQty) {
+          await manager.increment(Product, { organizationId, productId }, 'stock', quantity);
+        }
+        for (const [sparePartId, quantity] of oldQty.sparePartQty) {
+          await manager.increment(SparePart, { organizationId, sparePartId }, 'stock', quantity);
+        }
+      }
+
+      const nextGrandTotal =
+        patch.grandTotal !== undefined ? Number(patch.grandTotal) : Number(existing.grandTotal || 0);
+      const nextAmountPaid =
+        payments !== null
+          ? toMoney(payments.reduce((sum, p) => sum + Number(p.amount || 0), 0))
+          : toMoney(Number(existing.amountPaid || 0));
+
+      await manager
+        .getRepository(SalesOrder)
+        .update(
+          { organizationId, salesOrderId, isDeleted: false },
+          {
+            ...patch,
+            amountPaid: nextAmountPaid,
+            balanceDue: Math.max(0, toMoney(nextGrandTotal - nextAmountPaid)),
+            updatedBy: userId,
+          },
+        );
+
       if (items !== null) {
-        await manager.getRepository(SalesOrderItem).delete({ organizationId, salesOrderId });
-        await this.insertItems(manager, organizationId, salesOrderId, now, items);
+        const oldItemIds = oldItems.map((it) => it.salesOrderItemId);
+        const returnedByItemId = new Map<string, number>();
+        if (oldItemIds.length > 0) {
+          const returnRows = (await manager
+            .getRepository(SalesReturnItem)
+            .createQueryBuilder('sri')
+            .select('sri.salesOrderItemId', 'salesOrderItemId')
+            .addSelect('COALESCE(SUM(sri.quantity), 0)', 'returnedQty')
+            .where('sri.organizationId = :organizationId', { organizationId })
+            .andWhere('sri.salesOrderItemId IN (:...oldItemIds)', { oldItemIds })
+            .groupBy('sri.salesOrderItemId')
+            .getRawMany()) as Array<{ salesOrderItemId: string; returnedQty: string | number }>;
+          for (const r of returnRows) {
+            returnedByItemId.set(r.salesOrderItemId, Number(r.returnedQty || 0));
+          }
+        }
+
+        const matchedOldIds = new Set<string>();
+        const matchPlan: Array<{
+          incoming: SalesOrderItemInput;
+          index: number;
+          existingItem: SalesOrderItem | null;
+        }> = items.map((incoming, index) => {
+          let existingItem: SalesOrderItem | null = null;
+          if (incoming.salesOrderItemId) {
+            existingItem =
+              oldItems.find(
+                (o) =>
+                  o.salesOrderItemId === incoming.salesOrderItemId &&
+                  !matchedOldIds.has(o.salesOrderItemId),
+              ) ?? null;
+          }
+          if (!existingItem) {
+            const refId =
+              incoming.itemType === 'product'
+                ? incoming.productId
+                : incoming.itemType === 'spare_part'
+                  ? incoming.sparePartId
+                  : incoming.serviceTypeId;
+            existingItem =
+              oldItems.find((o) => {
+                if (matchedOldIds.has(o.salesOrderItemId)) return false;
+                if (o.itemType !== incoming.itemType) return false;
+                const oldRefId =
+                  o.itemType === 'product'
+                    ? o.productId
+                    : o.itemType === 'spare_part'
+                      ? o.sparePartId
+                      : o.serviceTypeId;
+                return Boolean(refId && oldRefId && refId === oldRefId);
+              }) ?? null;
+          }
+          if (existingItem) {
+            matchedOldIds.add(existingItem.salesOrderItemId);
+          }
+          return { incoming, index, existingItem };
+        });
+
+        const itemsToRemove = oldItems.filter((o) => !matchedOldIds.has(o.salesOrderItemId));
+        for (const removed of itemsToRemove) {
+          const retQty = returnedByItemId.get(removed.salesOrderItemId) ?? 0;
+          if (retQty > 0) {
+            throw new ApiError(
+              'SalesOrders.update',
+              `Cannot remove "${removed.itemName}" because ${retQty} unit(s) already have a Sales Return`,
+            );
+          }
+        }
+
+        for (const entry of matchPlan) {
+          if (entry.existingItem) {
+            const retQty = returnedByItemId.get(entry.existingItem.salesOrderItemId) ?? 0;
+            if (entry.incoming.quantity < retQty) {
+              throw new ApiError(
+                'SalesOrders.update',
+                `Quantity for "${entry.incoming.itemName}" cannot be less than returned quantity (${retQty})`,
+              );
+            }
+          }
+        }
+
+        if (itemsToRemove.length > 0) {
+          await manager.getRepository(SalesOrderItem).delete({
+            organizationId,
+            salesOrderItemId: In(itemsToRemove.map((r) => r.salesOrderItemId)),
+          });
+        }
+
+        // Shift remaining existing items to a high temporary lineNo offset so
+        // reordering never collides with uq_sales_order_items_line (sales_order_id, line_no).
+        for (let idx = 0; idx < matchPlan.length; idx++) {
+          const entry = matchPlan[idx];
+          if (entry.existingItem) {
+            await manager.getRepository(SalesOrderItem).update(
+              { organizationId, salesOrderItemId: entry.existingItem.salesOrderItemId },
+              { lineNo: 100000 + idx + 1 },
+            );
+          }
+        }
+
+        for (const entry of matchPlan) {
+          if (entry.existingItem) {
+            await manager.getRepository(SalesOrderItem).update(
+              { organizationId, salesOrderItemId: entry.existingItem.salesOrderItemId },
+              {
+                lineNo: entry.index + 1,
+                ...this.toItemRow(entry.incoming),
+                updatedDate: now,
+              },
+            );
+          } else {
+            await manager.getRepository(SalesOrderItem).insert({
+              organizationId,
+              salesOrderId,
+              lineNo: entry.index + 1,
+              ...this.toItemRow(entry.incoming),
+              createdDate: now,
+              updatedDate: now,
+            });
+          }
+        }
+
+        if (existing.status === COMPLETED_STATUS) {
+          const newQty = aggregateStockLines(items);
+          await this.deductStock(
+            manager,
+            organizationId,
+            Product,
+            'productId',
+            newQty.productQty,
+            salesOrderId,
+            existing.code,
+            now,
+            userId,
+          );
+          await this.deductStock(
+            manager,
+            organizationId,
+            SparePart,
+            'sparePartId',
+            newQty.sparePartQty,
+            salesOrderId,
+            existing.code,
+            now,
+            userId,
+          );
+          const refreshedHeader = await manager
+            .getRepository(SalesOrder)
+            .findOneByOrFail({ organizationId, salesOrderId });
+          await this.reconcileCustomerAssetsOnUpdate(
+            manager,
+            organizationId,
+            refreshedHeader,
+            now,
+            userId,
+          );
+        }
+      }
+
+      if (payments !== null) {
+        await manager.getRepository(SalesOrderPayment).delete({ organizationId, salesOrderId });
+        if (payments.length > 0) {
+          await manager.getRepository(SalesOrderPayment).insert(
+            payments.map((payment) => ({
+              organizationId,
+              salesOrderId,
+              ...this.toPaymentRow(payment),
+              createdDate: now,
+              updatedDate: now,
+              createdBy: userId,
+              updatedBy: userId,
+            })),
+          );
+        }
       }
 
       await this.recalculatePaymentTotals(manager, organizationId, salesOrderId);
+
+      if (existing.status === COMPLETED_STATUS) {
+        const updatedHeader = await manager
+          .getRepository(SalesOrder)
+          .findOneByOrFail({ organizationId, salesOrderId });
+        const linkedInvoice = await manager.getRepository(Invoice).findOne({
+          where: { organizationId, sourceType: 'sales_order', sourceId: salesOrderId },
+        });
+        if (linkedInvoice) {
+          const nextSubtotal =
+            patch.taxableAmount !== undefined
+              ? Number(patch.taxableAmount)
+              : Number(linkedInvoice.subtotal);
+          const nextTax =
+            patch.taxAmount !== undefined
+              ? Number(patch.taxAmount)
+              : Number(linkedInvoice.taxAmount);
+          const nextDiscount =
+            patch.discountAmount !== undefined
+              ? Number(patch.discountAmount)
+              : Number(linkedInvoice.discountAmount);
+          const nextGrand = Number(updatedHeader.grandTotal || 0);
+          const nextAmountPaid = toMoney(Number(updatedHeader.amountPaid || 0));
+          const nextBalance = Math.max(0, toMoney(nextGrand - nextAmountPaid));
+
+          await manager.getRepository(Invoice).update(
+            { organizationId, invoiceId: linkedInvoice.invoiceId },
+            {
+              customerId:
+                patch.customerId !== undefined ? patch.customerId : linkedInvoice.customerId,
+              customerName: patch.customerName ?? linkedInvoice.customerName,
+              customerPhone:
+                patch.customerPhone !== undefined
+                  ? patch.customerPhone
+                  : linkedInvoice.customerPhone,
+              subtotal: nextSubtotal,
+              taxAmount: nextTax,
+              discountAmount: nextDiscount,
+              grandTotal: nextGrand,
+              amountPaid: nextAmountPaid,
+              balanceDue: nextBalance,
+              notes: patch.notes !== undefined ? patch.notes : linkedInvoice.notes,
+              status:
+                nextBalance <= 0
+                  ? 'Paid'
+                  : nextAmountPaid > 0
+                    ? 'Partially Paid'
+                    : 'Unpaid',
+              updatedDate: now,
+            },
+          );
+        }
+      }
+
+      if (
+        existing.status === COMPLETED_STATUS &&
+        existing.customerId &&
+        patch.grandTotal !== undefined
+      ) {
+        const delta = Number(patch.grandTotal) - Number(existing.grandTotal || 0);
+        if (Math.abs(delta) > 0.001) {
+          const cust = await manager.getRepository(Customer).findOne({
+            where: { organizationId, customerId: existing.customerId },
+          });
+          if (cust) {
+            cust.totalSpent = Math.max(0, Number(cust.totalSpent || 0) + delta);
+            await manager.save(cust);
+          }
+        }
+      }
+
       return true;
     });
   }
@@ -718,6 +997,114 @@ export class SalesOrderRepository {
   }
 
   /**
+   * Reconciles CustomerProduct and CustomerSparePart rows when a Completed
+   * sales order's line items are edited (items removed, added, or qty changed).
+   */
+  private async reconcileCustomerAssetsOnUpdate(
+    manager: EntityManager,
+    organizationId: string,
+    header: SalesOrder,
+    now: number,
+    userId: string,
+  ): Promise<void> {
+    const savedItems = await manager.getRepository(SalesOrderItem).find({
+      where: { organizationId, salesOrderId: header.salesOrderId },
+      order: { lineNo: 'ASC' },
+    });
+
+    const productLineByItemId = new Map(
+      savedItems.filter((i) => i.itemType === 'product').map((i) => [i.salesOrderItemId, i]),
+    );
+    const spareLineByItemId = new Map(
+      savedItems.filter((i) => i.itemType === 'spare_part').map((i) => [i.salesOrderItemId, i]),
+    );
+
+    const cpRepo = manager.getRepository(CustomerProduct);
+    const cspRepo = manager.getRepository(CustomerSparePart);
+
+    // 1. Reconcile CustomerProduct & child compatible CustomerSparePart rows
+    const existingProducts = await cpRepo.find({
+      where: { organizationId, salesOrderId: header.salesOrderId, isDeleted: false },
+    });
+    const cpIdsToDelete: string[] = [];
+    for (const cp of existingProducts) {
+      const matchedLine = cp.salesOrderItemId ? productLineByItemId.get(cp.salesOrderItemId) : undefined;
+      if (!matchedLine || (cp.unitIndex ?? 1) > Math.max(1, Number(matchedLine.quantity || 1))) {
+        cpIdsToDelete.push(cp.customerProductId);
+      } else {
+        const nextPrice = Number(matchedLine.unitPrice || 0);
+        if (Math.abs(Number(cp.price || 0) - nextPrice) > 0.001) {
+          await cpRepo.update(
+            { organizationId, customerProductId: cp.customerProductId },
+            { price: nextPrice, updatedDate: now, updatedBy: userId },
+          );
+        }
+      }
+    }
+    if (cpIdsToDelete.length > 0) {
+      await cpRepo.update(
+        { organizationId, customerProductId: In(cpIdsToDelete) },
+        { isDeleted: true, updatedDate: now, updatedBy: userId },
+      );
+      await cspRepo.update(
+        { organizationId, customerProductId: In(cpIdsToDelete), isDeleted: false },
+        { isDeleted: true, updatedDate: now, updatedBy: userId },
+      );
+    }
+
+    // 2. Reconcile direct CustomerSparePart rows (sold directly on billing, excluding PRODUCT_MAPPED)
+    const existingSpares = await cspRepo.find({
+      where: { organizationId, salesOrderId: header.salesOrderId, isDeleted: false },
+    });
+    const cspIdsToDelete: string[] = [];
+    for (const csp of existingSpares) {
+      if (!csp.salesOrderItemId || csp.mappingType === 'PRODUCT_MAPPED') continue;
+      const matchedLine = spareLineByItemId.get(csp.salesOrderItemId);
+      if (!matchedLine) {
+        cspIdsToDelete.push(csp.customerSparePartId);
+      } else {
+        const nextQty = Math.max(1, Number(matchedLine.quantity || 1));
+        const nextUnit = Number(matchedLine.unitPrice || 0);
+        const nextTotal = Number(matchedLine.taxableAmount || nextUnit * nextQty);
+        if (
+          Number(csp.quantity || 0) !== nextQty ||
+          Math.abs(Number(csp.unitPrice || 0) - nextUnit) > 0.001 ||
+          Math.abs(Number(csp.totalPrice || 0) - nextTotal) > 0.001
+        ) {
+          await cspRepo.update(
+            { organizationId, customerSparePartId: csp.customerSparePartId },
+            {
+              quantity: nextQty,
+              unitPrice: nextUnit,
+              totalPrice: nextTotal,
+              updatedDate: now,
+              updatedBy: userId,
+            },
+          );
+        }
+      }
+    }
+    if (cspIdsToDelete.length > 0) {
+      await cspRepo.update(
+        { organizationId, customerSparePartId: In(cspIdsToDelete) },
+        { isDeleted: true, updatedDate: now, updatedBy: userId },
+      );
+    }
+
+    // 3. Insert any newly added products / compatible spares / direct spare parts
+    const customer = header.customerId
+      ? await manager.getRepository(Customer).findOne({
+          where: { organizationId, customerId: header.customerId },
+        })
+      : null;
+
+    await this.autoCreateTrackedSpareParts(manager, organizationId, header, customer, now, userId);
+    if (header.customerId) {
+      await this.autoCreatePendingCustomerProducts(manager, organizationId, header, now, userId);
+    }
+  }
+
+  /**
    * Idempotently records CustomerSparePart rows for every spare_part line item on a
    * Completed sales order (covering Onboarded, Service Guest, and Walk-in buyers).
    */
@@ -886,13 +1273,16 @@ export class SalesOrderRepository {
 
     const cpRepo = manager.getRepository(CustomerProduct);
 
-    // 1. Idempotency guard: prevent duplicate creation on API retries or repeated completion calls
-    const existingCount = await cpRepo.count({
+    // 1. Idempotency guard: skip (salesOrderItemId, unitIndex) pairs already created
+    const existingRows = await cpRepo.find({
       where: { organizationId, salesOrderId: header.salesOrderId, isDeleted: false },
+      select: ['salesOrderItemId', 'unitIndex'],
     });
-    if (existingCount > 0) {
-      return;
-    }
+    const existingKeySet = new Set(
+      existingRows
+        .filter((r) => Boolean(r.salesOrderItemId))
+        .map((r) => `${r.salesOrderItemId}:${r.unitIndex ?? 1}`),
+    );
 
     // 2. Fetch saved items to guarantee salesOrderItemId and line details are present
     const savedItems = await manager.getRepository(SalesOrderItem).find({
@@ -957,6 +1347,9 @@ export class SalesOrderRepository {
 
       // Support multi-quantity: create separate records for each physical unit for individual serial numbers
       for (let u = 1; u <= qty; u++) {
+        if (line.salesOrderItemId && existingKeySet.has(`${line.salesOrderItemId}:${u}`)) {
+          continue;
+        }
         rowsToInsert.push({
           organizationId,
           customerId: header.customerId,

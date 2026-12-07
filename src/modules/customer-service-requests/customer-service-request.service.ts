@@ -615,6 +615,25 @@ export class CustomerServiceRequestService {
     input: CompleteAndCloseServiceRequestInput,
     userId?: string | null
   ): Promise<CustomerServiceRequestDto> {
+    return this.executeClosure(organizationId, serviceRequestId, input, userId, false);
+  }
+
+  async updateClosure(
+    organizationId: string,
+    serviceRequestId: string,
+    input: CompleteAndCloseServiceRequestInput,
+    userId?: string | null
+  ): Promise<CustomerServiceRequestDto> {
+    return this.executeClosure(organizationId, serviceRequestId, input, userId, true);
+  }
+
+  private async executeClosure(
+    organizationId: string,
+    serviceRequestId: string,
+    input: CompleteAndCloseServiceRequestInput,
+    userId: string | null | undefined,
+    isEdit: boolean
+  ): Promise<CustomerServiceRequestDto> {
     const savedId = await dbConfig.transaction(async (manager: EntityManager) => {
       const now = unixSeconds();
       const todayStr = new Date().toISOString().slice(0, 10);
@@ -625,14 +644,26 @@ export class CustomerServiceRequestService {
         lock: { mode: 'pessimistic_write' },
       });
       if (!item) {
-        throw new ApiError('ServiceRequest.completeAndClose', 'Service request not found');
+        throw new ApiError(
+          isEdit ? 'ServiceRequest.updateClosure' : 'ServiceRequest.completeAndClose',
+          'Service request not found'
+        );
       }
 
-      if (item.status === 'Completed') {
-        throw new ApiError('ServiceRequest.completeAndClose', 'Service request is already marked Completed');
-      }
-      if (item.status === 'Cancelled') {
-        throw new ApiError('ServiceRequest.completeAndClose', 'Cannot complete a cancelled service request');
+      if (isEdit) {
+        if (item.status !== 'Completed') {
+          throw new ApiError(
+            'ServiceRequest.updateClosure',
+            'Only completed service requests can have their closure edited'
+          );
+        }
+      } else {
+        if (item.status === 'Completed') {
+          throw new ApiError('ServiceRequest.completeAndClose', 'Service request is already marked Completed');
+        }
+        if (item.status === 'Cancelled') {
+          throw new ApiError('ServiceRequest.completeAndClose', 'Cannot complete a cancelled service request');
+        }
       }
 
       // 2. Validate/Resolve Customer (including Shadow Guest support)
@@ -730,7 +761,134 @@ export class CustomerServiceRequestService {
 
       const effectiveBillNo =
         input.manualBillNumber?.trim() ||
+        item.manualBillNumber?.trim() ||
         (await this.allocateNextSequence(manager, organizationId, 'manual_bills', 'MB-', 10000, now));
+
+      if (isEdit) {
+        // Restore net consumed trunk & store stock from prior closure before re-applying new parts
+        const priorTxs = await invTxRepo.find({
+          where: {
+            organizationId,
+            referenceId: item.serviceRequestId,
+            referenceType: 'customer_service_request',
+            transactionType: In([
+              'TRUNK_CONSUME',
+              'TRUNK_EDIT_RESTORE',
+              'SERVICE_CONSUME',
+              'SERVICE_EDIT_RESTORE',
+            ]),
+          },
+        });
+
+        const netTrunkBySpare = new Map<string, number>();
+        const netStoreBySpare = new Map<string, number>();
+        for (const tx of priorTxs) {
+          if (!tx.sparePartId) continue;
+          if (tx.transactionType === 'TRUNK_CONSUME') {
+            netTrunkBySpare.set(tx.sparePartId, (netTrunkBySpare.get(tx.sparePartId) || 0) + Number(tx.quantityOut || 0));
+          } else if (tx.transactionType === 'TRUNK_EDIT_RESTORE') {
+            netTrunkBySpare.set(tx.sparePartId, (netTrunkBySpare.get(tx.sparePartId) || 0) - Number(tx.quantityIn || 0));
+          } else if (tx.transactionType === 'SERVICE_CONSUME') {
+            netStoreBySpare.set(tx.sparePartId, (netStoreBySpare.get(tx.sparePartId) || 0) + Number(tx.quantityOut || 0));
+          } else if (tx.transactionType === 'SERVICE_EDIT_RESTORE') {
+            netStoreBySpare.set(tx.sparePartId, (netStoreBySpare.get(tx.sparePartId) || 0) - Number(tx.quantityIn || 0));
+          }
+        }
+
+        for (const [sparePartId, qty] of netTrunkBySpare.entries()) {
+          if (qty <= 0 || !item.technicianId) continue;
+          const trunkItem = await sspRepo.findOne({
+            where: { organizationId, staffMemberId: item.technicianId, sparePartId },
+            lock: { mode: 'pessimistic_write' },
+          });
+          if (trunkItem) {
+            const before = trunkItem.quantity;
+            trunkItem.quantity += qty;
+            trunkItem.updatedDate = now;
+            trunkItem.updatedBy = userId || null;
+            await sspRepo.save(trunkItem);
+
+            await sstRepo.save(
+              sstRepo.create({
+                organizationId,
+                staffMemberId: item.technicianId,
+                sparePartId,
+                transferType: 'RETURN',
+                quantity: qty,
+                sourceBalance: before,
+                targetBalance: trunkItem.quantity,
+                referenceId: item.serviceRequestId,
+                notes: `Restored on closure edit for Service ${item.requestNumber}`,
+                transferDate: now,
+                createdBy: userId || null,
+              })
+            );
+            await invTxRepo.save(
+              invTxRepo.create({
+                organizationId,
+                sparePartId,
+                referenceId: item.serviceRequestId,
+                referenceType: 'customer_service_request',
+                transactionType: 'TRUNK_EDIT_RESTORE',
+                quantityIn: qty,
+                quantityOut: 0,
+                previousBalance: before,
+                newBalance: trunkItem.quantity,
+                remarks: `Trunk part restored on closure edit for Service ${item.requestNumber}`,
+                createdBy: userId || null,
+                transactionDate: now,
+              })
+            );
+          }
+        }
+
+        for (const [sparePartId, qty] of netStoreBySpare.entries()) {
+          if (qty <= 0) continue;
+          const spare = await spareRepo.findOne({
+            where: { organizationId, sparePartId },
+            lock: { mode: 'pessimistic_write' },
+          });
+          if (spare) {
+            const before = spare.stock;
+            spare.stock += qty;
+            spare.updatedDate = now;
+            spare.updatedBy = userId || null;
+            await spareRepo.save(spare);
+
+            await invTxRepo.save(
+              invTxRepo.create({
+                organizationId,
+                sparePartId,
+                referenceId: item.serviceRequestId,
+                referenceType: 'customer_service_request',
+                transactionType: 'SERVICE_EDIT_RESTORE',
+                quantityIn: qty,
+                quantityOut: 0,
+                previousBalance: before,
+                newBalance: spare.stock,
+                remarks: `Store stock restored on closure edit for Service ${item.requestNumber}`,
+                createdBy: userId || null,
+                transactionDate: now,
+              })
+            );
+          }
+        }
+
+        const oldCustSpares = await custSpareRepo.find({
+          where: {
+            organizationId,
+            serviceRequestId: item.serviceRequestId,
+            sourceType: 'service_closure',
+            isDeleted: false,
+          },
+        });
+        for (const oldCs of oldCustSpares) {
+          oldCs.isDeleted = true;
+          oldCs.updatedDate = now;
+          oldCs.updatedBy = userId || null;
+          await custSpareRepo.save(oldCs);
+        }
+      }
 
       // 4. Two-Phase Spare Parts Processing
       // Phase 1: Pure Validation & Pessimistic Lock Acquisition (Zero Entity Mutations)
@@ -968,20 +1126,52 @@ export class CustomerServiceRequestService {
       const paymentRepo = manager.getRepository(InvoicePayment);
       const dueRepo = manager.getRepository(DuePayment);
 
-      let invoice = await invoiceRepo.findOne({
-        where: { organizationId, invoiceNumber: effectiveBillNo, isDeleted: false },
-      });
+      let invoice =
+        isEdit && item.invoiceId
+          ? await invoiceRepo.findOne({
+              where: { organizationId, invoiceId: item.invoiceId, isDeleted: false },
+            })
+          : null;
+      if (!invoice && isEdit) {
+        invoice = await invoiceRepo.findOne({
+          where: {
+            organizationId,
+            sourceType: 'service_booking',
+            sourceId: item.serviceRequestId,
+            isDeleted: false,
+          },
+        });
+      }
+      if (!invoice) {
+        invoice = await invoiceRepo.findOne({
+          where: { organizationId, invoiceNumber: effectiveBillNo, isDeleted: false },
+        });
+      }
+
+      const dueDateEpoch = input.expectedClearanceDate
+        ? Math.floor(new Date(input.expectedClearanceDate).getTime() / 1000)
+        : input.billDate
+          ? Math.floor(new Date(input.billDate).getTime() / 1000)
+          : now;
+      const invoiceDateEpoch = input.billDate
+        ? Math.floor(new Date(input.billDate).getTime() / 1000)
+        : now;
+      const computedSubtotal = isFullCoverage
+        ? partsGrossSubtotal + serviceGrossSubtotal
+        : partsSubtotal + serviceSubtotal;
+      const invoiceNotes = [
+        `Service Request #${item.requestNumber}`,
+        `Verified by: ${input.verifiedBy}`,
+        input.paymentTransactionRef ? `Ref: ${input.paymentTransactionRef}` : '',
+        input.customerDueNotes ? `Due Notes: ${input.customerDueNotes}` : '',
+      ]
+        .filter(Boolean)
+        .join(' • ');
 
       if (!invoice) {
         let invoiceStatus = 'Pending';
         if (grandTotal === 0 || customerDue === 0) invoiceStatus = 'Paid';
         else if (customerPaid > 0 && customerDue > 0) invoiceStatus = 'Partially Paid';
-
-        const dueDateEpoch = input.expectedClearanceDate
-          ? Math.floor(new Date(input.expectedClearanceDate).getTime() / 1000)
-          : input.billDate
-            ? Math.floor(new Date(input.billDate).getTime() / 1000)
-            : now;
 
         invoice = invoiceRepo.create({
           organizationId,
@@ -993,23 +1183,16 @@ export class CustomerServiceRequestService {
           invoiceCategory: 'Service Booking',
           sourceType: 'service_booking',
           sourceId: item.serviceRequestId,
-          invoiceDate: input.billDate ? Math.floor(new Date(input.billDate).getTime() / 1000) : now,
+          invoiceDate: invoiceDateEpoch,
           dueDate: dueDateEpoch,
-          subtotal: isFullCoverage ? (partsGrossSubtotal + serviceGrossSubtotal) : (partsSubtotal + serviceSubtotal),
+          subtotal: computedSubtotal,
           taxAmount,
           discountAmount: input.discountAmount || 0,
           grandTotal,
           amountPaid: customerPaid,
           balanceDue: customerDue,
           status: invoiceStatus,
-          notes: [
-            `Service Request #${item.requestNumber}`,
-            `Verified by: ${input.verifiedBy}`,
-            input.paymentTransactionRef ? `Ref: ${input.paymentTransactionRef}` : '',
-            input.customerDueNotes ? `Due Notes: ${input.customerDueNotes}` : '',
-          ]
-            .filter(Boolean)
-            .join(' • '),
+          notes: invoiceNotes,
           createdDate: now,
           updatedDate: now,
           createdBy: userId || null,
@@ -1020,14 +1203,17 @@ export class CustomerServiceRequestService {
 
         // Record Initial Payment entry if collected
         if (customerPaid > 0) {
+          const initialPaymentDate =
+            !input.billDate || input.billDate === todayStr ? now : invoiceDateEpoch;
           const invPayment = paymentRepo.create({
             organizationId,
             invoiceId: invoice.invoiceId,
             customerId: item.customerId,
             amount: customerPaid,
-            paymentDate: now,
+            paymentDate: initialPaymentDate,
             paymentMode: input.customerPaymentMode,
             referenceNo: input.paymentTransactionRef || null,
+            paymentSource: 'service_closure',
             notes: `Initial on-site payment for Service ${item.requestNumber}`,
             createdDate: now,
             updatedDate: now,
@@ -1059,6 +1245,123 @@ export class CustomerServiceRequestService {
             updatedBy: userId || null,
           });
           await dueRepo.save(duePayment);
+        }
+      } else if (isEdit) {
+        const allInvPayments = await paymentRepo.find({
+          where: { organizationId, invoiceId: invoice.invoiceId, isReversed: false },
+          order: { createdDate: 'ASC' },
+        });
+        const dueSettlementPayments = allInvPayments.filter(
+          (p) => p.paymentSource === 'due_settlement' || Boolean(p.paymentTransactionId)
+        );
+        const initialPayments = allInvPayments.filter(
+          (p) => p.paymentSource !== 'due_settlement' && !p.paymentTransactionId
+        );
+        const dueCollectedTotal = dueSettlementPayments.reduce(
+          (sum, p) => sum + Number(p.amount || 0),
+          0
+        );
+        const totalPaid = Math.min(grandTotal, customerPaid + dueCollectedTotal);
+        const remainingDue = Math.max(0, grandTotal - totalPaid);
+        let invoiceStatus = 'Pending';
+        if (grandTotal === 0 || remainingDue === 0) invoiceStatus = 'Paid';
+        else if (totalPaid > 0 && remainingDue > 0) invoiceStatus = 'Partially Paid';
+
+        invoice.invoiceNumber = effectiveBillNo;
+        invoice.invoiceDate = invoiceDateEpoch;
+        invoice.dueDate = dueDateEpoch;
+        invoice.subtotal = computedSubtotal;
+        invoice.taxAmount = taxAmount;
+        invoice.discountAmount = input.discountAmount || 0;
+        invoice.grandTotal = grandTotal;
+        invoice.amountPaid = totalPaid;
+        invoice.balanceDue = remainingDue;
+        invoice.status = invoiceStatus;
+        invoice.notes = invoiceNotes;
+        invoice.updatedDate = now;
+        invoice.updatedBy = userId || null;
+        invoice = await invoiceRepo.save(invoice);
+
+        const resolvedPaymentDate =
+          !input.billDate || input.billDate === todayStr ? now : invoiceDateEpoch;
+        const primaryPayment = initialPayments[0];
+        if (primaryPayment) {
+          if (customerPaid > 0) {
+            const billDateUnchanged = !input.billDate || input.billDate === item.billDate;
+            const existingWasMidnightUtc = Number(primaryPayment.paymentDate) % 86400 === 0;
+            primaryPayment.amount = customerPaid;
+            primaryPayment.paymentMode = input.customerPaymentMode || 'Cash';
+            primaryPayment.referenceNo = input.paymentTransactionRef || null;
+            primaryPayment.paymentDate =
+              billDateUnchanged && !existingWasMidnightUtc
+                ? primaryPayment.paymentDate
+                : resolvedPaymentDate;
+            primaryPayment.paymentSource = 'service_closure';
+            primaryPayment.updatedDate = now;
+            primaryPayment.updatedBy = userId || null;
+            await paymentRepo.save(primaryPayment);
+          } else {
+            primaryPayment.isReversed = true;
+            primaryPayment.updatedDate = now;
+            primaryPayment.updatedBy = userId || null;
+            await paymentRepo.save(primaryPayment);
+          }
+        } else if (customerPaid > 0) {
+          await paymentRepo.save(
+            paymentRepo.create({
+              organizationId,
+              invoiceId: invoice.invoiceId,
+              customerId: item.customerId,
+              amount: customerPaid,
+              paymentDate: resolvedPaymentDate,
+              paymentMode: input.customerPaymentMode,
+              referenceNo: input.paymentTransactionRef || null,
+              paymentSource: 'service_closure',
+              notes: `Initial on-site payment for Service ${item.requestNumber}`,
+              createdDate: now,
+              updatedDate: now,
+              createdBy: userId || null,
+              updatedBy: userId || null,
+            })
+          );
+        }
+
+        const existingDue = await dueRepo.findOne({
+          where: { organizationId, invoiceId: invoice.invoiceId, isDeleted: false },
+        });
+        if (existingDue) {
+          existingDue.originalAmount = grandTotal;
+          existingDue.paidAmount = totalPaid;
+          existingDue.outstandingAmount = remainingDue;
+          existingDue.dueDate = dueDateEpoch;
+          existingDue.status =
+            remainingDue <= 0 ? 'Paid' : totalPaid > 0 ? 'Partially Paid' : 'Pending';
+          existingDue.notes = input.customerDueNotes?.trim() || null;
+          existingDue.updatedDate = now;
+          existingDue.updatedBy = userId || null;
+          await dueRepo.save(existingDue);
+        } else if (remainingDue > 0) {
+          await dueRepo.save(
+            dueRepo.create({
+              organizationId,
+              invoiceId: invoice.invoiceId,
+              customerId: item.customerId,
+              customerName: customer.name,
+              customerPhone: customer.phone || null,
+              invoiceCategory: 'Service Booking',
+              originalAmount: grandTotal,
+              paidAmount: totalPaid,
+              outstandingAmount: remainingDue,
+              dueDate: dueDateEpoch,
+              status: totalPaid > 0 ? 'Partially Paid' : 'Pending',
+              notes: input.customerDueNotes?.trim() || null,
+              isDeleted: false,
+              createdDate: now,
+              updatedDate: now,
+              createdBy: userId || null,
+              updatedBy: userId || null,
+            })
+          );
         }
       }
 
@@ -1121,8 +1424,8 @@ export class CustomerServiceRequestService {
       item.billDate = input.billDate || todayStr;
       item.billScanUrl = input.billScanUrl || null;
       item.totalCharges = grandTotal;
-      item.customerPaidAmount = customerPaid;
-      item.customerBalanceDue = customerDue;
+      item.customerPaidAmount = invoice ? Number(invoice.amountPaid) : customerPaid;
+      item.customerBalanceDue = invoice ? Number(invoice.balanceDue) : customerDue;
       item.paymentMode = input.customerPaymentMode || null;
       item.paymentReference = input.paymentTransactionRef || null;
       item.cashHandedOver = isCashMode ? cashHandedOver : null;

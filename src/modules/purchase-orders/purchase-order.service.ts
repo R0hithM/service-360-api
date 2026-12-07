@@ -6,6 +6,7 @@ import { PurchaseOrderItem } from '../../models/entities/purchase-order-item';
 import { PurchaseOrderPayment } from '../../models/entities/purchase-order-payment';
 import { Supplier } from '../../models/entities/supplier';
 import { unixSeconds } from '../../utils/unix-time';
+import { assertWithinEditWindow } from '../../utils/edit-window';
 import {
   COMPLETED_STATUS,
   CreatePurchaseOrderRow,
@@ -128,7 +129,13 @@ export class PurchaseOrderService {
   ): Promise<PurchaseOrderDetailDto> {
     const scope = 'PurchaseOrders.update';
     const purchaseOrder = await this.requirePurchaseOrder(scope, organizationId, purchaseOrderId);
-    this.requireDraft(scope, purchaseOrder, 'Completed purchase orders cannot be edited');
+    if (purchaseOrder.status === 'Completed') {
+      assertWithinEditWindow(
+        scope,
+        purchaseOrder.completedDate ?? purchaseOrder.createdDate,
+        'Completed purchase orders',
+      );
+    }
 
     const patch: Partial<PurchaseOrder> = {};
     if (input.supplierId !== undefined) patch.supplierId = input.supplierId;
@@ -147,9 +154,6 @@ export class PurchaseOrderService {
     if (input.roundOff !== undefined) patch.roundOff = input.roundOff;
     if (input.notes !== undefined) patch.notes = input.notes;
     if (input.grandTotal !== undefined) {
-      if (Math.round(input.grandTotal * 100) < Math.round(purchaseOrder.amountPaid * 100)) {
-        throw new ApiError(scope, 'Grand total cannot be less than the amount already paid');
-      }
       patch.grandTotal = input.grandTotal;
     }
 
@@ -163,6 +167,27 @@ export class PurchaseOrderService {
       items = input.items;
     }
 
+    let payments: PurchaseOrderPaymentInput[] | null = null;
+    if (input.payments !== undefined) {
+      await this.requirePaymentModes(scope, organizationId, input.payments);
+      payments = input.payments;
+    }
+
+    const effectiveGrandTotal = input.grandTotal ?? purchaseOrder.grandTotal;
+    const effectivePaid =
+      payments !== null
+        ? payments.reduce((sum, payment) => sum + payment.amount, 0)
+        : purchaseOrder.amountPaid;
+
+    if (Math.round(effectivePaid * 100) > Math.round(effectiveGrandTotal * 100)) {
+      throw new ApiError(
+        scope,
+        payments !== null
+          ? 'Total payments cannot exceed the purchase order grand total'
+          : 'Grand total cannot be less than the amount already paid',
+      );
+    }
+
     const updated = await this.purchaseOrderRepository.update(
       organizationId,
       userId,
@@ -170,9 +195,10 @@ export class PurchaseOrderService {
       purchaseOrderId,
       patch,
       items,
+      payments,
     );
     if (!updated) {
-      throw new ApiError(scope, 'Completed purchase orders cannot be edited');
+      throw new ApiError(scope, 'Purchase order not found');
     }
     return this.loadDetail(purchaseOrderId, organizationId);
   }

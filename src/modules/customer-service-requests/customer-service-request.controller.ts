@@ -147,6 +147,19 @@ export class CustomerServiceRequestController {
   }
 
   /**
+   * Updates an already-completed service call closure, reconciling spare parts, invoice, payment, due balance, and cash handover.
+   */
+  @Put('/{id}/closure')
+  public async updateClosure(
+    @Path() id: string,
+    @Body() input: CompleteAndCloseServiceRequestInput,
+    @Hidden() @Query() organizationId = '',
+    @Hidden() @Query() userId = ''
+  ): Promise<CustomerServiceRequestDto> {
+    return this.service.updateClosure(organizationId, id, input, userId);
+  }
+
+  /**
    * Soft-deletes a service request.
    */
   @Delete('/{id}')
