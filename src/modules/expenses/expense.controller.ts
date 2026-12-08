@@ -41,6 +41,7 @@ export class ExpenseController {
     @Query() sortBy?: string,
     @Query() sortOrder?: 'asc' | 'desc',
     @Hidden() @Query() organizationId = '',
+    @Query() technicianId?: string,
   ): Promise<ExpenseListResult> {
     return this.expenseService.list(organizationId, {
       page: page ?? PAGINATION.DEFAULT_PAGE,
@@ -48,6 +49,7 @@ export class ExpenseController {
       search,
       category,
       expenseFor,
+      technicianId,
       sortBy: sortBy ?? 'createdDate',
       sortOrder: sortOrder ?? 'desc',
     });

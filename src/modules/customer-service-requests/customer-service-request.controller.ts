@@ -46,13 +46,15 @@ export class CustomerServiceRequestController {
     @Query() schedulePeriod?: string,
     @Query() page?: number,
     @Query() limit?: number,
-    @Hidden() @Query() organizationId = ''
+    @Hidden() @Query() organizationId = '',
+    @Query() technicianId?: string
   ): Promise<ListCustomerServiceRequestsResponseDto> {
     return this.service.list(organizationId, {
       status,
       serviceType,
       priority,
       customerId,
+      technicianId,
       search,
       tab,
       scheduledDate,

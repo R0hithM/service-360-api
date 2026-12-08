@@ -14,6 +14,7 @@ import {
   buildOrgDayWiseLedger,
   computeOrgPaymentsSummary,
   formatOrgLedgerCsv,
+  matchesCategoryFilter,
   normalizePaymentChannel,
   OrgLedgerDataset,
   projectOrgTransactions,
@@ -881,6 +882,196 @@ describe('Payments Module - Unit Tests', () => {
       assert.ok(dueTx);
       assert.equal(dueTx.category, 'Due Cleared');
       assert.equal(dueTx.isDueCleared, true);
+    });
+
+    it('projects settled zero-billing (warranty) service invoices without InvoicePayment rows and ignores unpaid non-zero service invoices', () => {
+      const ds = emptyDataset();
+      const day = 1793529000;
+
+      // Under-warranty ₹0 service invoice (no InvoicePayment row created)
+      ds.invoices.push({
+        invoiceId: 'inv-warranty-0',
+        organizationId: 'org-1',
+        invoiceNumber: 'MB-10099',
+        customerId: 'cust-w1',
+        customerName: 'Warranty Customer',
+        customerPhone: '9876543210',
+        customerEmail: null,
+        customerAddress: null,
+        invoiceCategory: 'Service Booking',
+        sourceType: 'service_booking',
+        sourceId: 'sr-warranty-0',
+        salesSourceType: null,
+        salesLeadSourceId: null,
+        salesReferralId: null,
+        salesSourceName: null,
+        invoiceDate: day,
+        dueDate: day,
+        subtotal: 0,
+        taxAmount: 0,
+        discountAmount: 0,
+        exchangeAmount: 0,
+        grandTotal: 0,
+        amountPaid: 0,
+        balanceDue: 0,
+        status: 'Paid',
+        paymentTerms: null,
+        notes: 'Service Request #SR-10099 • Under Warranty',
+        isDeleted: false,
+        createdDate: day,
+        updatedDate: day,
+        createdBy: null,
+        updatedBy: null,
+      });
+
+      // Unpaid non-zero service invoice (must NOT be projected as a realized transaction)
+      ds.invoices.push({
+        invoiceId: 'inv-unpaid-svc',
+        organizationId: 'org-1',
+        invoiceNumber: 'MB-10100',
+        customerId: 'cust-w2',
+        customerName: 'Due Service Customer',
+        customerPhone: null,
+        customerEmail: null,
+        customerAddress: null,
+        invoiceCategory: 'Service Booking',
+        sourceType: 'service_booking',
+        sourceId: 'sr-unpaid',
+        salesSourceType: null,
+        salesLeadSourceId: null,
+        salesReferralId: null,
+        salesSourceName: null,
+        invoiceDate: day,
+        dueDate: day,
+        subtotal: 500,
+        taxAmount: 0,
+        discountAmount: 0,
+        exchangeAmount: 0,
+        grandTotal: 500,
+        amountPaid: 0,
+        balanceDue: 500,
+        status: 'Pending',
+        paymentTerms: null,
+        notes: null,
+        isDeleted: false,
+        createdDate: day,
+        updatedDate: day,
+        createdBy: null,
+        updatedBy: null,
+      });
+
+      const { transactions } = projectOrgTransactions(ds, 330);
+      assert.equal(transactions.length, 1);
+
+      const tx = transactions[0];
+      assert.equal(tx.id, 'inv-warranty-0');
+      assert.equal(tx.code, 'MB-10099-PAY');
+      assert.equal(tx.category, 'Service Payment');
+      assert.equal(tx.moduleGroup, 'service');
+      assert.equal(tx.documentNumber, 'MB-10099');
+      assert.equal(tx.amount, 0);
+      assert.equal(tx.documentTotal, 0);
+      assert.equal(tx.remainingDue, 0);
+      assert.equal(tx.documentStatus, 'Paid');
+      assert.equal(tx.serviceRequestId, 'sr-warranty-0');
+      assert.equal(matchesCategoryFilter(tx, 'service'), true);
+
+      const summary = computeOrgPaymentsSummary(transactions, [], 330, undefined, undefined, day, ds.invoices);
+      assert.equal(summary.totalCredit, 0);
+      assert.equal(summary.serviceCollectedAmount, 0);
+      assert.equal(summary.todaySummary.collectedToday, 0);
+    });
+
+    it('attaches agentHandover on Service Payment and aggregates staffCashInHandToday in todaySummary', () => {
+      const ds = emptyDataset();
+      const day = 1793529000;
+      ds.invoices.push({
+        invoiceId: 'inv-handover-1',
+        organizationId: 'org-1',
+        invoiceNumber: 'MB-10012',
+        customerId: 'cust-h1',
+        customerName: 'bharat',
+        customerPhone: '9182029000',
+        customerEmail: null,
+        customerAddress: null,
+        invoiceCategory: 'Service Booking',
+        sourceType: 'service_booking',
+        sourceId: 'sr-handover-1',
+        salesSourceType: null,
+        salesLeadSourceId: null,
+        salesReferralId: null,
+        salesSourceName: null,
+        invoiceDate: day,
+        dueDate: day,
+        subtotal: 3333,
+        taxAmount: 0,
+        discountAmount: 0,
+        exchangeAmount: 0,
+        grandTotal: 3333,
+        amountPaid: 3333,
+        balanceDue: 0,
+        status: 'Paid',
+        paymentTerms: null,
+        notes: null,
+        isDeleted: false,
+        createdDate: day,
+        updatedDate: day,
+        createdBy: null,
+        updatedBy: null,
+      });
+      ds.invoicePayments.push({
+        paymentId: 'ip-handover-1',
+        organizationId: 'org-1',
+        invoiceId: 'inv-handover-1',
+        customerId: 'cust-h1',
+        paymentMode: 'Cash',
+        amount: 3333,
+        paymentDate: day,
+        referenceNo: null,
+        paymentTransactionId: null,
+        receiptNumber: null,
+        paymentSource: 'service_closure',
+        isReversed: false,
+        notes: 'Initial on-site payment for Service SR-10024',
+        createdDate: day,
+        updatedDate: day,
+        createdBy: null,
+        updatedBy: null,
+      });
+      ds.serviceRequests = [
+        {
+          serviceRequestId: 'sr-handover-1',
+          organizationId: 'org-1',
+          requestNumber: 'SR-10024',
+          customerId: 'cust-h1',
+          technicianId: 'tech-sai',
+          technicianName: 'sai',
+          paymentMode: 'Cash',
+          customerPaidAmount: 3333,
+          cashHandedOver: 0,
+          officeVerifiedCash: 0,
+          cashShortfall: 3333,
+          shortfallReason: 'Pending Next-Day Office Deposit',
+          shortfallSettlementNotes: 'ttt',
+        } as never,
+      ];
+
+      const { transactions } = projectOrgTransactions(ds, 330);
+      assert.equal(transactions.length, 1);
+      const tx = transactions[0];
+      assert.ok(tx.agentHandover);
+      assert.equal(tx.agentHandover.technicianName, 'sai');
+      assert.equal(tx.agentHandover.collectedAmount, 3333);
+      assert.equal(tx.agentHandover.submittedAmount, 0);
+      assert.equal(tx.agentHandover.remainingAmount, 3333);
+      assert.equal(tx.agentHandover.shortfallReason, 'Pending Next-Day Office Deposit');
+      assert.equal(tx.agentHandover.settlementNotes, 'ttt');
+
+      const summary = computeOrgPaymentsSummary(transactions, [], 330, undefined, undefined, day, ds.invoices);
+      assert.equal(summary.todaySummary.staffCashInHandToday, 3333);
+      assert.equal(summary.todaySummary.staffCashHoldingList?.length, 1);
+      assert.equal(summary.todaySummary.staffCashHoldingList?.[0].staffName, 'sai');
+      assert.equal(summary.todaySummary.staffCashHoldingList?.[0].remainingAmount, 3333);
     });
   });
 });
