@@ -8,7 +8,7 @@ import { CustomerProduct } from '../../models/entities/customer-product';
 import { StaffMember } from '../../models/entities/staff-member';
 import { StaffSparePart } from '../../models/entities/staff-spare-part';
 import { StaffSpareTransfer } from '../../models/entities/staff-spare-transfer';
-import { formatHandoverSplitNote } from '../../utils/handover.utils';
+import { resolveClosureHandoverSplit } from '../../utils/handover.utils';
 import { SparePart } from '../../models/entities/spare-part';
 import { InventoryTransaction } from '../../models/entities/inventory-transaction';
 import { CustomerSparePart } from '../../models/entities/customer-spare-part';
@@ -760,6 +760,20 @@ export class CustomerServiceRequestService {
             ? Math.max(0, input.officeVerifiedCash)
             : cashHandedOver
         : 0;
+      if (isCashMode && !isFullCoverage) {
+        if (cashHandedOver > customerPaid) {
+          throw new ApiError(
+            'CustomerServiceRequests.completeAndClose',
+            `Cash handed over (₹${cashHandedOver.toLocaleString('en-IN')}) cannot exceed customer paid amount (₹${customerPaid.toLocaleString('en-IN')}).`,
+          );
+        }
+        if (officeVerifiedCash > cashHandedOver) {
+          throw new ApiError(
+            'CustomerServiceRequests.completeAndClose',
+            `Office verified cash (₹${officeVerifiedCash.toLocaleString('en-IN')}) cannot exceed cash handed over (₹${cashHandedOver.toLocaleString('en-IN')}).`,
+          );
+        }
+      }
       // Total cash shortfall between what customer paid and what office actually received
       const totalCashShortfall = isCashMode ? Math.max(0, customerPaid - officeVerifiedCash) : 0;
       // Technician retention shortfall (e.g. advance taken before office handover)
@@ -1218,22 +1232,13 @@ export class CustomerServiceRequestService {
         if (customerPaid > 0) {
           const initialPaymentDate =
             !input.billDate || input.billDate === todayStr ? now : invoiceDateEpoch;
-          const isCashCollection = (input.customerPaymentMode || 'Cash').trim().toLowerCase() === 'cash';
-          const handoverUpi = isCashCollection
-            ? Math.min(customerPaid, Math.max(0, Number(input.handoverUpiAmount || 0)))
-            : 0;
-          const handoverCashPart = Math.max(0, customerPaid - handoverUpi);
-          const resolvedMode =
-            handoverUpi > 0
-              ? handoverCashPart > 0
-                ? 'Cash + UPI'
-                : 'UPI'
-              : input.customerPaymentMode;
-          const noteText = formatHandoverSplitNote(
-            handoverCashPart,
-            handoverUpi,
-            `Initial on-site payment for Service ${item.requestNumber}`,
-          );
+          const { paymentMode: resolvedMode, notes: noteText } = resolveClosureHandoverSplit({
+            customerPaymentMode: input.customerPaymentMode,
+            customerPaid,
+            cashHandedOver,
+            handoverUpiAmount: input.handoverUpiAmount,
+            requestNumber: item.requestNumber,
+          });
 
           await paymentRepo.save(
             paymentRepo.create({
@@ -1315,23 +1320,13 @@ export class CustomerServiceRequestService {
 
         const resolvedPaymentDate =
           !input.billDate || input.billDate === todayStr ? now : invoiceDateEpoch;
-        const isCashCollectionEdit =
-          (input.customerPaymentMode || 'Cash').trim().toLowerCase() === 'cash';
-        const handoverUpiEdit = isCashCollectionEdit
-          ? Math.min(customerPaid, Math.max(0, Number(input.handoverUpiAmount || 0)))
-          : 0;
-        const handoverCashPartEdit = Math.max(0, customerPaid - handoverUpiEdit);
-        const resolvedModeEdit =
-          handoverUpiEdit > 0
-            ? handoverCashPartEdit > 0
-              ? 'Cash + UPI'
-              : 'UPI'
-            : input.customerPaymentMode || 'Cash';
-        const noteTextEdit = formatHandoverSplitNote(
-          handoverCashPartEdit,
-          handoverUpiEdit,
-          `Initial on-site payment for Service ${item.requestNumber}`,
-        );
+        const { paymentMode: resolvedModeEdit, notes: noteTextEdit } = resolveClosureHandoverSplit({
+          customerPaymentMode: input.customerPaymentMode,
+          customerPaid,
+          cashHandedOver,
+          handoverUpiAmount: input.handoverUpiAmount,
+          requestNumber: item.requestNumber,
+        });
         const desiredPayments: Array<{ mode: string; amount: number; notes: string }> =
           customerPaid > 0
             ? [
