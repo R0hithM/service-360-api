@@ -106,6 +106,12 @@ export class StaffMember {
   @Column({ type: 'int', name: 'monthly_week_offs', default: 4 })
   monthlyWeekOffs!: number;
 
+  @Column({ type: 'boolean', name: 'weekly_off_enabled', default: false })
+  weeklyOffEnabled!: boolean;
+
+  @Column({ type: 'int', name: 'weekly_off_weekday', default: 6 })
+  weeklyOffWeekday!: number;
+
   @Column({ type: 'text', nullable: true })
   notes!: string | null;
 

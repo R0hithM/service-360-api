@@ -90,6 +90,9 @@ import { CustomerRefundAllocation } from '../models/entities/customer-refund-all
 import { MediaAsset } from '../models/entities/media-asset';
 import { CustomerNote } from '../models/entities/customer-note';
 import { CustomerActivityLog } from '../models/entities/customer-activity-log';
+import { StaffAttendanceLog } from '../models/entities/staff-attendance-log';
+import { StaffAttendanceBreak } from '../models/entities/staff-attendance-break';
+import { StaffLeaveRequest } from '../models/entities/staff-leave-request';
 import { CreateStaffSparePartsTables1732274400000 } from '../migrations/1732274400000-CreateStaffSparePartsTables';
 import { AddEnterpriseReferralModule1733220000000 } from '../migrations/1733220000000-AddEnterpriseReferralModule';
 import { Supplier } from '../models/entities/supplier';
@@ -173,6 +176,9 @@ export const dbConfig = new DataSource({
     Quotation,
     QuotationItem,
     StaffMember,
+    StaffAttendanceLog,
+    StaffAttendanceBreak,
+    StaffLeaveRequest,
     PurchaseOrder,
     PurchaseOrderItem,
     PurchaseOrderPayment,
@@ -788,6 +794,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'document_pdf_cache.sql',
     'document_share_tokens.sql',
     'calendar_events.sql',
+    'staff_attendance_and_leaves.sql',
   ]) {
     try {
       const candidates = [

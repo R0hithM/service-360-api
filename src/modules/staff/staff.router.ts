@@ -5,6 +5,8 @@ import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { StaffController } from './staff.controller';
 import { StaffCashSubmissionsService } from './staff-cash-submissions.service';
+import { StaffAttendanceService } from './staff-attendance.service';
+import { staffAttendanceSchemas } from './staff-attendance.schema';
 import { ListStaffQuery, StaffOptionsQuery, staffSchemas } from './staff.schema';
 
 const staffController = Container.get(StaffController);
@@ -102,6 +104,36 @@ staffRouter.get('/options', validate({ query: staffSchemas.options }), async (re
   }
 });
 
+// GET /api/staff/attendance/team — organization-wide monthly attendance, week-off & leave roster.
+staffRouter.get(
+  '/attendance/team',
+  validate({ query: staffAttendanceSchemas.teamQuery }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const year = Number(req.query.year);
+      const month = Number(req.query.month);
+      const staffType =
+        typeof req.query.staffType === 'string' ? req.query.staffType : undefined;
+      const staffId =
+        typeof req.query.staffId === 'string' ? req.query.staffId : undefined;
+      const data = await StaffAttendanceService.getTeamMonthlyRoster(
+        organizationId,
+        year,
+        month,
+        { staffType, staffId },
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('StaffAttendance.getTeamRoster', error));
+    }
+  },
+);
+
 // GET /api/staff/:id/cash-submissions — list pending & settled service cash submissions for field agent.
 staffRouter.get(
   '/:id/cash-submissions',
@@ -141,6 +173,153 @@ staffRouter.post(
         return;
       }
       next(wrapError('Staff.settleCashSubmissions', error));
+    }
+  },
+);
+
+// GET /api/staff/:id/attendance — monthly attendance calendar, summary, shift state & leave requests.
+staffRouter.get(
+  '/:id/attendance',
+  validate({ params: staffSchemas.idParams, query: staffAttendanceSchemas.monthQuery }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const year = Number(req.query.year);
+      const month = Number(req.query.month);
+      const data = await StaffAttendanceService.getMonthlyAttendance(
+        organizationId,
+        req.params.id,
+        year,
+        month,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('StaffAttendance.getMonthly', error));
+    }
+  },
+);
+
+// GET /api/staff/:id/attendance/yearly — 12-month overview breakdown.
+staffRouter.get(
+  '/:id/attendance/yearly',
+  validate({ params: staffSchemas.idParams, query: staffAttendanceSchemas.yearQuery }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const year = Number(req.query.year);
+      const data = await StaffAttendanceService.getYearlyOverview(
+        organizationId,
+        req.params.id,
+        year,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('StaffAttendance.getYearly', error));
+    }
+  },
+);
+
+// POST /api/staff/:id/attendance/shift — login, break request, break start, break end, logout.
+staffRouter.post(
+  '/:id/attendance/shift',
+  validate({ params: staffSchemas.idParams, body: staffAttendanceSchemas.shiftAction }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await StaffAttendanceService.recordShiftAction(
+        organizationId,
+        req.params.id,
+        req.body,
+        userId,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('StaffAttendance.shiftAction', error));
+    }
+  },
+);
+
+// PUT /api/staff/:id/attendance/week-offs — mark, move, remove, or toggle weekday week-offs.
+staffRouter.put(
+  '/:id/attendance/week-offs',
+  validate({ params: staffSchemas.idParams, body: staffAttendanceSchemas.weekOffMutation }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await StaffAttendanceService.updateWeekOffs(
+        organizationId,
+        req.params.id,
+        req.body,
+        userId,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('StaffAttendance.weekOff', error));
+    }
+  },
+);
+
+// POST /api/staff/:id/leaves — apply leave (supports single date or range, excludes week-offs).
+staffRouter.post(
+  '/:id/leaves',
+  validate({ params: staffSchemas.idParams, body: staffAttendanceSchemas.createLeave }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await StaffAttendanceService.applyLeave(
+        organizationId,
+        req.params.id,
+        req.body,
+        userId,
+      );
+      res.status(201).json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('StaffLeave.apply', error));
+    }
+  },
+);
+
+// PATCH /api/staff/:id/leaves/:leaveId — edit, approve, reject, or cancel leave (even after approval).
+staffRouter.patch(
+  '/:id/leaves/:leaveId',
+  validate({ params: staffAttendanceSchemas.leaveParams, body: staffAttendanceSchemas.updateLeave }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await StaffAttendanceService.updateLeave(
+        organizationId,
+        req.params.id,
+        req.params.leaveId,
+        req.body,
+        userId,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('StaffLeave.update', error));
     }
   },
 );
