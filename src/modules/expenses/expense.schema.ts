@@ -74,6 +74,7 @@ export interface ListExpensesQuery {
   search?: string;
   category?: string;
   expenseFor?: string;
+  technicianId?: string;
   sortBy?: string;
   sortOrder?: 'asc' | 'desc';
 }
@@ -122,6 +123,7 @@ export const listExpensesQuerySchema = z.object({
   search: z.string().optional(),
   category: z.string().optional(),
   expenseFor: z.string().optional(),
+  technicianId: z.string().uuid().optional(),
   sortBy: z.string().default('createdDate'),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),
 });

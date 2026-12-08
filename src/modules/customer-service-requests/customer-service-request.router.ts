@@ -45,11 +45,12 @@ customerServiceRequestsRouter.get(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { organizationId } = currentUser(res);
-      const { status, serviceType, priority, customerId, search, tab, scheduledDate, schedulePeriod, page, limit } = req.query as {
+      const { status, serviceType, priority, customerId, technicianId, search, tab, scheduledDate, schedulePeriod, page, limit } = req.query as {
         status?: string;
         serviceType?: string;
         priority?: string;
         customerId?: string;
+        technicianId?: string;
         search?: string;
         tab?: string;
         scheduledDate?: string;
@@ -68,7 +69,8 @@ customerServiceRequestsRouter.get(
         schedulePeriod,
         page ? Number(page) : undefined,
         limit ? Number(limit) : undefined,
-        organizationId
+        organizationId,
+        technicianId
       );
       res.json(result);
     } catch (error: unknown) {

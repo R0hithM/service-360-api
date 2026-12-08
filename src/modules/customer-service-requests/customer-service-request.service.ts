@@ -228,6 +228,7 @@ export class CustomerServiceRequestService {
       serviceType?: string;
       priority?: string;
       customerId?: string;
+      technicianId?: string;
       search?: string;
       tab?: string;
       scheduledDate?: string;
@@ -242,6 +243,10 @@ export class CustomerServiceRequestService {
 
     if (opts.customerId) {
       qb.andWhere('csr.customerId = :customerId', { customerId: opts.customerId });
+    }
+
+    if (opts.technicianId) {
+      qb.andWhere('csr.technicianId = :technicianId', { technicianId: opts.technicianId });
     }
 
     if (opts.status && opts.status !== 'All') {
@@ -1208,26 +1213,43 @@ export class CustomerServiceRequestService {
 
         invoice = await invoiceRepo.save(invoice);
 
-        // Record Initial Payment entry if collected
+        // Record single Initial Payment entry (encode Cash + UPI handover split in mode/notes to avoid duplicate ledger rows)
         if (customerPaid > 0) {
           const initialPaymentDate =
             !input.billDate || input.billDate === todayStr ? now : invoiceDateEpoch;
-          const invPayment = paymentRepo.create({
-            organizationId,
-            invoiceId: invoice.invoiceId,
-            customerId: item.customerId,
-            amount: customerPaid,
-            paymentDate: initialPaymentDate,
-            paymentMode: input.customerPaymentMode,
-            referenceNo: input.paymentTransactionRef || null,
-            paymentSource: 'service_closure',
-            notes: `Initial on-site payment for Service ${item.requestNumber}`,
-            createdDate: now,
-            updatedDate: now,
-            createdBy: userId || null,
-            updatedBy: userId || null,
-          });
-          await paymentRepo.save(invPayment);
+          const isCashCollection = (input.customerPaymentMode || 'Cash').trim().toLowerCase() === 'cash';
+          const handoverUpi = isCashCollection
+            ? Math.min(customerPaid, Math.max(0, Number(input.handoverUpiAmount || 0)))
+            : 0;
+          const handoverCashPart = Math.max(0, customerPaid - handoverUpi);
+          const resolvedMode =
+            handoverUpi > 0
+              ? handoverCashPart > 0
+                ? 'Cash + UPI'
+                : 'UPI'
+              : input.customerPaymentMode;
+          const splitPrefix =
+            handoverUpi > 0 && handoverCashPart > 0
+              ? `Handover Split: Cash=${handoverCashPart}|UPI=${handoverUpi} • `
+              : '';
+
+          await paymentRepo.save(
+            paymentRepo.create({
+              organizationId,
+              invoiceId: invoice.invoiceId,
+              customerId: item.customerId,
+              amount: customerPaid,
+              paymentDate: initialPaymentDate,
+              paymentMode: resolvedMode,
+              referenceNo: input.paymentTransactionRef || null,
+              paymentSource: 'service_closure',
+              notes: `${splitPrefix}Initial on-site payment for Service ${item.requestNumber}`,
+              createdDate: now,
+              updatedDate: now,
+              createdBy: userId || null,
+              updatedBy: userId || null,
+            })
+          );
         }
 
         // Record in Due Payments table if outstanding balance exists
@@ -1291,46 +1313,75 @@ export class CustomerServiceRequestService {
 
         const resolvedPaymentDate =
           !input.billDate || input.billDate === todayStr ? now : invoiceDateEpoch;
-        const primaryPayment = initialPayments[0];
-        if (primaryPayment) {
-          if (customerPaid > 0) {
-            const billDateUnchanged = !input.billDate || input.billDate === item.billDate;
-            const existingWasMidnightUtc = Number(primaryPayment.paymentDate) % 86400 === 0;
-            primaryPayment.amount = customerPaid;
-            primaryPayment.paymentMode = input.customerPaymentMode || 'Cash';
-            primaryPayment.referenceNo = input.paymentTransactionRef || null;
-            primaryPayment.paymentDate =
+        const isCashCollectionEdit =
+          (input.customerPaymentMode || 'Cash').trim().toLowerCase() === 'cash';
+        const handoverUpiEdit = isCashCollectionEdit
+          ? Math.min(customerPaid, Math.max(0, Number(input.handoverUpiAmount || 0)))
+          : 0;
+        const handoverCashPartEdit = Math.max(0, customerPaid - handoverUpiEdit);
+        const resolvedModeEdit =
+          handoverUpiEdit > 0
+            ? handoverCashPartEdit > 0
+              ? 'Cash + UPI'
+              : 'UPI'
+            : input.customerPaymentMode || 'Cash';
+        const splitPrefixEdit =
+          handoverUpiEdit > 0 && handoverCashPartEdit > 0
+            ? `Handover Split: Cash=${handoverCashPartEdit}|UPI=${handoverUpiEdit} • `
+            : '';
+        const desiredPayments: Array<{ mode: string; amount: number; notes: string }> =
+          customerPaid > 0
+            ? [
+                {
+                  mode: resolvedModeEdit,
+                  amount: customerPaid,
+                  notes: `${splitPrefixEdit}Initial on-site payment for Service ${item.requestNumber}`,
+                },
+              ]
+            : [];
+
+        const billDateUnchanged = !input.billDate || input.billDate === item.billDate;
+        for (let idx = 0; idx < Math.max(initialPayments.length, desiredPayments.length); idx += 1) {
+          const existing = initialPayments[idx];
+          const desired = desiredPayments[idx];
+          if (existing && desired) {
+            const existingWasMidnightUtc = Number(existing.paymentDate) % 86400 === 0;
+            existing.amount = desired.amount;
+            existing.paymentMode = desired.mode;
+            existing.referenceNo = input.paymentTransactionRef || null;
+            existing.paymentDate =
               billDateUnchanged && !existingWasMidnightUtc
-                ? primaryPayment.paymentDate
+                ? existing.paymentDate
                 : resolvedPaymentDate;
-            primaryPayment.paymentSource = 'service_closure';
-            primaryPayment.updatedDate = now;
-            primaryPayment.updatedBy = userId || null;
-            await paymentRepo.save(primaryPayment);
-          } else {
-            primaryPayment.isReversed = true;
-            primaryPayment.updatedDate = now;
-            primaryPayment.updatedBy = userId || null;
-            await paymentRepo.save(primaryPayment);
+            existing.paymentSource = 'service_closure';
+            existing.notes = desired.notes;
+            existing.updatedDate = now;
+            existing.updatedBy = userId || null;
+            await paymentRepo.save(existing);
+          } else if (existing && !desired) {
+            existing.isReversed = true;
+            existing.updatedDate = now;
+            existing.updatedBy = userId || null;
+            await paymentRepo.save(existing);
+          } else if (!existing && desired) {
+            await paymentRepo.save(
+              paymentRepo.create({
+                organizationId,
+                invoiceId: invoice.invoiceId,
+                customerId: item.customerId,
+                amount: desired.amount,
+                paymentDate: resolvedPaymentDate,
+                paymentMode: desired.mode,
+                referenceNo: input.paymentTransactionRef || null,
+                paymentSource: 'service_closure',
+                notes: desired.notes,
+                createdDate: now,
+                updatedDate: now,
+                createdBy: userId || null,
+                updatedBy: userId || null,
+              })
+            );
           }
-        } else if (customerPaid > 0) {
-          await paymentRepo.save(
-            paymentRepo.create({
-              organizationId,
-              invoiceId: invoice.invoiceId,
-              customerId: item.customerId,
-              amount: customerPaid,
-              paymentDate: resolvedPaymentDate,
-              paymentMode: input.customerPaymentMode,
-              referenceNo: input.paymentTransactionRef || null,
-              paymentSource: 'service_closure',
-              notes: `Initial on-site payment for Service ${item.requestNumber}`,
-              createdDate: now,
-              updatedDate: now,
-              createdBy: userId || null,
-              updatedBy: userId || null,
-            })
-          );
         }
 
         const existingDue = await dueRepo.findOne({

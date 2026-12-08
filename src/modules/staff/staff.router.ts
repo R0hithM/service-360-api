@@ -4,6 +4,7 @@ import { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { StaffController } from './staff.controller';
+import { StaffCashSubmissionsService } from './staff-cash-submissions.service';
 import { ListStaffQuery, StaffOptionsQuery, staffSchemas } from './staff.schema';
 
 const staffController = Container.get(StaffController);
@@ -100,6 +101,49 @@ staffRouter.get('/options', validate({ query: staffSchemas.options }), async (re
     next(wrapError('Staff.options', error));
   }
 });
+
+// GET /api/staff/:id/cash-submissions — list pending & settled service cash submissions for field agent.
+staffRouter.get(
+  '/:id/cash-submissions',
+  validate({ params: staffSchemas.idParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const data = await StaffCashSubmissionsService.listForStaff(organizationId, req.params.id);
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Staff.listCashSubmissions', error));
+    }
+  },
+);
+
+// POST /api/staff/:id/cash-submissions/settle — settle/submit payout FIFO across pending service invoices.
+staffRouter.post(
+  '/:id/cash-submissions/settle',
+  validate({ params: staffSchemas.idParams, body: staffSchemas.settleCash }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await StaffCashSubmissionsService.settleForStaff(
+        organizationId,
+        req.params.id,
+        req.body,
+        userId,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Staff.settleCashSubmissions', error));
+    }
+  },
+);
 
 // GET /api/staff/:id — fetch a single staff member.
 staffRouter.get('/:id', validate({ params: staffSchemas.idParams }), async (req, res, next) => {

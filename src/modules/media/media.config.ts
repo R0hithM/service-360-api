@@ -22,6 +22,13 @@ export interface MediaEntityTypeConfig {
 export const MEDIA_ENTITY_TYPES = {
   product: { maxFiles: 8, maxSizeMb: 10, mimeTypes: IMAGE_MIME_TYPES },
   customer_document: { maxFiles: 10, maxSizeMb: 10, mimeTypes: DOCUMENT_MIME_TYPES },
+  sales_invoice_attachment: { maxFiles: 5, maxSizeMb: 10, mimeTypes: DOCUMENT_MIME_TYPES },
+  purchase_invoice_attachment: { maxFiles: 5, maxSizeMb: 10, mimeTypes: DOCUMENT_MIME_TYPES },
+  customer_product_attachment: { maxFiles: 5, maxSizeMb: 10, mimeTypes: DOCUMENT_MIME_TYPES },
+  staff_document: { maxFiles: 10, maxSizeMb: 10, mimeTypes: DOCUMENT_MIME_TYPES },
+  supplier_document: { maxFiles: 10, maxSizeMb: 10, mimeTypes: DOCUMENT_MIME_TYPES },
+  expense_receipt: { maxFiles: 5, maxSizeMb: 10, mimeTypes: DOCUMENT_MIME_TYPES },
+  service_bill_scan: { maxFiles: 5, maxSizeMb: 10, mimeTypes: DOCUMENT_MIME_TYPES },
 } as const satisfies Record<string, MediaEntityTypeConfig>;
 
 export type MediaEntityType = keyof typeof MEDIA_ENTITY_TYPES;

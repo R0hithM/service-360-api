@@ -82,6 +82,25 @@ export type OrgTransactionSourceModule =
 
 export type NormalizedPaymentChannel = 'Cash' | 'UPI' | 'Card' | 'Bank Transfer' | 'Cheque' | 'Other';
 
+export interface ServiceAgentHandoverDto {
+  technicianId: string | null;
+  technicianName: string;
+  collectedAmount: number;
+  submittedAmount: number;
+  remainingAmount: number;
+  shortfallReason: string | null;
+  settlementNotes: string | null;
+}
+
+export interface StaffCashHoldingSummaryDto {
+  staffId: string | null;
+  staffName: string;
+  collectedAmount: number;
+  submittedAmount: number;
+  remainingAmount: number;
+  serviceCount: number;
+}
+
 export interface OrgUnifiedTransactionDto {
   id: string;
   code: string;
@@ -114,6 +133,8 @@ export interface OrgUnifiedTransactionDto {
   remainingDue?: number | null;
   documentStatus?: 'Paid' | 'Partially Paid' | 'Due' | 'Completed' | 'Reversed' | 'Pending';
   serviceRequestId?: string | null;
+  agentHandover?: ServiceAgentHandoverDto | null;
+  channelSplit?: Array<{ channel: NormalizedPaymentChannel; amount: number }> | null;
 }
 
 export interface OrgChannelSummaryDto {
@@ -156,6 +177,8 @@ export interface OrgPaymentsSummaryDto {
     expensesToday: number;
     outgoingToday: number;
     closingCash: number;
+    staffCashInHandToday: number;
+    staffCashHoldingList?: StaffCashHoldingSummaryDto[];
   };
   todayChannels?: OrgChannelSummaryDto[];
   channels: OrgChannelSummaryDto[];

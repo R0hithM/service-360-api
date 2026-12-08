@@ -3,6 +3,7 @@ import { dbConfig } from '../../config/db';
 import { CreditNote } from '../../models/entities/credit-note';
 import { Customer } from '../../models/entities/customer';
 import { CustomerRefund } from '../../models/entities/customer-refund';
+import { CustomerServiceRequest } from '../../models/entities/customer-service-request';
 import { DuePayment } from '../../models/entities/due-payment';
 import { Expense } from '../../models/entities/expense';
 import { Invoice } from '../../models/entities/invoice';
@@ -32,6 +33,8 @@ import type {
   OrgTransactionCategory,
   OrgTransactionsQuery,
   OrgUnifiedTransactionDto,
+  ServiceAgentHandoverDto,
+  StaffCashHoldingSummaryDto,
 } from './payments.schema';
 
 const CHANNEL_ORDER: NormalizedPaymentChannel[] = [
@@ -68,6 +71,7 @@ export interface OrgLedgerDataset {
   customerRefunds: CustomerRefund[];
   salesReturns: SalesReturn[];
   customers: Customer[];
+  serviceRequests?: CustomerServiceRequest[];
   referralCommissions?: ReferralCommission[];
   referralPayouts?: ReferralPayout[];
   referrals?: Referral[];
@@ -140,6 +144,20 @@ function isAmcInvoiceMeta(category?: string | null, sourceType?: string | null):
   const cat = (category || '').trim().toLowerCase();
   const src = (sourceType || '').trim().toLowerCase();
   return cat === 'amc' || cat === 'amc subscription' || cat === 'amc renewal' || src === 'amc_contract';
+}
+
+function parseHandoverSplitFromNotes(
+  notes?: string | null,
+): Array<{ channel: NormalizedPaymentChannel; amount: number }> | null {
+  if (!notes) return null;
+  const match = notes.match(/Handover Split:\s*Cash=([0-9.]+)\|UPI=([0-9.]+)/i);
+  if (!match) return null;
+  const cashAmt = Number(match[1] || 0);
+  const upiAmt = Number(match[2] || 0);
+  const parts: Array<{ channel: NormalizedPaymentChannel; amount: number }> = [];
+  if (cashAmt > 0) parts.push({ channel: 'Cash', amount: cashAmt });
+  if (upiAmt > 0) parts.push({ channel: 'UPI', amount: upiAmt });
+  return parts.length > 0 ? parts : null;
 }
 
 function isDueSettlementNote(notes?: string | null): boolean {
@@ -314,6 +332,36 @@ export function projectOrgTransactions(
   const salesOrderMap = new Map<string, SalesOrder>(
     dataset.salesOrders.map((so) => [so.salesOrderId, so]),
   );
+  const serviceRequestMap = new Map<string, CustomerServiceRequest>(
+    (dataset.serviceRequests ?? []).map((sr) => [sr.serviceRequestId, sr]),
+  );
+  const buildAgentHandover = (
+    serviceRequestId: string | null,
+    paymentMode: string,
+  ): ServiceAgentHandoverDto | null => {
+    if (!serviceRequestId) return null;
+    const sr = serviceRequestMap.get(serviceRequestId);
+    if (!sr) return null;
+    const collectedAmount = Number(sr.customerPaidAmount || 0);
+    const submittedAmount = Number(sr.officeVerifiedCash ?? sr.cashHandedOver ?? 0);
+    const rawShortfall = Number(sr.cashShortfall ?? 0);
+    const isCash = (sr.paymentMode || paymentMode || '').trim().toLowerCase() === 'cash';
+    const remainingAmount = isCash
+      ? Math.max(0, rawShortfall > 0 ? rawShortfall : collectedAmount - submittedAmount)
+      : Math.max(0, rawShortfall);
+    if (!sr.technicianName && collectedAmount <= 0 && remainingAmount <= 0 && !sr.shortfallReason) {
+      return null;
+    }
+    return {
+      technicianId: sr.technicianId || null,
+      technicianName: sr.technicianName || 'Service Agent',
+      collectedAmount,
+      submittedAmount,
+      remainingAmount,
+      shortfallReason: sr.shortfallReason || null,
+      settlementNotes: sr.shortfallSettlementNotes || null,
+    };
+  };
   const creditNoteCodeSet = new Set<string>(
     dataset.creditNotes.map((cn) => cn.code),
   );
@@ -344,6 +392,21 @@ export function projectOrgTransactions(
     }
     if (inv.invoiceNumber) {
       invoiceBySourceOrCode.set(inv.invoiceNumber.trim().toUpperCase(), inv);
+    }
+  }
+
+  // Track Invoices already represented by a non-reversed InvoicePayment or PaymentAllocation
+  const invoiceIdsWithPayments = new Set<string>();
+  for (const ip of dataset.invoicePayments) {
+    if (!ip.isReversed) {
+      invoiceIdsWithPayments.add(ip.invoiceId);
+    }
+  }
+  for (const pt of dataset.paymentTransactions) {
+    if (pt.status === 'Reversed' || pt.status === 'Cancelled') continue;
+    const allocs = allocsByTxId.get(pt.paymentTransactionId) ?? [];
+    for (const alloc of allocs) {
+      invoiceIdsWithPayments.add(alloc.invoiceId);
     }
   }
 
@@ -463,7 +526,9 @@ export function projectOrgTransactions(
     });
   }
 
-  // 2. Unlinked InvoicePayment entries (Sales billing, Customer Product adding, Service Booking, AMC, legacy settlements)
+  // Pre-merge multiple service_closure InvoicePayments for the same invoice into one logical row with channelSplit
+  const serviceClosureByInvoiceId = new Map<string, InvoicePayment[]>();
+  const nonGroupedInvoicePayments: InvoicePayment[] = [];
   for (const ip of dataset.invoicePayments) {
     if (ip.isReversed) continue;
     if (ip.paymentTransactionId || ip.receiptNumber) continue;
@@ -476,8 +541,62 @@ export function projectOrgTransactions(
     ) {
       continue;
     }
+    if (ip.paymentSource === 'service_closure') {
+      const list = serviceClosureByInvoiceId.get(ip.invoiceId) ?? [];
+      list.push(ip);
+      serviceClosureByInvoiceId.set(ip.invoiceId, list);
+    } else {
+      nonGroupedInvoicePayments.push(ip);
+    }
+  }
 
-    const amountPaise = toPaise(Number(ip.amount || 0));
+  const normalizedInvoicePayments: Array<{
+    ip: InvoicePayment;
+    mergedAmountPaise?: number;
+    mergedPaymentMode?: string;
+    channelSplit?: Array<{ channel: NormalizedPaymentChannel; amount: number }> | null;
+  }> = nonGroupedInvoicePayments.map((ip) => ({ ip }));
+
+  for (const group of serviceClosureByInvoiceId.values()) {
+    if (group.length === 1) {
+      const only = group[0];
+      const split = parseHandoverSplitFromNotes(only.notes);
+      normalizedInvoicePayments.push({
+        ip: only,
+        channelSplit: split,
+      });
+    } else {
+      const primary = group[0];
+      let totalPaise = 0;
+      const byChannelPaise = new Map<NormalizedPaymentChannel, number>();
+      for (const item of group) {
+        const p = toPaise(Number(item.amount || 0));
+        if (p <= 0) continue;
+        totalPaise += p;
+        const ch = normalizePaymentChannel(item.paymentMode);
+        byChannelPaise.set(ch, (byChannelPaise.get(ch) ?? 0) + p);
+      }
+      const split = Array.from(byChannelPaise.entries()).map(([channel, p]) => ({
+        channel,
+        amount: fromPaise(p),
+      }));
+      const modeLabel =
+        split.length > 1
+          ? split.map((s) => s.channel).join(' + ')
+          : split[0]?.channel || primary.paymentMode;
+      normalizedInvoicePayments.push({
+        ip: primary,
+        mergedAmountPaise: totalPaise,
+        mergedPaymentMode: modeLabel,
+        channelSplit: split.length > 0 ? split : null,
+      });
+    }
+  }
+
+  // 2. Unlinked InvoicePayment entries (Sales billing, Customer Product adding, Service Booking, AMC, legacy settlements)
+  for (const entry of normalizedInvoicePayments) {
+    const ip = entry.ip;
+    const amountPaise = entry.mergedAmountPaise ?? toPaise(Number(ip.amount || 0));
     if (amountPaise <= 0) continue;
 
     const inv = invoiceMap.get(ip.invoiceId);
@@ -528,6 +647,12 @@ export function projectOrgTransactions(
         ? inv.sourceId
         : null;
 
+    const effectiveMode = entry.mergedPaymentMode || ip.paymentMode;
+    const cleanRemarks = (ip.notes || `${invCategory} payment`).replace(
+      /Handover Split:\s*Cash=[0-9.]+\|UPI=[0-9.]+\s*•?\s*/i,
+      '',
+    );
+
     results.push({
       id: ip.paymentId,
       code: `${invNumber}-PAY`,
@@ -543,8 +668,8 @@ export function projectOrgTransactions(
       documentId: inv?.invoiceId ?? ip.invoiceId,
       documentNumber: invNumber,
       receiptNumber: null,
-      paymentMode: ip.paymentMode,
-      channel: normalizePaymentChannel(ip.paymentMode),
+      paymentMode: effectiveMode,
+      channel: normalizePaymentChannel(effectiveMode),
       referenceNo: ip.referenceNo || null,
       amount: fromPaise(amountPaise),
       transactionDate: ip.paymentDate,
@@ -554,12 +679,81 @@ export function projectOrgTransactions(
       isDueCleared,
       clearedInvoicesCount: isDueCleared ? 1 : 0,
       allocatedInvoiceNumbers: inv ? [inv.invoiceNumber] : [],
-      remarks: ip.notes || `${invCategory} payment`,
+      remarks: cleanRemarks || `${invCategory} payment`,
       attachmentUrl: null,
       documentTotal: invTotal,
       remainingDue: invDue,
       documentStatus: invDocStatus,
       serviceRequestId,
+      agentHandover: buildAgentHandover(serviceRequestId, effectiveMode),
+      channelSplit: entry.channelSplit ?? null,
+    });
+  }
+
+  // 2b. Zero-billing (Warranty / Full AMC coverage) settled service invoices without InvoicePayment rows
+  for (const inv of dataset.invoices) {
+    if (inv.isDeleted || inv.status === 'Cancelled' || inv.status === 'Void') continue;
+    if (invoiceIdsWithPayments.has(inv.invoiceId)) continue;
+
+    const invCat = (inv.invoiceCategory || '').trim().toLowerCase();
+    const invSrc = (inv.sourceType || '').trim().toLowerCase();
+    const isServiceBookingInvoice =
+      invCat === 'service booking' ||
+      invSrc === 'service_booking' ||
+      invSrc === 'service_request' ||
+      invSrc === 'service_closure';
+    if (!isServiceBookingInvoice) continue;
+
+    if (toPaise(Number(inv.grandTotal || 0)) !== 0 || toPaise(Number(inv.balanceDue || 0)) !== 0) {
+      continue;
+    }
+
+    const cust = inv.customerId ? customerMap.get(inv.customerId) : undefined;
+    const partyName = inv.customerName || cust?.name || 'Customer';
+    const partyPhone = inv.customerPhone || cust?.phone || null;
+    const invNumber = inv.invoiceNumber || 'INVOICE';
+    const invEpoch = inv.invoiceDate || inv.createdDate;
+    const createdEpoch = inv.createdDate || invEpoch;
+    const txDate =
+      invEpoch &&
+      createdEpoch &&
+      epochToDateKey(invEpoch, tzOffsetMinutes) === epochToDateKey(createdEpoch, tzOffsetMinutes)
+        ? createdEpoch
+        : invEpoch;
+
+    results.push({
+      id: inv.invoiceId,
+      code: `${invNumber}-PAY`,
+      direction: 'Credit',
+      category: 'Service Payment',
+      moduleGroup: 'service',
+      sourceModule: 'invoice_payment',
+      partyType: 'Customer',
+      partyId: inv.customerId ?? null,
+      partyName,
+      partyPhone,
+      documentType: 'invoice',
+      documentId: inv.invoiceId,
+      documentNumber: invNumber,
+      receiptNumber: null,
+      paymentMode: 'Warranty / Covered',
+      channel: 'Other',
+      referenceNo: null,
+      amount: 0,
+      transactionDate: txDate,
+      dateKey: epochToDateKey(txDate, tzOffsetMinutes),
+      status: 'Completed',
+      isRealized: true,
+      isDueCleared: false,
+      clearedInvoicesCount: 0,
+      allocatedInvoiceNumbers: [invNumber],
+      remarks: inv.notes || 'Under Warranty / Zero-billing service',
+      attachmentUrl: null,
+      documentTotal: 0,
+      remainingDue: 0,
+      documentStatus: 'Paid',
+      serviceRequestId: inv.sourceId || null,
+      agentHandover: buildAgentHandover(inv.sourceId || null, 'Warranty / Covered'),
     });
   }
 
@@ -1101,6 +1295,18 @@ export function computeOrgPaymentsSummary(
   let collectedTodayPaise = 0;
   let outflowTodayPaise = 0;
   let expensesTodayPaise = 0;
+  let staffCashInHandTodayPaise = 0;
+  const staffCashHoldingMap = new Map<
+    string,
+    {
+      staffId: string | null;
+      staffName: string;
+      collectedPaise: number;
+      submittedPaise: number;
+      remainingPaise: number;
+      serviceCount: number;
+    }
+  >();
 
   let totalCreditPaise = 0;
   let totalDebitPaise = 0;
@@ -1130,15 +1336,43 @@ export function computeOrgPaymentsSummary(
   for (const tx of allTransactions) {
     if (tx.isRealized) {
       const signedPaise = tx.direction === 'Credit' ? toPaise(tx.amount) : -toPaise(tx.amount);
+      if (tx.direction === 'Credit' && tx.agentHandover && tx.agentHandover.remainingAmount > 0) {
+        const remPaise = toPaise(tx.agentHandover.remainingAmount);
+        staffCashInHandTodayPaise += remPaise;
+        const staffKey = tx.agentHandover.technicianId || tx.agentHandover.technicianName.toLowerCase();
+        const existingStaff = staffCashHoldingMap.get(staffKey) ?? {
+          staffId: tx.agentHandover.technicianId,
+          staffName: tx.agentHandover.technicianName,
+          collectedPaise: 0,
+          submittedPaise: 0,
+          remainingPaise: 0,
+          serviceCount: 0,
+        };
+        existingStaff.collectedPaise += toPaise(tx.agentHandover.collectedAmount);
+        existingStaff.submittedPaise += toPaise(tx.agentHandover.submittedAmount);
+        existingStaff.remainingPaise += remPaise;
+        existingStaff.serviceCount += 1;
+        staffCashHoldingMap.set(staffKey, existingStaff);
+      }
       if (tx.dateKey < todayKey) {
         openingCashPaise += signedPaise;
       } else if (tx.dateKey === todayKey) {
-        const todayBucket = todayChannelMap.get(tx.channel) ?? todayChannelMap.get('Other')!;
-        todayBucket.count += 1;
         if (tx.direction === 'Credit') {
           collectedTodayPaise += toPaise(tx.amount);
-          todayBucket.creditPaise += toPaise(tx.amount);
+          if (tx.channelSplit && tx.channelSplit.length > 0) {
+            for (const part of tx.channelSplit) {
+              const partBucket = todayChannelMap.get(part.channel) ?? todayChannelMap.get('Other')!;
+              partBucket.count += 1;
+              partBucket.creditPaise += toPaise(part.amount);
+            }
+          } else {
+            const todayBucket = todayChannelMap.get(tx.channel) ?? todayChannelMap.get('Other')!;
+            todayBucket.count += 1;
+            todayBucket.creditPaise += toPaise(tx.amount);
+          }
         } else {
+          const todayBucket = todayChannelMap.get(tx.channel) ?? todayChannelMap.get('Other')!;
+          todayBucket.count += 1;
           outflowTodayPaise += toPaise(tx.amount);
           todayBucket.debitPaise += toPaise(tx.amount);
           if (tx.category === 'Operating Expense') {
@@ -1156,13 +1390,20 @@ export function computeOrgPaymentsSummary(
     if (!tx.isRealized) continue;
 
     const amtPaise = toPaise(tx.amount);
-    const chBucket = channelMap.get(tx.channel) ?? channelMap.get('Other')!;
-    chBucket.count += 1;
-
     if (tx.direction === 'Credit') {
       totalCreditPaise += amtPaise;
       realizedCreditCount += 1;
-      chBucket.creditPaise += amtPaise;
+      if (tx.channelSplit && tx.channelSplit.length > 0) {
+        for (const part of tx.channelSplit) {
+          const partBucket = channelMap.get(part.channel) ?? channelMap.get('Other')!;
+          partBucket.count += 1;
+          partBucket.creditPaise += toPaise(part.amount);
+        }
+      } else {
+        const chBucket = channelMap.get(tx.channel) ?? channelMap.get('Other')!;
+        chBucket.count += 1;
+        chBucket.creditPaise += amtPaise;
+      }
 
       if (tx.dateKey.startsWith(monthPrefix)) {
         monthCollectedPaise += amtPaise;
@@ -1178,6 +1419,8 @@ export function computeOrgPaymentsSummary(
         productCollectedPaise += amtPaise;
       }
     } else {
+      const chBucket = channelMap.get(tx.channel) ?? channelMap.get('Other')!;
+      chBucket.count += 1;
       totalDebitPaise += amtPaise;
       realizedDebitCount += 1;
       chBucket.debitPaise += amtPaise;
@@ -1260,6 +1503,17 @@ export function computeOrgPaymentsSummary(
     }
   }
 
+  const staffCashHoldingList: StaffCashHoldingSummaryDto[] = Array.from(staffCashHoldingMap.values())
+    .map((item) => ({
+      staffId: item.staffId,
+      staffName: item.staffName,
+      collectedAmount: fromPaise(item.collectedPaise),
+      submittedAmount: fromPaise(item.submittedPaise),
+      remainingAmount: fromPaise(item.remainingPaise),
+      serviceCount: item.serviceCount,
+    }))
+    .sort((a, b) => b.remainingAmount - a.remainingAmount);
+
   return {
     totalCredit: fromPaise(totalCreditPaise),
     totalDebit: fromPaise(totalDebitPaise),
@@ -1292,6 +1546,8 @@ export function computeOrgPaymentsSummary(
       expensesToday: fromPaise(expensesTodayPaise),
       outgoingToday: fromPaise(outflowTodayPaise),
       closingCash: fromPaise(openingCashPaise + collectedTodayPaise - outflowTodayPaise),
+      staffCashInHandToday: fromPaise(staffCashInHandTodayPaise),
+      staffCashHoldingList,
     },
     todayChannels,
     channels,
@@ -1534,13 +1790,13 @@ export class PaymentsLedgerService {
       invoices = await dbConfig.getRepository(Invoice).find({
         where: { organizationId, isDeleted: false },
       });
-    } else if (invIds.length > 0 || soIds.length > 0 || soCodes.length > 0) {
+    } else {
       const invQb = dbConfig
         .getRepository(Invoice)
         .createQueryBuilder('inv')
         .where('inv.organizationId = :organizationId AND inv.isDeleted = false', { organizationId });
       const clauses: string[] = [];
-      const params: Record<string, string[]> = {};
+      const params: Record<string, string[] | number> = {};
       if (invIds.length > 0) {
         clauses.push('inv.invoiceId IN (:...invIds)');
         params.invIds = invIds;
@@ -1553,8 +1809,27 @@ export class PaymentsLedgerService {
         clauses.push('inv.invoiceNumber IN (:...soCodes)');
         params.soCodes = soCodes;
       }
-      invQb.andWhere(`(${clauses.join(' OR ')})`, params);
-      invoices = await invQb.getMany();
+      if (lowerEpoch !== undefined && upperEpoch !== undefined) {
+        clauses.push(
+          "(inv.sourceType IN ('service_booking', 'service_request', 'service_closure') AND inv.grandTotal = 0 AND COALESCE(NULLIF(inv.invoiceDate, 0), inv.createdDate) BETWEEN :invLower AND :invUpper)",
+        );
+        params.invLower = lowerEpoch;
+        params.invUpper = upperEpoch;
+      } else if (lowerEpoch !== undefined) {
+        clauses.push(
+          "(inv.sourceType IN ('service_booking', 'service_request', 'service_closure') AND inv.grandTotal = 0 AND COALESCE(NULLIF(inv.invoiceDate, 0), inv.createdDate) >= :invLower)",
+        );
+        params.invLower = lowerEpoch;
+      } else if (upperEpoch !== undefined) {
+        clauses.push(
+          "(inv.sourceType IN ('service_booking', 'service_request', 'service_closure') AND inv.grandTotal = 0 AND COALESCE(NULLIF(inv.invoiceDate, 0), inv.createdDate) <= :invUpper)",
+        );
+        params.invUpper = upperEpoch;
+      }
+      if (clauses.length > 0) {
+        invQb.andWhere(`(${clauses.join(' OR ')})`, params);
+        invoices = await invQb.getMany();
+      }
     }
 
     const custIds = Array.from(
@@ -1572,6 +1847,29 @@ export class PaymentsLedgerService {
             where: { organizationId, customerId: In(custIds) },
           })
         : [];
+
+    const serviceReqIds = Array.from(
+      new Set(
+        invoices
+          .filter(
+            (i) =>
+              i.sourceId &&
+              (i.sourceType === 'service_booking' ||
+                i.sourceType === 'service_request' ||
+                i.sourceType === 'service_closure'),
+          )
+          .map((i) => i.sourceId as string),
+      ),
+    );
+    const serviceRequests = isBoundedRange
+      ? serviceReqIds.length > 0
+        ? await dbConfig.getRepository(CustomerServiceRequest).find({
+            where: { organizationId, isDeleted: false, serviceRequestId: In(serviceReqIds) },
+          })
+        : []
+      : await dbConfig.getRepository(CustomerServiceRequest).find({
+          where: { organizationId, isDeleted: false, status: 'Completed' },
+        });
 
     const referralIds = Array.from(
       new Set(
@@ -1603,6 +1901,7 @@ export class PaymentsLedgerService {
       customerRefunds,
       salesReturns,
       customers,
+      serviceRequests,
       referralCommissions,
       referralPayouts,
       referrals,

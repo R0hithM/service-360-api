@@ -107,6 +107,10 @@ export class ExpenseRepository {
       qb.andWhere('e.expenseFor = :expenseFor', { expenseFor: query.expenseFor });
     }
 
+    if (query.technicianId) {
+      qb.andWhere('e.technicianId = :technicianId', { technicianId: query.technicianId });
+    }
+
     const sortOrder = query.sortOrder === 'asc' ? 'ASC' : 'DESC';
     qb.orderBy('e.createdDate', sortOrder);
 

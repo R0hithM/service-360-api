@@ -101,6 +101,7 @@ expenseRouter.get(
         query.sortBy,
         query.sortOrder,
         organizationId,
+        query.technicianId,
       );
       res.json({
         success: true,

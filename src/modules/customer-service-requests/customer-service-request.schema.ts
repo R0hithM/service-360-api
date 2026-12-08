@@ -44,6 +44,8 @@ export interface CustomerServiceRequestDto {
   paymentMode?: string | null;
   paymentReference?: string | null;
   cashHandedOver?: number | null;
+  handoverCashAmount?: number | null;
+  handoverUpiAmount?: number | null;
   officeVerifiedCash?: number | null;
   cashShortfall?: number | null;
   shortfallReason?: string | null;
@@ -203,6 +205,8 @@ export const completeAndCloseServiceRequestSchema = z.object({
   customerDueNotes: z.string().optional().nullable(),
 
   cashHandedOver: z.number().min(0).optional().nullable(),
+  handoverCashAmount: z.number().min(0).optional().nullable(),
+  handoverUpiAmount: z.number().min(0).optional().nullable(),
   officeVerifiedCash: z.number().min(0).optional().nullable(),
   shortfallReason: z.string().optional().nullable(),
   settlementRemarks: z.string().optional().nullable(),
@@ -244,6 +248,8 @@ export interface CompleteAndCloseServiceRequestInput {
   expectedClearanceDate?: string | null;
   customerDueNotes?: string | null;
   cashHandedOver?: number | null;
+  handoverCashAmount?: number | null;
+  handoverUpiAmount?: number | null;
   officeVerifiedCash?: number | null;
   shortfallReason?: string | null;
   settlementRemarks?: string | null;
@@ -319,6 +325,7 @@ export const customerServiceRequestSchemas = {
       .enum(['Low', 'Medium', 'High', 'Critical'])
       .optional(),
     customerId: z.string().uuid('Invalid customer ID format').optional(),
+    technicianId: z.string().uuid('Invalid technician ID format').optional(),
     search: z.string().max(255).optional(),
     tab: z
       .enum(['all', 'unassigned', 'assigned', 'cancelled', 'next_day_cancelled'])

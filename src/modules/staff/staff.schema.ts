@@ -295,6 +295,25 @@ export const staffIdParamsSchema = z
   })
   .strict();
 
+export const settleStaffCashSchema = z
+  .object({
+    submittedCash: z.coerce.number().min(0).default(0),
+    submittedUpi: z.coerce.number().min(0).default(0),
+    shortfallReason: optionalNullableText(255),
+    settlementNotes: optionalNullableText(1000),
+    allocations: z
+      .array(
+        z
+          .object({
+            serviceRequestId: z.string().uuid(),
+            amount: z.coerce.number().positive(),
+          })
+          .strict(),
+      )
+      .optional(),
+  })
+  .strict();
+
 /** Convenience barrel of all schemas used by the validation middleware. */
 export const staffSchemas = {
   list: listStaffQuerySchema,
@@ -302,4 +321,5 @@ export const staffSchemas = {
   create: createStaffSchema,
   update: updateStaffSchema,
   idParams: staffIdParamsSchema,
+  settleCash: settleStaffCashSchema,
 } as const;
