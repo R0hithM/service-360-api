@@ -20,6 +20,11 @@ import { SalesOrder } from '../../models/entities/sales-order';
 import { SalesOrderPayment } from '../../models/entities/sales-order-payment';
 import { SalesReturn } from '../../models/entities/sales-return';
 import { fromPaise, toPaise } from '../../utils/currency';
+import {
+  computeHandoverAmounts,
+  parseHandoverSplitFromNotes,
+  stripHandoverSplitPrefix,
+} from '../../utils/handover.utils';
 import { buildWalkInCustomerKey } from './payments.service';
 import type {
   NormalizedPaymentChannel,
@@ -144,20 +149,6 @@ function isAmcInvoiceMeta(category?: string | null, sourceType?: string | null):
   const cat = (category || '').trim().toLowerCase();
   const src = (sourceType || '').trim().toLowerCase();
   return cat === 'amc' || cat === 'amc subscription' || cat === 'amc renewal' || src === 'amc_contract';
-}
-
-function parseHandoverSplitFromNotes(
-  notes?: string | null,
-): Array<{ channel: NormalizedPaymentChannel; amount: number }> | null {
-  if (!notes) return null;
-  const match = notes.match(/Handover Split:\s*Cash=([0-9.]+)\|UPI=([0-9.]+)/i);
-  if (!match) return null;
-  const cashAmt = Number(match[1] || 0);
-  const upiAmt = Number(match[2] || 0);
-  const parts: Array<{ channel: NormalizedPaymentChannel; amount: number }> = [];
-  if (cashAmt > 0) parts.push({ channel: 'Cash', amount: cashAmt });
-  if (upiAmt > 0) parts.push({ channel: 'UPI', amount: upiAmt });
-  return parts.length > 0 ? parts : null;
 }
 
 function isDueSettlementNote(notes?: string | null): boolean {
@@ -342,13 +333,16 @@ export function projectOrgTransactions(
     if (!serviceRequestId) return null;
     const sr = serviceRequestMap.get(serviceRequestId);
     if (!sr) return null;
-    const collectedAmount = Number(sr.customerPaidAmount || 0);
-    const submittedAmount = Number(sr.officeVerifiedCash ?? sr.cashHandedOver ?? 0);
-    const rawShortfall = Number(sr.cashShortfall ?? 0);
-    const isCash = (sr.paymentMode || paymentMode || '').trim().toLowerCase() === 'cash';
-    const remainingAmount = isCash
-      ? Math.max(0, rawShortfall > 0 ? rawShortfall : collectedAmount - submittedAmount)
-      : Math.max(0, rawShortfall);
+    const { collectedPaise, submittedPaise, pendingPaise } = computeHandoverAmounts({
+      customerPaidAmount: sr.customerPaidAmount,
+      officeVerifiedCash: sr.officeVerifiedCash,
+      cashHandedOver: sr.cashHandedOver,
+      cashShortfall: sr.cashShortfall,
+      paymentMode: sr.paymentMode || paymentMode,
+    });
+    const collectedAmount = fromPaise(collectedPaise);
+    const submittedAmount = fromPaise(submittedPaise);
+    const remainingAmount = fromPaise(pendingPaise);
     if (!sr.technicianName && collectedAmount <= 0 && remainingAmount <= 0 && !sr.shortfallReason) {
       return null;
     }
@@ -558,18 +552,23 @@ export function projectOrgTransactions(
   }> = nonGroupedInvoicePayments.map((ip) => ({ ip }));
 
   for (const group of serviceClosureByInvoiceId.values()) {
-    if (group.length === 1) {
-      const only = group[0];
-      const split = parseHandoverSplitFromNotes(only.notes);
+    const sortedGroup = [...group].sort(
+      (a, b) =>
+        Number(a.paymentDate || 0) - Number(b.paymentDate || 0) ||
+        Number(a.createdDate || 0) - Number(b.createdDate || 0),
+    );
+    if (sortedGroup.length === 1) {
+      const only = sortedGroup[0];
+      const split = parseHandoverSplitFromNotes(only.notes, Number(only.amount || 0));
       normalizedInvoicePayments.push({
         ip: only,
         channelSplit: split,
       });
     } else {
-      const primary = group[0];
+      const primary = sortedGroup[0];
       let totalPaise = 0;
       const byChannelPaise = new Map<NormalizedPaymentChannel, number>();
-      for (const item of group) {
+      for (const item of sortedGroup) {
         const p = toPaise(Number(item.amount || 0));
         if (p <= 0) continue;
         totalPaise += p;
@@ -648,10 +647,7 @@ export function projectOrgTransactions(
         : null;
 
     const effectiveMode = entry.mergedPaymentMode || ip.paymentMode;
-    const cleanRemarks = (ip.notes || `${invCategory} payment`).replace(
-      /Handover Split:\s*Cash=[0-9.]+\|UPI=[0-9.]+\s*•?\s*/i,
-      '',
-    );
+    const cleanRemarks = stripHandoverSplitPrefix(ip.notes) || `${invCategory} payment`;
 
     results.push({
       id: ip.paymentId,
@@ -692,7 +688,7 @@ export function projectOrgTransactions(
 
   // 2b. Zero-billing (Warranty / Full AMC coverage) settled service invoices without InvoicePayment rows
   for (const inv of dataset.invoices) {
-    if (inv.isDeleted || inv.status === 'Cancelled' || inv.status === 'Void') continue;
+    if (inv.isDeleted || inv.status === 'Cancelled' || inv.status === 'Void' || inv.status === 'Draft') continue;
     if (invoiceIdsWithPayments.has(inv.invoiceId)) continue;
 
     const invCat = (inv.invoiceCategory || '').trim().toLowerCase();

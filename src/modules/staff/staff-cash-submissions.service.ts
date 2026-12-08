@@ -6,6 +6,11 @@ import { CustomerServiceRequest } from '../../models/entities/customer-service-r
 import { Invoice } from '../../models/entities/invoice';
 import { InvoicePayment } from '../../models/entities/invoice-payment';
 import { fromPaise, toPaise } from '../../utils/currency';
+import {
+  computeHandoverAmounts,
+  formatHandoverSplitNote,
+  parseHandoverSplitFromNotes,
+} from '../../utils/handover.utils';
 
 export interface StaffCashSubmissionItemDto {
   serviceRequestId: string;
@@ -45,25 +50,6 @@ export interface SettleStaffCashInput {
   shortfallReason?: string | null;
   settlementNotes?: string | null;
   allocations?: Array<{ serviceRequestId: string; amount: number }>;
-}
-
-function computeHandoverAmounts(sr: CustomerServiceRequest): {
-  collectedPaise: number;
-  submittedPaise: number;
-  pendingPaise: number;
-} {
-  const collectedPaise = Math.max(0, toPaise(Number(sr.customerPaidAmount || 0)));
-  const submittedPaise = Math.max(
-    0,
-    toPaise(Number(sr.officeVerifiedCash ?? sr.cashHandedOver ?? 0)),
-  );
-  const rawShortfallPaise = Math.max(0, toPaise(Number(sr.cashShortfall ?? 0)));
-  const isCash = (sr.paymentMode || '').trim().toLowerCase() === 'cash';
-  const pendingPaise = isCash
-    ? Math.max(0, rawShortfallPaise > 0 ? rawShortfallPaise : collectedPaise - submittedPaise)
-    : Math.max(0, rawShortfallPaise);
-
-  return { collectedPaise, submittedPaise, pendingPaise };
 }
 
 export class StaffCashSubmissionsService {
@@ -258,13 +244,37 @@ export class StaffCashSubmissionsService {
 
       const explicitMap = new Map<string, number>();
       if (input.allocations && input.allocations.length > 0) {
+        const pendingById = new Map(pendingRows.map((entry) => [entry.sr.serviceRequestId, entry]));
         let allocSumPaise = 0;
         for (const alloc of input.allocations) {
-          const p = Math.max(0, toPaise(Number(alloc.amount || 0)));
-          if (p > 0) {
-            explicitMap.set(alloc.serviceRequestId, (explicitMap.get(alloc.serviceRequestId) ?? 0) + p);
-            allocSumPaise += p;
+          if (explicitMap.has(alloc.serviceRequestId)) {
+            throw new ApiError(
+              'Staff.settleCashSubmissions',
+              `Duplicate allocation for service request ${alloc.serviceRequestId}.`,
+            );
           }
+          const targetRow = pendingById.get(alloc.serviceRequestId);
+          if (!targetRow) {
+            throw new ApiError(
+              'Staff.settleCashSubmissions',
+              `Service request ${alloc.serviceRequestId} is not pending or does not belong to this staff member.`,
+            );
+          }
+          const p = Math.max(0, toPaise(Number(alloc.amount || 0)));
+          if (p <= 0) {
+            throw new ApiError(
+              'Staff.settleCashSubmissions',
+              'Each allocation amount must be greater than zero.',
+            );
+          }
+          if (p > targetRow.amounts.pendingPaise) {
+            throw new ApiError(
+              'Staff.settleCashSubmissions',
+              `Allocation amount (₹${fromPaise(p).toFixed(2)}) exceeds pending balance (₹${fromPaise(targetRow.amounts.pendingPaise).toFixed(2)}) for ${targetRow.sr.requestNumber}.`,
+            );
+          }
+          explicitMap.set(alloc.serviceRequestId, p);
+          allocSumPaise += p;
         }
         if (allocSumPaise !== totalSubmittingPaise) {
           throw new ApiError(
@@ -363,28 +373,26 @@ export class StaffCashSubmissionsService {
             });
             const primaryIp = closurePayments[0];
             if (primaryIp && closurePayments.length === 1) {
-              const totalIpPaise = toPaise(Number(primaryIp.amount || 0));
-              const existingSplitMatch = (primaryIp.notes || '').match(
-                /Handover Split:\s*Cash=([0-9.]+)\|UPI=([0-9.]+)/i,
-              );
+              const totalIp = Number(primaryIp.amount || 0);
+              const totalIpPaise = toPaise(totalIp);
+              const existingSplit = parseHandoverSplitFromNotes(primaryIp.notes, totalIp);
               let existingUpiPaise = 0;
-              if (existingSplitMatch) {
-                existingUpiPaise = toPaise(Number(existingSplitMatch[2] || 0));
+              if (existingSplit) {
+                const upiPart = existingSplit.find((p) => p.channel === 'UPI');
+                existingUpiPaise = upiPart ? toPaise(upiPart.amount) : 0;
               } else if ((primaryIp.paymentMode || '').trim().toLowerCase().includes('upi')) {
                 existingUpiPaise = totalIpPaise;
               }
               const newUpiPaise = Math.min(totalIpPaise, existingUpiPaise + allocUpiPaise);
               const newCashPaise = Math.max(0, totalIpPaise - newUpiPaise);
-              const strippedNotes = (primaryIp.notes || '').replace(
-                /Handover Split:\s*Cash=[0-9.]+\|UPI=[0-9.]+\s*•?\s*/i,
-                '',
-              );
               primaryIp.paymentMode =
                 newUpiPaise > 0 ? (newCashPaise > 0 ? 'Cash + UPI' : 'UPI') : 'Cash';
               primaryIp.notes =
-                newUpiPaise > 0 && newCashPaise > 0
-                  ? `Handover Split: Cash=${fromPaise(newCashPaise)}|UPI=${fromPaise(newUpiPaise)} • ${strippedNotes}`.trim()
-                  : strippedNotes || primaryIp.notes;
+                formatHandoverSplitNote(
+                  fromPaise(newCashPaise),
+                  fromPaise(newUpiPaise),
+                  primaryIp.notes,
+                ) || primaryIp.notes;
               primaryIp.updatedDate = now;
               primaryIp.updatedBy = userId || null;
               await ipRepo.save(primaryIp);

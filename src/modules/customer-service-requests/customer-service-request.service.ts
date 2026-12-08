@@ -8,6 +8,7 @@ import { CustomerProduct } from '../../models/entities/customer-product';
 import { StaffMember } from '../../models/entities/staff-member';
 import { StaffSparePart } from '../../models/entities/staff-spare-part';
 import { StaffSpareTransfer } from '../../models/entities/staff-spare-transfer';
+import { formatHandoverSplitNote } from '../../utils/handover.utils';
 import { SparePart } from '../../models/entities/spare-part';
 import { InventoryTransaction } from '../../models/entities/inventory-transaction';
 import { CustomerSparePart } from '../../models/entities/customer-spare-part';
@@ -1228,10 +1229,11 @@ export class CustomerServiceRequestService {
                 ? 'Cash + UPI'
                 : 'UPI'
               : input.customerPaymentMode;
-          const splitPrefix =
-            handoverUpi > 0 && handoverCashPart > 0
-              ? `Handover Split: Cash=${handoverCashPart}|UPI=${handoverUpi} • `
-              : '';
+          const noteText = formatHandoverSplitNote(
+            handoverCashPart,
+            handoverUpi,
+            `Initial on-site payment for Service ${item.requestNumber}`,
+          );
 
           await paymentRepo.save(
             paymentRepo.create({
@@ -1243,7 +1245,7 @@ export class CustomerServiceRequestService {
               paymentMode: resolvedMode,
               referenceNo: input.paymentTransactionRef || null,
               paymentSource: 'service_closure',
-              notes: `${splitPrefix}Initial on-site payment for Service ${item.requestNumber}`,
+              notes: noteText,
               createdDate: now,
               updatedDate: now,
               createdBy: userId || null,
@@ -1325,17 +1327,18 @@ export class CustomerServiceRequestService {
               ? 'Cash + UPI'
               : 'UPI'
             : input.customerPaymentMode || 'Cash';
-        const splitPrefixEdit =
-          handoverUpiEdit > 0 && handoverCashPartEdit > 0
-            ? `Handover Split: Cash=${handoverCashPartEdit}|UPI=${handoverUpiEdit} • `
-            : '';
+        const noteTextEdit = formatHandoverSplitNote(
+          handoverCashPartEdit,
+          handoverUpiEdit,
+          `Initial on-site payment for Service ${item.requestNumber}`,
+        );
         const desiredPayments: Array<{ mode: string; amount: number; notes: string }> =
           customerPaid > 0
             ? [
                 {
                   mode: resolvedModeEdit,
                   amount: customerPaid,
-                  notes: `${splitPrefixEdit}Initial on-site payment for Service ${item.requestNumber}`,
+                  notes: noteTextEdit,
                 },
               ]
             : [];
