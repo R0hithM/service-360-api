@@ -101,3 +101,48 @@ export function formatHandoverSplitNote(
   }
   return cleanBase;
 }
+
+export interface ClosureHandoverSplitInput {
+  customerPaymentMode?: string | null;
+  customerPaid: number;
+  cashHandedOver: number;
+  handoverUpiAmount?: number | null;
+  requestNumber: string;
+}
+
+export interface ClosureHandoverSplitResult {
+  paymentMode: string;
+  notes: string;
+  handoverCashPart: number;
+  handoverUpi: number;
+}
+
+/**
+ * Centrally resolves the payment mode and Cash + UPI handover split note
+ * for service closure create/edit flows, clamping UPI handover to `cashHandedOver`.
+ */
+export function resolveClosureHandoverSplit(
+  input: ClosureHandoverSplitInput,
+): ClosureHandoverSplitResult {
+  const baseMode = input.customerPaymentMode || 'Cash';
+  const isCashCollection = baseMode.trim().toLowerCase() === 'cash';
+  const maxUpiPaise = isCashCollection
+    ? Math.min(Math.max(0, toPaise(input.customerPaid)), Math.max(0, toPaise(input.cashHandedOver)))
+    : 0;
+  const handoverUpiPaise = Math.min(maxUpiPaise, Math.max(0, toPaise(Number(input.handoverUpiAmount || 0))));
+  const handoverCashPaise = Math.max(0, toPaise(input.customerPaid) - handoverUpiPaise);
+
+  const handoverUpi = fromPaise(handoverUpiPaise);
+  const handoverCashPart = fromPaise(handoverCashPaise);
+
+  const paymentMode =
+    handoverUpiPaise > 0 ? (handoverCashPaise > 0 ? 'Cash + UPI' : 'UPI') : baseMode;
+
+  const notes = formatHandoverSplitNote(
+    handoverCashPart,
+    handoverUpi,
+    `Initial on-site payment for Service ${input.requestNumber}`,
+  );
+
+  return { paymentMode, notes, handoverCashPart, handoverUpi };
+}

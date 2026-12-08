@@ -1755,5 +1755,83 @@ describe('Customer Service Request Test Suite', () => {
         harness.restore();
       }
     });
+
+    it('should reject closure when cashHandedOver exceeds customerPaidAmount', async () => {
+      const harness = setupClosureHarness({});
+
+      try {
+        await assert.rejects(
+          async () => {
+            await harness.service.completeAndClose(orgId, testSrId, {
+              workVerified: true,
+              labourFee: 1000,
+              customerPaidAmount: 500,
+              customerPaymentMode: 'Cash',
+              cashHandedOver: 800,
+              officeVerifiedCash: 800,
+              verifiedBy: 'Office Admin',
+            });
+          },
+          (err: any) => {
+            assert.ok(err instanceof ApiError);
+            assert.ok(err.message.includes('cannot exceed customer paid amount'));
+            return true;
+          }
+        );
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('should reject closure when officeVerifiedCash exceeds cashHandedOver', async () => {
+      const harness = setupClosureHarness({});
+
+      try {
+        await assert.rejects(
+          async () => {
+            await harness.service.completeAndClose(orgId, testSrId, {
+              workVerified: true,
+              labourFee: 1000,
+              customerPaidAmount: 1000,
+              customerPaymentMode: 'Cash',
+              cashHandedOver: 600,
+              officeVerifiedCash: 900,
+              verifiedBy: 'Office Admin',
+            });
+          },
+          (err: any) => {
+            assert.ok(err instanceof ApiError);
+            assert.ok(err.message.includes('cannot exceed cash handed over'));
+            return true;
+          }
+        );
+      } finally {
+        harness.restore();
+      }
+    });
+
+    it('should clamp handoverUpiAmount to cashHandedOver rather than customerPaidAmount', async () => {
+      const harness = setupClosureHarness({});
+
+      try {
+        await harness.service.completeAndClose(orgId, testSrId, {
+          workVerified: true,
+          labourFee: 1000,
+          customerPaidAmount: 1000,
+          customerPaymentMode: 'Cash',
+          cashHandedOver: 300,
+          handoverUpiAmount: 500,
+          officeVerifiedCash: 300,
+          verifiedBy: 'Office Admin',
+          settlementRemarks: 'Partial handover via UPI',
+        });
+
+        assert.strictEqual(harness.invoicePayments.length, 1);
+        assert.strictEqual(harness.invoicePayments[0].paymentMode, 'Cash + UPI');
+        assert.ok(harness.invoicePayments[0].notes?.includes('Cash=700|UPI=300'));
+      } finally {
+        harness.restore();
+      }
+    });
   });
 });
