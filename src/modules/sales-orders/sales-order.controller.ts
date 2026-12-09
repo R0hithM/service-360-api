@@ -17,6 +17,7 @@ import { PAGINATION } from '../../config/constants';
 import { SalesOrderService } from './sales-order.service';
 import {
   CreateSalesOrderInput,
+  SalesAnalyticsDto,
   SalesOrderDetailDto,
   SalesOrderListResult,
   SalesOrderPaymentInput,
@@ -149,6 +150,16 @@ export class SalesOrderController {
     @Hidden() @Query() userId = '',
   ): Promise<SalesOrderDetailDto> {
     return this.salesOrderService.deletePayment(id, paymentId, organizationId, userId);
+  }
+
+  /** Aggregated Quote-to-Cash analytics for the Sales Command Center. */
+  @Get('/analytics')
+  public async analytics(
+    @Query() fromDate?: number,
+    @Query() toDate?: number,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<SalesAnalyticsDto> {
+    return this.salesOrderService.getAnalytics(organizationId, fromDate, toDate);
   }
 
   /** Fetches all product returns recorded against this sales order. */

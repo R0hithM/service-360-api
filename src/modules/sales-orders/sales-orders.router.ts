@@ -5,7 +5,7 @@ import { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { SalesOrderController } from './sales-order.controller';
-import { ListSalesOrdersQuery, salesOrdersSchemas } from './sales-orders.schema';
+import { ListSalesOrdersQuery, SalesAnalyticsQuery, salesOrdersSchemas } from './sales-orders.schema';
 
 const salesOrderController = Container.get(SalesOrderController);
 const salesOrdersRouter = Router();
@@ -110,6 +110,30 @@ salesOrdersRouter.get('/stats', async (_req, res, next) => {
     next(wrapError('SalesOrders.stats', error));
   }
 });
+
+// GET /api/sales-orders/analytics — Quote-to-Cash Command Center analytics. Registered before /:id.
+salesOrdersRouter.get(
+  '/analytics',
+  validate({ query: salesOrdersSchemas.analytics }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const query = req.query as unknown as SalesAnalyticsQuery;
+      const data = await salesOrderController.analytics(
+        query.fromDate,
+        query.toDate,
+        organizationId,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('SalesOrders.analytics', error));
+    }
+  },
+);
 
 // GET /api/sales-orders/:id — fetch single sales order with lines and payments.
 salesOrdersRouter.get(
