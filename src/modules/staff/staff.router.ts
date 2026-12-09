@@ -305,13 +305,13 @@ staffRouter.patch(
   validate({ params: staffAttendanceSchemas.leaveParams, body: staffAttendanceSchemas.updateLeave }),
   async (req, res, next) => {
     try {
-      const { organizationId, userId } = currentUser(res);
+      const { organizationId, userId, roleId } = currentUser(res);
       const data = await StaffAttendanceService.updateLeave(
         organizationId,
         req.params.id,
         req.params.leaveId,
         req.body,
-        userId,
+        { userId, roleId },
       );
       res.json({ success: true, data });
     } catch (error: unknown) {
