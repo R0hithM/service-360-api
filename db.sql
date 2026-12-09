@@ -2694,15 +2694,7 @@ BEGIN
         (p_organization_id,'CLR005','Red','Signal red tone','#FF0000',50,FALSE,TRUE,v_now,v_now)
     ON CONFLICT (organization_id, code) DO NOTHING;
 
-    -- brands
-    INSERT INTO brands (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
-    VALUES
-        (p_organization_id,'BRD001','Kent','Water purifiers','#EF4444',10,TRUE,TRUE,v_now,v_now),
-        (p_organization_id,'BRD002','Livpure','Water purifiers','#3B82F6',20,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'BRD003','Aquaguard','Water purifiers','#10B981',30,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'BRD004','Daikin','HVAC / AC','#F59E0B',40,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'BRD005','Hikvision','CCTV / surveillance','#EC4899',50,FALSE,TRUE,v_now,v_now)
-    ON CONFLICT (organization_id, code) DO NOTHING;
+    -- brands: no pre-filled seed data (user-managed)
 
     -- units
     INSERT INTO units (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
@@ -2715,23 +2707,7 @@ BEGIN
         (p_organization_id,'unit006','SET','Set',NULL,60,FALSE,TRUE,v_now,v_now)
     ON CONFLICT (organization_id, code) DO NOTHING;
 
-    -- locations (main_areas is a TEXT array)
-    INSERT INTO locations (organization_id, code, name, description, main_areas, color, display_order, is_default, is_active, created_date, updated_date)
-    VALUES
-        (p_organization_id,'LOC001','North Zone','Delhi NCR + Punjab + Haryana',ARRAY['Delhi NCR','Punjab','Haryana'],'#3B82F6',10,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'LOC002','South Zone','KA + TN + KL + AP + TG',ARRAY['KA','TN','KL','AP','TG'],'#10B981',20,TRUE,TRUE,v_now,v_now),
-        (p_organization_id,'LOC003','West Zone','MH + GJ + GA',ARRAY['MH','GJ','GA'],'#F59E0B',30,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'LOC004','East Zone','WB + OD + Northeast',ARRAY['WB','OD','Northeast'],'#EC4899',40,FALSE,TRUE,v_now,v_now)
-    ON CONFLICT (organization_id, code) DO NOTHING;
-
-    -- customer_categories
-    INSERT INTO customer_categories (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
-    VALUES
-        (p_organization_id,'CCT001','Residential','Home customers','#3B82F6',10,TRUE,TRUE,v_now,v_now),
-        (p_organization_id,'CCT002','Commercial','Shops, offices, SMB','#10B981',20,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'CCT003','Industrial','Factories, plants','#F59E0B',30,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'CCT004','Government','Public sector & PSU','#EC4899',40,FALSE,TRUE,v_now,v_now)
-    ON CONFLICT (organization_id, code) DO NOTHING;
+    -- locations & customer_categories: no pre-filled seed data (user-managed)
 
     -- customer_types
     INSERT INTO customer_types (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
@@ -2809,14 +2785,7 @@ BEGIN
         (p_organization_id,'LSR005','No Need','Requirement dropped',50,TRUE,v_now,v_now)
     ON CONFLICT (organization_id, code) DO NOTHING;
 
-    -- product_categories
-    INSERT INTO product_categories (organization_id, code, name, description, hsn, color, display_order, is_default, is_active, created_date, updated_date)
-    VALUES
-        (p_organization_id,'PCT001','Water Purifier','RO / UV / UF','8421','#3B82F6',10,TRUE,TRUE,v_now,v_now),
-        (p_organization_id,'PCT002','Solar','Panels & inverters','8541','#F59E0B',20,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'PCT003','HVAC','AC & ventilation','8415','#10B981',30,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'PCT004','CCTV','Cameras & DVR/NVR','8525','#8B5CF6',40,FALSE,TRUE,v_now,v_now)
-    ON CONFLICT (organization_id, code) DO NOTHING;
+    -- product_categories: no pre-filled seed data (user-managed)
 
     -- taxes
     INSERT INTO taxes (organization_id, code, name, description, rate, cgst, sgst, igst, display_order, color, is_default, is_active, created_date, updated_date)
@@ -2828,119 +2797,7 @@ BEGIN
         (p_organization_id,'TAX005','GST 28%','Luxury slab',28,14,14,28,50,'#EF4444',FALSE,TRUE,v_now,v_now)
     ON CONFLICT (organization_id, code) DO NOTHING;
 
-    -- warranty_types
-    INSERT INTO warranty_types (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
-    VALUES
-        (p_organization_id,'WTY001','Manufacturer','OEM covered','#3B82F6',10,TRUE,TRUE,v_now,v_now),
-        (p_organization_id,'WTY002','Extended','Paid add-on','#10B981',20,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'WTY003','Comprehensive','Parts + labor','#8B5CF6',30,FALSE,TRUE,v_now,v_now)
-    ON CONFLICT (organization_id, code) DO NOTHING;
-
-    -- products
-    INSERT INTO products (organization_id, code, name, description, sku, brand_id, category_id, color_id, mrp, sell_price, cost, tax_id, hsn, unit_id, warranty_months, stock, reorder_level, specs, barcode_option, barcode, referral_reward_type, referral_reward_value, is_active, created_date, updated_date)
-    SELECT p_organization_id, 'PRD001', 'AquaPure X7', 'RO+UV 8L purifier', 'AP-X7-8L',
-        b.brand_id, c.product_category_id, col.color_id, 22500, 18500, 12200, t.tax_id, '8421', u.unit_id, 12, 42, 10,
-        '[["Capacity","8 L"],["Purification","RO+UV+UF"],["Power","60 W"]]'::jsonb, 'auto', 'BC098371928371', 'Fixed Amount', 500, TRUE, v_now, v_now
-    FROM brands b, product_categories c, colors col, taxes t, units u
-    WHERE b.organization_id=p_organization_id AND b.code='BRD001'
-      AND c.organization_id=p_organization_id AND c.code='PCT001'
-      AND col.organization_id=p_organization_id AND col.code='CLR001'
-      AND t.organization_id=p_organization_id AND t.code='TAX004'
-      AND u.organization_id=p_organization_id AND u.code='unit001'
-    ON CONFLICT (organization_id, code) DO NOTHING;
-
-    INSERT INTO products (organization_id, code, name, description, sku, brand_id, category_id, color_id, mrp, sell_price, cost, tax_id, hsn, unit_id, warranty_months, stock, reorder_level, specs, barcode_option, barcode, referral_reward_type, referral_reward_value, is_active, created_date, updated_date)
-    SELECT p_organization_id, 'PRD002', 'SolarMax 3kW', '3 kW rooftop kit', 'SM-3K',
-        b.brand_id, c.product_category_id, col.color_id, 218000, 189000, 142000, t.tax_id, '8541', u.unit_id, 60, 8, 3,
-        '[["Peak","3 kW"],["Panels","8 × 375W"],["Inverter","Grid-tie"]]'::jsonb, 'auto', 'BC082739281729', 'Percentage', 5, TRUE, v_now, v_now
-    FROM brands b, product_categories c, colors col, taxes t, units u
-    WHERE b.organization_id=p_organization_id AND b.code='BRD001'
-      AND c.organization_id=p_organization_id AND c.code='PCT002'
-      AND col.organization_id=p_organization_id AND col.code='CLR003'
-      AND t.organization_id=p_organization_id AND t.code='TAX003'
-      AND u.organization_id=p_organization_id AND u.code='unit006'
-    ON CONFLICT (organization_id, code) DO NOTHING;
-
-    INSERT INTO products (organization_id, code, name, description, sku, brand_id, category_id, color_id, mrp, sell_price, cost, tax_id, hsn, unit_id, warranty_months, stock, reorder_level, specs, barcode_option, barcode, referral_reward_type, referral_reward_value, is_active, created_date, updated_date)
-    SELECT p_organization_id, 'PRD003', 'ChillPro 1.5T Inverter', '1.5-ton inverter split AC', 'CP-1.5T-INV',
-        b.brand_id, c.product_category_id, col.color_id, 52000, 44900, 33200, t.tax_id, '8415', u.unit_id, 12, 24, 6,
-        '[["Tonnage","1.5 T"],["Star","5★"],["Refrigerant","R32"]]'::jsonb, 'auto', 'BC091283749817', 'Fixed Amount', 1200, TRUE, v_now, v_now
-    FROM brands b, product_categories c, colors col, taxes t, units u
-    WHERE b.organization_id=p_organization_id AND b.code='BRD004'
-      AND c.organization_id=p_organization_id AND c.code='PCT003'
-      AND col.organization_id=p_organization_id AND col.code='CLR004'
-      AND t.organization_id=p_organization_id AND t.code='TAX005'
-      AND u.organization_id=p_organization_id AND u.code='unit001'
-    ON CONFLICT (organization_id, code) DO NOTHING;
-
-    INSERT INTO products (organization_id, code, name, description, sku, brand_id, category_id, color_id, mrp, sell_price, cost, tax_id, hsn, unit_id, warranty_months, stock, reorder_level, specs, barcode_option, barcode, referral_reward_type, referral_reward_value, is_active, created_date, updated_date)
-    SELECT p_organization_id, 'PRD004', 'SecureCam Dome 4MP', '4MP indoor dome', 'SCD-4MP',
-        b.brand_id, c.product_category_id, col.color_id, 5600, 4200, 2600, t.tax_id, '8525', u.unit_id, 24, 156, 30,
-        '[["Resolution","4 MP"],["Lens","2.8 mm"],["IR","30 m"]]'::jsonb, 'auto', 'BC072635481928', 'Percentage', 10, TRUE, v_now, v_now
-    FROM brands b, product_categories c, colors col, taxes t, units u
-    WHERE b.organization_id=p_organization_id AND b.code='BRD005'
-      AND c.organization_id=p_organization_id AND c.code='PCT004'
-      AND col.organization_id=p_organization_id AND col.code='CLR005'
-      AND t.organization_id=p_organization_id AND t.code='TAX004'
-      AND u.organization_id=p_organization_id AND u.code='unit001'
-    ON CONFLICT (organization_id, code) DO NOTHING;
-
-    -- spare_parts
-    INSERT INTO spare_parts (organization_id, code, name, description, sku, brand_id, mrp, sell_price, cost, stock, reorder_level, unit_id, tax_id, hsn, barcode_option, barcode, is_active, created_date, updated_date)
-    SELECT p_organization_id,'SPR001','RO Membrane 75GPD','Water — replaceable','SPR-ROM-75',
-        b.brand_id,850,850,520,320,40,u.unit_id,t.tax_id,'8421','auto','BC019283746528',TRUE,v_now,v_now
-    FROM brands b, taxes t, units u
-    WHERE b.organization_id=p_organization_id AND b.code='BRD001'
-      AND t.organization_id=p_organization_id AND t.code='TAX004'
-      AND u.organization_id=p_organization_id AND u.code='unit001'
-    ON CONFLICT (organization_id, code) DO NOTHING;
-
-    INSERT INTO spare_parts (organization_id, code, name, description, sku, brand_id, mrp, sell_price, cost, stock, reorder_level, unit_id, tax_id, hsn, barcode_option, barcode, is_active, created_date, updated_date)
-    SELECT p_organization_id,'SPR002','Sediment Filter','Pre-filter','SPR-SED',
-        b.brand_id,220,220,140,480,50,u.unit_id,t.tax_id,'8421','auto','BC028374619283',TRUE,v_now,v_now
-    FROM brands b, taxes t, units u
-    WHERE b.organization_id=p_organization_id AND b.code='BRD001'
-      AND t.organization_id=p_organization_id AND t.code='TAX004'
-      AND u.organization_id=p_organization_id AND u.code='unit001'
-    ON CONFLICT (organization_id, code) DO NOTHING;
-
-    INSERT INTO spare_parts (organization_id, code, name, description, sku, brand_id, mrp, sell_price, cost, stock, reorder_level, unit_id, tax_id, hsn, barcode_option, barcode, is_active, created_date, updated_date)
-    SELECT p_organization_id,'SPR003','Compressor 1.5T','HVAC critical spare','SPR-CMP-15T',
-        b.brand_id,14500,14500,9800,18,5,u.unit_id,t.tax_id,'8415','auto','BC039485726192',TRUE,v_now,v_now
-    FROM brands b, taxes t, units u
-    WHERE b.organization_id=p_organization_id AND b.code='BRD004'
-      AND t.organization_id=p_organization_id AND t.code='TAX005'
-      AND u.organization_id=p_organization_id AND u.code='unit001'
-    ON CONFLICT (organization_id, code) DO NOTHING;
-
-    INSERT INTO spare_parts (organization_id, code, name, description, sku, brand_id, mrp, sell_price, cost, stock, reorder_level, unit_id, tax_id, hsn, barcode_option, barcode, is_active, created_date, updated_date)
-    SELECT p_organization_id,'SPR004','Battery 12V 7Ah','CCTV backup','SPR-BAT-12V',
-        b.brand_id,1200,1200,780,92,20,u.unit_id,t.tax_id,'8507','auto','BC048572619283',TRUE,v_now,v_now
-    FROM brands b, taxes t, units u
-    WHERE b.organization_id=p_organization_id AND b.code='BRD005'
-      AND t.organization_id=p_organization_id AND t.code='TAX004'
-      AND u.organization_id=p_organization_id AND u.code='unit001'
-    ON CONFLICT (organization_id, code) DO NOTHING;
-
-    -- service_types
-    INSERT INTO service_types (organization_id, code, name, description, price, color, display_order, is_default, is_active, created_date, updated_date)
-    VALUES
-        (p_organization_id,'SVT001','Installation','New unit installation',800,'#3B82F6',10,TRUE,TRUE,v_now,v_now),
-        (p_organization_id,'SVT002','Preventive Maintenance','Scheduled visit',400,'#10B981',20,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'SVT003','Breakdown','Reactive repair',600,'#EF4444',30,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'SVT004','AMC Visit','Under contract',0,'#F59E0B',40,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'SVT005','Warranty','Under warranty',0,'#8B5CF6',50,FALSE,TRUE,v_now,v_now)
-    ON CONFLICT (organization_id, code) DO NOTHING;
-
-    -- complaint_types
-    INSERT INTO complaint_types (organization_id, code, name, description, display_order, is_active, created_date, updated_date)
-    VALUES
-        (p_organization_id,'CPT001','No Water Flow','RO / plumbing',10,TRUE,v_now,v_now),
-        (p_organization_id,'CPT002','Leakage','Any product',20,TRUE,v_now,v_now),
-        (p_organization_id,'CPT003','Not Cooling','HVAC / refrigeration',30,TRUE,v_now,v_now),
-        (p_organization_id,'CPT004','Camera Offline','CCTV',40,TRUE,v_now,v_now),
-        (p_organization_id,'CPT005','Noise','Motor / compressor',50,TRUE,v_now,v_now)
-    ON CONFLICT (organization_id, code) DO NOTHING;
+    -- warranty_types, products, spare_parts, service_types, complaint_types: no pre-filled seed data (user-managed)
 
     -- service_statuses
     INSERT INTO service_statuses (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
@@ -2953,55 +2810,9 @@ BEGIN
         (p_organization_id,'SST006','Closed','Customer signed off','#22C55E',60,FALSE,TRUE,v_now,v_now)
     ON CONFLICT (organization_id, code) DO NOTHING;
 
-    -- skills
-    INSERT INTO skills (organization_id, code, name, description, display_order, is_active, created_date, updated_date)
-    VALUES
-        (p_organization_id,'SKL001','RO Certified','Water purifier trained',10,TRUE,v_now,v_now),
-        (p_organization_id,'SKL002','HVAC L2','Split & VRF',20,TRUE,v_now,v_now),
-        (p_organization_id,'SKL003','Solar Installer','Rooftop kits',30,TRUE,v_now,v_now),
-        (p_organization_id,'SKL004','CCTV Networking','IP + NVR config',40,TRUE,v_now,v_now)
-    ON CONFLICT (organization_id, code) DO NOTHING;
+    -- skills, visit_types, amc_plans, warranties, suppliers: no pre-filled seed data (user-managed)
 
-    -- visit_types
-    INSERT INTO visit_types (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
-    VALUES
-        (p_organization_id,'VST001','On-site','Technician visits','#3B82F6',10,TRUE,TRUE,v_now,v_now),
-        (p_organization_id,'VST002','Remote','Phone/video support','#10B981',20,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'VST003','Pickup','Unit collected','#F59E0B',30,FALSE,TRUE,v_now,v_now)
-    ON CONFLICT (organization_id, code) DO NOTHING;
-
-    -- amc_plans
-    INSERT INTO amc_plans (organization_id, code, name, description, visits, price, coverage, validity_months, color, display_order, is_default, is_active, created_date, updated_date)
-    VALUES
-        (p_organization_id,'AMC001','Silver — 2 Visits/yr','Labor only',2,2400,'Labor',12,'#94A3B8',10,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'AMC002','Gold — 4 Visits/yr','Labor + minor parts',4,4800,'Both',12,'#F59E0B',20,TRUE,TRUE,v_now,v_now),
-        (p_organization_id,'AMC003','Platinum — 6 Visits/yr','Labor + all parts',6,8400,'Both',12,'#8B5CF6',30,FALSE,TRUE,v_now,v_now)
-    ON CONFLICT (organization_id, code) DO NOTHING;
-
-    -- warranties
-    INSERT INTO warranties (organization_id, code, name, description, duration, coverage, visits, color, display_order, is_default, is_active, created_date, updated_date)
-    VALUES
-        (p_organization_id,'WRT001','1 Year Standard','Manufacturer default','1 year','parts plus labor',4,'#3B82F6',10,TRUE,TRUE,v_now,v_now),
-        (p_organization_id,'WRT002','2 Year Extended','Paid extended cover','2 years','parts plus labor',6,'#10B981',20,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'WRT003','3 Year Comprehensive','Parts + labor','3 years','parts plus labor',8,'#F59E0B',30,FALSE,TRUE,v_now,v_now)
-    ON CONFLICT (organization_id, code) DO NOTHING;
-
-    -- suppliers
-    INSERT INTO suppliers (organization_id, code, name, description, contact_person, phone, email, address, gstin, supplier_type, color, display_order, is_default, is_active, created_date, updated_date)
-    VALUES
-        (p_organization_id,'SPL001','A-1 Purifier Spares','OEM spare parts manufacturer','Ramesh Sharma','9876543210','sales@a1purifiers.com','Peenya Industrial Area, Bengaluru','29AAAAA1111A1Z1','Manufacturer','#3B82F6',10,TRUE,TRUE,v_now,v_now),
-        (p_organization_id,'SPL002','Supreme Solar Systems','Solar water heaters & panels supplier','Anil K.','9900112233','info@supremesolar.in','Electronic City, Bengaluru','29BBBBB2222B2Z2','Distributor','#F59E0B',20,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'SPL003','Daikin India Pvt Ltd','AC Units & compressors','Vikram Malhotra','9811223344','support@daikinindia.com','Gurugram, Haryana','06CCCCC3333C3Z3','Manufacturer','#10B981',30,FALSE,TRUE,v_now,v_now)
-    ON CONFLICT (organization_id, code) DO NOTHING;
-
-    -- stock_adjustment_reasons
-    INSERT INTO stock_adjustment_reasons (organization_id, code, name, description, display_order, is_active, created_date, updated_date)
-    VALUES
-        (p_organization_id,'SAR001','Damaged','Physical damage',10,TRUE,v_now,v_now),
-        (p_organization_id,'SAR002','Lost','Missing units',20,TRUE,v_now,v_now),
-        (p_organization_id,'SAR003','Return to Vendor','RMA',30,TRUE,v_now,v_now),
-        (p_organization_id,'SAR004','Cycle Count','Audit correction',40,TRUE,v_now,v_now)
-    ON CONFLICT (organization_id, code) DO NOTHING;
+    -- stock_adjustment_reasons: no pre-filled seed data (user-managed)
 
     -- quotation_statuses
     INSERT INTO quotation_statuses (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
@@ -3022,14 +2833,10 @@ BEGIN
         (p_organization_id,'SLS004','Cancelled','Order cancelled','#EF4444',40,FALSE,TRUE,v_now,v_now)
     ON CONFLICT (organization_id, code) DO NOTHING;
 
-    -- payment_modes
+    -- payment_modes (only Cash seeded by default)
     INSERT INTO payment_modes (organization_id, code, name, description, payment_type, currency, gateway, charge, ledger_account, instant_settlement, color, display_order, is_default, is_active, created_date, updated_date)
     VALUES
-        (p_organization_id,'PMD001','Cash','Physical cash','Cash','INR','—',0,'Cash Drawer',TRUE,'#10B981',10,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'PMD002','UPI','PhonePe/GPay/Paytm','UPI','INR','Razorpay UPI',0,'HDFC 4421',TRUE,'#8B5CF6',20,TRUE,TRUE,v_now,v_now),
-        (p_organization_id,'PMD003','Card','Credit / debit','Card','INR','Razorpay',1.8,'HDFC 4421',TRUE,'#3B82F6',30,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'PMD004','Bank Transfer','NEFT / RTGS / IMPS','Bank','INR','Direct Bank',0,'ICICI 8817',FALSE,'#F59E0B',40,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'PMD005','Cheque','Bank cheque','Bank','INR','—',0,'HDFC 4421',FALSE,'#64748B',50,FALSE,TRUE,v_now,v_now)
+        (p_organization_id,'PMD001','Cash','Physical cash','Cash','INR','—',0,'Cash Drawer',TRUE,'#10B981',10,TRUE,TRUE,v_now,v_now)
     ON CONFLICT (organization_id, code) DO NOTHING;
 
     -- expense_categories
