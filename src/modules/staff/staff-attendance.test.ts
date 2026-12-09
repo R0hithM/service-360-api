@@ -2,12 +2,14 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { dbConfig } from '../../config/db';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
+import { Role } from '../../models/entities/role';
 import { StaffAttendanceBreak } from '../../models/entities/staff-attendance-break';
 import { StaffAttendanceLog } from '../../models/entities/staff-attendance-log';
 import { StaffLeaveRequest } from '../../models/entities/staff-leave-request';
 import { StaffMember } from '../../models/entities/staff-member';
+import { User } from '../../models/entities/user';
 import { staffAttendanceSchemas } from './staff-attendance.schema';
-import { StaffAttendanceService } from './staff-attendance.service';
+import { StaffAttendanceService, toIsoDateLocal } from './staff-attendance.service';
 
 const ORG = '11111111-1111-4111-8111-111111111111';
 const STAFF = '22222222-2222-4222-8222-222222222222';
@@ -47,6 +49,33 @@ function setupAttendanceHarness() {
   const breaks: StaffAttendanceBreak[] = [];
   const leaves: StaffLeaveRequest[] = [];
   const sequences: OrganizationCodeSequence[] = [];
+  const roles: Role[] = [
+    {
+      roleId: '55555555-5555-4555-8555-555555555555',
+      organizationId: ORG,
+      name: 'Technician',
+      isSystem: false,
+      isActive: true,
+    } as unknown as Role,
+    {
+      roleId: '66666666-6666-4666-8666-666666666666',
+      organizationId: ORG,
+      name: 'Manager',
+      isSystem: false,
+      isActive: true,
+    } as unknown as Role,
+  ];
+  const users: User[] = [
+    {
+      userId: USER,
+      organizationId: ORG,
+      roleId: '66666666-6666-4666-8666-666666666666',
+      fullName: 'Ravi Kumar',
+      email: 'ravi@example.com',
+      mobileNumber: '9999999999',
+      isActive: true,
+    } as unknown as User,
+  ];
   let uuidCounter = 1;
 
   const nextId = () =>
@@ -72,7 +101,11 @@ function setupAttendanceHarness() {
             ? breaks
             : entity === StaffLeaveRequest
               ? leaves
-              : sequences;
+              : entity === Role
+                ? roles
+                : entity === User
+                  ? users
+                  : sequences;
 
     return {
       create: (data: Record<string, unknown>) => ({ ...data }),
@@ -331,6 +364,127 @@ describe('Staff Attendance & Leave Service', () => {
       assert.equal(roster.days.find((d) => d.date === '2026-12-20')?.presentCount, 0);
       assert.equal(roster.days.find((d) => d.date === '2026-12-20')?.entries.length, 0);
       assert.equal(roster.days.find((d) => d.date === '2026-12-27')?.entries.length, 0);
+    } finally {
+      harness.restore();
+    }
+  });
+
+  it('rejects duplicate active shifts, duplicate breaks, overlapping leaves, self-approval, and week-off overwrites', async () => {
+    const harness = setupAttendanceHarness();
+    try {
+      // 1. Duplicate login & duplicate/missing break
+      await StaffAttendanceService.recordShiftAction(
+        ORG,
+        STAFF,
+        { action: 'login', workDate: '2026-12-09' },
+        USER,
+      );
+      await assert.rejects(
+        () =>
+          StaffAttendanceService.recordShiftAction(
+            ORG,
+            STAFF,
+            { action: 'login', workDate: '2026-12-09' },
+            USER,
+          ),
+        /already logged in/,
+      );
+      await assert.rejects(
+        () =>
+          StaffAttendanceService.recordShiftAction(
+            ORG,
+            STAFF,
+            { action: 'break_end', workDate: '2026-12-09' },
+            USER,
+          ),
+        /No active break/,
+      );
+      await StaffAttendanceService.recordShiftAction(
+        ORG,
+        STAFF,
+        { action: 'break_start', workDate: '2026-12-09' },
+        USER,
+      );
+      await assert.rejects(
+        () =>
+          StaffAttendanceService.recordShiftAction(
+            ORG,
+            STAFF,
+            { action: 'break_start', workDate: '2026-12-09' },
+            USER,
+          ),
+        /already in progress/,
+      );
+
+      // 2. Week-off overwrite protection against Present record
+      await assert.rejects(
+        () =>
+          StaffAttendanceService.updateWeekOffs(
+            ORG,
+            STAFF,
+            { action: 'mark', date: '2026-12-09' },
+            USER,
+          ),
+        /Cannot overwrite existing Present/,
+      );
+
+      // 3. Overlapping leave rejection
+      const created = await StaffAttendanceService.applyLeave(
+        ORG,
+        STAFF,
+        {
+          leaveType: 'Full Day Leave',
+          fromDate: '2026-12-22',
+          toDate: '2026-12-23',
+          reason: 'Travel',
+        },
+        USER,
+      );
+      await assert.rejects(
+        () =>
+          StaffAttendanceService.applyLeave(
+            ORG,
+            STAFF,
+            {
+              leaveType: 'Full Day Leave',
+              fromDate: '2026-12-23',
+              toDate: '2026-12-24',
+              reason: 'Overlap',
+            },
+            USER,
+          ),
+        /overlaps with existing/,
+      );
+
+      // 4. Non-approver role & self-approval rejection
+      await assert.rejects(
+        () =>
+          StaffAttendanceService.updateLeave(
+            ORG,
+            STAFF,
+            created.id,
+            { action: 'approve' },
+            { userId: USER, roleId: '55555555-5555-4555-8555-555555555555' },
+          ),
+        /do not have permission/,
+      );
+      await assert.rejects(
+        () =>
+          StaffAttendanceService.updateLeave(
+            ORG,
+            STAFF,
+            created.id,
+            { action: 'approve' },
+            { userId: USER, roleId: '66666666-6666-4666-8666-666666666666' },
+          ),
+        /cannot approve or reject their own/,
+      );
+
+      // 5. IST date boundary (2026-12-08T20:00:00Z = 2026-12-09 01:30 AM IST)
+      assert.equal(
+        toIsoDateLocal(new Date('2026-12-08T20:00:00.000Z'), 'Asia/Kolkata'),
+        '2026-12-09',
+      );
     } finally {
       harness.restore();
     }

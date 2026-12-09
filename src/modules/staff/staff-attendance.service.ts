@@ -1,11 +1,14 @@
 import { In } from 'typeorm';
+import { AUTH } from '../../config/constants';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
+import { Role } from '../../models/entities/role';
 import { StaffAttendanceBreak } from '../../models/entities/staff-attendance-break';
 import { StaffAttendanceLog } from '../../models/entities/staff-attendance-log';
 import { StaffLeaveRequest } from '../../models/entities/staff-leave-request';
 import { StaffMember } from '../../models/entities/staff-member';
+import { User } from '../../models/entities/user';
 import { unixSeconds } from '../../utils/unix-time';
 import type {
   CreateLeaveRequestInput,
@@ -185,13 +188,27 @@ function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
 
-function toIsoDateLocal(d: Date): string {
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const DEFAULT_ATTENDANCE_TZ = process.env.APP_TIMEZONE || 'Asia/Kolkata';
+
+export function toIsoDateLocal(
+  d: Date,
+  timeZone: string = DEFAULT_ATTENDANCE_TZ,
+): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
 }
 
-function formatEpochClock(epochSec?: number | null): string | undefined {
+export function formatEpochClock(
+  epochSec?: number | null,
+  timeZone: string = DEFAULT_ATTENDANCE_TZ,
+): string | undefined {
   if (!epochSec) return undefined;
   return new Date(epochSec * 1000).toLocaleTimeString('en-IN', {
+    timeZone,
     hour: '2-digit',
     minute: '2-digit',
     hour12: true,
@@ -199,7 +216,7 @@ function formatEpochClock(epochSec?: number | null): string | undefined {
 }
 
 function getMondayFirstWeekday(year: number, monthIndex0: number, day: number): number {
-  const jsDay = new Date(year, monthIndex0, day).getDay();
+  const jsDay = new Date(Date.UTC(year, monthIndex0, day)).getUTCDay();
   return (jsDay + 6) % 7;
 }
 
@@ -207,10 +224,10 @@ function enumerateIsoDates(fromDate: string, toDate: string): string[] {
   const result: string[] = [];
   const [fy, fm, fd] = fromDate.split('-').map(Number);
   const [ty, tm, td] = toDate.split('-').map(Number);
-  const start = new Date(fy, fm - 1, fd);
-  const end = new Date(ty, tm - 1, td);
-  for (let cur = new Date(start); cur <= end; cur.setDate(cur.getDate() + 1)) {
-    result.push(toIsoDateLocal(cur));
+  const start = new Date(Date.UTC(fy, fm - 1, fd));
+  const end = new Date(Date.UTC(ty, tm - 1, td));
+  for (let cur = new Date(start); cur <= end; cur.setUTCDate(cur.getUTCDate() + 1)) {
+    result.push(cur.toISOString().slice(0, 10));
   }
   return result;
 }
@@ -583,6 +600,12 @@ export class StaffAttendanceService {
       });
 
       if (input.action === 'login') {
+        if (log && log.loginAt && !log.logoutAt) {
+          throw new ApiError(
+            'StaffAttendance.duplicateShift',
+            'Staff is already logged in for this date.',
+          );
+        }
         if (!log) {
           log = logRepo.create({
             organizationId,
@@ -643,6 +666,21 @@ export class StaffAttendanceService {
       }
 
       if (input.action === 'break_start') {
+        const activeOpenBreak = await breakRepo.findOne({
+          where: {
+            organizationId,
+            attendanceLogId: log.attendanceLogId,
+            isDeleted: false,
+          },
+          order: { requestedAt: 'DESC' },
+        });
+        if (activeOpenBreak && activeOpenBreak.startedAt && !activeOpenBreak.endedAt) {
+          throw new ApiError(
+            'StaffAttendance.duplicateBreak',
+            'A break is already in progress. End the current break before starting another.',
+          );
+        }
+
         let brk = input.breakId
           ? await breakRepo.findOne({
               where: {
@@ -697,6 +735,12 @@ export class StaffAttendanceService {
           },
           order: { requestedAt: 'DESC' },
         });
+        if (!openBrk || !openBrk.startedAt || openBrk.endedAt) {
+          throw new ApiError(
+            'StaffAttendance.noActiveBreak',
+            'No active break is currently in progress.',
+          );
+        }
         if (openBrk && openBrk.startedAt && !openBrk.endedAt) {
           openBrk.endedAt = now;
           openBrk.durationMinutes = Math.max(
@@ -793,7 +837,15 @@ export class StaffAttendanceService {
         return { success: true };
       }
 
+      const todayIso = toIsoDateLocal(new Date());
+
       if (input.action === 'mark' && input.date) {
+        if (input.date < todayIso) {
+          throw new ApiError(
+            'StaffAttendance.pastDate',
+            'Cannot mark a week off on a past date.',
+          );
+        }
         let log = await logRepo.findOne({
           where: {
             organizationId,
@@ -802,6 +854,12 @@ export class StaffAttendanceService {
             isDeleted: false,
           },
         });
+        if (log && ['Present', 'Late', 'Half Day', 'Leave'].includes(log.status)) {
+          throw new ApiError(
+            'StaffAttendance.overwriteGuard',
+            `Cannot overwrite existing ${log.status} record on ${input.date} with a Week Off.`,
+          );
+        }
         if (!log) {
           log = logRepo.create({
             organizationId,
@@ -824,6 +882,12 @@ export class StaffAttendanceService {
       }
 
       if (input.action === 'remove' && input.date) {
+        if (input.date < todayIso) {
+          throw new ApiError(
+            'StaffAttendance.pastDate',
+            'Cannot remove a week off on a past date.',
+          );
+        }
         const [ry, rm, rd] = input.date.split('-').map(Number);
         const matchesAutoWeekday =
           staff.weeklyOffEnabled &&
@@ -867,6 +931,12 @@ export class StaffAttendanceService {
       }
 
       if (input.action === 'move' && input.fromDate && input.toDate) {
+        if (input.fromDate < todayIso || input.toDate < todayIso) {
+          throw new ApiError(
+            'StaffAttendance.pastDate',
+            'Cannot move week offs involving past dates.',
+          );
+        }
         const [fy, fm, fd] = input.fromDate.split('-').map(Number);
         const matchesAutoWeekday =
           staff.weeklyOffEnabled &&
@@ -915,6 +985,12 @@ export class StaffAttendanceService {
             isDeleted: false,
           },
         });
+        if (toLog && ['Present', 'Late', 'Half Day', 'Leave'].includes(toLog.status)) {
+          throw new ApiError(
+            'StaffAttendance.overwriteGuard',
+            `Cannot move Week Off onto ${input.toDate} because an existing ${toLog.status} record exists.`,
+          );
+        }
         if (!toLog) {
           toLog = logRepo.create({
             organizationId,
@@ -1004,8 +1080,28 @@ export class StaffAttendanceService {
         return true;
       });
 
-      const days = isHalfDay ? 0.5 : Math.max(1, nonWeekOffDates.length);
       const leaveRepo = manager.getRepository(StaffLeaveRequest);
+      const existingLeaves = await leaveRepo.find({
+        where: {
+          organizationId,
+          staffMemberId: staffId,
+          isDeleted: false,
+        },
+      });
+      const overlapping = existingLeaves.find(
+        (lv) =>
+          (lv.status === 'Pending' || lv.status === 'Approved') &&
+          fromDate <= lv.toDate &&
+          toDate >= lv.fromDate,
+      );
+      if (overlapping) {
+        throw new ApiError(
+          'StaffLeave.overlap',
+          `Leave overlaps with existing ${overlapping.status} request (${overlapping.fromDate} to ${overlapping.toDate}).`,
+        );
+      }
+
+      const days = isHalfDay ? 0.5 : Math.max(1, nonWeekOffDates.length);
       const saved = await leaveRepo.save(
         leaveRepo.create({
           organizationId,
@@ -1046,10 +1142,12 @@ export class StaffAttendanceService {
     staffId: string,
     leaveId: string,
     input: UpdateLeaveRequestInput,
-    userId?: string,
+    actor?: string | { userId?: string; roleId?: string },
   ): Promise<LeaveRequestDto> {
-    await this.assertStaffExists(organizationId, staffId);
+    const staff = await this.assertStaffExists(organizationId, staffId);
     const now = unixSeconds();
+    const userId = typeof actor === 'string' ? actor : actor?.userId;
+    const roleId = typeof actor === 'object' ? actor?.roleId : undefined;
 
     return dbConfig.transaction(async (manager) => {
       const leaveRepo = manager.getRepository(StaffLeaveRequest);
@@ -1067,6 +1165,41 @@ export class StaffAttendanceService {
       }
 
       if (input.action === 'approve' || input.action === 'reject') {
+        if (roleId) {
+          const role = await manager.getRepository(Role).findOne({
+            where: { organizationId, roleId, isActive: true },
+          });
+          const isApproverRole =
+            Boolean(role) &&
+            (role!.name === AUTH.DEFAULT_ADMIN_ROLE_NAME ||
+              role!.isSystem ||
+              role!.name.toLowerCase().includes('admin') ||
+              role!.name.toLowerCase().includes('manager'));
+          if (!isApproverRole) {
+            throw new ApiError(
+              'StaffLeave.forbidden',
+              'You do not have permission to approve or reject leave requests.',
+            );
+          }
+
+          if (userId && role!.name !== AUTH.DEFAULT_ADMIN_ROLE_NAME) {
+            const callerUser = await manager.getRepository(User).findOne({
+              where: { organizationId, userId },
+            });
+            const isSelf =
+              Boolean(callerUser) &&
+              ((Boolean(callerUser!.email && staff.email) &&
+                callerUser!.email.toLowerCase() === staff.email!.toLowerCase()) ||
+                (Boolean(callerUser!.mobileNumber && staff.phone) &&
+                  callerUser!.mobileNumber === staff.phone));
+            if (isSelf) {
+              throw new ApiError(
+                'StaffLeave.selfApprovalForbidden',
+                'Employees cannot approve or reject their own leave requests.',
+              );
+            }
+          }
+        }
         if (leave.status !== 'Pending') {
           throw new ApiError(
             'StaffLeave.update',
@@ -1097,6 +1230,22 @@ export class StaffAttendanceService {
         const nextTo = input.toDate || nextFrom;
         if (nextTo < nextFrom) {
           throw new ApiError('StaffLeave.edit', 'End date must be on or after start date.');
+        }
+        const otherLeaves = await leaveRepo.find({
+          where: { organizationId, staffMemberId: staffId, isDeleted: false },
+        });
+        const overlappingEdit = otherLeaves.find(
+          (lv) =>
+            lv.leaveRequestId !== leaveId &&
+            (lv.status === 'Pending' || lv.status === 'Approved') &&
+            nextFrom <= lv.toDate &&
+            nextTo >= lv.fromDate,
+        );
+        if (overlappingEdit) {
+          throw new ApiError(
+            'StaffLeave.overlap',
+            `Edited leave overlaps with existing ${overlappingEdit.status} request (${overlappingEdit.fromDate} to ${overlappingEdit.toDate}).`,
+          );
         }
         const nextType = input.leaveType || (leave.leaveType as LeaveRequestDto['type']);
         const isHalf = nextType === 'Half Day Leave';
