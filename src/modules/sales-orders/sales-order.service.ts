@@ -51,6 +51,34 @@ export function computeInvoicedDeltaPct(current: number, previous: number): numb
   return Math.round(((current - previous) / previous) * 100);
 }
 
+export function resolveAnalyticsWindows(
+  fromDate?: number,
+  toDate?: number,
+  nowSec: number = unixSeconds(),
+): {
+  effectiveFrom: number;
+  effectiveTo: number;
+  prevFrom: number;
+  prevTo: number;
+} {
+  if (fromDate !== undefined && toDate !== undefined && fromDate > toDate) {
+    throw new ApiError(
+      'SalesOrders.analytics',
+      'fromDate must be less than or equal to toDate',
+    );
+  }
+  const effectiveTo = toDate && toDate > 0 ? toDate : nowSec;
+  const effectiveFrom =
+    fromDate !== undefined && fromDate >= 0
+      ? Math.min(fromDate, effectiveTo)
+      : Math.max(0, effectiveTo - 30 * 86400 + 1);
+  const span = Math.max(86400, effectiveTo - effectiveFrom + 1);
+  const prevTo = effectiveFrom - 1;
+  const prevFrom = prevTo - span + 1;
+
+  return { effectiveFrom, effectiveTo, prevFrom, prevTo };
+}
+
 export function buildIstAnalyticsTrend(
   fromSec: number,
   toSec: number,
@@ -650,19 +678,20 @@ export class SalesOrderService {
 
   /**
    * Aggregated Quote-to-Cash analytics for the Sales Command Center.
+   * Note: `statusBreakdown` intentionally includes `Draft` orders while `periodOrders`
+   * and `periodInvoiced` exclude `Draft`s; `actionItems` (`pendingQuotations` and
+   * `unpaidInvoices`) are global open action queues across the organization.
    */
   async getAnalytics(
     organizationId: string,
     fromDate?: number,
     toDate?: number,
   ): Promise<SalesAnalyticsDto> {
-    const nowSec = unixSeconds();
-    const effectiveTo = toDate && toDate > 0 ? toDate : nowSec;
-    const effectiveFrom =
-      fromDate && fromDate >= 0 ? fromDate : effectiveTo - 30 * 86400;
-    const span = Math.max(86400, effectiveTo - effectiveFrom);
-    const prevTo = effectiveFrom - 1;
-    const prevFrom = prevTo - span;
+    const { effectiveFrom, effectiveTo, prevFrom, prevTo } = resolveAnalyticsWindows(
+      fromDate,
+      toDate,
+      unixSeconds(),
+    );
 
     const [
       periodRows,
