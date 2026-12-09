@@ -1,4 +1,5 @@
 import { Service } from 'typedi';
+import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { PaymentMode } from '../../models/entities/payment-mode';
 import { SalesOrder } from '../../models/entities/sales-order';
@@ -27,8 +28,67 @@ import {
   SalesOrderStatus,
   UpdateSalesOrderInput,
   CreateSalesReturnInput,
+  SalesAnalyticsDto,
+  SalesAnalyticsTrendPointDto,
   SalesReturnDto,
 } from './sales-orders.schema';
+
+const DEFAULT_ANALYTICS_TZ = process.env.APP_TIMEZONE || 'Asia/Kolkata';
+
+function toIstIsoDate(ms: number): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: DEFAULT_ANALYTICS_TZ,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date(ms));
+}
+
+export function computeInvoicedDeltaPct(current: number, previous: number): number {
+  if (previous <= 0) {
+    return current > 0 ? 100 : 0;
+  }
+  return Math.round(((current - previous) / previous) * 100);
+}
+
+export function buildIstAnalyticsTrend(
+  fromSec: number,
+  toSec: number,
+  rows: Array<{ day: string; invoiced: string | number; collected: string | number; orders: number }>,
+): SalesAnalyticsTrendPointDto[] {
+  const byDay = new Map<string, SalesAnalyticsTrendPointDto>();
+  const rowMap = new Map(
+    rows.map((r) => [
+      r.day,
+      {
+        invoiced: Number(r.invoiced || 0),
+        collected: Number(r.collected || 0),
+        orders: Number(r.orders || 0),
+      },
+    ]),
+  );
+
+  const startIso = toIstIsoDate(fromSec * 1000);
+  const endIso = toIstIsoDate(toSec * 1000);
+  const cursor = new Date(`${startIso}T00:00:00Z`);
+  const endCursor = new Date(`${endIso}T00:00:00Z`);
+
+  let safety = 0;
+  while (cursor <= endCursor && safety < 400) {
+    safety += 1;
+    const iso = cursor.toISOString().slice(0, 10);
+    const hit = rowMap.get(iso);
+    byDay.set(iso, {
+      date: iso,
+      invoiced: hit ? hit.invoiced : 0,
+      collected: hit ? hit.collected : 0,
+      orders: hit ? hit.orders : 0,
+    });
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+
+  return Array.from(byDay.values());
+}
 
 @Service()
 export class SalesOrderService {
@@ -585,6 +645,338 @@ export class SalesOrderService {
       completedAt: salesOrder.completedDate,
       itemsCount,
       createdAt: salesOrder.createdDate,
+    };
+  }
+
+  /**
+   * Aggregated Quote-to-Cash analytics for the Sales Command Center.
+   */
+  async getAnalytics(
+    organizationId: string,
+    fromDate?: number,
+    toDate?: number,
+  ): Promise<SalesAnalyticsDto> {
+    const nowSec = unixSeconds();
+    const effectiveTo = toDate && toDate > 0 ? toDate : nowSec;
+    const effectiveFrom =
+      fromDate && fromDate >= 0 ? fromDate : effectiveTo - 30 * 86400;
+    const span = Math.max(86400, effectiveTo - effectiveFrom);
+    const prevTo = effectiveFrom - 1;
+    const prevFrom = prevTo - span;
+
+    const [
+      periodRows,
+      prevRows,
+      overallRows,
+      returnsRows,
+      trendRows,
+      quoteStatsRows,
+      leadStatsRows,
+      topProductRows,
+      topExecRows,
+      topCustomerRows,
+      statusRows,
+      pendingQuoteRows,
+      unpaidOrderRows,
+    ] = await Promise.all([
+      dbConfig.query(
+        `SELECT
+           COUNT(*) FILTER (WHERE status <> 'Draft')::int AS "periodOrders",
+           COALESCE(SUM(grand_total) FILTER (WHERE status <> 'Draft'), 0)::numeric AS "periodInvoiced",
+           COALESCE(SUM(amount_paid) FILTER (WHERE status <> 'Draft'), 0)::numeric AS "periodCollected",
+           COALESCE(SUM(GREATEST(balance_due, 0)) FILTER (WHERE status <> 'Draft'), 0)::numeric AS "periodOutstanding",
+           COUNT(*) FILTER (WHERE status = 'Completed' AND balance_due <= 0)::int AS "completedOrders"
+         FROM sales_orders
+         WHERE organization_id = $1 AND is_deleted = FALSE
+           AND order_date >= $2 AND order_date <= $3`,
+        [organizationId, effectiveFrom, effectiveTo],
+      ) as Promise<Array<Record<string, string | number>>>,
+
+      dbConfig.query(
+        `SELECT COALESCE(SUM(grand_total) FILTER (WHERE status <> 'Draft'), 0)::numeric AS "prevInvoiced"
+         FROM sales_orders
+         WHERE organization_id = $1 AND is_deleted = FALSE
+           AND order_date >= $2 AND order_date <= $3`,
+        [organizationId, prevFrom, prevTo],
+      ) as Promise<Array<{ prevInvoiced: string | number }>>,
+
+      dbConfig.query(
+        `SELECT
+           COUNT(*)::int AS "totalOrders",
+           COALESCE(SUM(grand_total) FILTER (WHERE status <> 'Draft'), 0)::numeric AS "totalInvoiced",
+           COALESCE(SUM(amount_paid) FILTER (WHERE status <> 'Draft'), 0)::numeric AS "totalCollected",
+           COALESCE(SUM(GREATEST(balance_due, 0)) FILTER (WHERE status <> 'Draft'), 0)::numeric AS "overallOutstanding",
+           COUNT(*) FILTER (WHERE status = 'Completed')::int AS "completedOrders"
+         FROM sales_orders
+         WHERE organization_id = $1 AND is_deleted = FALSE`,
+        [organizationId],
+      ) as Promise<Array<Record<string, string | number>>>,
+
+      dbConfig.query(
+        `SELECT COALESCE(SUM(total_return_amount), 0)::numeric AS "returnsTotal"
+         FROM sales_returns
+         WHERE organization_id = $1 AND is_deleted = FALSE
+           AND return_date >= $2 AND return_date <= $3`,
+        [organizationId, effectiveFrom, effectiveTo],
+      ) as Promise<Array<{ returnsTotal: string | number }>>,
+
+      dbConfig.query(
+        `SELECT
+           TO_CHAR(TO_TIMESTAMP(order_date) AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS day,
+           COALESCE(SUM(grand_total), 0)::numeric AS invoiced,
+           COALESCE(SUM(amount_paid), 0)::numeric AS collected,
+           COUNT(*)::int AS orders
+         FROM sales_orders
+         WHERE organization_id = $1 AND is_deleted = FALSE
+           AND status <> 'Draft'
+           AND order_date >= $2 AND order_date <= $3
+         GROUP BY day
+         ORDER BY day ASC`,
+        [organizationId, effectiveFrom, effectiveTo],
+      ) as Promise<Array<{ day: string; invoiced: string | number; collected: string | number; orders: number }>>,
+
+      dbConfig.query(
+        `SELECT
+           COUNT(*)::int AS "totalQuotesCount",
+           COALESCE(SUM(q.grand_total), 0)::numeric AS "totalQuotedValue",
+           COUNT(*) FILTER (
+             WHERE LOWER(COALESCE(qs.name, '')) ~ '(accept|approv|convert)'
+           )::int AS "acceptedQuotesCount",
+           COALESCE(SUM(q.grand_total) FILTER (
+             WHERE LOWER(COALESCE(qs.name, '')) ~ '(accept|approv|convert)'
+           ), 0)::numeric AS "acceptedQuotedValue"
+         FROM quotations q
+         LEFT JOIN quotation_statuses qs ON qs.quotation_status_id = q.quotation_status_id
+         WHERE q.organization_id = $1 AND q.is_deleted = FALSE`,
+        [organizationId],
+      ) as Promise<Array<Record<string, string | number>>>,
+
+      dbConfig.query(
+        `SELECT
+           COUNT(*)::int AS "leadsCount",
+           COUNT(*) FILTER (WHERE LOWER(COALESCE(ls.name, '')) ~ 'quot')::int AS "quotationSharedLeads"
+         FROM leads l
+         LEFT JOIN lead_statuses ls ON ls.lead_status_id = l.lead_status_id
+         WHERE l.organization_id = $1 AND l.is_deleted = FALSE`,
+        [organizationId],
+      ) as Promise<Array<{ leadsCount: number; quotationSharedLeads: number }>>,
+
+      dbConfig.query(
+        `SELECT
+           soi.item_name AS "itemName",
+           soi.item_type AS "itemType",
+           COALESCE(SUM(soi.quantity), 0)::numeric AS quantity,
+           COALESCE(SUM(soi.line_total), 0)::numeric AS revenue
+         FROM sales_order_items soi
+         INNER JOIN sales_orders so ON so.sales_order_id = soi.sales_order_id
+         WHERE soi.organization_id = $1
+           AND so.is_deleted = FALSE
+           AND so.status <> 'Draft'
+           AND so.order_date >= $2 AND so.order_date <= $3
+         GROUP BY soi.item_name, soi.item_type
+         ORDER BY revenue DESC
+         LIMIT 6`,
+        [organizationId, effectiveFrom, effectiveTo],
+      ) as Promise<Array<{ itemName: string; itemType: string; quantity: string | number; revenue: string | number }>>,
+
+      dbConfig.query(
+        `SELECT
+           so.created_by AS "userId",
+           COALESCE(u.full_name, 'Team Member') AS name,
+           COUNT(*)::int AS "ordersCount",
+           COALESCE(SUM(so.grand_total), 0)::numeric AS invoiced,
+           COALESCE(SUM(so.amount_paid), 0)::numeric AS collected
+         FROM sales_orders so
+         LEFT JOIN users u ON u.user_id = so.created_by
+         WHERE so.organization_id = $1
+           AND so.is_deleted = FALSE
+           AND so.status <> 'Draft'
+           AND so.order_date >= $2 AND so.order_date <= $3
+         GROUP BY so.created_by, u.full_name
+         ORDER BY invoiced DESC
+         LIMIT 6`,
+        [organizationId, effectiveFrom, effectiveTo],
+      ) as Promise<Array<{ userId: string | null; name: string; ordersCount: number; invoiced: string | number; collected: string | number }>>,
+
+      dbConfig.query(
+        `SELECT
+           MAX(customer_id::text) AS "customerId",
+           MAX(customer_name) AS "customerName",
+           MAX(customer_phone) AS "customerPhone",
+           COUNT(*)::int AS "ordersCount",
+           COALESCE(SUM(grand_total), 0)::numeric AS invoiced,
+           COALESCE(SUM(amount_paid), 0)::numeric AS collected,
+           COALESCE(SUM(GREATEST(balance_due, 0)), 0)::numeric AS outstanding
+         FROM sales_orders
+         WHERE organization_id = $1
+           AND is_deleted = FALSE
+           AND status <> 'Draft'
+           AND order_date >= $2 AND order_date <= $3
+         GROUP BY COALESCE(customer_id::text, customer_name || ':' || COALESCE(customer_phone, ''))
+         ORDER BY invoiced DESC
+         LIMIT 6`,
+        [organizationId, effectiveFrom, effectiveTo],
+      ) as Promise<Array<{ customerId: string | null; customerName: string; customerPhone: string | null; ordersCount: number; invoiced: string | number; collected: string | number; outstanding: string | number }>>,
+
+      dbConfig.query(
+        `SELECT
+           status,
+           COUNT(*)::int AS count,
+           COALESCE(SUM(grand_total), 0)::numeric AS amount
+         FROM sales_orders
+         WHERE organization_id = $1
+           AND is_deleted = FALSE
+           AND order_date >= $2 AND order_date <= $3
+         GROUP BY status
+         ORDER BY amount DESC`,
+        [organizationId, effectiveFrom, effectiveTo],
+      ) as Promise<Array<{ status: string; count: number; amount: string | number }>>,
+
+      dbConfig.query(
+        `SELECT
+           q.quotation_id AS id,
+           q.code,
+           q.customer_name AS "customerName",
+           q.grand_total::numeric AS "grandTotal",
+           q.valid_until AS "validUntil",
+           COALESCE(qs.name, 'Open') AS "statusName",
+           (SELECT COUNT(*)::int FROM quotation_items qi WHERE qi.quotation_id = q.quotation_id) AS "itemsCount"
+         FROM quotations q
+         LEFT JOIN quotation_statuses qs ON qs.quotation_status_id = q.quotation_status_id
+         WHERE q.organization_id = $1
+           AND q.is_deleted = FALSE
+           AND LOWER(COALESCE(qs.name, '')) !~ '(reject|cancel|lost|convert)'
+         ORDER BY q.grand_total DESC
+         LIMIT 6`,
+        [organizationId],
+      ) as Promise<Array<{ id: string; code: string; customerName: string; grandTotal: string | number; validUntil: string | number; statusName: string; itemsCount: number }>>,
+
+      dbConfig.query(
+        `SELECT
+           sales_order_id AS id,
+           code,
+           customer_name AS "customerName",
+           grand_total::numeric AS "grandTotal",
+           balance_due::numeric AS "balanceDue",
+           order_date AS "orderDate",
+           status
+         FROM sales_orders
+         WHERE organization_id = $1
+           AND is_deleted = FALSE
+           AND status <> 'Draft'
+           AND balance_due > 0
+         ORDER BY balance_due DESC
+         LIMIT 6`,
+        [organizationId],
+      ) as Promise<Array<{ id: string; code: string; customerName: string; grandTotal: string | number; balanceDue: string | number; orderDate: string | number; status: string }>>,
+    ]);
+
+    const p = periodRows[0] ?? {};
+    const ov = overallRows[0] ?? {};
+    const qs = quoteStatsRows[0] ?? {};
+    const ls = leadStatsRows[0] ?? { leadsCount: 0, quotationSharedLeads: 0 };
+
+    const periodInvoiced = Number(p.periodInvoiced || 0);
+    const periodCollected = Number(p.periodCollected || 0);
+    const periodOutstanding = Number(p.periodOutstanding || 0);
+    const periodOrders = Number(p.periodOrders || 0);
+    const completedOrders = Number(p.completedOrders || 0);
+    const returnsTotal = Number(returnsRows[0]?.returnsTotal || 0);
+    const netRevenue = Math.max(0, periodInvoiced - returnsTotal);
+    const previousPeriodInvoiced = Number(prevRows[0]?.prevInvoiced || 0);
+    const invoicedDeltaPct = computeInvoicedDeltaPct(periodInvoiced, previousPeriodInvoiced);
+    const avgOrderValue = periodOrders > 0 ? Math.round(periodInvoiced / periodOrders) : 0;
+    const collectionRatePct =
+      periodInvoiced > 0 ? Math.min(100, Math.round((periodCollected / periodInvoiced) * 100)) : 0;
+
+    const totalQuotesCount = Number(qs.totalQuotesCount || 0);
+    const totalQuotedValue = Number(qs.totalQuotedValue || 0);
+    const acceptedQuotesCount = Number(qs.acceptedQuotesCount || 0);
+    const acceptedQuotedValue = Number(qs.acceptedQuotedValue || 0);
+    const quoteAcceptancePct =
+      totalQuotedValue > 0 ? Math.min(100, Math.round((acceptedQuotedValue / totalQuotedValue) * 100)) : 0;
+
+    return {
+      fromDate: effectiveFrom,
+      toDate: effectiveTo,
+      kpis: {
+        periodInvoiced,
+        periodCollected,
+        periodOutstanding,
+        periodOrders,
+        completedOrders,
+        avgOrderValue,
+        collectionRatePct,
+        returnsTotal,
+        netRevenue,
+        previousPeriodInvoiced,
+        invoicedDeltaPct,
+        totalQuotesCount,
+        totalQuotedValue,
+        acceptedQuotedValue,
+        quoteAcceptancePct,
+        overallOutstanding: Number(ov.overallOutstanding || 0),
+      },
+      funnel: {
+        leadsCount: Number(ls.leadsCount || 0),
+        quotationSharedLeads: Number(ls.quotationSharedLeads || 0),
+        quotationsCount: totalQuotesCount,
+        quotedValue: totalQuotedValue,
+        acceptedQuotesCount,
+        acceptedValue: acceptedQuotedValue,
+        ordersCount: Number(ov.totalOrders || 0),
+        invoicedValue: Number(ov.totalInvoiced || 0),
+        collectedOrdersCount: Number(ov.completedOrders || 0),
+        collectedValue: Number(ov.totalCollected || 0),
+      },
+      trend: buildIstAnalyticsTrend(effectiveFrom, effectiveTo, trendRows),
+      topProducts: topProductRows.map((r) => ({
+        itemName: r.itemName,
+        itemType: r.itemType,
+        quantity: Number(r.quantity || 0),
+        revenue: Number(r.revenue || 0),
+      })),
+      topExecutives: topExecRows.map((r) => ({
+        userId: r.userId,
+        name: r.name,
+        ordersCount: Number(r.ordersCount || 0),
+        invoiced: Number(r.invoiced || 0),
+        collected: Number(r.collected || 0),
+      })),
+      topCustomers: topCustomerRows.map((r) => ({
+        customerId: r.customerId,
+        customerName: r.customerName,
+        customerPhone: r.customerPhone,
+        ordersCount: Number(r.ordersCount || 0),
+        invoiced: Number(r.invoiced || 0),
+        collected: Number(r.collected || 0),
+        outstanding: Number(r.outstanding || 0),
+      })),
+      statusBreakdown: statusRows.map((r) => ({
+        status: r.status,
+        count: Number(r.count || 0),
+        amount: Number(r.amount || 0),
+      })),
+      actionItems: {
+        pendingQuotations: pendingQuoteRows.map((q) => ({
+          id: q.id,
+          code: q.code,
+          customerName: q.customerName,
+          grandTotal: Number(q.grandTotal || 0),
+          validUntil: Number(q.validUntil || 0),
+          itemsCount: Number(q.itemsCount || 0),
+          statusName: q.statusName,
+        })),
+        unpaidInvoices: unpaidOrderRows.map((inv) => ({
+          id: inv.id,
+          code: inv.code,
+          customerName: inv.customerName,
+          grandTotal: Number(inv.grandTotal || 0),
+          balanceDue: Number(inv.balanceDue || 0),
+          orderDate: Number(inv.orderDate || 0),
+          status: inv.status,
+        })),
+      },
     };
   }
 }
