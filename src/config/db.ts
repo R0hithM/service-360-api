@@ -28,6 +28,8 @@ import { MasterAuditLog } from '../models/entities/master-audit-log';
 import { Organization } from '../models/entities/organization';
 import { OrganizationCodeSequence } from '../models/entities/organization-code-sequence';
 import { OrganizationInvoiceSettings } from '../models/entities/organization-invoice-settings';
+import { GstFilingBundle } from '../models/entities/gst-filing-bundle';
+import { GstFilingBundleItem } from '../models/entities/gst-filing-bundle-item';
 import { DocumentSnapshot } from '../models/entities/document-snapshot';
 import { DocumentPdfCache } from '../models/entities/document-pdf-cache';
 import { DocumentShareToken } from '../models/entities/document-share-token';
@@ -112,6 +114,8 @@ export const dbConfig = new DataSource({
     Organization,
     OrganizationCodeSequence,
     OrganizationInvoiceSettings,
+    GstFilingBundle,
+    GstFilingBundleItem,
     DocumentSnapshot,
     DocumentPdfCache,
     DocumentShareToken,
@@ -795,6 +799,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'document_share_tokens.sql',
     'calendar_events.sql',
     'staff_attendance_and_leaves.sql',
+    'gst_filing_bundles.sql',
   ]) {
     try {
       const candidates = [

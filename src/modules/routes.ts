@@ -31,6 +31,8 @@ import mediaRouter from './media/media.router';
 import invoiceSettingsRouter from './invoice-settings/invoice-settings.router';
 import documentPdfRouter from './document-pdf/document-pdf.router';
 import documentShareRouter from './document-share/document-share.router';
+import reportsRouter from './reports/reports.router';
+import gstFilingRouter from './gst-filing/gst-filing.router';
 
 const mainRouter = express.Router();
 mainRouter.use('/users', userRouter);
@@ -65,5 +67,7 @@ mainRouter.use('/media', mediaRouter);
 mainRouter.use('/settings', invoiceSettingsRouter);
 mainRouter.use('/documents', documentPdfRouter);
 mainRouter.use('/documents', documentShareRouter);
+mainRouter.use('/reports', reportsRouter);
+mainRouter.use('/gst-filing', gstFilingRouter);
 
 export default mainRouter;

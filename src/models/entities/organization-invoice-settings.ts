@@ -37,6 +37,9 @@ export class OrganizationInvoiceSettings {
   @Column({ type: 'varchar', length: 16, name: 'state_code', nullable: true })
   stateCode!: string | null;
 
+  @Column({ type: 'bigint', name: 'gst_start_date', nullable: true, transformer: unixTimestampTransformer })
+  gstStartDate!: number | null;
+
   @Column({ type: 'varchar', length: 255, name: 'company_tagline', nullable: true })
   companyTagline!: string | null;
 
