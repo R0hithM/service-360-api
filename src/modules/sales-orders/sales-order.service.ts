@@ -716,7 +716,16 @@ export class SalesOrderService {
            COALESCE(SUM(GREATEST(0, so.grand_total - GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0)))) FILTER (WHERE so.status <> 'Draft'), 0)::numeric AS "periodOutstanding",
            COUNT(*) FILTER (WHERE so.status = 'Completed' AND GREATEST(0, so.grand_total - GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0))) <= 0)::int AS "completedOrders"
          FROM sales_orders so
-         LEFT JOIN invoices inv ON inv.organization_id = so.organization_id AND inv.is_deleted = FALSE AND ((inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) OR inv.invoice_number = so.code)
+         LEFT JOIN LATERAL (
+           SELECT inv.amount_paid
+           FROM invoices inv
+           WHERE inv.organization_id = so.organization_id
+             AND inv.is_deleted = FALSE
+             AND ((inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) OR inv.invoice_number = so.code)
+           ORDER BY (inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) DESC,
+                    inv.updated_date DESC
+           LIMIT 1
+         ) inv ON TRUE
          WHERE so.organization_id = $1 AND so.is_deleted = FALSE
            AND so.order_date >= $2 AND so.order_date <= $3`,
         [organizationId, effectiveFrom, effectiveTo],
@@ -738,7 +747,16 @@ export class SalesOrderService {
            COALESCE(SUM(GREATEST(0, so.grand_total - GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0)))) FILTER (WHERE so.status <> 'Draft'), 0)::numeric AS "overallOutstanding",
            COUNT(*) FILTER (WHERE so.status = 'Completed' AND GREATEST(0, so.grand_total - GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0))) <= 0)::int AS "completedOrders"
          FROM sales_orders so
-         LEFT JOIN invoices inv ON inv.organization_id = so.organization_id AND inv.is_deleted = FALSE AND ((inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) OR inv.invoice_number = so.code)
+         LEFT JOIN LATERAL (
+           SELECT inv.amount_paid
+           FROM invoices inv
+           WHERE inv.organization_id = so.organization_id
+             AND inv.is_deleted = FALSE
+             AND ((inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) OR inv.invoice_number = so.code)
+           ORDER BY (inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) DESC,
+                    inv.updated_date DESC
+           LIMIT 1
+         ) inv ON TRUE
          WHERE so.organization_id = $1 AND so.is_deleted = FALSE`,
         [organizationId],
       ) as Promise<Array<Record<string, string | number>>>,
@@ -892,7 +910,16 @@ export class SalesOrderService {
            so.order_date AS "orderDate",
            so.status
          FROM sales_orders so
-         LEFT JOIN invoices inv ON inv.organization_id = so.organization_id AND inv.is_deleted = FALSE AND ((inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) OR inv.invoice_number = so.code)
+         LEFT JOIN LATERAL (
+           SELECT inv.amount_paid
+           FROM invoices inv
+           WHERE inv.organization_id = so.organization_id
+             AND inv.is_deleted = FALSE
+             AND ((inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) OR inv.invoice_number = so.code)
+           ORDER BY (inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) DESC,
+                    inv.updated_date DESC
+           LIMIT 1
+         ) inv ON TRUE
          WHERE so.organization_id = $1
            AND so.is_deleted = FALSE
            AND so.status <> 'Draft'

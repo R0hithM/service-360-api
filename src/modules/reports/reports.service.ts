@@ -190,10 +190,16 @@ export class ReportsService {
   }> {
     switch (reportKey) {
       case 'sales-register': {
-        const invJoin = `LEFT JOIN invoices inv
-          ON inv.organization_id = so.organization_id
-          AND inv.is_deleted = FALSE
-          AND ((inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) OR inv.invoice_number = so.code)`;
+        const invJoin = `LEFT JOIN LATERAL (
+          SELECT inv.amount_paid
+          FROM invoices inv
+          WHERE inv.organization_id = so.organization_id
+            AND inv.is_deleted = FALSE
+            AND ((inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) OR inv.invoice_number = so.code)
+          ORDER BY (inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) DESC,
+                   inv.updated_date DESC
+          LIMIT 1
+        ) inv ON TRUE`;
         const paidExpr = `GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0))`;
         const dueExpr = `GREATEST(0, so.grand_total - ${paidExpr})`;
         const displayStatusExpr = `CASE WHEN ${dueExpr} > 0 THEN 'Due' ELSE 'Completed' END`;
@@ -905,10 +911,16 @@ export class ReportsService {
 
       case 'receivables-aging': {
         const nowSec = unixSeconds();
-        const invJoin = `LEFT JOIN invoices inv
-          ON inv.organization_id = so.organization_id
-          AND inv.is_deleted = FALSE
-          AND ((inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) OR inv.invoice_number = so.code)`;
+        const invJoin = `LEFT JOIN LATERAL (
+          SELECT inv.amount_paid
+          FROM invoices inv
+          WHERE inv.organization_id = so.organization_id
+            AND inv.is_deleted = FALSE
+            AND ((inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) OR inv.invoice_number = so.code)
+          ORDER BY (inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) DESC,
+                   inv.updated_date DESC
+          LIMIT 1
+        ) inv ON TRUE`;
         const dueExpr = `GREATEST(0, so.grand_total - GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0)))`;
         const where = `so.organization_id = $1 AND so.is_deleted = FALSE AND so.status <> 'Draft' AND ${dueExpr} > 0
           AND ($2::text IS NULL OR so.code ILIKE $2 OR so.customer_name ILIKE $2 OR COALESCE(so.customer_phone,'') ILIKE $2)`;

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { EntityManager } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
@@ -167,10 +168,16 @@ export class GstFilingService {
     },
   ): Promise<GstInvoiceRowDto[]> {
     const segExpr = `CASE WHEN COALESCE(TRIM(so.customer_gstin), '') <> '' THEN 'B2B' ELSE 'B2C' END`;
-    const invJoin = `LEFT JOIN invoices inv
-      ON inv.organization_id = so.organization_id
-      AND inv.is_deleted = FALSE
-      AND ((inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) OR inv.invoice_number = so.code)`;
+    const invJoin = `LEFT JOIN LATERAL (
+      SELECT inv.amount_paid
+      FROM invoices inv
+      WHERE inv.organization_id = so.organization_id
+        AND inv.is_deleted = FALSE
+        AND ((inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) OR inv.invoice_number = so.code)
+      ORDER BY (inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) DESC,
+               inv.updated_date DESC
+      LIMIT 1
+    ) inv ON TRUE`;
     const paidExpr = `GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0))`;
     const dueExpr = `GREATEST(0, so.grand_total - ${paidExpr})`;
     const dueStatusExpr = `CASE WHEN ${dueExpr} > 0 THEN 'Due' ELSE 'Completed' END`;
@@ -546,7 +553,8 @@ export class GstFilingService {
         );
       }
 
-      const bundleCode = `GST-${input.returnPeriod.replace('-', '')}-${input.segment}-${String(nowSec).slice(-4)}`;
+      const suffix = randomUUID().slice(0, 6).toUpperCase();
+      const bundleCode = `GST-${input.returnPeriod.replace('-', '')}-${input.segment}-${suffix}`;
       const bundleRepo = manager.getRepository(GstFilingBundle);
       const itemRepo = manager.getRepository(GstFilingBundleItem);
 
@@ -618,7 +626,12 @@ export class GstFilingService {
       if (input.arnReference !== undefined) bundle.arnReference = input.arnReference?.trim() || null;
       if (input.notes !== undefined) bundle.notes = input.notes?.trim() || null;
 
-      if (input.removeSalesOrderIds && input.removeSalesOrderIds.length > 0) {
+      const rawRemove = new Set(input.removeSalesOrderIds ?? []);
+      const rawAdd = new Set(input.addSalesOrderIds ?? []);
+      const removeIds = Array.from(rawRemove).filter((id) => !rawAdd.has(id));
+      const addIds = Array.from(rawAdd).filter((id) => !rawRemove.has(id));
+
+      if (removeIds.length > 0) {
         await manager.query(
           `UPDATE gst_filing_bundle_items
            SET is_deleted = TRUE
@@ -626,12 +639,11 @@ export class GstFilingService {
              AND bundle_id = $2
              AND sales_order_id = ANY($3::uuid[])
              AND is_deleted = FALSE`,
-          [organizationId, bundleId, input.removeSalesOrderIds],
+          [organizationId, bundleId, removeIds],
         );
       }
 
-      if (input.addSalesOrderIds && input.addSalesOrderIds.length > 0) {
-        const addIds = Array.from(new Set(input.addSalesOrderIds));
+      if (addIds.length > 0) {
         const validOrders = (await manager.query(
           `SELECT sales_order_id AS "salesOrderId"
            FROM sales_orders

@@ -82,8 +82,74 @@ describe('GST Filing Module', () => {
       assert.equal(captured[1].params[0], orgId);
       assert.ok(captured[1].sql.includes('so.tax_amount > 0'));
       assert.ok(captured[1].sql.includes("so.status <> 'Draft'"));
+      assert.ok(captured[1].sql.includes('LEFT JOIN LATERAL'));
+      assert.ok(captured[1].sql.includes('LIMIT 1'));
     } finally {
       (dbConfig as unknown as { query: typeof dbConfig.query }).query = originalQuery;
+    }
+  });
+
+  it('normalizes overlapping add/remove IDs without executing redundant item queries', async () => {
+    const orgId = '11111111-1111-4111-8111-111111111111';
+    const bundleId = '22222222-2222-4222-8222-222222222222';
+    const sharedOrderId = '33333333-3333-4333-8333-333333333333';
+    const executedSql: string[] = [];
+    const originalTx = dbConfig.transaction.bind(dbConfig);
+
+    const fakeBundle = {
+      bundleId,
+      organizationId: orgId,
+      bundleCode: 'GST-202612-B2C-ABC123',
+      title: 'Test Bundle',
+      segment: 'B2C',
+      returnPeriod: '2026-12',
+      filingStatus: 'Draft',
+      filingDate: null,
+      arnReference: null,
+      notes: null,
+      invoiceCount: 1,
+      taxableAmount: 100,
+      cgstAmount: 9,
+      sgstAmount: 9,
+      igstAmount: 0,
+      taxAmount: 18,
+      grandTotal: 118,
+      isDeleted: false,
+      createdDate: 1700000000,
+      updatedDate: 1700000000,
+      createdBy: null,
+      updatedBy: null,
+    };
+
+    (dbConfig as unknown as { transaction: typeof dbConfig.transaction }).transaction = (async <
+      T,
+    >(
+      cb: (manager: unknown) => Promise<T>,
+    ): Promise<T> => {
+      const fakeManager = {
+        getRepository: () => ({
+          findOne: async () => ({ ...fakeBundle }),
+          save: async (entity: unknown) => entity,
+          create: (data: unknown) => data,
+        }),
+        query: async (sql: string) => {
+          executedSql.push(sql);
+          return [{ invoiceCount: 1, taxableAmount: 100, cgstAmount: 9, sgstAmount: 9, igstAmount: 0, taxAmount: 18, grandTotal: 118, b2bCount: 0, b2cCount: 1 }];
+        },
+      };
+      return cb(fakeManager);
+    }) as typeof dbConfig.transaction;
+
+    try {
+      await GstFilingService.updateBundle(orgId, bundleId, null, {
+        title: 'Updated Bundle',
+        addSalesOrderIds: [sharedOrderId],
+        removeSalesOrderIds: [sharedOrderId],
+      });
+      assert.equal(executedSql.some((s) => s.includes('SET is_deleted = TRUE')), false);
+      assert.equal(executedSql.some((s) => s.includes('FROM sales_orders')), false);
+    } finally {
+      (dbConfig as unknown as { transaction: typeof dbConfig.transaction }).transaction = originalTx;
     }
   });
 });
