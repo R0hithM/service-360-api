@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS organization_invoice_settings (
   invoice_prefix VARCHAR(32) NOT NULL DEFAULT 'INV-',
   default_gst_rate VARCHAR(16) NOT NULL DEFAULT '',
   state_code VARCHAR(16),
+  gst_start_date BIGINT,
   company_tagline VARCHAR(255),
   logo_url TEXT,
   show_logo_on_invoice BOOLEAN NOT NULL DEFAULT TRUE,
@@ -45,3 +46,4 @@ ALTER TABLE organization_invoice_settings ADD COLUMN IF NOT EXISTS sales_templat
 ALTER TABLE organization_invoice_settings ADD COLUMN IF NOT EXISTS quotation_template_name VARCHAR(64) NOT NULL DEFAULT 'professional-corporate';
 ALTER TABLE organization_invoice_settings ADD COLUMN IF NOT EXISTS purchase_template_name VARCHAR(64) NOT NULL DEFAULT 'professional-corporate';
 ALTER TABLE organization_invoice_settings ADD COLUMN IF NOT EXISTS service_template_name VARCHAR(64) NOT NULL DEFAULT 'service-classic';
+ALTER TABLE organization_invoice_settings ADD COLUMN IF NOT EXISTS gst_start_date BIGINT;

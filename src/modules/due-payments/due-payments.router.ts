@@ -222,6 +222,19 @@ router.post('/:id/settle', async (req: Request, res: Response) => {
         invoice.updatedBy = actorId;
         await invoiceRepo.save(invoice);
 
+        if (invoice.sourceType === 'sales_order' && invoice.sourceId) {
+          await manager.query(
+            `UPDATE sales_orders
+             SET amount_paid = GREATEST(amount_paid, $1),
+                 balance_due = GREATEST(0, grand_total - GREATEST(amount_paid, $1)),
+                 updated_date = $2
+             WHERE organization_id = $3
+               AND sales_order_id = $4
+               AND is_deleted = FALSE`,
+            [newInvPaid, nowEpoch, due.organizationId, invoice.sourceId],
+          );
+        }
+
         due.originalAmount = Number(invoice.grandTotal) || due.originalAmount;
         due.paidAmount = newInvPaid;
         due.outstandingAmount = newInvBalance;

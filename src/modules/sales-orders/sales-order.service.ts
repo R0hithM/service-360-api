@@ -710,14 +710,24 @@ export class SalesOrderService {
     ] = await Promise.all([
       dbConfig.query(
         `SELECT
-           COUNT(*) FILTER (WHERE status <> 'Draft')::int AS "periodOrders",
-           COALESCE(SUM(grand_total) FILTER (WHERE status <> 'Draft'), 0)::numeric AS "periodInvoiced",
-           COALESCE(SUM(amount_paid) FILTER (WHERE status <> 'Draft'), 0)::numeric AS "periodCollected",
-           COALESCE(SUM(GREATEST(balance_due, 0)) FILTER (WHERE status <> 'Draft'), 0)::numeric AS "periodOutstanding",
-           COUNT(*) FILTER (WHERE status = 'Completed' AND balance_due <= 0)::int AS "completedOrders"
-         FROM sales_orders
-         WHERE organization_id = $1 AND is_deleted = FALSE
-           AND order_date >= $2 AND order_date <= $3`,
+           COUNT(*) FILTER (WHERE so.status <> 'Draft')::int AS "periodOrders",
+           COALESCE(SUM(so.grand_total) FILTER (WHERE so.status <> 'Draft'), 0)::numeric AS "periodInvoiced",
+           COALESCE(SUM(GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0))) FILTER (WHERE so.status <> 'Draft'), 0)::numeric AS "periodCollected",
+           COALESCE(SUM(GREATEST(0, so.grand_total - GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0)))) FILTER (WHERE so.status <> 'Draft'), 0)::numeric AS "periodOutstanding",
+           COUNT(*) FILTER (WHERE so.status = 'Completed' AND GREATEST(0, so.grand_total - GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0))) <= 0)::int AS "completedOrders"
+         FROM sales_orders so
+         LEFT JOIN LATERAL (
+           SELECT inv.amount_paid
+           FROM invoices inv
+           WHERE inv.organization_id = so.organization_id
+             AND inv.is_deleted = FALSE
+             AND ((inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) OR inv.invoice_number = so.code)
+           ORDER BY (inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) DESC,
+                    inv.updated_date DESC
+           LIMIT 1
+         ) inv ON TRUE
+         WHERE so.organization_id = $1 AND so.is_deleted = FALSE
+           AND so.order_date >= $2 AND so.order_date <= $3`,
         [organizationId, effectiveFrom, effectiveTo],
       ) as Promise<Array<Record<string, string | number>>>,
 
@@ -732,12 +742,22 @@ export class SalesOrderService {
       dbConfig.query(
         `SELECT
            COUNT(*)::int AS "totalOrders",
-           COALESCE(SUM(grand_total) FILTER (WHERE status <> 'Draft'), 0)::numeric AS "totalInvoiced",
-           COALESCE(SUM(amount_paid) FILTER (WHERE status <> 'Draft'), 0)::numeric AS "totalCollected",
-           COALESCE(SUM(GREATEST(balance_due, 0)) FILTER (WHERE status <> 'Draft'), 0)::numeric AS "overallOutstanding",
-           COUNT(*) FILTER (WHERE status = 'Completed')::int AS "completedOrders"
-         FROM sales_orders
-         WHERE organization_id = $1 AND is_deleted = FALSE`,
+           COALESCE(SUM(so.grand_total) FILTER (WHERE so.status <> 'Draft'), 0)::numeric AS "totalInvoiced",
+           COALESCE(SUM(GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0))) FILTER (WHERE so.status <> 'Draft'), 0)::numeric AS "totalCollected",
+           COALESCE(SUM(GREATEST(0, so.grand_total - GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0)))) FILTER (WHERE so.status <> 'Draft'), 0)::numeric AS "overallOutstanding",
+           COUNT(*) FILTER (WHERE so.status = 'Completed' AND GREATEST(0, so.grand_total - GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0))) <= 0)::int AS "completedOrders"
+         FROM sales_orders so
+         LEFT JOIN LATERAL (
+           SELECT inv.amount_paid
+           FROM invoices inv
+           WHERE inv.organization_id = so.organization_id
+             AND inv.is_deleted = FALSE
+             AND ((inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) OR inv.invoice_number = so.code)
+           ORDER BY (inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) DESC,
+                    inv.updated_date DESC
+           LIMIT 1
+         ) inv ON TRUE
+         WHERE so.organization_id = $1 AND so.is_deleted = FALSE`,
         [organizationId],
       ) as Promise<Array<Record<string, string | number>>>,
 
@@ -882,19 +902,29 @@ export class SalesOrderService {
 
       dbConfig.query(
         `SELECT
-           sales_order_id AS id,
-           code,
-           customer_name AS "customerName",
-           grand_total::numeric AS "grandTotal",
-           balance_due::numeric AS "balanceDue",
-           order_date AS "orderDate",
-           status
-         FROM sales_orders
-         WHERE organization_id = $1
-           AND is_deleted = FALSE
-           AND status <> 'Draft'
-           AND balance_due > 0
-         ORDER BY balance_due DESC
+           so.sales_order_id AS id,
+           so.code,
+           so.customer_name AS "customerName",
+           so.grand_total::numeric AS "grandTotal",
+           GREATEST(0, so.grand_total - GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0)))::numeric AS "balanceDue",
+           so.order_date AS "orderDate",
+           so.status
+         FROM sales_orders so
+         LEFT JOIN LATERAL (
+           SELECT inv.amount_paid
+           FROM invoices inv
+           WHERE inv.organization_id = so.organization_id
+             AND inv.is_deleted = FALSE
+             AND ((inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) OR inv.invoice_number = so.code)
+           ORDER BY (inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text) DESC,
+                    inv.updated_date DESC
+           LIMIT 1
+         ) inv ON TRUE
+         WHERE so.organization_id = $1
+           AND so.is_deleted = FALSE
+           AND so.status <> 'Draft'
+           AND GREATEST(0, so.grand_total - GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0))) > 0
+         ORDER BY "balanceDue" DESC
          LIMIT 6`,
         [organizationId],
       ) as Promise<Array<{ id: string; code: string; customerName: string; grandTotal: string | number; balanceDue: string | number; orderDate: string | number; status: string }>>,
