@@ -5,6 +5,7 @@ import {
   createGstBundleSchema,
   gstInvoicesQuerySchema,
   updateGstBundleSchema,
+  updateGstSettingsSchema,
 } from './gst-filing.schema';
 import { GstFilingService } from './gst-filing.service';
 
@@ -51,6 +52,12 @@ describe('GST Filing Module', () => {
       returnPeriod: '12-2026',
     });
     assert.equal(invalidPeriod.success, false);
+
+    const clearedStart = updateGstSettingsSchema.safeParse({ gstStartDate: null });
+    assert.equal(clearedStart.success, true);
+    if (clearedStart.success) {
+      assert.equal(clearedStart.data.gstStartDate, null);
+    }
   });
 
   it('scopes GST-applicable invoice queries by organizationId and enforces tax_amount > 0', async () => {

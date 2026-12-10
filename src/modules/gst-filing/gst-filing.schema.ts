@@ -82,7 +82,10 @@ export const gstExportQuerySchema = z
 
 export const updateGstSettingsSchema = z
   .object({
-    gstStartDate: z.coerce.number().int().min(0).nullable(),
+    gstStartDate: z.preprocess(
+      (v) => (v === null || v === '' ? null : v),
+      z.coerce.number().int().min(0).nullable(),
+    ),
   })
   .strict();
 
