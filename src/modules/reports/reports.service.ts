@@ -3048,42 +3048,295 @@ export class ReportsService {
       case 'amc-renewal-pipeline': {
         const todayIso = toIstIsoDate(unixSeconds());
         const plus90Iso = toIstIsoDate(unixSeconds() + 90 * 86400);
-        const where = `amc.organization_id = $1 AND amc.status = 'Active'
-          AND amc.end_date >= $2::text AND amc.end_date <= $3::text
-          AND ($4::text IS NULL OR amc.contract_number ILIKE $4 OR c.name ILIKE $4 OR c.phone ILIKE $4)`;
-        const params = [organizationId, todayIso, plus90Iso, p.search];
-        const [rows, agg] = await Promise.all([
-          dbConfig.query(
-            `SELECT amc.contract_number AS "contractNumber",
-                    COALESCE(c.name, 'Customer') AS "customerName",
-                    COALESCE(c.phone, '—') AS "customerPhone",
-                    COALESCE(ap.name, 'AMC Plan') AS "planName",
-                    amc.end_date AS "endDate",
-                    GREATEST(0, (amc.end_date::date - $2::date))::int AS "daysLeft",
-                    amc.grand_total::numeric AS "grandTotal"
-             FROM customer_amc_contracts amc
-             LEFT JOIN customers c ON c.customer_id = amc.customer_id
-             LEFT JOIN amc_plans ap ON ap.amc_plan_id = amc.amc_plan_id
-             WHERE ${where}
-             ORDER BY amc.end_date ASC
-             LIMIT $5 OFFSET $6`,
-            [...params, p.limit, p.offset],
-          ) as Promise<ReportRow[]>,
-          dbConfig.query(
-            `SELECT COUNT(*)::int AS total, COALESCE(SUM(amc.grand_total),0)::numeric AS "renewalValue"
-             FROM customer_amc_contracts amc
-             LEFT JOIN customers c ON c.customer_id = amc.customer_id
-             WHERE ${where}`,
-            params,
-          ) as Promise<Array<Record<string, number | string>>>,
-        ]);
-        const a = agg[0] ?? {};
+        const rawRows = (await dbConfig.query(
+          `SELECT amc.contract_number AS "contractNumber",
+                  COALESCE(c.name, 'Customer') AS "customerName",
+                  COALESCE(NULLIF(c.phone, ''), '—') AS "customerPhone",
+                  COALESCE(ap.name, 'AMC Plan') AS "planName",
+                  amc.end_date AS "endDate",
+                  GREATEST(0, (amc.end_date::date - $2::date))::int AS "daysLeft",
+                  amc.grand_total::numeric AS "grandTotal",
+                  amc.status,
+                  EXISTS (
+                    SELECT 1 FROM customer_amc_contracts newer
+                    WHERE newer.organization_id = amc.organization_id
+                      AND newer.customer_id = amc.customer_id
+                      AND newer.amc_contract_id <> amc.amc_contract_id
+                      AND (newer.start_date >= amc.end_date OR newer.created_date > amc.created_date)
+                  ) AS "isRenewed"
+           FROM customer_amc_contracts amc
+           LEFT JOIN customers c ON c.customer_id = amc.customer_id
+           LEFT JOIN amc_plans ap ON ap.amc_plan_id = amc.amc_plan_id
+           WHERE amc.organization_id = $1
+             AND COALESCE(NULLIF(TRIM(amc.end_date), ''), '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+             AND ($3::text IS NULL OR amc.contract_number ILIKE $3 OR COALESCE(c.name,'') ILIKE $3 OR COALESCE(c.phone,'') ILIKE $3)
+           ORDER BY amc.end_date DESC`,
+          [organizationId, todayIso, p.search],
+        )) as Array<Record<string, unknown>>;
+
+        const filtered: ReportRow[] = [];
+        let upcomingCount = 0;
+        let expiredCount = 0;
+        let renewedCount = 0;
+        let totalValue = 0;
+
+        for (const r of rawRows) {
+          const endDate = String(r.endDate || '');
+          const status = String(r.status || 'Active');
+          const isRenewed = Boolean(r.isRenewed);
+          const val = Number(r.grandTotal || 0);
+          const isUpcoming = status === 'Active' && endDate >= todayIso && endDate <= plus90Iso;
+          const isExpiredNotRenewed =
+            !isRenewed && (status === 'Expired' || (status === 'Active' && endDate < todayIso));
+
+          const renewalStatus = isRenewed
+            ? 'Renewed'
+            : isExpiredNotRenewed
+              ? 'Expired (Not Renewed)'
+              : isUpcoming
+                ? 'Upcoming (90d)'
+                : 'Active';
+
+          if (isUpcoming) upcomingCount += 1;
+          if (isExpiredNotRenewed) expiredCount += 1;
+          if (isRenewed) renewedCount += 1;
+
+          if (p.segment && renewalStatus !== p.segment) continue;
+          if (!p.segment && renewalStatus === 'Active') continue;
+
+          totalValue += val;
+          filtered.push({
+            contractNumber: String(r.contractNumber || '—'),
+            customerName: String(r.customerName || 'Customer'),
+            customerPhone: String(r.customerPhone || '—'),
+            planName: String(r.planName || 'AMC Plan'),
+            endDate,
+            daysLeft: Number(r.daysLeft || 0),
+            grandTotal: val,
+            renewalStatus,
+          });
+        }
+
+        if (p.granularity === 'month') {
+          const monthMap = new Map<
+            string,
+            {
+              month: string;
+              contracts: number;
+              upcomingCount: number;
+              expiredCount: number;
+              renewedCount: number;
+              totalValue: number;
+              children: Array<Record<string, ReportCellValue>>;
+            }
+          >();
+          for (const item of filtered) {
+            const month = String(item.endDate || '').slice(0, 7) || 'Unknown';
+            const rs = String(item.renewalStatus || '');
+            const entry = monthMap.get(month) ?? {
+              month,
+              contracts: 0,
+              upcomingCount: 0,
+              expiredCount: 0,
+              renewedCount: 0,
+              totalValue: 0,
+              children: [],
+            };
+            entry.contracts += 1;
+            if (rs === 'Upcoming (90d)') entry.upcomingCount += 1;
+            else if (rs === 'Expired (Not Renewed)') entry.expiredCount += 1;
+            else if (rs === 'Renewed') entry.renewedCount += 1;
+            entry.totalValue += Number(item.grandTotal || 0);
+            entry.children.push(item as Record<string, ReportCellValue>);
+            monthMap.set(month, entry);
+          }
+          const monthRows: ReportRow[] = Array.from(monthMap.values()).sort((a, b) =>
+            b.month.localeCompare(a.month),
+          );
+          return {
+            rows: monthRows.slice(p.offset, p.offset + p.limit),
+            totalElements: monthRows.length,
+            summary: [
+              { label: 'Upcoming (90d)', value: upcomingCount, format: 'number' },
+              { label: 'Expired (Not Renewed)', value: expiredCount, format: 'number' },
+              { label: 'Renewed', value: renewedCount, format: 'number' },
+              { label: 'Value', value: totalValue, format: 'currency' },
+            ],
+            columns: [
+              { key: 'month', label: 'Expiry Month', format: 'text' },
+              { key: 'contracts', label: 'Contracts', align: 'right', format: 'number' },
+              { key: 'upcomingCount', label: 'Upcoming', align: 'right', format: 'number' },
+              { key: 'expiredCount', label: 'Not Renewed', align: 'right', format: 'number' },
+              { key: 'renewedCount', label: 'Renewed', align: 'right', format: 'number' },
+              { key: 'totalValue', label: 'Value', align: 'right', format: 'currency' },
+            ],
+            childColumns: [
+              { key: 'contractNumber', label: 'Contract #', format: 'text' },
+              { key: 'customerName', label: 'Customer', format: 'text' },
+              { key: 'customerPhone', label: 'Phone', format: 'text' },
+              { key: 'planName', label: 'Plan', format: 'text' },
+              { key: 'endDate', label: 'Expiry Date', format: 'text' },
+              { key: 'grandTotal', label: 'Value', align: 'right', format: 'currency' },
+              { key: 'renewalStatus', label: 'Renewal Status', format: 'status' },
+            ],
+          };
+        }
+
         return {
-          rows,
-          totalElements: Number(a.total || 0),
+          rows: filtered.slice(p.offset, p.offset + p.limit),
+          totalElements: filtered.length,
           summary: [
-            { label: 'Expiring (90d)', value: Number(a.total || 0), format: 'number' },
-            { label: 'Renewal Value', value: Number(a.renewalValue || 0), format: 'currency' },
+            { label: 'Upcoming (90d)', value: upcomingCount, format: 'number' },
+            { label: 'Expired (Not Renewed)', value: expiredCount, format: 'number' },
+            { label: 'Renewed', value: renewedCount, format: 'number' },
+            { label: 'Matching Value', value: totalValue, format: 'currency' },
+          ],
+        };
+      }
+
+      case 'warranty-conversion': {
+        const todayIso = toIstIsoDate(unixSeconds());
+        const plus90Iso = toIstIsoDate(unixSeconds() + 90 * 86400);
+        const rawRows = (await dbConfig.query(
+          `SELECT COALESCE(c.name, 'Customer') AS "customerName",
+                  COALESCE(NULLIF(c.phone, ''), '—') AS "customerPhone",
+                  cp.product_name AS "productName",
+                  COALESCE(NULLIF(cp.serial_number, ''), '—') AS "serialNumber",
+                  cp.warranty_end_date AS "warrantyEndDate",
+                  EXISTS (
+                    SELECT 1 FROM customer_amc_contracts a
+                    WHERE a.organization_id = cp.organization_id
+                      AND (a.customer_product_id = cp.customer_product_id OR a.customer_id = cp.customer_id)
+                  ) AS "hasAmc",
+                  EXISTS (
+                    SELECT 1 FROM customer_service_requests csr
+                    WHERE csr.organization_id = cp.organization_id
+                      AND csr.customer_id = cp.customer_id
+                      AND csr.service_type IN ('Paid Service', 'Out-of-Warranty')
+                      AND csr.scheduled_date >= cp.warranty_end_date
+                  ) AS "hasPaidService"
+           FROM customer_products cp
+           INNER JOIN customers c ON c.customer_id = cp.customer_id AND c.is_deleted = FALSE
+           WHERE cp.organization_id = $1
+             AND COALESCE(NULLIF(TRIM(cp.warranty_end_date), ''), '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+             AND ($2::text IS NULL OR c.name ILIKE $2 OR c.phone ILIKE $2 OR cp.product_name ILIKE $2 OR COALESCE(cp.serial_number, '') ILIKE $2)
+           ORDER BY cp.warranty_end_date DESC`,
+          [organizationId, p.search],
+        )) as Array<Record<string, unknown>>;
+
+        const filtered: ReportRow[] = [];
+        let notConvertedCount = 0;
+        let convertedCount = 0;
+        let expiringSoonCount = 0;
+        let activeCount = 0;
+
+        for (const r of rawRows) {
+          const endDate = String(r.warrantyEndDate || '');
+          const hasAmc = Boolean(r.hasAmc);
+          const hasPaidService = Boolean(r.hasPaidService);
+          const conversionStatus =
+            endDate >= todayIso
+              ? endDate <= plus90Iso
+                ? 'Expiring Soon'
+                : 'Active'
+              : hasAmc
+                ? 'Converted to AMC'
+                : hasPaidService
+                  ? 'Paid Service'
+                  : 'Not Converted';
+
+          if (conversionStatus === 'Not Converted') notConvertedCount += 1;
+          else if (conversionStatus === 'Converted to AMC' || conversionStatus === 'Paid Service') convertedCount += 1;
+          else if (conversionStatus === 'Expiring Soon') expiringSoonCount += 1;
+          else activeCount += 1;
+
+          if (p.segment) {
+            if (p.segment === 'Converted to AMC' && conversionStatus !== 'Converted to AMC' && conversionStatus !== 'Paid Service') {
+              continue;
+            }
+            if (p.segment !== 'Converted to AMC' && conversionStatus !== p.segment) {
+              continue;
+            }
+          }
+
+          filtered.push({
+            customerName: String(r.customerName || 'Customer'),
+            customerPhone: String(r.customerPhone || '—'),
+            productName: String(r.productName || 'Product'),
+            serialNumber: String(r.serialNumber || '—'),
+            warrantyEndDate: endDate,
+            conversionStatus,
+          });
+        }
+
+        if (p.granularity === 'month') {
+          const monthMap = new Map<
+            string,
+            {
+              month: string;
+              total: number;
+              notConverted: number;
+              converted: number;
+              expiringSoon: number;
+              children: Array<Record<string, ReportCellValue>>;
+            }
+          >();
+          for (const item of filtered) {
+            const month = String(item.warrantyEndDate || '').slice(0, 7) || 'Unknown';
+            const cs = String(item.conversionStatus || '');
+            const entry = monthMap.get(month) ?? {
+              month,
+              total: 0,
+              notConverted: 0,
+              converted: 0,
+              expiringSoon: 0,
+              children: [],
+            };
+            entry.total += 1;
+            if (cs === 'Not Converted') entry.notConverted += 1;
+            else if (cs === 'Converted to AMC' || cs === 'Paid Service') entry.converted += 1;
+            else if (cs === 'Expiring Soon') entry.expiringSoon += 1;
+            entry.children.push(item as Record<string, ReportCellValue>);
+            monthMap.set(month, entry);
+          }
+          const monthRows: ReportRow[] = Array.from(monthMap.values()).sort((a, b) =>
+            b.month.localeCompare(a.month),
+          );
+          return {
+            rows: monthRows.slice(p.offset, p.offset + p.limit),
+            totalElements: monthRows.length,
+            summary: [
+              { label: 'Not Converted', value: notConvertedCount, format: 'number' },
+              { label: 'Converted (AMC/Paid)', value: convertedCount, format: 'number' },
+              { label: 'Expiring Soon (90d)', value: expiringSoonCount, format: 'number' },
+              { label: 'Active', value: activeCount, format: 'number' },
+            ],
+            columns: [
+              { key: 'month', label: 'Warranty End Month', format: 'text' },
+              { key: 'total', label: 'Total', align: 'right', format: 'number' },
+              { key: 'notConverted', label: 'Not Converted', align: 'right', format: 'number' },
+              { key: 'converted', label: 'Converted', align: 'right', format: 'number' },
+              { key: 'expiringSoon', label: 'Expiring Soon', align: 'right', format: 'number' },
+            ],
+            childColumns: [
+              { key: 'customerName', label: 'Customer', format: 'text' },
+              { key: 'customerPhone', label: 'Phone', format: 'text' },
+              { key: 'productName', label: 'Product', format: 'text' },
+              { key: 'serialNumber', label: 'Serial #', format: 'text' },
+              { key: 'warrantyEndDate', label: 'Warranty End', format: 'text' },
+              { key: 'conversionStatus', label: 'Conversion Status', format: 'status' },
+            ],
+          };
+        }
+
+        return {
+          rows: filtered.slice(p.offset, p.offset + p.limit),
+          totalElements: filtered.length,
+          summary: [
+            { label: 'Not Converted', value: notConvertedCount, format: 'number' },
+            { label: 'Converted (AMC/Paid)', value: convertedCount, format: 'number' },
+            { label: 'Expiring Soon (90d)', value: expiringSoonCount, format: 'number' },
+            { label: 'Active', value: activeCount, format: 'number' },
           ],
         };
       }

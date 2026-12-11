@@ -83,6 +83,7 @@ import {
 } from '../models/entities/simple-masters';
 import { SparePart } from '../models/entities/spare-part';
 import { StaffMember } from '../models/entities/staff-member';
+import { StaffTarget } from '../models/entities/staff-target';
 import { StaffSparePart } from '../models/entities/staff-spare-part';
 import { StaffSpareTransfer } from '../models/entities/staff-spare-transfer';
 import { CreditNote } from '../models/entities/credit-note';
@@ -180,6 +181,7 @@ export const dbConfig = new DataSource({
     Quotation,
     QuotationItem,
     StaffMember,
+    StaffTarget,
     StaffAttendanceLog,
     StaffAttendanceBreak,
     StaffLeaveRequest,
@@ -799,6 +801,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'document_share_tokens.sql',
     'calendar_events.sql',
     'staff_attendance_and_leaves.sql',
+    'staff_targets.sql',
     'gst_filing_bundles.sql',
   ]) {
     try {

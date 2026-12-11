@@ -3,11 +3,14 @@ import { In } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { CustomerProduct } from '../../models/entities/customer-product';
+import { CustomerServiceRequest } from '../../models/entities/customer-service-request';
 import { CustomerSparePart } from '../../models/entities/customer-spare-part';
 import { InventoryTransaction } from '../../models/entities/inventory-transaction';
 import { Product } from '../../models/entities/product';
 import { SparePart } from '../../models/entities/spare-part';
+import { StaffMember } from '../../models/entities/staff-member';
 import { unixSeconds } from '../../utils/unix-time';
+import { CustomerServiceRequestService } from '../customer-service-requests/customer-service-request.service';
 import { CustomerWarrantyRepository } from '../customer-warranties/customer-warranty.repository';
 import { CustomerProductRepository } from './customer-product.repository';
 import {
@@ -466,8 +469,115 @@ export class CustomerProductService {
       }
     }
 
+    await this.syncInstallationServiceRequest(
+      organizationId,
+      created,
+      customer.address || customer.mainArea || customer.city || 'Customer Site',
+      userId,
+    );
+
     const reloaded = await this.customerProductRepo.findById(organizationId, created.customerProductId);
     return this.toDto(reloaded || created);
+  }
+
+  private async syncInstallationServiceRequest(
+    organizationId: string,
+    product: CustomerProduct,
+    defaultLocation: string,
+    userId?: string,
+  ): Promise<void> {
+    const hasInstallation =
+      (product.installationRequired ||
+        Boolean(product.installationDate) ||
+        Boolean(product.installationTechnicianId)) &&
+      product.installationStatus !== 'Not Required';
+
+    if (!hasInstallation) return;
+
+    try {
+      const csrRepo = dbConfig.getRepository(CustomerServiceRequest);
+      const existingInstall = await csrRepo.findOne({
+        where: {
+          organizationId,
+          customerProductId: product.customerProductId,
+          serviceCategory: 'Installation',
+          isDeleted: false,
+        },
+        order: { createdDate: 'DESC' },
+      });
+
+      const scheduledDate =
+        product.installationDate && /^\d{4}-\d{2}-\d{2}$/.test(product.installationDate)
+          ? product.installationDate
+          : new Date(Date.now() + 19800 * 1000).toISOString().slice(0, 10);
+      const timeSlot = product.installationTimeSlot || 'Morning (09:00 - 12:00)';
+
+      if (existingInstall) {
+        if (existingInstall.status !== 'Completed' && existingInstall.status !== 'Cancelled') {
+          let techName = product.installationTechnicianName ?? existingInstall.technicianName;
+          if (product.installationTechnicianId && !techName) {
+            const staff = await dbConfig.getRepository(StaffMember).findOne({
+              where: {
+                organizationId,
+                staffMemberId: product.installationTechnicianId,
+                isDeleted: false,
+              },
+            });
+            techName = staff?.name ?? null;
+          }
+
+          existingInstall.scheduledDate = scheduledDate;
+          existingInstall.timeSlot = timeSlot;
+          existingInstall.technicianId = product.installationTechnicianId ?? null;
+          existingInstall.technicianName = techName ?? null;
+          if (product.installationNote) {
+            existingInstall.complaintRemarks = product.installationNote;
+          }
+          if (
+            existingInstall.status === 'Scheduled' ||
+            existingInstall.status === 'Assigned'
+          ) {
+            existingInstall.status = existingInstall.technicianId ? 'Assigned' : 'Scheduled';
+          }
+          existingInstall.updatedBy = userId ?? null;
+          existingInstall.updatedDate = unixSeconds();
+          await csrRepo.save(existingInstall);
+        }
+        return;
+      }
+
+      if (product.installationStatus === 'Completed') {
+        return;
+      }
+
+      const serviceType =
+        product.warrantyTimeline && product.warrantyTimeline !== 'None'
+          ? 'Warranty'
+          : 'Paid Service';
+
+      const csrService = Container.get(CustomerServiceRequestService);
+      await csrService.create(
+        organizationId,
+        {
+          customerId: product.customerId,
+          customerType: 'Existing',
+          customerProductId: product.customerProductId,
+          serviceCategory: 'Installation',
+          serviceType,
+          serviceLocation: defaultLocation,
+          scheduledDate,
+          timeSlot,
+          priority: 'Medium',
+          technicianId: product.installationTechnicianId || null,
+          complaintRemarks:
+            product.installationNote || `Installation for ${product.productName}`,
+          internalNotes: 'Auto-created from Customer Product installation details',
+        },
+        userId,
+      );
+    } catch (instErr: unknown) {
+      console.warn('Could not sync installation service request for customer product:', instErr);
+    }
   }
 
   async getById(organizationId: string, id: string): Promise<CustomerProductDto> {
@@ -594,6 +704,14 @@ export class CustomerProductService {
     } catch (wErr: unknown) {
       console.warn('Could not sync warranty schedule on customer product update:', wErr);
     }
+
+    const customer = await this.customerProductRepo.findCustomer(organizationId, updated.customerId);
+    await this.syncInstallationServiceRequest(
+      organizationId,
+      updated,
+      customer?.address || customer?.mainArea || customer?.city || 'Customer Site',
+      userId,
+    );
 
     return this.toDto(updated);
   }

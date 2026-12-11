@@ -33,6 +33,8 @@ import documentPdfRouter from './document-pdf/document-pdf.router';
 import documentShareRouter from './document-share/document-share.router';
 import reportsRouter from './reports/reports.router';
 import gstFilingRouter from './gst-filing/gst-filing.router';
+import summaryRouter from './summary/summary.router';
+import dashboardRouter from './dashboard/dashboard.router';
 
 const mainRouter = express.Router();
 mainRouter.use('/users', userRouter);
@@ -69,5 +71,7 @@ mainRouter.use('/documents', documentPdfRouter);
 mainRouter.use('/documents', documentShareRouter);
 mainRouter.use('/reports', reportsRouter);
 mainRouter.use('/gst-filing', gstFilingRouter);
+mainRouter.use('/summary', summaryRouter);
+mainRouter.use('/dashboard', dashboardRouter);
 
 export default mainRouter;
