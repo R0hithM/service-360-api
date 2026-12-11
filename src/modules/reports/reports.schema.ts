@@ -30,6 +30,7 @@ export type ReportKey =
   | 'amc-contracts'
   | 'amc-renewal-pipeline'
   | 'warranty-register'
+  | 'warranty-conversion'
   | 'stock-valuation'
   | 'stock-damages'
   | 'purchase-register'
@@ -131,6 +132,7 @@ export const reportKeySchema = z.enum([
   'amc-contracts',
   'amc-renewal-pipeline',
   'warranty-register',
+  'warranty-conversion',
   'stock-valuation',
   'stock-damages',
   'purchase-register',

@@ -6,8 +6,8 @@ import { reportsSchemas } from './reports.schema';
 import { escapeCsvCell, ReportsService } from './reports.service';
 
 describe('Reports Module', () => {
-  it('registers all 25 ERP reports across 6 categories', () => {
-    assert.equal(REPORT_CATALOG.length, 25);
+  it('registers all 26 ERP reports across 6 categories', () => {
+    assert.equal(REPORT_CATALOG.length, 26);
     const categories = new Set(REPORT_CATALOG.map((r) => r.category));
     assert.deepEqual(
       Array.from(categories).sort(),

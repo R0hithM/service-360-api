@@ -7,6 +7,14 @@ import { StaffController } from './staff.controller';
 import { StaffCashSubmissionsService } from './staff-cash-submissions.service';
 import { StaffAttendanceService } from './staff-attendance.service';
 import { staffAttendanceSchemas } from './staff-attendance.schema';
+import { StaffPerformanceService } from './staff-performance.service';
+import {
+  BulkAssignTargetsInput,
+  CopyStaffTargetsInput,
+  StaffPerformanceQuery,
+  UpsertStaffTargetsInput,
+  staffPerformanceSchemas,
+} from './staff-performance.schema';
 import { ListStaffQuery, StaffOptionsQuery, staffSchemas } from './staff.schema';
 
 const staffController = Container.get(StaffController);
@@ -104,6 +112,70 @@ staffRouter.get('/options', validate({ query: staffSchemas.options }), async (re
   }
 });
 
+// GET /api/staff/performance — organization-wide staff performance & target attainment.
+staffRouter.get(
+  '/performance',
+  validate({ query: staffPerformanceSchemas.query }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const query = req.query as unknown as StaffPerformanceQuery;
+      const data = await StaffPerformanceService.getTeamPerformance(organizationId, query);
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Staff.performance', error));
+    }
+  },
+);
+
+// POST /api/staff/targets/bulk — assign monthly KPI targets to multiple staff of the same type.
+staffRouter.post(
+  '/targets/bulk',
+  validate({ body: staffPerformanceSchemas.bulkAssign }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const body = req.body as BulkAssignTargetsInput;
+      const data = await StaffPerformanceService.bulkAssignTargets(organizationId, body, userId);
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Staff.targetsBulk', error));
+    }
+  },
+);
+
+// POST /api/staff/targets/copy — copy targets from one month to another.
+staffRouter.post(
+  '/targets/copy',
+  validate({ body: staffPerformanceSchemas.copyTargets }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const body = req.body as CopyStaffTargetsInput;
+      const data = await StaffPerformanceService.copyPreviousMonthTargets(
+        organizationId,
+        body,
+        userId,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Staff.targetsCopy', error));
+    }
+  },
+);
+
 // GET /api/staff/attendance/team — organization-wide monthly attendance, week-off & leave roster.
 staffRouter.get(
   '/attendance/team',
@@ -130,6 +202,55 @@ staffRouter.get(
         return;
       }
       next(wrapError('StaffAttendance.getTeamRoster', error));
+    }
+  },
+);
+
+// GET /api/staff/:id/performance — individual staff profile performance & targets.
+staffRouter.get(
+  '/:id/performance',
+  validate({ params: staffSchemas.idParams, query: staffPerformanceSchemas.query }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const query = req.query as unknown as StaffPerformanceQuery;
+      const data = await StaffPerformanceService.getStaffPerformance(
+        organizationId,
+        String(req.params.id),
+        query,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Staff.profilePerformance', error));
+    }
+  },
+);
+
+// PUT /api/staff/:id/targets — upsert monthly targets for a staff member (and optional peers).
+staffRouter.put(
+  '/:id/targets',
+  validate({ params: staffSchemas.idParams, body: staffPerformanceSchemas.upsertTargets }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const body = req.body as UpsertStaffTargetsInput;
+      const data = await StaffPerformanceService.upsertStaffTargets(
+        organizationId,
+        String(req.params.id),
+        body,
+        userId,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Staff.upsertTargets', error));
     }
   },
 );

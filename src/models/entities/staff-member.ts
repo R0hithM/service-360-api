@@ -115,6 +115,9 @@ export class StaffMember {
   @Column({ type: 'text', nullable: true })
   notes!: string | null;
 
+  @Column({ type: 'uuid', name: 'user_id', nullable: true })
+  userId?: string | null;
+
   @Column({ type: 'boolean', name: 'is_active', default: true })
   isActive!: boolean;
 
