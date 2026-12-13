@@ -1,8 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  addMonthsToIso,
   computeProductServiceSchedule,
   matchesDuePeriod,
+  toIstIsoDateStr,
   type RawServiceScheduleRow,
 } from './customer-product.service';
 
@@ -210,6 +212,14 @@ describe('Customer Product Service Schedule', () => {
     assert.equal(matchesDuePeriod('2026-11-22', '2026-12-11', 'last_month'), true);
     assert.equal(matchesDuePeriod('2026-12-15', '2026-12-11', 'custom', '2026-12-10', '2026-12-20'), true);
     assert.equal(matchesDuePeriod('2026-12-25', '2026-12-11', 'custom', '2026-12-10', '2026-12-20'), false);
+  });
+
+  it('clamps month-end dates in addMonthsToIso and computes IST dates deterministically', () => {
+    assert.equal(addMonthsToIso('2026-01-31', 1), '2026-02-28');
+    assert.equal(addMonthsToIso('2024-01-31', 1), '2024-02-29');
+    assert.equal(addMonthsToIso('2026-03-31', 1), '2026-04-30');
+    assert.equal(toIstIsoDateStr(new Date('2026-12-12T18:45:00Z')), '2026-12-13');
+    assert.equal(toIstIsoDateStr(new Date('2026-12-12T18:29:59Z')), '2026-12-12');
   });
 });
 

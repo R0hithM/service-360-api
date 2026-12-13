@@ -1130,13 +1130,9 @@ export interface RawServiceScheduleRow {
   openServiceStatus: string | null;
 }
 
-function toIstIsoDateStr(date: Date = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
+export function toIstIsoDateStr(date: Date = new Date()): string {
+  const ist = new Date(date.getTime() + 19800 * 1000);
+  return ist.toISOString().slice(0, 10);
 }
 
 function extractIsoDateOnly(val?: string | number | null): string | null {
@@ -1158,10 +1154,14 @@ function extractIsoDateOnly(val?: string | number | null): string | null {
   return !isNaN(d.getTime()) ? toIstIsoDateStr(d) : null;
 }
 
-function addMonthsToIso(isoDate: string, months: number): string {
+export function addMonthsToIso(isoDate: string, months: number): string {
   const [y, m, d] = isoDate.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1 + months, d));
-  return dt.toISOString().slice(0, 10);
+  const totalMonths = (m - 1) + months;
+  const targetYear = y + Math.floor(totalMonths / 12);
+  const targetMonth = ((totalMonths % 12) + 12) % 12;
+  const lastDayOfTargetMonth = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(d, lastDayOfTargetMonth);
+  return new Date(Date.UTC(targetYear, targetMonth, clampedDay)).toISOString().slice(0, 10);
 }
 
 function diffIsoDays(targetIso: string, baseIso: string): number {

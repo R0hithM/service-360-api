@@ -402,22 +402,47 @@ export class ServiceWorkQueueService {
     fallbackEmail?: string,
   ): Promise<{ actorName: string; isAccountsOrAdmin: boolean }> {
     if (!userId) {
-      return { actorName: fallbackEmail ?? 'System', isAccountsOrAdmin: true };
+      return { actorName: fallbackEmail ?? 'System', isAccountsOrAdmin: false };
     }
     const rows = (await dbConfig.query(
-      `SELECT u.full_name AS "fullName", r.name AS "roleName"
+      `SELECT
+         u.full_name AS "fullName",
+         r.name AS "roleName",
+         COALESCE(r.is_system, FALSE) AS "isSystem",
+         EXISTS (
+           SELECT 1
+           FROM role_permissions rp
+           INNER JOIN permissions p ON p.permission_id = rp.permission_id
+           WHERE rp.role_id = u.role_id
+             AND p.code IN ('view_ledger', 'approve_expenses', 'manage_roles')
+         ) OR EXISTS (
+           SELECT 1
+           FROM user_permissions up
+           INNER JOIN permissions p ON p.permission_id = up.permission_id
+           WHERE up.user_id = u.user_id
+             AND p.code IN ('view_ledger', 'approve_expenses', 'manage_roles')
+         ) AS "hasFinancePerm"
        FROM users u
        LEFT JOIN roles r ON r.role_id = u.role_id
        WHERE u.organization_id = $1 AND u.user_id = $2
        LIMIT 1`,
       [organizationId, userId],
-    )) as Array<{ fullName: string; roleName: string | null }>;
+    )) as Array<{
+      fullName: string;
+      roleName: string | null;
+      isSystem: boolean;
+      hasFinancePerm: boolean;
+    }>;
 
     const row = rows[0];
-    const actorName = row?.fullName || fallbackEmail || 'User';
-    const roleLower = (row?.roleName ?? '').toLowerCase();
+    if (!row) {
+      return { actorName: fallbackEmail ?? 'User', isAccountsOrAdmin: false };
+    }
+    const actorName = row.fullName || fallbackEmail || 'User';
+    const roleLower = (row.roleName ?? '').toLowerCase();
     const isAccountsOrAdmin =
-      !roleLower ||
+      Boolean(row.isSystem) ||
+      Boolean(row.hasFinancePerm) ||
       roleLower.includes('admin') ||
       roleLower.includes('owner') ||
       roleLower.includes('account') ||
@@ -857,14 +882,22 @@ export class ServiceWorkQueueService {
 
       for (const row of rows) {
         if (row.status !== 'Completed') continue;
+        if (Number(row.customerBalanceDue ?? 0) > 0) {
+          throw new ApiError(
+            'WorkQueue.markPaymentReceived',
+            `Service request ${row.requestNumber} has ₹${Number(row.customerBalanceDue).toLocaleString('en-IN')} unpaid customer balance. Use Office Approval & Settlement to collect customer due.`,
+          );
+        }
         const prevPaymentStatus = row.paymentStatus ?? 'with_technician';
-        const total = Number(row.totalCharges ?? row.customerPaidAmount ?? 0);
-        row.customerPaidAmount = total;
-        row.customerBalanceDue = 0;
-        row.cashHandedOver = total;
-        row.officeVerifiedCash = total;
+        const techCollected = Math.max(
+          0,
+          Number(row.customerPaidAmount ?? 0) - Number(row.directOfficeAmount ?? 0),
+        );
+        row.cashHandedOver = techCollected;
+        row.officeVerifiedCash = techCollected;
         row.cashShortfall = 0;
-        row.paymentStatus = 'settled';
+        row.paymentStatus =
+          Number(row.customerPaidAmount ?? 0) > 0 ? 'settled' : 'not_applicable';
         row.approvalStatus = 'approved';
         row.settledAt = now;
         row.approvedAt = now;
@@ -882,8 +915,10 @@ export class ServiceWorkQueueService {
             serviceRequestId: row.serviceRequestId,
             action: 'PAYMENT_SETTLED',
             fromStatus: prevPaymentStatus,
-            toStatus: 'settled',
-            notes: input.notes ?? `Payment ₹${total} marked received by ${row.receivedBy}`,
+            toStatus: row.paymentStatus,
+            notes:
+              input.notes ??
+              `Technician handover ₹${techCollected} marked received by ${row.receivedBy}`,
             actorUserId: actorUserId ?? null,
             actorName: actorName ?? null,
             createdDate: now,

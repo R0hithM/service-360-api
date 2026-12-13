@@ -3,6 +3,8 @@ import { EntityManager, In, Repository } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { CustomerServiceRequest } from '../../models/entities/customer-service-request';
+import { ServiceRequestAuditLog } from '../../models/entities/service-request-audit-log';
+import { toIstIsoDateStr } from '../customer-products/customer-product.service';
 import { Customer } from '../../models/entities/customer';
 import { CustomerAmcContract } from '../../models/entities/customer-amc-contract';
 import { CustomerProduct } from '../../models/entities/customer-product';
@@ -167,18 +169,23 @@ export class CustomerServiceRequestService {
           );
         }
 
-        const todayIso = new Date().toISOString().slice(0, 10);
+        const todayIso = toIstIsoDateStr(new Date());
         if (input.serviceType === 'AMC') {
-          const activeAmc = await manager.getRepository(CustomerAmcContract).findOne({
+          const contracts = await manager.getRepository(CustomerAmcContract).find({
             where: {
               organizationId,
               customerProductId: input.customerProductId,
               isDeleted: false,
-              status: In(['Active', 'Expiring']),
             },
             order: { endDate: 'DESC' },
           });
-          if (!activeAmc || (activeAmc.endDate && activeAmc.endDate.slice(0, 10) < todayIso)) {
+          const activeAmc = contracts.find(
+            (c) =>
+              c.status !== 'Cancelled' &&
+              (!c.startDate || c.startDate.slice(0, 10) <= todayIso) &&
+              (!c.endDate || c.endDate.slice(0, 10) >= todayIso)
+          );
+          if (!activeAmc) {
             throw new ApiError(
               'ServiceRequest.create',
               'No active, non-expired AMC contract found for the selected product. Please schedule as Paid Service.'
@@ -245,6 +252,20 @@ export class CustomerServiceRequestService {
       });
 
       const saved = await manager.getRepository(CustomerServiceRequest).save(entity);
+
+      await manager.getRepository(ServiceRequestAuditLog).save(
+        manager.getRepository(ServiceRequestAuditLog).create({
+          organizationId,
+          serviceRequestId: saved.serviceRequestId,
+          action: 'created',
+          fromStatus: null,
+          toStatus: saved.status,
+          notes: `Created ${saved.serviceType} service request ${saved.requestNumber}`,
+          actorUserId: userId || null,
+          actorName: null,
+          createdDate: saved.createdDate,
+        })
+      );
 
       return this.toDto(saved, customer, product || undefined);
     });
@@ -582,6 +603,7 @@ export class CustomerServiceRequestService {
       }
       const techName = input.technicianName || staff.name;
 
+      const prevStatus = item.status;
       item.technicianId = input.technicianId;
       item.technicianName = techName;
       if (item.status === 'Scheduled') {
@@ -591,6 +613,19 @@ export class CustomerServiceRequestService {
       item.updatedDate = unixSeconds();
 
       const saved = await manager.getRepository(CustomerServiceRequest).save(item);
+      await manager.getRepository(ServiceRequestAuditLog).save(
+        manager.getRepository(ServiceRequestAuditLog).create({
+          organizationId,
+          serviceRequestId: saved.serviceRequestId,
+          action: 'assigned',
+          fromStatus: prevStatus,
+          toStatus: saved.status,
+          notes: `Assigned technician ${techName}`,
+          actorUserId: userId || null,
+          actorName: null,
+          createdDate: saved.updatedDate,
+        })
+      );
       return saved.serviceRequestId;
     });
 
@@ -621,7 +656,8 @@ export class CustomerServiceRequestService {
         }
       }
 
-      const todayStr = new Date().toISOString().slice(0, 10);
+      const todayStr = toIstIsoDateStr(new Date());
+      const prevStatus = item.status;
       item.status = input.status;
 
       if (input.status === 'In Progress') {
@@ -657,6 +693,22 @@ export class CustomerServiceRequestService {
       item.updatedDate = unixSeconds();
 
       const saved = await manager.getRepository(CustomerServiceRequest).save(item);
+      await manager.getRepository(ServiceRequestAuditLog).save(
+        manager.getRepository(ServiceRequestAuditLog).create({
+          organizationId,
+          serviceRequestId: saved.serviceRequestId,
+          action: input.status === 'Cancelled' ? 'cancelled' : 'status_updated',
+          fromStatus: prevStatus,
+          toStatus: saved.status,
+          notes:
+            input.status === 'Cancelled'
+              ? item.cancellationReason
+              : `Status updated from ${prevStatus} to ${saved.status}`,
+          actorUserId: userId || null,
+          actorName: null,
+          createdDate: saved.updatedDate,
+        })
+      );
       return saved.serviceRequestId;
     });
 
@@ -1566,6 +1618,19 @@ export class CustomerServiceRequestService {
       item.updatedDate = now;
 
       const savedItem = await manager.getRepository(CustomerServiceRequest).save(item);
+      await manager.getRepository(ServiceRequestAuditLog).save(
+        manager.getRepository(ServiceRequestAuditLog).create({
+          organizationId,
+          serviceRequestId: savedItem.serviceRequestId,
+          action: 'closed',
+          fromStatus: null,
+          toStatus: savedItem.status,
+          notes: savedItem.completionNotes || 'Service request closed',
+          actorUserId: userId || null,
+          actorName: input.verifiedBy || null,
+          createdDate: now,
+        })
+      );
 
       if (savedItem.serviceCategory === 'Installation' && savedItem.customerProductId) {
         const cpRepo = manager.getRepository(CustomerProduct);

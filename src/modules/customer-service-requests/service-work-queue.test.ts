@@ -135,4 +135,19 @@ describe('Service Calls Work-Queue Module', () => {
     });
     assert.equal(parsedReject.reason, 'Customer reported filter still leaking');
   });
+
+  it('classifies approval and settlement states across awaiting_approval, with_technician, customer_unpaid, direct_office, and settled', () => {
+    assert.equal(deriveEffectivePaymentStatus('work_completed', 'awaiting_approval', 0, 0, 0, 0), 'awaiting_approval');
+    assert.equal(deriveEffectivePaymentStatus('work_completed', 'direct_office', 0, 0, 0, 0), 'direct_office');
+    assert.equal(deriveEffectivePaymentStatus('work_completed', 'customer_unpaid', 500, 500, 0, 0), 'customer_unpaid');
+    assert.equal(deriveEffectivePaymentStatus('work_completed', 'with_technician', 0, 500, 200, 200), 'with_technician');
+    assert.equal(deriveEffectivePaymentStatus('work_completed', 'settled', 0, 500, 500, 500), 'settled');
+
+    assert.equal(isPendingApprovalItem({ workStatus: 'work_completed', approvalStatus: 'pending', paymentStatus: 'awaiting_approval' }), true);
+    assert.equal(isPendingApprovalItem({ workStatus: 'work_completed', approvalStatus: 'pending', paymentStatus: 'with_technician' }), true);
+    assert.equal(isPendingApprovalItem({ workStatus: 'work_completed', approvalStatus: 'pending', paymentStatus: 'customer_unpaid' }), true);
+    assert.equal(isPendingApprovalItem({ workStatus: 'work_completed', approvalStatus: 'pending', paymentStatus: 'direct_office' }), true);
+    assert.equal(isPendingApprovalItem({ workStatus: 'work_completed', approvalStatus: 'approved', paymentStatus: 'settled' }), false);
+    assert.equal(isPendingApprovalItem({ workStatus: 'assigned', approvalStatus: 'pending', paymentStatus: 'not_applicable' }), false);
+  });
 });
