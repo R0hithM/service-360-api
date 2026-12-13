@@ -9,8 +9,9 @@ import { LeadSource } from '../../models/entities/lead-source';
 import { LeadValueAdjustment } from '../../models/entities/lead-value-adjustment';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { Product } from '../../models/entities/product';
+import { Quotation } from '../../models/entities/quotation';
 import { Referral } from '../../models/entities/referral';
-import { FollowUpResult, FollowUpType, LeadStatus, LostReason, Priority } from '../../models/entities/simple-masters';
+import { FollowUpResult, FollowUpType, LeadStatus, LostReason, Priority, QuotationStatus } from '../../models/entities/simple-masters';
 import { User } from '../../models/entities/user';
 import { unixSeconds } from '../../utils/unix-time';
 import { LeadListFilter, LeadReferralRef, LeadSourceRef, LeadStatusRef } from './leads.schema';
@@ -1213,5 +1214,46 @@ export class LeadRepository {
         metadata: { dealValueBefore: lead.estimatedValue, dealValueAfter: newValue, reason, note },
       });
     });
+  }
+
+  /** Returns all non-deleted quotations linked to a lead along with their status names. */
+  async findQuotationsForLead(
+    organizationId: string,
+    leadId: string,
+  ): Promise<
+    Array<{
+      id: string;
+      quotationNumber: string;
+      amount: number;
+      totalAmount: number;
+      quoteDate: number;
+      status: string;
+      createdAt: number;
+    }>
+  > {
+    const quotations = await dbConfig.getRepository(Quotation).find({
+      where: { organizationId, leadId, isDeleted: false },
+      order: { createdDate: 'DESC' },
+    });
+    if (quotations.length === 0) return [];
+
+    const statusIds = Array.from(new Set(quotations.map((q) => q.quotationStatusId).filter(Boolean)));
+    const statuses =
+      statusIds.length > 0
+        ? await dbConfig.getRepository(QuotationStatus).find({
+            where: { organizationId, quotationStatusId: In(statusIds) },
+          })
+        : [];
+    const statusMap = new Map(statuses.map((s) => [s.quotationStatusId, s.name]));
+
+    return quotations.map((q) => ({
+      id: q.quotationId,
+      quotationNumber: q.code,
+      amount: Number(q.grandTotal || 0),
+      totalAmount: Number(q.grandTotal || 0),
+      quoteDate: Number(q.quoteDate || 0),
+      status: statusMap.get(q.quotationStatusId) ?? 'Sent',
+      createdAt: Number(q.createdDate || 0),
+    }));
   }
 }

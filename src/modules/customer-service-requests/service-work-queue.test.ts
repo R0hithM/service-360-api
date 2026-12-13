@@ -6,6 +6,7 @@ import {
   enrichWorkQueueRow,
   formatOverdueLabel,
   isPendingApprovalItem,
+  isPendingListItem,
   parseSlotEndIstSec,
 } from './service-work-queue.service';
 
@@ -149,5 +150,29 @@ describe('Service Calls Work-Queue Module', () => {
     assert.equal(isPendingApprovalItem({ workStatus: 'work_completed', approvalStatus: 'pending', paymentStatus: 'direct_office' }), true);
     assert.equal(isPendingApprovalItem({ workStatus: 'work_completed', approvalStatus: 'approved', paymentStatus: 'settled' }), false);
     assert.equal(isPendingApprovalItem({ workStatus: 'assigned', approvalStatus: 'pending', paymentStatus: 'not_applicable' }), false);
+  });
+
+  it('keeps same-day <1 day overdue calls in Assigned and moves >=1 day overdue calls to Pending List', () => {
+    assert.equal(
+      isPendingListItem(
+        { workStatus: 'assigned', overdue: true, overdueHours: 1, scheduledDate: '2026-12-13' },
+        '2026-12-13',
+      ),
+      false,
+    );
+    assert.equal(
+      isPendingListItem(
+        { workStatus: 'assigned', overdue: true, overdueHours: 24, scheduledDate: '2026-12-12' },
+        '2026-12-13',
+      ),
+      true,
+    );
+    assert.equal(
+      isPendingListItem(
+        { workStatus: 'unassigned', overdue: false, overdueHours: 0, scheduledDate: '2026-12-14' },
+        '2026-12-13',
+      ),
+      true,
+    );
   });
 });

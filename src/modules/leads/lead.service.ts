@@ -217,7 +217,7 @@ export class LeadService {
     }
 
     const followUps = await this.leadRepository.findFollowUps(organizationId, lead.leadId);
-    const [sourceMap, referralMap, statusMap, productLines, logs, valueAdjustments, typeNames, resultNames] =
+    const [sourceMap, referralMap, statusMap, productLines, logs, valueAdjustments, typeNames, resultNames, quotations] =
       await Promise.all([
         this.leadRepository.findSourceRefs(organizationId, [lead.leadSourceId]),
         this.leadRepository.findReferralRefs(organizationId, [lead.referralId]),
@@ -233,6 +233,7 @@ export class LeadService {
           organizationId,
           uniqueIds(followUps.map((row) => row.followUpResultId)),
         ),
+        this.leadRepository.findQuotationsForLead(organizationId, lead.leadId),
       ]);
 
     const followUpDtos = followUps.map((row) => this.toFollowUpDto(row, typeNames, resultNames));
@@ -280,7 +281,7 @@ export class LeadService {
         performedBy: log.performedBy,
         createdAt: log.createdDate,
       })),
-      quotations: [],
+      quotations,
       valueAdjustments: valueAdjustments.map((row) => ({
         id: row.leadValueAdjustmentId,
         catalogMrp: row.catalogMrp,

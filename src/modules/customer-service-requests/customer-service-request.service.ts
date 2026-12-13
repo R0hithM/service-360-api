@@ -742,7 +742,7 @@ export class CustomerServiceRequestService {
   ): Promise<CustomerServiceRequestDto> {
     const savedId = await dbConfig.transaction(async (manager: EntityManager) => {
       const now = unixSeconds();
-      const todayStr = new Date().toISOString().slice(0, 10);
+      const todayStr = toIstIsoDateStr(new Date());
 
       // 1. Lock and load the service request row using pessimistic write lock (FOR UPDATE)
       const item = await manager.getRepository(CustomerServiceRequest).findOne({
@@ -1279,9 +1279,10 @@ export class CustomerServiceRequestService {
         : input.billDate
           ? Math.floor(new Date(input.billDate).getTime() / 1000)
           : now;
-      const invoiceDateEpoch = input.billDate
-        ? Math.floor(new Date(input.billDate).getTime() / 1000)
-        : now;
+      const invoiceDateEpoch =
+        input.billDate && input.billDate !== todayStr
+          ? Math.floor(new Date(input.billDate).getTime() / 1000)
+          : now;
       const computedSubtotal = isFullCoverage
         ? partsGrossSubtotal + serviceGrossSubtotal
         : partsSubtotal + serviceSubtotal;
@@ -1521,32 +1522,7 @@ export class CustomerServiceRequestService {
       }
 
       // 6. Technician Cash Handover & Staff Settlement
-      if (isCashMode && technicianShortfall > 0) {
-        if (input.shortfallReason === 'Emergency Fuel & Travel Advance') {
-          const expenseRepo = manager.getRepository(Expense);
-          const expSeq = await this.allocateNextSequence(manager, organizationId, 'expenses', 'EXP-', 1000, now);
-          const exp = expenseRepo.create({
-            organizationId,
-            expenseNumber: expSeq,
-            code: expSeq,
-            expenseDate: input.billDate || todayStr,
-            expenseCategory: 'Travel & Conveyance',
-            expenseFor: 'Staff',
-            technicianId: item.technicianId || null,
-            technicianName: item.technicianName || null,
-            paidTo: item.technicianName || 'Technician',
-            paymentMode: 'Cash',
-            amount: technicianShortfall,
-            paidBy: 'Cash Collected Retention',
-            description: input.settlementRemarks || `Emergency travel advance for Service ${item.requestNumber}`,
-            notes: `Auto-recorded from Service ${item.requestNumber} cash handover shortfall`,
-            createdBy: userId || null,
-            createdDate: now,
-            updatedDate: now,
-          });
-          await expenseRepo.save(exp);
-        }
-      }
+      // Shortfalls remain tracked on the service request and enter Staff Pending Payments once approved.
 
       // 7. Prepare Complete Audit Narrative
       const closureNarrative = [
@@ -1571,7 +1547,7 @@ export class CustomerServiceRequestService {
 
       // 8. Update Customer Service Request Status and Fields
       item.status = 'Completed';
-      item.completedDate = input.billDate || todayStr;
+      item.completedDate = isEdit && item.completedDate ? item.completedDate : todayStr;
       item.completedBy = input.verifiedBy;
       item.completionNotes = closureNarrative;
       item.invoiceId = invoice ? invoice.invoiceId : null;
@@ -1601,15 +1577,14 @@ export class CustomerServiceRequestService {
         item.approvalStatus = 'pending';
         item.collectedAt = now;
       } else if (finalPaid > 0) {
-        item.paymentStatus = 'settled';
-        item.approvalStatus = 'approved';
-        item.collectedAt = now;
-        item.settledAt = now;
-        item.approvedAt = now;
-        item.approvedBy = input.verifiedBy || null;
-        item.approvedById = userId || null;
-        item.receivedBy = input.verifiedBy || null;
-        item.receivedById = userId || null;
+        item.approvalStatus = 'pending';
+        item.collectedAt = item.collectedAt ?? now;
+        if (!isCashMode) {
+          item.paymentStatus = 'direct_office';
+          item.directOfficeAmount = finalPaid;
+        } else {
+          item.paymentStatus = 'awaiting_approval';
+        }
       } else {
         item.paymentStatus = 'awaiting_approval';
         item.approvalStatus = 'pending';
