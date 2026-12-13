@@ -7,6 +7,9 @@ import {
   CustomerProductDto,
   CustomerProductListResult,
   CustomerProductType,
+  ServiceScheduleDuePeriod,
+  ServiceScheduleResponseDto,
+  ServiceScheduleTab,
   UpdateCustomerProductInput,
 } from './customer-product.schema';
 
@@ -61,6 +64,43 @@ export class CustomerProductController {
     @Hidden() @Query() organizationId = '',
   ): Promise<CustomerProductDto[]> {
     return this.customerProductService.listByCustomer(organizationId, customerId);
+  }
+
+  /**
+   * Retrieves customer product service schedule with coverage tags, past service tracking, upcoming due dates, and multi-filters.
+   */
+  @Get('/service-schedule')
+  public async getServiceSchedule(
+    @Query() tab?: ServiceScheduleTab,
+    @Query() search?: string,
+    @Query() zoneId?: string,
+    @Query() area?: string,
+    @Query() productName?: string,
+    @Query() categoryId?: string,
+    @Query() customerTypeId?: string,
+    @Query() duePeriod?: ServiceScheduleDuePeriod,
+    @Query() fromDate?: string,
+    @Query() toDate?: string,
+    @Query() page?: number,
+    @Query() limit?: number,
+    @Query() exportAll?: boolean,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<ServiceScheduleResponseDto> {
+    return this.customerProductService.getServiceSchedule(organizationId, {
+      tab,
+      search,
+      zoneId,
+      area,
+      productName,
+      categoryId,
+      customerTypeId,
+      duePeriod,
+      fromDate,
+      toDate,
+      page,
+      limit,
+      exportAll,
+    });
   }
 
   /**

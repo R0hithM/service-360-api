@@ -56,6 +56,7 @@ import { ExchangeTransaction } from '../models/entities/exchange-transaction';
 import { CustomerAmcContract } from '../models/entities/customer-amc-contract';
 import { AmcServiceVisit } from '../models/entities/amc-service-visit';
 import { CustomerServiceRequest } from '../models/entities/customer-service-request';
+import { ServiceRequestAuditLog } from '../models/entities/service-request-audit-log';
 import { Complaint } from '../models/entities/complaint';
 import {
   Brand,
@@ -201,6 +202,7 @@ export const dbConfig = new DataSource({
     CustomerAmcContract,
     AmcServiceVisit,
     CustomerServiceRequest,
+    ServiceRequestAuditLog,
     Complaint,
     StaffSparePart,
     StaffSpareTransfer,
@@ -802,6 +804,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'calendar_events.sql',
     'staff_attendance_and_leaves.sql',
     'staff_targets.sql',
+    'service_request_work_queue.sql',
     'gst_filing_bundles.sql',
   ]) {
     try {
