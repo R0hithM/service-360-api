@@ -16,6 +16,7 @@ import { DuePayment } from '../../models/entities/due-payment';
 import { Expense } from '../../models/entities/expense';
 import { Complaint } from '../../models/entities/complaint';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
+import { ServiceRequestAuditLog } from '../../models/entities/service-request-audit-log';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { getSchedulePeriodDates } from '../../utils/date';
@@ -1181,6 +1182,15 @@ describe('Customer Service Request Test Suite', () => {
                 };
                 return builder;
               },
+            };
+          }
+          if (entityClass === ServiceRequestAuditLog) {
+            return {
+              create: (data: any) => ({
+                auditLogId: 'audit-' + Math.random().toString(36).slice(2, 8),
+                ...data,
+              }),
+              save: async (entity: ServiceRequestAuditLog) => entity,
             };
           }
           throw new Error('Unmocked entity in closure test: ' + entityClass?.name);
