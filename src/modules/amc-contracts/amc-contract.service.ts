@@ -58,6 +58,52 @@ function distributeVisitDates(startDateStr: string, endDateStr: string, totalVis
   return dates;
 }
 
+export function computeAmcMissedSummary(
+  visits: AmcServiceVisitDto[],
+  contractStatus: string,
+  totalVisits: number,
+  todayIso: string,
+): {
+  activeMissedVisits: AmcServiceVisitDto[];
+  activeMissedCount: number;
+  historicalMissedCount: number;
+  expiredUnusedVisits: number;
+} {
+  const completedVisits = visits.filter((v) => v.status === 'Completed');
+  const latestCompleted = completedVisits.reduce<AmcServiceVisitDto | null>((best, curr) => {
+    if (!best) return curr;
+    if (curr.sequenceNumber !== best.sequenceNumber) {
+      return curr.sequenceNumber > best.sequenceNumber ? curr : best;
+    }
+    const currDate = (curr.completedDate || curr.scheduledDate || '').slice(0, 10);
+    const bestDate = (best.completedDate || best.scheduledDate || '').slice(0, 10);
+    return currDate > bestDate ? curr : best;
+  }, null);
+
+  const overdueUncompleted = visits.filter(
+    (v) => v.status !== 'Completed' && v.status !== 'Cancelled' && v.scheduledDate < todayIso,
+  );
+
+  const activeMissedVisits = overdueUncompleted.filter((v) => {
+    if (!latestCompleted) return true;
+    if (v.sequenceNumber > latestCompleted.sequenceNumber) return true;
+    const latestDate = (latestCompleted.completedDate || latestCompleted.scheduledDate || '').slice(0, 10);
+    return v.sequenceNumber === latestCompleted.sequenceNumber && v.scheduledDate > latestDate;
+  });
+
+  const activeIds = new Set(activeMissedVisits.map((v) => v.amcServiceVisitId));
+  const historicalMissedCount = overdueUncompleted.filter((v) => !activeIds.has(v.amcServiceVisitId)).length;
+  const expiredUnusedVisits =
+    contractStatus === 'Expired' ? Math.max(0, totalVisits - completedVisits.length) : 0;
+
+  return {
+    activeMissedVisits,
+    activeMissedCount: activeMissedVisits.length,
+    historicalMissedCount,
+    expiredUnusedVisits,
+  };
+}
+
 @Service()
 export class AmcContractService {
   constructor(private readonly amcRepo: AmcContractRepository) {}
@@ -417,6 +463,9 @@ export class AmcContractService {
         updatedDate: Number(v.updatedDate),
       }));
 
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const missedSummary = computeAmcMissedSummary(visitsDto, effStatus, c.totalVisits, todayIso);
+
       return {
         amcContractId: c.amcContractId,
         organizationId: c.organizationId,
@@ -444,6 +493,10 @@ export class AmcContractService {
         balanceDue: Number(c.balanceDue),
         totalVisits: c.totalVisits,
         completedVisits: completedCount,
+        activeMissedCount: missedSummary.activeMissedCount,
+        activeMissedVisits: missedSummary.activeMissedVisits,
+        historicalMissedCount: missedSummary.historicalMissedCount,
+        expiredUnusedVisits: missedSummary.expiredUnusedVisits,
         visitsRatio: `${completedCount}/${c.totalVisits}`,
         daysRemaining: days,
         status: effStatus,
@@ -517,6 +570,9 @@ export class AmcContractService {
       updatedDate: Number(v.updatedDate),
     }));
 
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const missedSummary = computeAmcMissedSummary(visitsDto, effStatus, contract.totalVisits, todayIso);
+
     return {
       amcContractId: contract.amcContractId,
       organizationId: contract.organizationId,
@@ -544,6 +600,10 @@ export class AmcContractService {
       balanceDue: Number(contract.balanceDue),
       totalVisits: contract.totalVisits,
       completedVisits: completedCount,
+      activeMissedCount: missedSummary.activeMissedCount,
+      activeMissedVisits: missedSummary.activeMissedVisits,
+      historicalMissedCount: missedSummary.historicalMissedCount,
+      expiredUnusedVisits: missedSummary.expiredUnusedVisits,
       visitsRatio: `${completedCount}/${contract.totalVisits}`,
       daysRemaining: days,
       status: effStatus,

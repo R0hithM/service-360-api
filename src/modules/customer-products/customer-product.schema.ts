@@ -29,6 +29,7 @@ export interface CustomerProductDto {
   warrantyStartDate: string | null;
   warrantyEndDate: string | null;
   firstServiceDate: string | null;
+  serviceIntervalMonths: number | null;
   installationRequired: boolean;
   installationDate: string | null;
   installationTimeSlot: string | null;
@@ -70,6 +71,7 @@ export interface CreateCustomerProductInput {
   warrantyStartDate?: string | null;
   warrantyEndDate?: string | null;
   firstServiceDate?: string | null;
+  serviceIntervalMonths?: number | null;
   installationRequired?: boolean;
   installationDate?: string | null;
   installationTimeSlot?: string | null;
@@ -108,6 +110,7 @@ export interface UpdateCustomerProductInput {
   warrantyStartDate?: string | null;
   warrantyEndDate?: string | null;
   firstServiceDate?: string | null;
+  serviceIntervalMonths?: number | null;
   installationRequired?: boolean;
   installationDate?: string | null;
   installationTimeSlot?: string | null;
@@ -165,6 +168,7 @@ export const customerProductSchemas = {
     warrantyStartDate: z.string().nullable().optional(),
     warrantyEndDate: z.string().nullable().optional(),
     firstServiceDate: z.string().nullable().optional(),
+    serviceIntervalMonths: z.coerce.number().int().min(1).max(60).nullable().optional(),
     installationRequired: z.boolean().optional().default(false),
     installationDate: z.string().nullable().optional(),
     installationTimeSlot: z.string().nullable().optional(),
@@ -203,6 +207,7 @@ export const customerProductSchemas = {
     warrantyStartDate: z.string().nullable().optional(),
     warrantyEndDate: z.string().nullable().optional(),
     firstServiceDate: z.string().nullable().optional(),
+    serviceIntervalMonths: z.coerce.number().int().min(1).max(60).nullable().optional(),
     installationRequired: z.boolean().optional(),
     installationDate: z.string().nullable().optional(),
     installationTimeSlot: z.string().nullable().optional(),
@@ -235,5 +240,126 @@ export const customerProductSchemas = {
   customerParams: z.object({
     customerId: z.string().uuid(),
   }),
+
+  serviceSchedule: z.object({
+    tab: z.enum(['all', 'amc', 'warranty', 'paid', 'pending']).optional().default('all'),
+    search: z.string().trim().optional(),
+    zoneId: z.string().uuid().optional(),
+    area: z.string().trim().optional(),
+    productName: z.string().trim().optional(),
+    categoryId: z.string().uuid().optional(),
+    customerTypeId: z.string().uuid().optional(),
+    duePeriod: z
+      .enum(['all', 'overdue', 'today', 'this_week', 'this_month', 'last_month', 'custom'])
+      .optional()
+      .default('all'),
+    fromDate: z.string().trim().optional(),
+    toDate: z.string().trim().optional(),
+    page: z.coerce.number().int().min(1).default(PAGINATION.DEFAULT_PAGE),
+    limit: z.coerce.number().int().min(1).max(200).default(25),
+    exportAll: z.coerce.boolean().optional().default(false),
+  }),
 };
+
+export type ServiceScheduleTab = 'all' | 'amc' | 'warranty' | 'paid' | 'pending';
+export type ServiceScheduleDuePeriod =
+  | 'all'
+  | 'overdue'
+  | 'today'
+  | 'this_week'
+  | 'this_month'
+  | 'last_month'
+  | 'custom';
+
+export type CoverageTag = 'AMC' | 'Warranty' | 'Paid';
+export type PastServiceStatus = 'Given' | 'Missed' | 'Not Taken' | 'Initial Due';
+export type ServiceDueStatus = 'Overdue' | 'Due Today' | 'Due Soon' | 'Upcoming' | 'Not Scheduled';
+
+export interface ServiceScheduleQuery {
+  tab?: ServiceScheduleTab;
+  search?: string;
+  zoneId?: string;
+  area?: string;
+  productName?: string;
+  categoryId?: string;
+  customerTypeId?: string;
+  duePeriod?: ServiceScheduleDuePeriod;
+  fromDate?: string;
+  toDate?: string;
+  page?: number;
+  limit?: number;
+  exportAll?: boolean;
+}
+
+export interface ServiceScheduleItemDto {
+  customerProductId: string;
+  customerId: string;
+  customerCode: string;
+  customerName: string;
+  customerPhone: string;
+  customerAddress: string | null;
+  customerSegment: string;
+  zoneId: string | null;
+  zoneName: string;
+  area: string;
+  categoryId: string | null;
+  categoryName: string;
+  customerTypeId: string | null;
+  customerTypeName: string;
+  productId: string | null;
+  productType: CustomerProductType;
+  productName: string;
+  brand: string | null;
+  modelName: string | null;
+  serialNumber: string | null;
+  coverageTag: CoverageTag;
+  amcContractNumber: string | null;
+  amcPlanName: string | null;
+  amcEndDate: string | null;
+  warrantyEndDate: string | null;
+  intervalMonths: number | null;
+  serviceLimitLabel: string;
+  lastServiceDate: string | null;
+  lastServiceNumber: string | null;
+  pastServiceStatus: PastServiceStatus;
+  nextServiceDate: string | null;
+  openServiceNumber: string | null;
+  openServiceStatus: string | null;
+  dueStatus: ServiceDueStatus;
+  daysUntilDue: number | null;
+  missedCyclesCount: number;
+  missedCycleDates: string[];
+  expiredEntitlementNote: string | null;
+  isPendingMissed: boolean;
+}
+
+export interface ServiceScheduleFilterOption {
+  value: string;
+  label: string;
+  zoneId?: string | null;
+}
+
+export interface ServiceScheduleResponseDto {
+  items: ServiceScheduleItemDto[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+  tabCounts: {
+    all: number;
+    amc: number;
+    warranty: number;
+    paid: number;
+    pending: number;
+  };
+  filterOptions: {
+    zones: ServiceScheduleFilterOption[];
+    areas: ServiceScheduleFilterOption[];
+    products: ServiceScheduleFilterOption[];
+    categories: ServiceScheduleFilterOption[];
+    customerTypes: ServiceScheduleFilterOption[];
+  };
+}
 

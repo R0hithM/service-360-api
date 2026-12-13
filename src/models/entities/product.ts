@@ -86,6 +86,9 @@ export class Product extends TenantMaster {
   @Column({ type: 'int', name: 'warranty_months', nullable: true })
   warrantyMonths!: number | null;
 
+  @Column({ type: 'int', name: 'service_interval_months', nullable: true })
+  serviceIntervalMonths!: number | null;
+
   @Column({ type: 'uuid', name: 'warranty_type_id', nullable: true })
   warrantyTypeId!: string | null;
 

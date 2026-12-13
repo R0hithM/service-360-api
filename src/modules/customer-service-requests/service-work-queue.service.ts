@@ -1,0 +1,1287 @@
+import { In } from 'typeorm';
+import { dbConfig } from '../../config/db';
+import { ApiError } from '../../models/api-error';
+import {
+  CustomerServiceRequest,
+  type ApprovalStatus,
+  type PaymentStatus,
+} from '../../models/entities/customer-service-request';
+import { CustomerProduct } from '../../models/entities/customer-product';
+import { DuePayment } from '../../models/entities/due-payment';
+import { Invoice } from '../../models/entities/invoice';
+import { InvoicePayment } from '../../models/entities/invoice-payment';
+import { ServiceRequestAuditLog } from '../../models/entities/service-request-audit-log';
+import { StaffMember } from '../../models/entities/staff-member';
+import { unixSeconds } from '../../utils/unix-time';
+import type {
+  ApproveAndSettleInput,
+  BulkAssignInput,
+  BulkRescheduleInput,
+  DatePreset,
+  MarkPaymentReceivedInput,
+  RejectApprovalInput,
+  ReopenServiceRequestInput,
+  WorkQueueQuery,
+  WorkQueueTransitionInput,
+  WorkStatus,
+} from './service-work-queue.schema';
+
+export interface WorkQueueItemDto {
+  id: string;
+  srNumber: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string | null;
+  serviceCategory: string;
+  warrantyType: string;
+  equipment: string | null;
+  priority: string;
+  scheduledDate: string;
+  scheduledSlot: string;
+  technicianId: string | null;
+  technicianName: string | null;
+  status: string;
+  workStatus: WorkStatus;
+  paymentStatus: PaymentStatus;
+  approvalStatus: ApprovalStatus;
+  city: string | null;
+  pin: string | null;
+  serviceLocation: string;
+  totalCharges: number;
+  amountDue: number;
+  amountCollected: number;
+  directOfficeAmount: number;
+  cashHandedOver: number;
+  officeVerifiedCash: number;
+  cashShortfall: number;
+  paymentMode: string | null;
+  collectedAt: number | null;
+  settledAt: number | null;
+  receivedBy: string | null;
+  approvedAt: number | null;
+  approvedBy: string | null;
+  completedDate: string | null;
+  completionNotes: string | null;
+  cancellationReason: string | null;
+  cancelledBy: string | null;
+  overdue: boolean;
+  overdueHours: number;
+  overdueLabel: string | null;
+  dueToday: boolean;
+  upcoming: boolean;
+  settlementDelayDays: number;
+  isSettlementDelayed: boolean;
+  createdDate: number;
+}
+
+export interface WorkQueueSummaryDto {
+  cards: {
+    active: number;
+    pending: number;
+    overdue: number;
+    moneyWithTechnicians: number;
+  };
+  tabs: {
+    all: number;
+    assigned: number;
+    pendingList: number;
+    pendingPayment: number;
+    workComplete: number;
+    cancelled: number;
+  };
+}
+
+export interface WorkQueueListResponseDto {
+  items: WorkQueueItemDto[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
+interface RawCsrRow {
+  id: string;
+  srNumber: string;
+  customerId: string;
+  customerName: string;
+  customerPhone: string | null;
+  serviceCategory: string;
+  warrantyType: string;
+  equipment: string | null;
+  priority: string;
+  scheduledDate: string;
+  scheduledSlot: string;
+  technicianId: string | null;
+  technicianName: string | null;
+  status: string;
+  paymentStatus: string | null;
+  approvalStatus: string | null;
+  city: string | null;
+  pin: string | null;
+  serviceLocation: string;
+  totalCharges: number;
+  amountDue: number;
+  amountCollected: number;
+  directOfficeAmount: number;
+  cashHandedOver: number;
+  officeVerifiedCash: number;
+  cashShortfall: number;
+  paymentMode: string | null;
+  collectedAt: number | null;
+  settledAt: number | null;
+  receivedBy: string | null;
+  approvedAt: number | null;
+  approvedBy: string | null;
+  completedDate: string | null;
+  completionNotes: string | null;
+  closureTimestamp: number | null;
+  cancellationReason: string | null;
+  cancelledBy: string | null;
+  createdDate: number;
+}
+
+function toIstIsoDate(unixSec: number): string {
+  const ist = new Date((unixSec + 19800) * 1000);
+  return ist.toISOString().slice(0, 10);
+}
+
+function addDaysIso(isoDate: string, days: number): string {
+  const d = new Date(`${isoDate}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+export function mapDbStatusToWorkStatus(dbStatus: string): WorkStatus {
+  switch (dbStatus) {
+    case 'Scheduled':
+      return 'unassigned';
+    case 'Assigned':
+      return 'assigned';
+    case 'In Progress':
+      return 'in_progress';
+    case 'Completed':
+      return 'work_completed';
+    case 'Cancelled':
+      return 'cancelled';
+    default:
+      return 'unassigned';
+  }
+}
+
+export function deriveEffectivePaymentStatus(
+  workStatus: WorkStatus,
+  storedPaymentStatus: string | null,
+  amountDue: number,
+  amountCollected: number,
+  cashHandedOver: number,
+  officeVerifiedCash: number,
+  approvalStatus: string | null = 'approved',
+  directOfficeAmount: number = 0,
+): PaymentStatus {
+  if (workStatus !== 'work_completed') return 'not_applicable';
+  if (
+    storedPaymentStatus === 'awaiting_approval' ||
+    storedPaymentStatus === 'customer_unpaid' ||
+    storedPaymentStatus === 'with_technician' ||
+    storedPaymentStatus === 'direct_office' ||
+    storedPaymentStatus === 'settled'
+  ) {
+    return storedPaymentStatus;
+  }
+  if (amountDue > 0) return 'customer_unpaid';
+  const techCollected = Math.max(0, amountCollected - directOfficeAmount);
+  if (techCollected > 0 && Math.max(officeVerifiedCash, cashHandedOver) < techCollected) {
+    return 'with_technician';
+  }
+  if (directOfficeAmount > 0 && approvalStatus === 'pending') return 'direct_office';
+  if (approvalStatus === 'pending') return 'awaiting_approval';
+  return amountCollected > 0 ? 'settled' : 'not_applicable';
+}
+
+export function isPendingApprovalItem(item: Pick<WorkQueueItemDto, 'workStatus' | 'approvalStatus' | 'paymentStatus'>): boolean {
+  if (item.workStatus !== 'work_completed') return false;
+  return (
+    item.approvalStatus === 'pending' ||
+    item.paymentStatus === 'awaiting_approval' ||
+    item.paymentStatus === 'with_technician' ||
+    item.paymentStatus === 'customer_unpaid' ||
+    item.paymentStatus === 'direct_office'
+  );
+}
+
+/**
+ * Parses slot end clock time (e.g. "Morning (09:00 - 12:00)", "14:00 - 16:00",
+ * "02:30 PM - 04:30 PM") and returns IST epoch seconds for slot end on `scheduledDate`.
+ */
+export function parseSlotEndIstSec(scheduledDate: string, slot: string): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(scheduledDate)) return Number.MAX_SAFE_INTEGER;
+  const s = (slot || '').trim();
+  // Match 12h or 24h range end: "... - HH:MM (AM|PM)?"
+  const rangeMatch = s.match(/-\s*(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+  let hour = 23;
+  let minute = 59;
+
+  if (rangeMatch) {
+    hour = Number(rangeMatch[1]);
+    minute = Number(rangeMatch[2]);
+    const meridiem = rangeMatch[3]?.toUpperCase();
+    if (meridiem === 'PM' && hour < 12) hour += 12;
+    if (meridiem === 'AM' && hour === 12) hour = 0;
+  } else {
+    const lower = s.toLowerCase();
+    if (lower.includes('morning')) {
+      hour = 12;
+      minute = 0;
+    } else if (lower.includes('afternoon')) {
+      hour = 16;
+      minute = 0;
+    } else if (lower.includes('evening')) {
+      hour = 19;
+      minute = 0;
+    }
+  }
+
+  const hh = String(Math.min(23, Math.max(0, hour))).padStart(2, '0');
+  const mm = String(Math.min(59, Math.max(0, minute))).padStart(2, '0');
+  return Math.floor(new Date(`${scheduledDate}T${hh}:${mm}:00+05:30`).getTime() / 1000);
+}
+
+export function formatOverdueLabel(overdueHours: number): string {
+  if (overdueHours < 24) {
+    const hrs = Math.max(1, Math.round(overdueHours));
+    return `${hrs} ${hrs === 1 ? 'hour' : 'hours'} overdue`;
+  }
+  const days = Math.max(1, Math.floor(overdueHours / 24));
+  return `${days} ${days === 1 ? 'day' : 'days'} overdue`;
+}
+
+export function enrichWorkQueueRow(
+  row: RawCsrRow,
+  nowSec: number,
+  todayIso: string,
+  settlementDelayLimitDays: number,
+): WorkQueueItemDto {
+  const workStatus = mapDbStatusToWorkStatus(row.status);
+  const effectiveWorkStatus: WorkStatus =
+    workStatus === 'unassigned' && row.technicianId ? 'assigned' : workStatus;
+
+  const approvalStatus: ApprovalStatus =
+    row.approvalStatus === 'pending' || row.approvalStatus === 'rejected'
+      ? row.approvalStatus
+      : 'approved';
+
+  const paymentStatus = deriveEffectivePaymentStatus(
+    effectiveWorkStatus,
+    row.paymentStatus,
+    Number(row.amountDue || 0),
+    Number(row.amountCollected || 0),
+    Number(row.cashHandedOver || 0),
+    Number(row.officeVerifiedCash || 0),
+    approvalStatus,
+    Number(row.directOfficeAmount || 0),
+  );
+
+  const isPendingWork =
+    effectiveWorkStatus === 'unassigned' ||
+    effectiveWorkStatus === 'assigned' ||
+    effectiveWorkStatus === 'in_progress';
+
+  const slotEndSec = parseSlotEndIstSec(row.scheduledDate, row.scheduledSlot);
+  const overdue =
+    (effectiveWorkStatus === 'unassigned' || effectiveWorkStatus === 'assigned') &&
+    slotEndSec < nowSec;
+  const overdueHours = overdue ? Math.max(1, Math.round((nowSec - slotEndSec) / 3600)) : 0;
+  const overdueLabel = overdue ? formatOverdueLabel(overdueHours) : null;
+
+  const dueToday = isPendingWork && row.scheduledDate === todayIso && !overdue;
+  const upcoming = isPendingWork && row.scheduledDate > todayIso;
+
+  let settlementDelayDays = 0;
+  if (
+    effectiveWorkStatus === 'work_completed' &&
+    (approvalStatus === 'pending' ||
+      paymentStatus === 'awaiting_approval' ||
+      paymentStatus === 'customer_unpaid' ||
+      paymentStatus === 'with_technician' ||
+      paymentStatus === 'direct_office')
+  ) {
+    const completedEpoch =
+      row.closureTimestamp ??
+      (row.completedDate && /^\d{4}-\d{2}-\d{2}$/.test(row.completedDate)
+        ? Math.floor(new Date(`${row.completedDate}T18:00:00+05:30`).getTime() / 1000)
+        : row.createdDate);
+    settlementDelayDays = Math.max(0, Math.floor((nowSec - completedEpoch) / 86400));
+  }
+
+  return {
+    id: row.id,
+    srNumber: row.srNumber,
+    customerId: row.customerId,
+    customerName: row.customerName,
+    customerPhone: row.customerPhone,
+    serviceCategory: row.serviceCategory,
+    warrantyType: row.warrantyType,
+    equipment: row.equipment,
+    priority: row.priority,
+    scheduledDate: row.scheduledDate,
+    scheduledSlot: row.scheduledSlot,
+    technicianId: row.technicianId,
+    technicianName: row.technicianName,
+    status: row.status,
+    workStatus: effectiveWorkStatus,
+    paymentStatus,
+    approvalStatus,
+    city: row.city,
+    pin: row.pin,
+    serviceLocation: row.serviceLocation,
+    totalCharges: Number(row.totalCharges || 0),
+    amountDue: Number(row.amountDue || 0),
+    amountCollected: Number(row.amountCollected || 0),
+    directOfficeAmount: Number(row.directOfficeAmount || 0),
+    cashHandedOver: Number(row.cashHandedOver || 0),
+    officeVerifiedCash: Number(row.officeVerifiedCash || 0),
+    cashShortfall: Number(row.cashShortfall || 0),
+    paymentMode: row.paymentMode,
+    collectedAt: row.collectedAt ? Number(row.collectedAt) : null,
+    settledAt: row.settledAt ? Number(row.settledAt) : null,
+    receivedBy: row.receivedBy,
+    approvedAt: row.approvedAt ? Number(row.approvedAt) : null,
+    approvedBy: row.approvedBy,
+    completedDate: row.completedDate,
+    completionNotes: row.completionNotes,
+    cancellationReason: row.cancellationReason,
+    cancelledBy: row.cancelledBy,
+    overdue,
+    overdueHours,
+    overdueLabel,
+    dueToday,
+    upcoming,
+    settlementDelayDays,
+    isSettlementDelayed: settlementDelayDays > settlementDelayLimitDays,
+    createdDate: Number(row.createdDate),
+  };
+}
+
+function resolveDatePresetBounds(
+  preset: DatePreset,
+  todayIso: string,
+  customFrom?: string,
+  customTo?: string,
+): { fromIso: string | null; toIso: string | null } {
+  switch (preset) {
+    case 'today':
+      return { fromIso: todayIso, toIso: todayIso };
+    case 'tomorrow': {
+      const tom = addDaysIso(todayIso, 1);
+      return { fromIso: tom, toIso: tom };
+    }
+    case 'this_week': {
+      const d = new Date(`${todayIso}T00:00:00Z`);
+      const day = d.getUTCDay();
+      const diff = day === 0 ? -6 : 1 - day;
+      d.setUTCDate(d.getUTCDate() + diff);
+      const start = d.toISOString().slice(0, 10);
+      return { fromIso: start, toIso: addDaysIso(start, 6) };
+    }
+    case 'last_7_days':
+      return { fromIso: addDaysIso(todayIso, -6), toIso: todayIso };
+    case 'last_30_days':
+      return { fromIso: addDaysIso(todayIso, -29), toIso: todayIso };
+    case 'custom':
+      return { fromIso: customFrom ?? null, toIso: customTo ?? null };
+    case 'all':
+    default:
+      return { fromIso: null, toIso: null };
+  }
+}
+
+export class ServiceWorkQueueService {
+  static async resolveActor(
+    organizationId: string,
+    userId?: string,
+    fallbackEmail?: string,
+  ): Promise<{ actorName: string; isAccountsOrAdmin: boolean }> {
+    if (!userId) {
+      return { actorName: fallbackEmail ?? 'System', isAccountsOrAdmin: true };
+    }
+    const rows = (await dbConfig.query(
+      `SELECT u.full_name AS "fullName", r.name AS "roleName"
+       FROM users u
+       LEFT JOIN roles r ON r.role_id = u.role_id
+       WHERE u.organization_id = $1 AND u.user_id = $2
+       LIMIT 1`,
+      [organizationId, userId],
+    )) as Array<{ fullName: string; roleName: string | null }>;
+
+    const row = rows[0];
+    const actorName = row?.fullName || fallbackEmail || 'User';
+    const roleLower = (row?.roleName ?? '').toLowerCase();
+    const isAccountsOrAdmin =
+      !roleLower ||
+      roleLower.includes('admin') ||
+      roleLower.includes('owner') ||
+      roleLower.includes('account') ||
+      roleLower.includes('finance') ||
+      roleLower.includes('manager');
+
+    return { actorName, isAccountsOrAdmin };
+  }
+
+  private static async loadAllOrganizationRequests(organizationId: string): Promise<RawCsrRow[]> {
+    return (await dbConfig.query(
+      `SELECT
+         csr.service_request_id AS id,
+         csr.request_number AS "srNumber",
+         csr.customer_id AS "customerId",
+         COALESCE(c.name, 'Customer') AS "customerName",
+         c.phone AS "customerPhone",
+         COALESCE(NULLIF(TRIM(csr.service_category), ''), 'Service') AS "serviceCategory",
+         COALESCE(NULLIF(TRIM(csr.service_type), ''), 'Paid Service') AS "warrantyType",
+         cp.product_name AS equipment,
+         COALESCE(NULLIF(TRIM(csr.priority), ''), 'Medium') AS priority,
+         csr.scheduled_date AS "scheduledDate",
+         COALESCE(NULLIF(TRIM(csr.time_slot), ''), '09:00 - 18:00') AS "scheduledSlot",
+         csr.technician_id AS "technicianId",
+         csr.technician_name AS "technicianName",
+         csr.status,
+         csr.payment_status AS "paymentStatus",
+         COALESCE(csr.approval_status, 'approved') AS "approvalStatus",
+         c.city,
+         c.pincode AS pin,
+         csr.service_location AS "serviceLocation",
+         COALESCE(csr.total_charges, 0)::numeric AS "totalCharges",
+         COALESCE(csr.customer_balance_due, 0)::numeric AS "amountDue",
+         COALESCE(csr.customer_paid_amount, 0)::numeric AS "amountCollected",
+         COALESCE(csr.direct_office_amount, 0)::numeric AS "directOfficeAmount",
+         COALESCE(csr.cash_handed_over, 0)::numeric AS "cashHandedOver",
+         COALESCE(csr.office_verified_cash, 0)::numeric AS "officeVerifiedCash",
+         COALESCE(csr.cash_shortfall, 0)::numeric AS "cashShortfall",
+         csr.payment_mode AS "paymentMode",
+         csr.collected_at AS "collectedAt",
+         csr.settled_at AS "settledAt",
+         csr.received_by AS "receivedBy",
+         csr.approved_at AS "approvedAt",
+         csr.approved_by AS "approvedBy",
+         csr.completed_date AS "completedDate",
+         csr.completion_notes AS "completionNotes",
+         csr.closure_timestamp AS "closureTimestamp",
+         csr.cancellation_reason AS "cancellationReason",
+         csr.cancelled_by AS "cancelledBy",
+         csr.created_date AS "createdDate"
+       FROM customer_service_requests csr
+       LEFT JOIN customers c ON c.customer_id = csr.customer_id
+       LEFT JOIN customer_products cp ON cp.customer_product_id = csr.customer_product_id
+       WHERE csr.organization_id = $1 AND csr.is_deleted = FALSE`,
+      [organizationId],
+    )) as RawCsrRow[];
+  }
+
+  static async getSummary(
+    organizationId: string,
+    settlementDelayLimitDays: number = 2,
+  ): Promise<WorkQueueSummaryDto> {
+    const nowSec = unixSeconds();
+    const todayIso = toIstIsoDate(nowSec);
+    const rawRows = await this.loadAllOrganizationRequests(organizationId);
+    const enriched = rawRows.map((r) =>
+      enrichWorkQueueRow(r, nowSec, todayIso, settlementDelayLimitDays),
+    );
+
+    let assigned = 0;
+    let pendingList = 0;
+    let pendingPayment = 0;
+    let workComplete = 0;
+    let cancelled = 0;
+    let overdue = 0;
+    let moneyWithTechnicians = 0;
+
+    for (const item of enriched) {
+      if (item.overdue) overdue += 1;
+      if (item.workStatus === 'unassigned' || (item.overdue && (item.workStatus === 'assigned' || item.workStatus === 'in_progress'))) {
+        pendingList += 1;
+      } else if (item.workStatus === 'assigned' || item.workStatus === 'in_progress') {
+        assigned += 1;
+      } else if (item.workStatus === 'work_completed') {
+        if (isPendingApprovalItem(item)) {
+          pendingPayment += 1;
+          if (item.paymentStatus === 'with_technician') {
+            const techHeld = Math.max(
+              0,
+              item.amountCollected -
+                item.directOfficeAmount -
+                Math.max(item.officeVerifiedCash, item.cashHandedOver),
+            );
+            moneyWithTechnicians += techHeld;
+          }
+        } else {
+          workComplete += 1;
+        }
+      } else if (item.workStatus === 'cancelled') {
+        cancelled += 1;
+      }
+    }
+
+    return {
+      cards: {
+        active: assigned,
+        pending: pendingList,
+        overdue,
+        moneyWithTechnicians: Math.round(moneyWithTechnicians),
+      },
+      tabs: {
+        all: enriched.length,
+        assigned,
+        pendingList,
+        pendingPayment,
+        workComplete,
+        cancelled,
+      },
+    };
+  }
+
+  static async list(
+    organizationId: string,
+    query: WorkQueueQuery,
+  ): Promise<WorkQueueListResponseDto> {
+    const nowSec = unixSeconds();
+    const todayIso = toIstIsoDate(nowSec);
+    const rawRows = await this.loadAllOrganizationRequests(organizationId);
+    let items = rawRows.map((r) =>
+      enrichWorkQueueRow(r, nowSec, todayIso, query.settlementDelayLimitDays),
+    );
+
+    // 1. Tab filter
+    items = items.filter((item) => {
+      switch (query.tab) {
+        case 'assigned':
+          return (
+            (item.workStatus === 'assigned' || item.workStatus === 'in_progress') &&
+            !item.overdue
+          );
+        case 'pending_list':
+          return (
+            item.workStatus === 'unassigned' ||
+            (item.overdue && (item.workStatus === 'assigned' || item.workStatus === 'in_progress'))
+          );
+        case 'pending_payment':
+          return isPendingApprovalItem(item);
+        case 'work_complete':
+          return item.workStatus === 'work_completed' && !isPendingApprovalItem(item);
+        case 'cancelled':
+          return item.workStatus === 'cancelled';
+        case 'all':
+        default:
+          return true;
+      }
+    });
+
+    // 2. Common filters (7)
+    if (query.search) {
+      const q = query.search.toLowerCase();
+      items = items.filter((item) =>
+        [
+          item.srNumber,
+          item.customerName,
+          item.customerPhone ?? '',
+          item.technicianName ?? '',
+          item.equipment ?? '',
+          item.serviceCategory,
+        ].some((val) => val.toLowerCase().includes(q)),
+      );
+    }
+    if (query.priority?.length) {
+      const set = new Set(query.priority.map((p) => p.toLowerCase()));
+      items = items.filter((i) => set.has(i.priority.toLowerCase()));
+    }
+    if (query.technicianId?.length) {
+      const includeUnassigned = query.technicianId.includes('unassigned');
+      const idSet = new Set(query.technicianId.filter((id) => id !== 'unassigned'));
+      items = items.filter(
+        (i) =>
+          (includeUnassigned && !i.technicianId) ||
+          (i.technicianId ? idSet.has(i.technicianId) : false),
+      );
+    }
+    if (query.serviceType?.length) {
+      const set = new Set(query.serviceType.map((s) => s.toLowerCase()));
+      items = items.filter((i) => set.has(i.serviceCategory.toLowerCase()));
+    }
+    if (query.warrantyType?.length) {
+      const set = new Set(query.warrantyType.map((w) => w.toLowerCase()));
+      items = items.filter((i) => set.has(i.warrantyType.toLowerCase()));
+    }
+    const { fromIso, toIso } = resolveDatePresetBounds(
+      query.datePreset,
+      todayIso,
+      query.fromDate,
+      query.toDate,
+    );
+    if (fromIso) items = items.filter((i) => i.scheduledDate >= fromIso);
+    if (toIso) items = items.filter((i) => i.scheduledDate <= toIso);
+    if (query.area) {
+      const a = query.area.toLowerCase();
+      items = items.filter(
+        (i) =>
+          (i.city ?? '').toLowerCase().includes(a) ||
+          (i.pin ?? '').toLowerCase().includes(a) ||
+          i.serviceLocation.toLowerCase().includes(a),
+      );
+    }
+
+    // 3. Tab-specific extra filters
+    if (query.dueWindow && query.dueWindow !== 'all') {
+      items = items.filter((i) => {
+        if (query.dueWindow === 'due_today') return i.dueToday;
+        if (query.dueWindow === 'upcoming') return i.upcoming;
+        if (query.dueWindow === 'overdue') return i.overdue;
+        return true;
+      });
+    }
+    if (query.overdueAgeBucket && query.overdueAgeBucket !== 'all') {
+      items = items.filter((i) => {
+        const days = i.overdueHours / 24;
+        if (query.overdueAgeBucket === '1_2_days') return days <= 2;
+        if (query.overdueAgeBucket === '3_7_days') return days > 2 && days <= 7;
+        if (query.overdueAgeBucket === '7_plus_days') return days > 7;
+        return true;
+      });
+    }
+    if (query.paymentSubStatus && query.paymentSubStatus !== 'all') {
+      items = items.filter((i) => i.paymentStatus === query.paymentSubStatus);
+    }
+    if (query.paymentMode && query.paymentMode !== 'all') {
+      const pm = query.paymentMode.toLowerCase();
+      items = items.filter((i) => (i.paymentMode ?? '').toLowerCase() === pm);
+    }
+    if (query.settlementDelayOverLimit) {
+      items = items.filter((i) => i.isSettlementDelayed);
+    }
+    if (query.settledFrom || query.settledTo) {
+      items = items.filter((i) => {
+        if (!i.settledAt) return false;
+        const settledIso = toIstIsoDate(i.settledAt);
+        if (query.settledFrom && settledIso < query.settledFrom) return false;
+        if (query.settledTo && settledIso > query.settledTo) return false;
+        return true;
+      });
+    }
+    if (query.receivedBy) {
+      const rb = query.receivedBy.toLowerCase();
+      items = items.filter((i) => (i.receivedBy ?? '').toLowerCase().includes(rb));
+    }
+    if (query.cancelReason) {
+      const cr = query.cancelReason.toLowerCase();
+      items = items.filter((i) => (i.cancellationReason ?? '').toLowerCase().includes(cr));
+    }
+    if (query.cancelledBy) {
+      const cb = query.cancelledBy.toLowerCase();
+      items = items.filter((i) => (i.cancelledBy ?? '').toLowerCase().includes(cb));
+    }
+
+    // 4. Sorting
+    const prioWeight: Record<string, number> = { Critical: 4, High: 3, Medium: 2, Low: 1 };
+    const sortBy = query.sortBy ?? 'default';
+    const dir = query.sortOrder === 'desc' ? -1 : 1;
+
+    items.sort((a, b) => {
+      if (sortBy === 'default') {
+        if (query.tab === 'pending_list') return b.overdueHours - a.overdueHours || a.scheduledDate.localeCompare(b.scheduledDate);
+        if (query.tab === 'assigned') {
+          return a.scheduledDate.localeCompare(b.scheduledDate);
+        }
+        if (query.tab === 'pending_payment') {
+          return (
+            (a.completedDate ?? '').localeCompare(b.completedDate ?? '') ||
+            b.settlementDelayDays - a.settlementDelayDays
+          );
+        }
+        return b.createdDate - a.createdDate;
+      }
+      if (sortBy === 'scheduledDate') return a.scheduledDate.localeCompare(b.scheduledDate) * dir;
+      if (sortBy === 'srNumber') return a.srNumber.localeCompare(b.srNumber) * dir;
+      if (sortBy === 'priority') {
+        return ((prioWeight[a.priority] ?? 0) - (prioWeight[b.priority] ?? 0)) * dir;
+      }
+      if (sortBy === 'overdue') return (a.overdueHours - b.overdueHours) * dir;
+      if (sortBy === 'settlementDelay') {
+        return (a.settlementDelayDays - b.settlementDelayDays) * dir;
+      }
+      if (sortBy === 'amountDue') return (a.amountDue - b.amountDue) * dir;
+      return (a.createdDate - b.createdDate) * dir;
+    });
+
+    const total = items.length;
+    const totalPages = total === 0 ? 0 : Math.ceil(total / query.limit);
+    const offset = (query.page - 1) * query.limit;
+
+    return {
+      items: items.slice(offset, offset + query.limit),
+      total,
+      page: query.page,
+      limit: query.limit,
+      totalPages,
+    };
+  }
+
+  static async bulkAssign(
+    organizationId: string,
+    input: BulkAssignInput,
+    actorUserId?: string,
+    actorName?: string,
+  ): Promise<{ updatedCount: number }> {
+    const now = unixSeconds();
+    const staff = await dbConfig.getRepository(StaffMember).findOne({
+      where: {
+        organizationId,
+        staffMemberId: input.technicianId,
+        isActive: true,
+        isDeleted: false,
+      },
+    });
+    if (!staff) {
+      throw new ApiError('WorkQueue.bulkAssign', 'Selected technician not found or inactive');
+    }
+
+    let updatedCount = 0;
+    await dbConfig.transaction(async (manager) => {
+      const repo = manager.getRepository(CustomerServiceRequest);
+      const auditRepo = manager.getRepository(ServiceRequestAuditLog);
+      const rows = await repo.find({
+        where: {
+          organizationId,
+          serviceRequestId: In(input.serviceRequestIds),
+          isDeleted: false,
+        },
+      });
+
+      for (const row of rows) {
+        if (row.status === 'Completed' || row.status === 'Cancelled') continue;
+        const prev = row.technicianName ? `${row.status} (${row.technicianName})` : row.status;
+        row.technicianId = staff.staffMemberId;
+        row.technicianName = staff.name;
+        if (row.status === 'Scheduled') {
+          row.status = 'Assigned';
+        }
+        row.updatedBy = actorUserId ?? null;
+        row.updatedDate = now;
+        await repo.save(row);
+
+        await auditRepo.save(
+          auditRepo.create({
+            organizationId,
+            serviceRequestId: row.serviceRequestId,
+            action: prev.includes('(') ? 'REASSIGN_TECHNICIAN' : 'ASSIGN_TECHNICIAN',
+            fromStatus: prev,
+            toStatus: `${row.status} (${staff.name})`,
+            notes: input.notes ?? null,
+            actorUserId: actorUserId ?? null,
+            actorName: actorName ?? null,
+            createdDate: now,
+          }),
+        );
+        updatedCount += 1;
+      }
+    });
+
+    return { updatedCount };
+  }
+
+  static async bulkReschedule(
+    organizationId: string,
+    input: BulkRescheduleInput,
+    actorUserId?: string,
+    actorName?: string,
+  ): Promise<{ updatedCount: number }> {
+    const now = unixSeconds();
+    let updatedCount = 0;
+
+    await dbConfig.transaction(async (manager) => {
+      const repo = manager.getRepository(CustomerServiceRequest);
+      const auditRepo = manager.getRepository(ServiceRequestAuditLog);
+      const rows = await repo.find({
+        where: {
+          organizationId,
+          serviceRequestId: In(input.serviceRequestIds),
+          isDeleted: false,
+        },
+      });
+
+      for (const row of rows) {
+        if (row.status === 'Completed' || row.status === 'Cancelled') continue;
+        const prevSlot = `${row.scheduledDate} ${row.timeSlot}`;
+        row.scheduledDate = input.scheduledDate;
+        row.timeSlot = input.timeSlot;
+        row.updatedBy = actorUserId ?? null;
+        row.updatedDate = now;
+        await repo.save(row);
+
+        await auditRepo.save(
+          auditRepo.create({
+            organizationId,
+            serviceRequestId: row.serviceRequestId,
+            action: 'RESCHEDULE',
+            fromStatus: prevSlot,
+            toStatus: `${input.scheduledDate} ${input.timeSlot}`,
+            notes: input.notes ?? null,
+            actorUserId: actorUserId ?? null,
+            actorName: actorName ?? null,
+            createdDate: now,
+          }),
+        );
+        updatedCount += 1;
+      }
+    });
+
+    return { updatedCount };
+  }
+
+  static async markPaymentReceived(
+    organizationId: string,
+    input: MarkPaymentReceivedInput,
+    actorUserId?: string,
+    actorName?: string,
+  ): Promise<{ settledCount: number }> {
+    const now = unixSeconds();
+    let settledCount = 0;
+
+    await dbConfig.transaction(async (manager) => {
+      const repo = manager.getRepository(CustomerServiceRequest);
+      const auditRepo = manager.getRepository(ServiceRequestAuditLog);
+      const rows = await repo.find({
+        where: {
+          organizationId,
+          serviceRequestId: In(input.serviceRequestIds),
+          isDeleted: false,
+        },
+      });
+
+      for (const row of rows) {
+        if (row.status !== 'Completed') continue;
+        const prevPaymentStatus = row.paymentStatus ?? 'with_technician';
+        const total = Number(row.totalCharges ?? row.customerPaidAmount ?? 0);
+        row.customerPaidAmount = total;
+        row.customerBalanceDue = 0;
+        row.cashHandedOver = total;
+        row.officeVerifiedCash = total;
+        row.cashShortfall = 0;
+        row.paymentStatus = 'settled';
+        row.approvalStatus = 'approved';
+        row.settledAt = now;
+        row.approvedAt = now;
+        row.approvedBy = actorName ?? 'Accounts';
+        row.approvedById = actorUserId ?? null;
+        row.receivedBy = actorName ?? 'Accounts';
+        row.receivedById = actorUserId ?? null;
+        row.updatedBy = actorUserId ?? null;
+        row.updatedDate = now;
+        await repo.save(row);
+
+        await auditRepo.save(
+          auditRepo.create({
+            organizationId,
+            serviceRequestId: row.serviceRequestId,
+            action: 'PAYMENT_SETTLED',
+            fromStatus: prevPaymentStatus,
+            toStatus: 'settled',
+            notes: input.notes ?? `Payment ₹${total} marked received by ${row.receivedBy}`,
+            actorUserId: actorUserId ?? null,
+            actorName: actorName ?? null,
+            createdDate: now,
+          }),
+        );
+        settledCount += 1;
+      }
+    });
+
+    return { settledCount };
+  }
+
+  static async approveAndSettle(
+    organizationId: string,
+    input: ApproveAndSettleInput,
+    actorUserId?: string,
+    actorName?: string,
+  ): Promise<{ id: string; approvalStatus: ApprovalStatus; paymentStatus: PaymentStatus }> {
+    const scope = 'WorkQueue.approveAndSettle';
+    const now = unixSeconds();
+
+    return dbConfig.transaction(async (manager) => {
+      const repo = manager.getRepository(CustomerServiceRequest);
+      const auditRepo = manager.getRepository(ServiceRequestAuditLog);
+      const row = await repo.findOne({
+        where: {
+          organizationId,
+          serviceRequestId: input.serviceRequestId,
+          isDeleted: false,
+        },
+      });
+      if (!row) {
+        throw new ApiError(scope, 'Service request not found');
+      }
+      if (row.status !== 'Completed') {
+        throw new ApiError(scope, 'Only completed service requests can be verified & approved');
+      }
+
+      const prevState = `${row.approvalStatus ?? 'pending'}:${row.paymentStatus ?? 'awaiting_approval'}`;
+      const totalBill = Number(row.totalCharges ?? 0);
+      const prevDirect = Number(row.directOfficeAmount ?? 0);
+      const prevPaidTotal = Number(row.customerPaidAmount ?? 0);
+      const prevTechCollected = Math.max(0, prevPaidTotal - prevDirect);
+
+      let nextApproval: ApprovalStatus = 'approved';
+      let nextPayment: PaymentStatus = 'settled';
+      let auditNote = input.notes ?? '';
+
+      if (input.collectionChannel === 'amc_warranty_zero') {
+        if (totalBill > 0 && Number(row.customerBalanceDue ?? 0) > 0) {
+          throw new ApiError(scope, 'Cannot approve as ₹0 AMC/Warranty when bill has an outstanding balance');
+        }
+        row.paymentStatus = 'not_applicable';
+        row.approvalStatus = 'approved';
+        row.approvedAt = now;
+        row.approvedBy = actorName ?? 'Office Staff';
+        row.approvedById = actorUserId ?? null;
+        nextPayment = 'not_applicable';
+        auditNote = input.notes || 'AMC / Warranty work verified & approved by office';
+      } else {
+        const officeVerifiedCash = Math.max(0, Number(input.officeVerifiedCash ?? 0));
+        const directOfficeAdd = Math.max(0, Number(input.directOfficeAmount ?? 0));
+        const customerDueCollected = Math.max(0, Number(input.customerDueCollected ?? 0));
+
+        if (officeVerifiedCash > prevTechCollected && prevTechCollected > 0) {
+          throw new ApiError(
+            scope,
+            `Office verified handover (₹${officeVerifiedCash}) cannot exceed technician collected amount (₹${prevTechCollected})`,
+          );
+        }
+
+        const techShortfall = Math.max(0, prevTechCollected - officeVerifiedCash);
+        if (techShortfall > 0 && !input.shortfallReason?.trim()) {
+          throw new ApiError(
+            scope,
+            `Shortfall reason is required when technician hands over ₹${officeVerifiedCash} against ₹${prevTechCollected} collected`,
+          );
+        }
+
+        const newDirectTotal =
+          input.collectionChannel === 'direct_office' && prevTechCollected === 0
+            ? directOfficeAdd
+            : prevDirect + directOfficeAdd;
+
+        const newPaidTotal = Math.min(
+          totalBill > 0 ? totalBill : prevTechCollected + newDirectTotal + customerDueCollected,
+          prevTechCollected + newDirectTotal + customerDueCollected,
+        );
+        const newBalanceDue = Math.max(0, totalBill - newPaidTotal);
+
+        row.directOfficeAmount = newDirectTotal;
+        row.customerPaidAmount = newPaidTotal;
+        row.customerBalanceDue = newBalanceDue;
+        row.cashHandedOver = officeVerifiedCash;
+        row.officeVerifiedCash = officeVerifiedCash;
+        row.cashShortfall = techShortfall;
+        row.shortfallReason = techShortfall > 0 ? (input.shortfallReason ?? 'Technician Retention') : null;
+        row.shortfallSettlementNotes = techShortfall > 0 ? (input.notes ?? null) : null;
+
+        if (directOfficeAdd > 0 || input.collectionChannel === 'direct_office') {
+          if (input.directOfficeMode) row.paymentMode = input.directOfficeMode;
+          if (input.directOfficeRef) row.paymentReference = input.directOfficeRef;
+        }
+
+        if (newBalanceDue > 0) {
+          // Option A: stay in Pending Approval while customer due > 0
+          nextApproval = 'pending';
+          nextPayment = 'customer_unpaid';
+          row.approvalStatus = 'pending';
+          row.paymentStatus = 'customer_unpaid';
+        } else {
+          nextApproval = 'approved';
+          nextPayment = 'settled';
+          row.approvalStatus = 'approved';
+          row.paymentStatus = 'settled';
+          row.settledAt = now;
+          row.approvedAt = now;
+          row.approvedBy = actorName ?? 'Office Staff';
+          row.approvedById = actorUserId ?? null;
+          row.receivedBy = actorName ?? 'Office Staff';
+          row.receivedById = actorUserId ?? null;
+        }
+
+        if (row.invoiceId) {
+          const invRepo = manager.getRepository(Invoice);
+          const inv = await invRepo.findOne({ where: { organizationId, invoiceId: row.invoiceId } });
+          if (inv) {
+            inv.amountPaid = newPaidTotal;
+            inv.balanceDue = newBalanceDue;
+            inv.status = newBalanceDue === 0 ? 'Paid' : newPaidTotal > 0 ? 'Partially Paid' : inv.status;
+            inv.updatedDate = now;
+            inv.updatedBy = actorUserId ?? null;
+            await invRepo.save(inv);
+
+            const deltaPaid = Math.max(0, newPaidTotal - prevPaidTotal);
+            if (deltaPaid > 0) {
+              const payRepo = manager.getRepository(InvoicePayment);
+              await payRepo.save(
+                payRepo.create({
+                  organizationId,
+                  invoiceId: inv.invoiceId,
+                  customerId: row.customerId,
+                  paymentMode: input.directOfficeMode || row.paymentMode || 'Cash',
+                  amount: deltaPaid,
+                  paymentDate: now,
+                  referenceNo: input.directOfficeRef || null,
+                  paymentSource: 'service_closure',
+                  isReversed: false,
+                  notes: `Office settlement for ${row.requestNumber}`,
+                  createdBy: actorUserId ?? null,
+                  createdDate: now,
+                }),
+              );
+            }
+
+            const dueRepo = manager.getRepository(DuePayment);
+            const dueRow = await dueRepo.findOne({
+              where: { organizationId, invoiceId: inv.invoiceId },
+            });
+            if (dueRow) {
+              dueRow.paidAmount = newPaidTotal;
+              dueRow.outstandingAmount = newBalanceDue;
+              dueRow.status = newBalanceDue === 0 ? 'Settled' : newPaidTotal > 0 ? 'Partially Paid' : 'Pending';
+              dueRow.updatedDate = now;
+              await dueRepo.save(dueRow);
+            }
+          }
+        }
+
+        auditNote =
+          input.notes ||
+          `Office verified: Tech handover ₹${officeVerifiedCash}, Direct office ₹${newDirectTotal}, Shortfall ₹${techShortfall}, Customer due ₹${newBalanceDue}`;
+      }
+
+      row.updatedBy = actorUserId ?? null;
+      row.updatedDate = now;
+      await repo.save(row);
+
+      if (nextApproval === 'approved' && row.serviceCategory === 'Installation' && row.customerProductId) {
+        const cpRepo = manager.getRepository(CustomerProduct);
+        const cp = await cpRepo.findOne({
+          where: { organizationId, customerProductId: row.customerProductId, isDeleted: false },
+        });
+        if (cp) {
+          cp.installationStatus = 'Completed';
+          const regDone = (cp.registrationStatus || (cp.serialNumber ? 'Completed' : 'Pending')) === 'Completed';
+          cp.status = regDone ? 'Completed' : 'Pending Registration';
+          cp.updatedBy = actorUserId ?? null;
+          cp.updatedDate = now;
+          await cpRepo.save(cp);
+        }
+      }
+
+      await auditRepo.save(
+        auditRepo.create({
+          organizationId,
+          serviceRequestId: row.serviceRequestId,
+          action: nextApproval === 'approved' ? 'WORK_APPROVED_AND_SETTLED' : 'PARTIAL_HANDOVER_VERIFIED',
+          fromStatus: prevState,
+          toStatus: `${nextApproval}:${nextPayment}`,
+          notes: auditNote,
+          actorUserId: actorUserId ?? null,
+          actorName: actorName ?? null,
+          createdDate: now,
+        }),
+      );
+
+      return {
+        id: row.serviceRequestId,
+        approvalStatus: nextApproval,
+        paymentStatus: nextPayment,
+      };
+    });
+  }
+
+  static async rejectToAssigned(
+    organizationId: string,
+    input: RejectApprovalInput,
+    actorUserId?: string,
+    actorName?: string,
+  ): Promise<{ id: string; status: string }> {
+    const scope = 'WorkQueue.rejectToAssigned';
+    const now = unixSeconds();
+
+    return dbConfig.transaction(async (manager) => {
+      const repo = manager.getRepository(CustomerServiceRequest);
+      const auditRepo = manager.getRepository(ServiceRequestAuditLog);
+      const row = await repo.findOne({
+        where: {
+          organizationId,
+          serviceRequestId: input.serviceRequestId,
+          isDeleted: false,
+        },
+      });
+      if (!row) {
+        throw new ApiError(scope, 'Service request not found');
+      }
+      if (row.status !== 'Completed') {
+        throw new ApiError(scope, 'Only completed requests in Pending Approval can be sent back');
+      }
+
+      row.status = 'Assigned';
+      row.approvalStatus = 'rejected';
+      row.paymentStatus = 'not_applicable';
+      row.completedDate = null;
+      row.closureTimestamp = null;
+      row.updatedBy = actorUserId ?? null;
+      row.updatedDate = now;
+      await repo.save(row);
+
+      await auditRepo.save(
+        auditRepo.create({
+          organizationId,
+          serviceRequestId: row.serviceRequestId,
+          action: 'WORK_REJECTED_TO_ASSIGNED',
+          fromStatus: 'Completed (Pending Approval)',
+          toStatus: 'Assigned',
+          notes: input.reason,
+          actorUserId: actorUserId ?? null,
+          actorName: actorName ?? null,
+          createdDate: now,
+        }),
+      );
+
+      return { id: row.serviceRequestId, status: row.status };
+    });
+  }
+
+  static async reopen(
+    organizationId: string,
+    serviceRequestId: string,
+    input: ReopenServiceRequestInput,
+    actorUserId?: string,
+    actorName?: string,
+  ): Promise<{ id: string; status: string }> {
+    const now = unixSeconds();
+    const repo = dbConfig.getRepository(CustomerServiceRequest);
+    const auditRepo = dbConfig.getRepository(ServiceRequestAuditLog);
+    const row = await repo.findOne({
+      where: { organizationId, serviceRequestId, isDeleted: false },
+    });
+    if (!row) {
+      throw new ApiError('WorkQueue.reopen', 'Service request not found');
+    }
+    if (row.status !== 'Completed' && row.status !== 'Cancelled') {
+      throw new ApiError('WorkQueue.reopen', 'Only completed or cancelled calls can be reopened');
+    }
+
+    const prevStatus = row.status;
+    row.status = row.technicianId ? 'Assigned' : 'Scheduled';
+    row.paymentStatus = 'not_applicable';
+    row.completedDate = null;
+    row.updatedBy = actorUserId ?? null;
+    row.updatedDate = now;
+    await repo.save(row);
+
+    await auditRepo.save(
+      auditRepo.create({
+        organizationId,
+        serviceRequestId: row.serviceRequestId,
+        action: 'REOPEN_SERVICE_CALL',
+        fromStatus: prevStatus,
+        toStatus: row.status,
+        notes: input.reason ?? 'Reopened from Work Queue',
+        actorUserId: actorUserId ?? null,
+        actorName: actorName ?? null,
+        createdDate: now,
+      }),
+    );
+
+    return { id: row.serviceRequestId, status: row.status };
+  }
+
+  static async transitionStatus(
+    organizationId: string,
+    serviceRequestId: string,
+    input: WorkQueueTransitionInput,
+    actorUserId?: string,
+    actorName?: string,
+  ): Promise<{ id: string; status: string }> {
+    const now = unixSeconds();
+    const repo = dbConfig.getRepository(CustomerServiceRequest);
+    const auditRepo = dbConfig.getRepository(ServiceRequestAuditLog);
+    const row = await repo.findOne({
+      where: { organizationId, serviceRequestId, isDeleted: false },
+    });
+    if (!row) {
+      throw new ApiError('WorkQueue.transition', 'Service request not found');
+    }
+
+    const prevStatus = row.status;
+    if (input.targetWorkStatus === 'unassigned') {
+      row.status = 'Scheduled';
+      row.technicianId = null;
+      row.technicianName = null;
+      row.paymentStatus = 'not_applicable';
+    } else if (input.targetWorkStatus === 'assigned') {
+      if (input.technicianId) {
+        const staff = await dbConfig.getRepository(StaffMember).findOne({
+          where: { organizationId, staffMemberId: input.technicianId, isDeleted: false },
+        });
+        if (staff) {
+          row.technicianId = staff.staffMemberId;
+          row.technicianName = staff.name;
+        }
+      }
+      if (!row.technicianId) {
+        throw new ApiError('WorkQueue.transition', 'Select a technician to move to Assigned');
+      }
+      row.status = 'Assigned';
+      row.paymentStatus = 'not_applicable';
+    } else if (input.targetWorkStatus === 'work_completed') {
+      row.status = 'Completed';
+      row.completedDate = toIstIsoDate(now);
+      row.completedBy = actorName ?? 'Office';
+      row.closureTimestamp = now;
+      if (Number(row.customerBalanceDue || 0) > 0) {
+        row.paymentStatus = 'customer_unpaid';
+      } else if (
+        Number(row.customerPaidAmount || 0) > 0 &&
+        Math.max(Number(row.officeVerifiedCash || 0), Number(row.cashHandedOver || 0)) <
+          Number(row.customerPaidAmount || 0)
+      ) {
+        row.paymentStatus = 'with_technician';
+      } else {
+        row.paymentStatus = Number(row.customerPaidAmount || 0) > 0 ? 'settled' : 'not_applicable';
+      }
+    }
+
+    row.updatedBy = actorUserId ?? null;
+    row.updatedDate = now;
+    await repo.save(row);
+
+    await auditRepo.save(
+      auditRepo.create({
+        organizationId,
+        serviceRequestId: row.serviceRequestId,
+        action: 'STATUS_TRANSITION',
+        fromStatus: prevStatus,
+        toStatus: row.status,
+        notes: input.notes ?? null,
+        actorUserId: actorUserId ?? null,
+        actorName: actorName ?? null,
+        createdDate: now,
+      }),
+    );
+
+    return { id: row.serviceRequestId, status: row.status };
+  }
+
+  static async getAuditLogs(
+    organizationId: string,
+    serviceRequestId: string,
+  ): Promise<ServiceRequestAuditLog[]> {
+    return dbConfig.getRepository(ServiceRequestAuditLog).find({
+      where: { organizationId, serviceRequestId },
+      order: { createdDate: 'DESC' },
+      take: 50,
+    });
+  }
+}

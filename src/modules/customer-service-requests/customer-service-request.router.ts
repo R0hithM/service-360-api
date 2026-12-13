@@ -6,6 +6,18 @@ import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { CustomerServiceRequestController } from './customer-service-request.controller';
 import { customerServiceRequestSchemas } from './customer-service-request.schema';
+import {
+  workQueueSchemas,
+  type ApproveAndSettleInput,
+  type BulkAssignInput,
+  type BulkRescheduleInput,
+  type MarkPaymentReceivedInput,
+  type RejectApprovalInput,
+  type ReopenServiceRequestInput,
+  type WorkQueueQuery,
+  type WorkQueueTransitionInput,
+} from './service-work-queue.schema';
+import { ServiceWorkQueueService } from './service-work-queue.service';
 
 const controller = Container.get(CustomerServiceRequestController);
 const customerServiceRequestsRouter = Router();
@@ -78,6 +90,250 @@ customerServiceRequestsRouter.get(
       next(wrapError('CustomerServiceRequests.list', error));
     }
   }
+);
+
+// GET /api/customer-service-requests/work-queue/summary — Summary cards + 7 tab counts
+customerServiceRequestsRouter.get(
+  '/work-queue/summary',
+  validate({ query: workQueueSchemas.summaryQuery }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const limitDays = Number(req.query.settlementDelayLimitDays || 2);
+      const data = await ServiceWorkQueueService.getSummary(organizationId, limitDays);
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('WorkQueue.summary', error));
+    }
+  },
+);
+
+// GET /api/customer-service-requests/work-queue — Server-paginated & filtered work-queue
+customerServiceRequestsRouter.get(
+  '/work-queue',
+  validate({ query: workQueueSchemas.query }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const query = req.query as unknown as WorkQueueQuery;
+      const data = await ServiceWorkQueueService.list(organizationId, query);
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('WorkQueue.list', error));
+    }
+  },
+);
+
+// POST /api/customer-service-requests/work-queue/bulk-assign
+customerServiceRequestsRouter.post(
+  '/work-queue/bulk-assign',
+  validate({ body: workQueueSchemas.bulkAssign }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId, userId, email } = currentUser(res);
+      const { actorName } = await ServiceWorkQueueService.resolveActor(organizationId, userId, email);
+      const data = await ServiceWorkQueueService.bulkAssign(
+        organizationId,
+        req.body as BulkAssignInput,
+        userId,
+        actorName,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('WorkQueue.bulkAssign', error));
+    }
+  },
+);
+
+// POST /api/customer-service-requests/work-queue/bulk-reschedule
+customerServiceRequestsRouter.post(
+  '/work-queue/bulk-reschedule',
+  validate({ body: workQueueSchemas.bulkReschedule }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId, userId, email } = currentUser(res);
+      const { actorName } = await ServiceWorkQueueService.resolveActor(organizationId, userId, email);
+      const data = await ServiceWorkQueueService.bulkReschedule(
+        organizationId,
+        req.body as BulkRescheduleInput,
+        userId,
+        actorName,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('WorkQueue.bulkReschedule', error));
+    }
+  },
+);
+
+// POST /api/customer-service-requests/work-queue/approve
+customerServiceRequestsRouter.post(
+  '/work-queue/approve',
+  validate({ body: workQueueSchemas.approve }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId, userId, email } = currentUser(res);
+      const { actorName, isAccountsOrAdmin } = await ServiceWorkQueueService.resolveActor(
+        organizationId,
+        userId,
+        email,
+      );
+      if (!isAccountsOrAdmin) {
+        return next(
+          new ApiError('WorkQueue.approve', 'Only Accounts or Admin roles can verify and approve service calls'),
+        );
+      }
+      const data = await ServiceWorkQueueService.approveAndSettle(
+        organizationId,
+        req.body as ApproveAndSettleInput,
+        userId,
+        actorName,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('WorkQueue.approve', error));
+    }
+  },
+);
+
+// POST /api/customer-service-requests/work-queue/reject
+customerServiceRequestsRouter.post(
+  '/work-queue/reject',
+  validate({ body: workQueueSchemas.reject }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId, userId, email } = currentUser(res);
+      const { actorName, isAccountsOrAdmin } = await ServiceWorkQueueService.resolveActor(
+        organizationId,
+        userId,
+        email,
+      );
+      if (!isAccountsOrAdmin) {
+        return next(
+          new ApiError('WorkQueue.reject', 'Only Accounts or Admin roles can send back service calls'),
+        );
+      }
+      const data = await ServiceWorkQueueService.rejectToAssigned(
+        organizationId,
+        req.body as RejectApprovalInput,
+        userId,
+        actorName,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('WorkQueue.reject', error));
+    }
+  },
+);
+
+// POST /api/customer-service-requests/work-queue/mark-received
+customerServiceRequestsRouter.post(
+  '/work-queue/mark-received',
+  validate({ body: workQueueSchemas.markReceived }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId, userId, email } = currentUser(res);
+      const { actorName, isAccountsOrAdmin } = await ServiceWorkQueueService.resolveActor(
+        organizationId,
+        userId,
+        email,
+      );
+      if (!isAccountsOrAdmin) {
+        return next(
+          new ApiError('WorkQueue.markReceived', 'Only Accounts or Admin roles can mark payment as received'),
+        );
+      }
+      const data = await ServiceWorkQueueService.markPaymentReceived(
+        organizationId,
+        req.body as MarkPaymentReceivedInput,
+        userId,
+        actorName,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('WorkQueue.markReceived', error));
+    }
+  },
+);
+
+// POST /api/customer-service-requests/:id/reopen
+customerServiceRequestsRouter.post(
+  '/:id/reopen',
+  validate({ body: workQueueSchemas.reopen }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId, userId, email } = currentUser(res);
+      const { actorName, isAccountsOrAdmin } = await ServiceWorkQueueService.resolveActor(
+        organizationId,
+        userId,
+        email,
+      );
+      if (!isAccountsOrAdmin) {
+        return next(
+          new ApiError('WorkQueue.reopen', 'Only Accounts or Admin roles can reopen service calls'),
+        );
+      }
+      const data = await ServiceWorkQueueService.reopen(
+        organizationId,
+        String(req.params.id),
+        req.body as ReopenServiceRequestInput,
+        userId,
+        actorName,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('WorkQueue.reopen', error));
+    }
+  },
+);
+
+// POST /api/customer-service-requests/:id/transition
+customerServiceRequestsRouter.post(
+  '/:id/transition',
+  validate({ body: workQueueSchemas.transition }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId, userId, email } = currentUser(res);
+      const { actorName } = await ServiceWorkQueueService.resolveActor(organizationId, userId, email);
+      const data = await ServiceWorkQueueService.transitionStatus(
+        organizationId,
+        String(req.params.id),
+        req.body as WorkQueueTransitionInput,
+        userId,
+        actorName,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('WorkQueue.transition', error));
+    }
+  },
+);
+
+// GET /api/customer-service-requests/:id/audit-logs
+customerServiceRequestsRouter.get(
+  '/:id/audit-logs',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const data = await ServiceWorkQueueService.getAuditLogs(
+        organizationId,
+        String(req.params.id),
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('WorkQueue.auditLogs', error));
+    }
+  },
 );
 
 // GET /api/customer-service-requests/management-overview - Lightweight KPIs for Service Management cards

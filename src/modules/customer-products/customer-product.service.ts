@@ -14,10 +14,17 @@ import { CustomerServiceRequestService } from '../customer-service-requests/cust
 import { CustomerWarrantyRepository } from '../customer-warranties/customer-warranty.repository';
 import { CustomerProductRepository } from './customer-product.repository';
 import {
+  CoverageTag,
   CreateCustomerProductInput,
   CustomerProductDto,
   CustomerProductListResult,
   ListCustomerProductsQuery,
+  PastServiceStatus,
+  ServiceDueStatus,
+  ServiceScheduleFilterOption,
+  ServiceScheduleItemDto,
+  ServiceScheduleQuery,
+  ServiceScheduleResponseDto,
   UpdateCustomerProductInput,
 } from './customer-product.schema';
 
@@ -105,6 +112,7 @@ export class CustomerProductService {
       warrantyStartDate: entity.warrantyStartDate,
       warrantyEndDate: entity.warrantyEndDate,
       firstServiceDate: entity.firstServiceDate,
+      serviceIntervalMonths: entity.serviceIntervalMonths ?? null,
       installationRequired: entity.installationRequired,
       installationDate: entity.installationDate,
       installationTimeSlot: entity.installationTimeSlot,
@@ -194,7 +202,7 @@ export class CustomerProductService {
     const finalWarrantyTimeline = isNoWarranty ? 'None' : (input.warrantyTimeline ?? null);
     const finalWarrantyStartDate = isNoWarranty ? null : (input.warrantyStartDate ?? null);
     const finalWarrantyEndDate = isNoWarranty ? null : (input.warrantyEndDate ?? null);
-    const finalFirstServiceDate = isNoWarranty ? null : (input.firstServiceDate ?? null);
+    const finalFirstServiceDate = input.firstServiceDate ?? null;
 
     const created = await this.customerProductRepo.create({
       organizationId,
@@ -220,6 +228,7 @@ export class CustomerProductService {
       warrantyStartDate: finalWarrantyStartDate,
       warrantyEndDate: finalWarrantyEndDate,
       firstServiceDate: finalFirstServiceDate,
+      serviceIntervalMonths: input.serviceIntervalMonths ?? null,
       installationRequired: instRequired,
       installationDate: input.installationDate ?? null,
       installationTimeSlot: input.installationTimeSlot ?? null,
@@ -550,10 +559,24 @@ export class CustomerProductService {
         return;
       }
 
-      const serviceType =
-        product.warrantyTimeline && product.warrantyTimeline !== 'None'
-          ? 'Warranty'
-          : 'Paid Service';
+      const todayIso = toIstIsoDateStr();
+      const wEnd = product.warrantyEndDate ? product.warrantyEndDate.slice(0, 10) : null;
+      const hasActiveWarranty = Boolean(wEnd && wEnd >= todayIso);
+
+      let serviceType: 'Warranty' | 'AMC' | 'Paid Service' = hasActiveWarranty ? 'Warranty' : 'Paid Service';
+      if (!hasActiveWarranty) {
+        const activeAmcRows = (await dbConfig.query(
+          `SELECT 1 FROM customer_amc_contracts
+           WHERE organization_id = $1 AND customer_product_id = $2
+             AND is_deleted = FALSE AND status IN ('Active', 'Expiring')
+             AND (end_date IS NULL OR end_date >= $3)
+           LIMIT 1`,
+          [organizationId, product.customerProductId, todayIso],
+        )) as Array<Record<string, unknown>>;
+        if (activeAmcRows.length > 0) {
+          serviceType = 'AMC';
+        }
+      }
 
       const csrService = Container.get(CustomerServiceRequestService);
       await csrService.create(
@@ -654,8 +677,9 @@ export class CustomerProductService {
       if (input.warrantyCode !== undefined) patch.warrantyCode = input.warrantyCode;
       if (input.warrantyStartDate !== undefined) patch.warrantyStartDate = input.warrantyStartDate;
       if (input.warrantyEndDate !== undefined) patch.warrantyEndDate = input.warrantyEndDate;
-      if (input.firstServiceDate !== undefined) patch.firstServiceDate = input.firstServiceDate;
     }
+    if (input.firstServiceDate !== undefined) patch.firstServiceDate = input.firstServiceDate;
+    if (input.serviceIntervalMonths !== undefined) patch.serviceIntervalMonths = input.serviceIntervalMonths;
     if (input.installationRequired !== undefined) patch.installationRequired = input.installationRequired;
     if (input.installationDate !== undefined) patch.installationDate = input.installationDate;
     if (input.installationTimeSlot !== undefined) patch.installationTimeSlot = input.installationTimeSlot;
@@ -758,5 +782,643 @@ export class CustomerProductService {
 
     return { success };
   }
+
+  async getServiceSchedule(
+    organizationId: string,
+    query: ServiceScheduleQuery,
+  ): Promise<ServiceScheduleResponseDto> {
+    const todayIso = toIstIsoDateStr();
+    const rawRows = (await dbConfig.query(
+      `WITH active_amc AS (
+         SELECT DISTINCT ON (amc.customer_product_id)
+           amc.amc_contract_id,
+           amc.customer_product_id,
+           amc.contract_number,
+           amc.start_date,
+           amc.end_date,
+           COALESCE(ap.name, 'AMC Plan') AS plan_name,
+           COALESCE(ap.visits, 0)::int AS plan_visits,
+           COALESCE(ap.validity_months, 12)::int AS plan_validity_months
+         FROM customer_amc_contracts amc
+         LEFT JOIN amc_plans ap ON ap.amc_plan_id = amc.amc_plan_id
+         WHERE amc.organization_id = $1
+           AND amc.is_deleted = FALSE
+           AND COALESCE(amc.status, '') IN ('Active', 'Expiring')
+           AND (amc.end_date IS NULL OR amc.end_date >= $2)
+         ORDER BY amc.customer_product_id,
+           CASE WHEN amc.status = 'Active' THEN 0 ELSE 1 END,
+           amc.end_date DESC NULLS LAST,
+           amc.created_date DESC
+       ),
+       completed_srv AS (
+         SELECT DISTINCT ON (customer_product_id)
+           customer_product_id,
+           service_date,
+           service_number
+         FROM (
+           SELECT
+             csr.customer_product_id,
+             COALESCE(
+               CASE WHEN csr.completed_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN LEFT(csr.completed_date, 10) ELSE NULL END,
+               CASE WHEN csr.scheduled_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN LEFT(csr.scheduled_date, 10) ELSE NULL END
+             ) AS service_date,
+             csr.request_number AS service_number
+           FROM customer_service_requests csr
+           WHERE csr.organization_id = $1
+             AND csr.is_deleted = FALSE
+             AND csr.customer_product_id IS NOT NULL
+             AND csr.status = 'Completed'
+           UNION ALL
+           SELECT
+             cws.customer_product_id,
+             COALESCE(
+               CASE WHEN cws.completed_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN LEFT(cws.completed_date, 10) ELSE NULL END,
+               CASE WHEN cws.scheduled_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN LEFT(cws.scheduled_date, 10) ELSE NULL END
+             ) AS service_date,
+             cws.service_number AS service_number
+           FROM customer_warranty_services cws
+           WHERE cws.organization_id = $1
+             AND cws.is_deleted = FALSE
+             AND cws.customer_product_id IS NOT NULL
+             AND cws.status = 'Completed'
+         ) all_done
+         WHERE service_date IS NOT NULL
+         ORDER BY customer_product_id, service_date DESC
+       ),
+       amc_visit_counts AS (
+         SELECT
+           csr.customer_product_id,
+           COUNT(*)::int AS completed_count
+         FROM customer_service_requests csr
+         INNER JOIN active_amc aa ON aa.customer_product_id = csr.customer_product_id
+         WHERE csr.organization_id = $1
+           AND csr.is_deleted = FALSE
+           AND csr.status = 'Completed'
+           AND (aa.start_date IS NULL OR LEFT(COALESCE(csr.completed_date, csr.scheduled_date, ''), 10) >= LEFT(aa.start_date, 10))
+         GROUP BY csr.customer_product_id
+       ),
+       warranty_visit_counts AS (
+         SELECT
+           cws.customer_product_id,
+           COUNT(*) FILTER (WHERE cws.status = 'Completed')::int AS completed_count,
+           COUNT(*)::int AS total_count
+         FROM customer_warranty_services cws
+         WHERE cws.organization_id = $1
+           AND cws.is_deleted = FALSE
+         GROUP BY cws.customer_product_id
+       ),
+       open_srv AS (
+         SELECT DISTINCT ON (customer_product_id)
+           customer_product_id,
+           scheduled_date,
+           service_number,
+           status
+         FROM (
+           SELECT
+             csr.customer_product_id,
+             LEFT(csr.scheduled_date, 10) AS scheduled_date,
+             csr.request_number AS service_number,
+             csr.status
+           FROM customer_service_requests csr
+           WHERE csr.organization_id = $1
+             AND csr.is_deleted = FALSE
+             AND csr.customer_product_id IS NOT NULL
+             AND csr.status IN ('Scheduled', 'Assigned', 'In Progress')
+             AND csr.scheduled_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+           UNION ALL
+           SELECT
+             cws.customer_product_id,
+             LEFT(cws.scheduled_date, 10) AS scheduled_date,
+             cws.service_number AS service_number,
+             cws.status
+           FROM customer_warranty_services cws
+           WHERE cws.organization_id = $1
+             AND cws.is_deleted = FALSE
+             AND cws.customer_product_id IS NOT NULL
+             AND cws.status IN ('Upcoming', 'Scheduled', 'Assigned', 'In Progress')
+             AND cws.scheduled_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+         ) all_open
+         ORDER BY customer_product_id, scheduled_date ASC
+       )
+       SELECT
+         cp.customer_product_id AS "customerProductId",
+         cp.customer_id AS "customerId",
+         COALESCE(NULLIF(TRIM(c.code), ''), '—') AS "customerCode",
+         COALESCE(NULLIF(TRIM(c.name), ''), 'Unnamed Customer') AS "customerName",
+         COALESCE(NULLIF(TRIM(c.phone), ''), '—') AS "customerPhone",
+         NULLIF(TRIM(c.address), '') AS "customerAddress",
+         COALESCE(NULLIF(TRIM(c.customer_segment), ''), 'B2C') AS "customerSegment",
+         c.zone_id AS "zoneId",
+         COALESCE(NULLIF(TRIM(z.name), ''), 'Unassigned') AS "zoneName",
+         COALESCE(NULLIF(TRIM(c.main_area), ''), NULLIF(TRIM(c.city), ''), 'Unassigned') AS area,
+         c.customer_category_id AS "categoryId",
+         COALESCE(NULLIF(TRIM(cc.name), ''), 'Uncategorized') AS "categoryName",
+         c.customer_type_id AS "customerTypeId",
+         COALESCE(NULLIF(TRIM(ct.name), ''), 'Standard') AS "customerTypeName",
+         cp.product_id AS "productId",
+         COALESCE(cp.product_type, 'catalog') AS "productType",
+         cp.product_name AS "productName",
+         cp.brand AS brand,
+         cp.model_name AS "modelName",
+         cp.serial_number AS "serialNumber",
+         cp.purchase_date AS "purchaseDate",
+         cp.installation_date AS "installationDate",
+         cp.first_service_date AS "firstServiceDate",
+         cp.warranty_start_date AS "warrantyStartDate",
+         cp.warranty_end_date AS "warrantyEndDate",
+         cp.warranty_timeline AS "warrantyTimeline",
+         cp.service_interval_months AS "cpServiceIntervalMonths",
+         p.service_interval_months AS "prodServiceIntervalMonths",
+         p.warranty_months AS "prodWarrantyMonths",
+         w.duration AS "warrantyMasterDuration",
+         w.visits AS "warrantyMasterVisits",
+         COALESCE(wvc.completed_count, 0)::int AS "warrantyCompletedVisits",
+         COALESCE(wvc.total_count, 0)::int AS "warrantyScheduledVisits",
+         cp.created_date AS "createdDate",
+         aa.amc_contract_id AS "amcContractId",
+         aa.contract_number AS "amcContractNumber",
+         aa.plan_name AS "amcPlanName",
+         aa.start_date AS "amcStartDate",
+         aa.end_date AS "amcEndDate",
+         aa.plan_visits AS "amcVisitsTotal",
+         aa.plan_validity_months AS "amcValidityMonths",
+         COALESCE(avc.completed_count, 0)::int AS "amcCompletedVisits",
+         cs.service_date AS "lastServiceDate",
+         cs.service_number AS "lastServiceNumber",
+         os.scheduled_date AS "openServiceDate",
+         os.service_number AS "openServiceNumber",
+         os.status AS "openServiceStatus"
+       FROM customer_products cp
+       INNER JOIN customers c ON c.customer_id = cp.customer_id AND c.is_deleted = FALSE
+       LEFT JOIN locations z ON z.location_id = c.zone_id
+       LEFT JOIN customer_categories cc ON cc.customer_category_id = c.customer_category_id
+       LEFT JOIN customer_types ct ON ct.customer_type_id = c.customer_type_id
+       LEFT JOIN products p ON p.product_id = cp.product_id
+       LEFT JOIN warranties w ON w.warranty_id = p.warranty_id
+       LEFT JOIN warranty_visit_counts wvc ON wvc.customer_product_id = cp.customer_product_id
+       LEFT JOIN active_amc aa ON aa.customer_product_id = cp.customer_product_id
+       LEFT JOIN amc_visit_counts avc ON avc.customer_product_id = cp.customer_product_id
+       LEFT JOIN completed_srv cs ON cs.customer_product_id = cp.customer_product_id
+       LEFT JOIN open_srv os ON os.customer_product_id = cp.customer_product_id
+       WHERE cp.organization_id = $1
+         AND cp.is_deleted = FALSE
+       ORDER BY cp.created_date DESC`,
+      [organizationId, todayIso],
+    )) as RawServiceScheduleRow[];
+
+    const computed = rawRows.map((row) => computeProductServiceSchedule(row, todayIso));
+
+    const zoneMap = new Map<string, string>();
+    const areaMap = new Map<string, { label: string; zoneId: string | null }>();
+    const productSet = new Set<string>();
+    const categoryMap = new Map<string, string>();
+    const typeMap = new Map<string, string>();
+
+    for (const item of computed) {
+      if (item.zoneId && item.zoneName !== 'Unassigned') {
+        zoneMap.set(item.zoneId, item.zoneName);
+      }
+      if (item.area && item.area !== 'Unassigned') {
+        areaMap.set(item.area, { label: item.area, zoneId: item.zoneId });
+      }
+      if (item.productName) {
+        productSet.add(item.productName);
+      }
+      if (item.categoryId && item.categoryName !== 'Uncategorized') {
+        categoryMap.set(item.categoryId, item.categoryName);
+      }
+      if (item.customerTypeId && item.customerTypeName !== 'Standard') {
+        typeMap.set(item.customerTypeId, item.customerTypeName);
+      }
+    }
+
+    const toSortedOptions = (entries: Iterable<[string, string]>): ServiceScheduleFilterOption[] =>
+      Array.from(entries)
+        .map(([value, label]) => ({ value, label }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+
+    const baseFiltered = computed.filter((item) => {
+      if (query.zoneId && item.zoneId !== query.zoneId) return false;
+      if (query.area && item.area.toLowerCase() !== query.area.toLowerCase()) return false;
+      if (query.productName && item.productName.toLowerCase() !== query.productName.toLowerCase()) return false;
+      if (query.categoryId && item.categoryId !== query.categoryId) return false;
+      if (query.customerTypeId && item.customerTypeId !== query.customerTypeId) return false;
+      if (query.search) {
+        const q = query.search.toLowerCase();
+        const hay = [
+          item.customerName,
+          item.customerCode,
+          item.customerPhone,
+          item.productName,
+          item.serialNumber ?? '',
+          item.zoneName,
+          item.area,
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      if (!matchesDuePeriod(item.nextServiceDate, todayIso, query.duePeriod ?? 'all', query.fromDate, query.toDate, item.isPendingMissed)) {
+        return false;
+      }
+      return true;
+    });
+
+    const tabCounts = {
+      all: baseFiltered.length,
+      amc: baseFiltered.filter((x) => x.coverageTag === 'AMC').length,
+      warranty: baseFiltered.filter((x) => x.coverageTag === 'Warranty').length,
+      paid: baseFiltered.filter((x) => x.coverageTag === 'Paid').length,
+      pending: baseFiltered.filter((x) => x.isPendingMissed).length,
+    };
+
+    const tab = query.tab ?? 'all';
+    const tabFiltered = baseFiltered.filter((item) => {
+      if (tab === 'amc') return item.coverageTag === 'AMC';
+      if (tab === 'warranty') return item.coverageTag === 'Warranty';
+      if (tab === 'paid') return item.coverageTag === 'Paid';
+      if (tab === 'pending') return item.isPendingMissed;
+      return true;
+    });
+
+    tabFiltered.sort((a, b) => {
+      if (!a.nextServiceDate && !b.nextServiceDate) return 0;
+      if (!a.nextServiceDate) return 1;
+      if (!b.nextServiceDate) return -1;
+      return a.nextServiceDate.localeCompare(b.nextServiceDate);
+    });
+
+    const total = tabFiltered.length;
+    const page = Math.max(1, query.page ?? 1);
+    const limit = Math.max(1, query.limit ?? 25);
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const items = query.exportAll
+      ? tabFiltered
+      : tabFiltered.slice((page - 1) * limit, page * limit);
+
+    return {
+      items,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages,
+      },
+      tabCounts,
+      filterOptions: {
+        zones: toSortedOptions(zoneMap.entries()),
+        areas: Array.from(areaMap.entries())
+          .map(([value, info]) => ({ value, label: info.label, zoneId: info.zoneId }))
+          .sort((a, b) => a.label.localeCompare(b.label)),
+        products: Array.from(productSet)
+          .sort((a, b) => a.localeCompare(b))
+          .map((name) => ({ value: name, label: name })),
+        categories: toSortedOptions(categoryMap.entries()),
+        customerTypes: toSortedOptions(typeMap.entries()),
+      },
+    };
+  }
+}
+
+export interface RawServiceScheduleRow {
+  customerProductId: string;
+  customerId: string;
+  customerCode: string;
+  customerName: string;
+  customerPhone: string;
+  customerAddress?: string | null;
+  customerSegment: string;
+  zoneId: string | null;
+  zoneName: string;
+  area: string;
+  categoryId: string | null;
+  categoryName: string;
+  customerTypeId: string | null;
+  customerTypeName: string;
+  productId: string | null;
+  productType: 'catalog' | 'existing';
+  productName: string;
+  brand: string | null;
+  modelName: string | null;
+  serialNumber: string | null;
+  purchaseDate: string | null;
+  installationDate: string | null;
+  firstServiceDate: string | null;
+  warrantyStartDate?: string | null;
+  warrantyEndDate: string | null;
+  warrantyTimeline?: string | null;
+  cpServiceIntervalMonths: number | null;
+  prodServiceIntervalMonths: number | null;
+  prodWarrantyMonths?: number | null;
+  warrantyMasterDuration?: string | null;
+  warrantyMasterVisits?: number | null;
+  warrantyCompletedVisits?: number | null;
+  warrantyScheduledVisits?: number | null;
+  createdDate: number | string;
+  amcContractId: string | null;
+  amcContractNumber: string | null;
+  amcPlanName: string | null;
+  amcStartDate?: string | null;
+  amcEndDate: string | null;
+  amcVisitsTotal: number | null;
+  amcValidityMonths: number | null;
+  amcCompletedVisits: number | null;
+  lastServiceDate: string | null;
+  lastServiceNumber: string | null;
+  openServiceDate: string | null;
+  openServiceNumber: string | null;
+  openServiceStatus: string | null;
+}
+
+function toIstIsoDateStr(date: Date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
+function extractIsoDateOnly(val?: string | number | null): string | null {
+  if (val === undefined || val === null || val === '') return null;
+  if (typeof val === 'number') {
+    const ms = val < 10000000000 ? val * 1000 : val;
+    const d = new Date(ms);
+    return !isNaN(d.getTime()) ? toIstIsoDateStr(d) : null;
+  }
+  const s = String(val).trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  if (/^\d+$/.test(s)) {
+    const n = Number(s);
+    const ms = n < 10000000000 ? n * 1000 : n;
+    const d = new Date(ms);
+    return !isNaN(d.getTime()) ? toIstIsoDateStr(d) : null;
+  }
+  const d = new Date(s);
+  return !isNaN(d.getTime()) ? toIstIsoDateStr(d) : null;
+}
+
+function addMonthsToIso(isoDate: string, months: number): string {
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1 + months, d));
+  return dt.toISOString().slice(0, 10);
+}
+
+function diffIsoDays(targetIso: string, baseIso: string): number {
+  const t = Date.parse(`${targetIso}T00:00:00Z`);
+  const b = Date.parse(`${baseIso}T00:00:00Z`);
+  return Math.round((t - b) / 86400000);
+}
+
+function parseDurationMonths(
+  durationStr?: string | null,
+  startIso?: string | null,
+  endIso?: string | null,
+  fallbackMonths?: number | null,
+): number {
+  if (durationStr) {
+    const match = durationStr.match(/(\d+)\s*(year|yr|month|mo)/i);
+    if (match) {
+      const n = Number(match[1]);
+      if (n > 0) {
+        return /year|yr/i.test(match[2]) ? n * 12 : n;
+      }
+    }
+    const bare = durationStr.match(/\d+/);
+    if (bare && Number(bare[0]) > 0) {
+      return Number(bare[0]);
+    }
+  }
+  if (fallbackMonths && fallbackMonths > 0) return fallbackMonths;
+  if (startIso && endIso && endIso > startIso) {
+    const days = diffIsoDays(endIso, startIso);
+    const approxMonths = Math.max(1, Math.round(days / 30.4375));
+    return approxMonths;
+  }
+  return 12;
+}
+
+export function matchesDuePeriod(
+  nextServiceDate: string | null,
+  todayIso: string,
+  duePeriod: NonNullable<ServiceScheduleQuery['duePeriod']>,
+  fromDate?: string,
+  toDate?: string,
+  isPendingMissed?: boolean,
+): boolean {
+  if (duePeriod === 'all') return true;
+  if (!nextServiceDate) return duePeriod === 'overdue' && Boolean(isPendingMissed);
+  if (duePeriod === 'overdue') return nextServiceDate < todayIso || Boolean(isPendingMissed);
+  if (duePeriod === 'today') return nextServiceDate === todayIso;
+  if (duePeriod === 'this_week') {
+    const diff = diffIsoDays(nextServiceDate, todayIso);
+    return diff >= 0 && diff <= 7;
+  }
+  if (duePeriod === 'this_month') {
+    return nextServiceDate.slice(0, 7) === todayIso.slice(0, 7);
+  }
+  if (duePeriod === 'last_month') {
+    const [y, m] = todayIso.split('-').map(Number);
+    const prev = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7);
+    return nextServiceDate.slice(0, 7) === prev;
+  }
+  if (duePeriod === 'custom') {
+    if (fromDate && nextServiceDate < fromDate) return false;
+    if (toDate && nextServiceDate > toDate) return false;
+    return true;
+  }
+  return true;
+}
+
+export function computeProductServiceSchedule(
+  row: RawServiceScheduleRow,
+  todayIso: string,
+): ServiceScheduleItemDto {
+  const warrantyStartIso = extractIsoDateOnly(row.warrantyStartDate);
+  const warrantyEndIso = extractIsoDateOnly(row.warrantyEndDate);
+  const amcStartIso = extractIsoDateOnly(row.amcStartDate);
+  const amcEndIso = extractIsoDateOnly(row.amcEndDate);
+  const hasActiveAmc = Boolean(row.amcContractId);
+  const hasActiveWarranty = !hasActiveAmc && Boolean(warrantyEndIso && warrantyEndIso >= todayIso);
+  const coverageTag: CoverageTag = hasActiveAmc ? 'AMC' : hasActiveWarranty ? 'Warranty' : 'Paid';
+
+  const amcVisitsTotal = Number(row.amcVisitsTotal ?? 0);
+  const amcValidityMonths = parseDurationMonths(
+    null,
+    amcStartIso,
+    amcEndIso,
+    row.amcValidityMonths ?? 12,
+  );
+  const amcCompletedVisits = Number(row.amcCompletedVisits ?? 0);
+
+  const warrantyVisitsTotal = Number(row.warrantyMasterVisits ?? row.warrantyScheduledVisits ?? 0);
+  const warrantyCompletedVisits = Number(row.warrantyCompletedVisits ?? 0);
+  const warrantyDurationMonths = parseDurationMonths(
+    row.warrantyMasterDuration ?? row.warrantyTimeline,
+    warrantyStartIso,
+    warrantyEndIso,
+    row.prodWarrantyMonths ?? 12,
+  );
+
+  const explicitInterval =
+    row.cpServiceIntervalMonths && row.cpServiceIntervalMonths > 0
+      ? Number(row.cpServiceIntervalMonths)
+      : row.prodServiceIntervalMonths && row.prodServiceIntervalMonths > 0
+        ? Number(row.prodServiceIntervalMonths)
+        : null;
+
+  let intervalMonths: number | null = explicitInterval;
+  let serviceLimitLabel = explicitInterval ? `Every ${explicitInterval} Mo` : 'Not Configured';
+
+  if (coverageTag === 'AMC') {
+    if (amcVisitsTotal > 0) {
+      intervalMonths = Math.max(1, Math.round(amcValidityMonths / amcVisitsTotal));
+      serviceLimitLabel = `Every ${intervalMonths} Mo`;
+    } else if (explicitInterval) {
+      intervalMonths = explicitInterval;
+      serviceLimitLabel = `AMC (${amcValidityMonths} Mo) · Every ${intervalMonths} Mo`;
+    } else {
+      intervalMonths = null;
+      serviceLimitLabel = `AMC · ${amcValidityMonths} Mo`;
+    }
+  } else if (coverageTag === 'Warranty') {
+    if (warrantyVisitsTotal > 0) {
+      intervalMonths = Math.max(1, Math.round(warrantyDurationMonths / warrantyVisitsTotal));
+      serviceLimitLabel = `Every ${intervalMonths} Mo`;
+    } else if (explicitInterval) {
+      intervalMonths = explicitInterval;
+      serviceLimitLabel = `Warranty (${warrantyDurationMonths} Mo) · Every ${intervalMonths} Mo`;
+    } else {
+      intervalMonths = null;
+      serviceLimitLabel = `Warranty · ${warrantyDurationMonths} Mo`;
+    }
+  }
+
+  const lastServiceIso = extractIsoDateOnly(row.lastServiceDate);
+  const openServiceIso = extractIsoDateOnly(row.openServiceDate);
+  const firstServiceIso = extractIsoDateOnly(row.firstServiceDate);
+  const anchorIso =
+    extractIsoDateOnly(row.installationDate) ??
+    extractIsoDateOnly(row.purchaseDate) ??
+    extractIsoDateOnly(row.createdDate) ??
+    todayIso;
+
+  let nextServiceDate: string | null = null;
+  let missedCyclesCount = 0;
+  const missedCycleDates: string[] = [];
+
+  const isValidUpcomingOpenService =
+    Boolean(openServiceIso) &&
+    (!lastServiceIso || openServiceIso! >= lastServiceIso) &&
+    (openServiceIso! >= todayIso || diffIsoDays(todayIso, openServiceIso!) <= 31);
+
+  if (isValidUpcomingOpenService && openServiceIso) {
+    nextServiceDate = openServiceIso;
+  } else if (intervalMonths !== null && intervalMonths > 0) {
+    const baseCycleDate =
+      firstServiceIso && (!lastServiceIso || firstServiceIso > lastServiceIso)
+        ? firstServiceIso
+        : lastServiceIso
+          ? addMonthsToIso(lastServiceIso, intervalMonths)
+          : addMonthsToIso(anchorIso, intervalMonths);
+
+    nextServiceDate = baseCycleDate;
+    if (baseCycleDate < todayIso) {
+      let cursor = baseCycleDate;
+      let latestMissedDate = baseCycleDate;
+      let guard = 0;
+      while (cursor < todayIso && guard < 120) {
+        latestMissedDate = cursor;
+        missedCyclesCount += 1;
+        missedCycleDates.push(cursor);
+        cursor = addMonthsToIso(cursor, intervalMonths);
+        guard += 1;
+      }
+      const daysSinceLatestMissed = diffIsoDays(todayIso, latestMissedDate);
+      // Show the recently-crossed due date only if it crossed within the last 1 month (<= 31 days);
+      // otherwise show the next upcoming service date while flagging the product in Pending / Missed.
+      nextServiceDate = daysSinceLatestMissed <= 31 ? latestMissedDate : cursor;
+    }
+  } else if (firstServiceIso && (!lastServiceIso || firstServiceIso > lastServiceIso)) {
+    nextServiceDate = firstServiceIso;
+    if (firstServiceIso < todayIso) {
+      missedCyclesCount = 1;
+      missedCycleDates.push(firstServiceIso);
+    }
+  }
+
+  let expiredEntitlementNote: string | null = null;
+  if (!hasActiveAmc && !hasActiveWarranty && warrantyEndIso && warrantyEndIso < todayIso) {
+    const unused = warrantyVisitsTotal > 0 ? Math.max(0, warrantyVisitsTotal - warrantyCompletedVisits) : 0;
+    expiredEntitlementNote =
+      unused > 0
+        ? `Warranty Expired (${unused} unused service${unused > 1 ? 's' : ''} expired)`
+        : 'Warranty Expired';
+  }
+
+  const daysUntilDue = nextServiceDate ? diffIsoDays(nextServiceDate, todayIso) : null;
+  const isOverdue = daysUntilDue !== null && daysUntilDue < 0;
+  const isPendingMissed = isOverdue || missedCyclesCount > 0;
+
+  const pastServiceStatus: PastServiceStatus = lastServiceIso
+    ? isPendingMissed
+      ? 'Missed'
+      : 'Given'
+    : isPendingMissed
+      ? 'Not Taken'
+      : 'Initial Due';
+
+  const dueStatus: ServiceDueStatus =
+    daysUntilDue === null
+      ? 'Not Scheduled'
+      : daysUntilDue < 0
+        ? 'Overdue'
+        : daysUntilDue === 0
+          ? 'Due Today'
+          : daysUntilDue <= 15
+            ? 'Due Soon'
+            : 'Upcoming';
+
+  return {
+    customerProductId: row.customerProductId,
+    customerId: row.customerId,
+    customerCode: row.customerCode,
+    customerName: row.customerName,
+    customerPhone: row.customerPhone,
+    customerAddress: row.customerAddress ?? null,
+    customerSegment: row.customerSegment,
+    zoneId: row.zoneId,
+    zoneName: row.zoneName,
+    area: row.area,
+    categoryId: row.categoryId,
+    categoryName: row.categoryName,
+    customerTypeId: row.customerTypeId,
+    customerTypeName: row.customerTypeName,
+    productId: row.productId,
+    productType: row.productType,
+    productName: row.productName,
+    brand: row.brand,
+    modelName: row.modelName,
+    serialNumber: row.serialNumber,
+    coverageTag,
+    amcContractNumber: row.amcContractNumber,
+    amcPlanName: row.amcPlanName,
+    amcEndDate: amcEndIso,
+    warrantyEndDate: warrantyEndIso,
+    intervalMonths,
+    serviceLimitLabel,
+    lastServiceDate: lastServiceIso,
+    lastServiceNumber: row.lastServiceNumber,
+    pastServiceStatus,
+    nextServiceDate,
+    openServiceNumber: row.openServiceNumber,
+    openServiceStatus: row.openServiceStatus,
+    dueStatus,
+    daysUntilDue,
+    missedCyclesCount,
+    missedCycleDates,
+    expiredEntitlementNote,
+    isPendingMissed,
+  };
 }
 

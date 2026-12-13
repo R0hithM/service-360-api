@@ -270,6 +270,8 @@ export class SummaryService {
 
         interface ProductCustomerRow {
           productName: string;
+          hasExisting: boolean;
+          hasCatalog: boolean;
           customerId: string;
           customerNumber: string;
           customerName: string;
@@ -403,20 +405,39 @@ export class SummaryService {
                WHERE csr.organization_id = $1 AND csr.is_deleted = FALSE
                GROUP BY csr.customer_id
              ),
-             prod_cust AS (
-               SELECT DISTINCT cp.product_name AS prod, cp.customer_id
+             prod_cust_raw AS (
+               SELECT
+                 cp.product_name AS prod,
+                 cp.customer_id,
+                 CASE WHEN COALESCE(cp.product_type, 'catalog') = 'existing' THEN TRUE ELSE FALSE END AS is_existing,
+                 CASE WHEN COALESCE(cp.product_type, 'catalog') <> 'existing' THEN TRUE ELSE FALSE END AS is_catalog
                FROM customer_products cp
                WHERE cp.organization_id = $1 AND COALESCE(TRIM(cp.product_name), '') <> ''
-               UNION
-               SELECT DISTINCT soi.item_name AS prod, so.customer_id
+               UNION ALL
+               SELECT
+                 soi.item_name AS prod,
+                 so.customer_id,
+                 FALSE AS is_existing,
+                 TRUE AS is_catalog
                FROM sales_order_items soi
                INNER JOIN sales_orders so ON so.sales_order_id = soi.sales_order_id
                WHERE soi.organization_id = $1 AND so.is_deleted = FALSE AND so.status <> 'Draft'
                  AND so.customer_id IS NOT NULL AND soi.item_type = 'product'
                  AND COALESCE(TRIM(soi.item_name), '') <> ''
+             ),
+             prod_cust AS (
+               SELECT
+                 prod,
+                 customer_id,
+                 BOOL_OR(is_existing) AS has_existing,
+                 BOOL_OR(is_catalog) AS has_catalog
+               FROM prod_cust_raw
+               GROUP BY prod, customer_id
              )
              SELECT
                pc.prod AS "productName",
+               pc.has_existing AS "hasExisting",
+               pc.has_catalog AS "hasCatalog",
                c.customer_id AS "customerId",
                COALESCE(NULLIF(TRIM(c.code), ''), '—') AS "customerNumber",
                COALESCE(NULLIF(TRIM(c.name), ''), 'Unnamed Customer') AS "customerName",
@@ -522,23 +543,33 @@ export class SummaryService {
           list.push(row);
           productMap.set(row.productName, list);
         }
+        const resolveProductTag = (hasExisting: boolean, hasCatalog: boolean): string => {
+          if (hasExisting && hasCatalog) return 'Catalog & Existing Product';
+          if (hasExisting) return 'Customer Existing Product';
+          return 'Catalog / Billed';
+        };
         const productRows: SummaryRow[] = Array.from(productMap.entries())
           .sort((a, b) => b[1].length - a[1].length)
           .slice(0, 25)
-          .map(([productName, list]) => ({
-            productName,
-            customers: list.length,
-            children: list.slice(0, 100).map((item) => ({
-              customerNumber: item.customerNumber,
-              customerName: item.customerName,
-              phone: item.phone,
-              area: item.area,
-              category: item.category,
-              amcStatus: item.amcStatus,
-              warrantyStatus: item.warrantyStatus,
-              lastServiceDate: item.lastServiceDate,
-            })),
-          }));
+          .map(([productName, list]) => {
+            const hasExisting = list.some((item) => item.hasExisting);
+            const hasCatalog = list.some((item) => item.hasCatalog);
+            return {
+              productName,
+              productTag: resolveProductTag(hasExisting, hasCatalog),
+              customers: list.length,
+              children: list.slice(0, 100).map((item) => ({
+                customerNumber: item.customerNumber,
+                customerName: item.customerName,
+                phone: item.phone,
+                area: item.area,
+                category: item.category,
+                amcStatus: item.amcStatus,
+                warrantyStatus: item.warrantyStatus,
+                lastServiceDate: item.lastServiceDate,
+              })),
+            };
+          });
 
         const totalCustomers = customerRows.length;
         const activeCustomers = customerRows.filter((c) => c.status === 'Active').length;
@@ -665,6 +696,7 @@ export class SummaryService {
               reportKey: 'product-customer-list',
               columns: [
                 { key: 'productName', label: 'Product', format: 'text' },
+                { key: 'productTag', label: 'Product Tag', format: 'status' },
                 { key: 'customers', label: 'Customers', align: 'right', format: 'number' },
               ],
               childColumns: customerChildColumns,

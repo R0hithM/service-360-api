@@ -10,6 +10,16 @@ export type ServiceRequestStatus =
 
 export type ServiceRequestType = 'Warranty' | 'Out-of-Warranty' | 'AMC' | 'Paid Service';
 
+export type PaymentStatus =
+  | 'not_applicable'
+  | 'awaiting_approval'
+  | 'customer_unpaid'
+  | 'with_technician'
+  | 'direct_office'
+  | 'settled';
+
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
+
 export type ServiceRequestPriority = 'Low' | 'Medium' | 'High' | 'Critical';
 
 @Entity({ name: 'customer_service_requests' })
@@ -136,6 +146,45 @@ export class CustomerServiceRequest {
 
   @Column({ type: 'bigint', name: 'closure_timestamp', nullable: true })
   closureTimestamp!: number | null;
+
+  @Column({ type: 'varchar', length: 30, name: 'payment_status', default: 'not_applicable' })
+  paymentStatus?: PaymentStatus;
+
+  @Column({ type: 'varchar', length: 20, name: 'approval_status', default: 'approved' })
+  approvalStatus?: ApprovalStatus;
+
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'direct_office_amount', default: 0 })
+  directOfficeAmount?: number | null;
+
+  @Column({ type: 'bigint', name: 'approved_at', nullable: true, transformer: unixTimestampTransformer })
+  approvedAt?: number | null;
+
+  @Column({ type: 'varchar', length: 150, name: 'approved_by', nullable: true })
+  approvedBy?: string | null;
+
+  @Column({ type: 'uuid', name: 'approved_by_id', nullable: true })
+  approvedById?: string | null;
+
+  @Column({ type: 'bigint', name: 'collected_at', nullable: true, transformer: unixTimestampTransformer })
+  collectedAt?: number | null;
+
+  @Column({ type: 'bigint', name: 'settled_at', nullable: true, transformer: unixTimestampTransformer })
+  settledAt?: number | null;
+
+  @Column({ type: 'varchar', length: 150, name: 'received_by', nullable: true })
+  receivedBy?: string | null;
+
+  @Column({ type: 'uuid', name: 'received_by_id', nullable: true })
+  receivedById?: string | null;
+
+  @Column({ type: 'varchar', length: 150, name: 'cancelled_by', nullable: true })
+  cancelledBy?: string | null;
+
+  @Column({ type: 'uuid', name: 'cancelled_by_id', nullable: true })
+  cancelledById?: string | null;
+
+  @Column({ type: 'bigint', name: 'started_at', nullable: true, transformer: unixTimestampTransformer })
+  startedAt?: number | null;
 
   @Column({ type: 'boolean', name: 'is_deleted', default: false })
   isDeleted!: boolean;

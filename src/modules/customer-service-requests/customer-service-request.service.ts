@@ -4,6 +4,7 @@ import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { CustomerServiceRequest } from '../../models/entities/customer-service-request';
 import { Customer } from '../../models/entities/customer';
+import { CustomerAmcContract } from '../../models/entities/customer-amc-contract';
 import { CustomerProduct } from '../../models/entities/customer-product';
 import { StaffMember } from '../../models/entities/staff-member';
 import { StaffSparePart } from '../../models/entities/staff-spare-part';
@@ -164,6 +165,33 @@ export class CustomerServiceRequestService {
             'ServiceRequest.create',
             'Customer product does not belong to the specified customer'
           );
+        }
+
+        const todayIso = new Date().toISOString().slice(0, 10);
+        if (input.serviceType === 'AMC') {
+          const activeAmc = await manager.getRepository(CustomerAmcContract).findOne({
+            where: {
+              organizationId,
+              customerProductId: input.customerProductId,
+              isDeleted: false,
+              status: In(['Active', 'Expiring']),
+            },
+            order: { endDate: 'DESC' },
+          });
+          if (!activeAmc || (activeAmc.endDate && activeAmc.endDate.slice(0, 10) < todayIso)) {
+            throw new ApiError(
+              'ServiceRequest.create',
+              'No active, non-expired AMC contract found for the selected product. Please schedule as Paid Service.'
+            );
+          }
+        } else if (input.serviceType === 'Warranty') {
+          const wEnd = product.warrantyEndDate ? product.warrantyEndDate.slice(0, 10) : null;
+          if (!wEnd || wEnd < todayIso) {
+            throw new ApiError(
+              'ServiceRequest.create',
+              'Warranty for the selected product has expired or is not active. Please schedule as Paid Service.'
+            );
+          }
         }
       }
 
@@ -602,6 +630,25 @@ export class CustomerServiceRequestService {
         item.completedDate = input.completedDate || todayStr;
         item.completedBy = input.completedBy || item.technicianName || 'Technician';
         if (input.completionNotes) item.completionNotes = input.completionNotes;
+        item.approvalStatus = 'pending';
+        if (!item.paymentStatus || item.paymentStatus === 'not_applicable') {
+          item.paymentStatus = 'awaiting_approval';
+        }
+        if (item.serviceCategory === 'Installation' && item.customerProductId) {
+          const cpRepo = manager.getRepository(CustomerProduct);
+          const cp = await cpRepo.findOne({
+            where: { organizationId, customerProductId: item.customerProductId, isDeleted: false },
+          });
+          if (cp) {
+            cp.installationStatus = 'Completed';
+            if (!cp.installationDate && item.completedDate) cp.installationDate = item.completedDate;
+            const regDone = (cp.registrationStatus || (cp.serialNumber ? 'Completed' : 'Pending')) === 'Completed';
+            cp.status = regDone ? 'Completed' : 'Pending Registration';
+            cp.updatedBy = userId || null;
+            cp.updatedDate = unixSeconds();
+            await cpRepo.save(cp);
+          }
+        }
       } else if (input.status === 'Cancelled') {
         item.cancellationReason = input.cancellationReason || 'Cancelled by agent';
       }
@@ -1491,10 +1538,50 @@ export class CustomerServiceRequestService {
       item.shortfallSettlementNotes = isCashMode && totalCashShortfall > 0 ? input.settlementRemarks || null : null;
       item.closedBy = input.verifiedBy;
       item.closureTimestamp = now;
+      const finalPaid = Number(item.customerPaidAmount || 0);
+      const finalDue = Number(item.customerBalanceDue || 0);
+      const verifiedHandover = isCashMode ? officeVerifiedCash : finalPaid;
+      if (finalDue > 0) {
+        item.paymentStatus = 'customer_unpaid';
+        item.approvalStatus = 'pending';
+      } else if (finalPaid > 0 && verifiedHandover < finalPaid) {
+        item.paymentStatus = 'with_technician';
+        item.approvalStatus = 'pending';
+        item.collectedAt = now;
+      } else if (finalPaid > 0) {
+        item.paymentStatus = 'settled';
+        item.approvalStatus = 'approved';
+        item.collectedAt = now;
+        item.settledAt = now;
+        item.approvedAt = now;
+        item.approvedBy = input.verifiedBy || null;
+        item.approvedById = userId || null;
+        item.receivedBy = input.verifiedBy || null;
+        item.receivedById = userId || null;
+      } else {
+        item.paymentStatus = 'awaiting_approval';
+        item.approvalStatus = 'pending';
+      }
       item.updatedBy = userId || null;
       item.updatedDate = now;
 
       const savedItem = await manager.getRepository(CustomerServiceRequest).save(item);
+
+      if (savedItem.serviceCategory === 'Installation' && savedItem.customerProductId) {
+        const cpRepo = manager.getRepository(CustomerProduct);
+        const cp = await cpRepo.findOne({
+          where: { organizationId, customerProductId: savedItem.customerProductId, isDeleted: false },
+        });
+        if (cp) {
+          cp.installationStatus = 'Completed';
+          if (!cp.installationDate && savedItem.completedDate) cp.installationDate = savedItem.completedDate;
+          const regDone = (cp.registrationStatus || (cp.serialNumber ? 'Completed' : 'Pending')) === 'Completed';
+          cp.status = regDone ? 'Completed' : 'Pending Registration';
+          cp.updatedBy = userId || null;
+          cp.updatedDate = now;
+          await cpRepo.save(cp);
+        }
+      }
 
       // 9. If a complaint is linked to this service request, resolve it automatically
       const complaintRepo = manager.getRepository(Complaint);

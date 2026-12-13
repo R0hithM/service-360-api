@@ -52,6 +52,10 @@ export interface AmcContractDto {
   balanceDue: number;
   totalVisits: number;
   completedVisits: number;
+  activeMissedCount?: number;
+  activeMissedVisits?: AmcServiceVisitDto[];
+  historicalMissedCount?: number;
+  expiredUnusedVisits?: number;
   visitsRatio: string;
   daysRemaining: number;
   status: AmcContractStatus;

@@ -5,7 +5,11 @@ import { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { CustomerProductController } from './customer-product.controller';
-import { customerProductSchemas, ListCustomerProductsQuery } from './customer-product.schema';
+import {
+  customerProductSchemas,
+  ListCustomerProductsQuery,
+  ServiceScheduleQuery,
+} from './customer-product.schema';
 
 const customerProductController = Container.get(CustomerProductController);
 const customerProductsRouter = Router();
@@ -90,6 +94,41 @@ customerProductsRouter.get(
   }
 );
 
+// GET /api/customer-products/service-schedule — product-level service tracking & due schedule
+customerProductsRouter.get(
+  '/service-schedule',
+  validate({ query: customerProductSchemas.serviceSchedule }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const query = req.query as unknown as ServiceScheduleQuery;
+      const result = await customerProductController.getServiceSchedule(
+        query.tab,
+        query.search,
+        query.zoneId,
+        query.area,
+        query.productName,
+        query.categoryId,
+        query.customerTypeId,
+        query.duePeriod,
+        query.fromDate,
+        query.toDate,
+        query.page,
+        query.limit,
+        query.exportAll,
+        organizationId,
+      );
+      res.json(result);
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('CustomerProducts.serviceSchedule', error));
+    }
+  },
+);
+
 // GET /api/customer-products/customer/:customerId/summary — lightweight product cards + AMC badge for Customer Profile Products tab
 customerProductsRouter.get(
   '/customer/:customerId/summary',
@@ -122,12 +161,38 @@ customerProductsRouter.get(
            cp.warranty_timeline AS "warrantyTimeline",
            cp.warranty_start_date AS "warrantyStartDate",
            cp.warranty_end_date AS "warrantyEndDate",
+           cp.first_service_date AS "firstServiceDate",
+           cp.service_interval_months AS "serviceIntervalMonths",
+           last_srv.last_service_date AS "lastServiceDate",
+           open_srv.open_service_date AS "openServiceDate",
            amc.status AS "amcStatus",
            amc.plan_name AS "amcPlanName",
            amc.plan_coverage AS "amcPlanCoverage",
            amc.contract_number AS "amcContractNumber"
          FROM customer_products cp
          ${LATEST_AMC_LATERAL_JOIN}
+         LEFT JOIN LATERAL (
+           SELECT LEFT(COALESCE(csr.completed_date, csr.scheduled_date), 10) AS last_service_date
+           FROM customer_service_requests csr
+           WHERE csr.organization_id = cp.organization_id
+             AND csr.customer_product_id = cp.customer_product_id
+             AND csr.is_deleted = FALSE
+             AND csr.status = 'Completed'
+             AND COALESCE(csr.completed_date, csr.scheduled_date) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+           ORDER BY LEFT(COALESCE(csr.completed_date, csr.scheduled_date), 10) DESC
+           LIMIT 1
+         ) last_srv ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT LEFT(csr.scheduled_date, 10) AS open_service_date
+           FROM customer_service_requests csr
+           WHERE csr.organization_id = cp.organization_id
+             AND csr.customer_product_id = cp.customer_product_id
+             AND csr.is_deleted = FALSE
+             AND csr.status IN ('Scheduled', 'Assigned', 'In Progress')
+             AND csr.scheduled_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+           ORDER BY LEFT(csr.scheduled_date, 10) ASC
+           LIMIT 1
+         ) open_srv ON TRUE
          WHERE cp.organization_id = $1
            AND cp.customer_id = $2
            AND cp.is_deleted = FALSE
@@ -156,6 +221,10 @@ customerProductsRouter.get(
         warrantyTimeline: string | null;
         warrantyStartDate: string | null;
         warrantyEndDate: string | null;
+        firstServiceDate: string | null;
+        serviceIntervalMonths: number | null;
+        lastServiceDate: string | null;
+        openServiceDate: string | null;
         amcStatus: string | null;
         amcPlanName: string | null;
         amcPlanCoverage: string | null;
@@ -208,11 +277,56 @@ customerProductsRouter.get(
            END AS "warrantyStatus",
            amc.contract_number AS "amcContractNumber",
            amc.plan_name AS "amcPlanName",
-           amc.status AS "amcStatus",
+           CASE
+             WHEN amc.contract_number IS NOT NULL
+                  AND NULLIF(TRIM(amc.end_date), '') ~ '^\\d{4}-\\d{2}-\\d{2}'
+                  AND SUBSTRING(TRIM(amc.end_date) FROM 1 FOR 10)::date < CURRENT_DATE
+             THEN 'Expired'
+             ELSE amc.status
+           END AS "amcStatus",
            amc.start_date AS "amcStartDate",
-           amc.end_date AS "amcEndDate"
+           amc.end_date AS "amcEndDate",
+           COALESCE(amc.total_visits, 0)::int AS "amcTotalVisits",
+           COALESCE(amc.completed_visits, 0)::int AS "amcCompletedVisits",
+           COALESCE(w.visits, wvc.total_count, 0)::int AS "warrantyTotalVisits",
+           COALESCE(wvc.completed_count, 0)::int AS "warrantyCompletedVisits"
          FROM customer_products cp
-         ${LATEST_AMC_LATERAL_JOIN}
+         LEFT JOIN products p ON p.product_id = cp.product_id
+         LEFT JOIN warranties w ON w.warranty_id = p.warranty_id
+         LEFT JOIN LATERAL (
+           SELECT
+             COUNT(*) FILTER (WHERE cws.status = 'Completed')::int AS completed_count,
+             COUNT(*)::int AS total_count
+           FROM customer_warranty_services cws
+           WHERE cws.organization_id = cp.organization_id
+             AND cws.customer_product_id = cp.customer_product_id
+             AND cws.is_deleted = FALSE
+         ) wvc ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT
+             c.contract_number,
+             ap.name AS plan_name,
+             ap.coverage AS plan_coverage,
+             c.status,
+             c.start_date,
+             c.end_date,
+             COALESCE(c.total_visits, ap.visits, 0)::int AS total_visits,
+             (
+               SELECT COUNT(*)::int
+               FROM amc_service_visits v
+               WHERE v.amc_contract_id = c.amc_contract_id
+                 AND v.status = 'Completed'
+             ) AS completed_visits
+           FROM customer_amc_contracts c
+           LEFT JOIN amc_plans ap ON ap.amc_plan_id = c.amc_plan_id
+           WHERE c.organization_id = cp.organization_id
+             AND c.customer_product_id = cp.customer_product_id
+             AND c.is_deleted = FALSE
+           ORDER BY
+             CASE WHEN c.status = 'Active' THEN 0 ELSE 1 END,
+             c.end_date DESC NULLS LAST
+           LIMIT 1
+         ) amc ON TRUE
          WHERE cp.organization_id = $1
            AND cp.customer_id = $2
            AND cp.is_deleted = FALSE
@@ -231,6 +345,10 @@ customerProductsRouter.get(
         amcStatus: string | null;
         amcStartDate: string | null;
         amcEndDate: string | null;
+        amcTotalVisits: number;
+        amcCompletedVisits: number;
+        warrantyTotalVisits: number;
+        warrantyCompletedVisits: number;
       }>;
 
       res.json({ success: true, data: rows });

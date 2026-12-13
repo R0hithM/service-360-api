@@ -90,6 +90,9 @@ export class CustomerProduct {
   @Column({ type: 'varchar', length: 30, name: 'first_service_date', nullable: true })
   firstServiceDate!: string | null;
 
+  @Column({ type: 'int', name: 'service_interval_months', nullable: true })
+  serviceIntervalMonths!: number | null;
+
   @Column({ type: 'boolean', name: 'installation_required', default: false })
   installationRequired!: boolean;
 
