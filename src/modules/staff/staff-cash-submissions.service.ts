@@ -68,6 +68,7 @@ export class StaffCashSubmissionsService {
     });
 
     const relevant = requests.filter((sr) => {
+      if (sr.approvalStatus === 'pending') return false;
       const { collectedPaise, submittedPaise, pendingPaise } = computeHandoverAmounts(sr);
       return collectedPaise > 0 || submittedPaise > 0 || pendingPaise > 0;
     });

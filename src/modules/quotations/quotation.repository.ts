@@ -13,12 +13,14 @@ import {
 import { dbConfig } from '../../config/db';
 import { Customer } from '../../models/entities/customer';
 import { Lead } from '../../models/entities/lead';
+import { LeadLog } from '../../models/entities/lead-log';
+import { LeadProduct } from '../../models/entities/lead-product';
 import { LeadSource } from '../../models/entities/lead-source';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { Product } from '../../models/entities/product';
 import { Quotation } from '../../models/entities/quotation';
 import { QuotationItem } from '../../models/entities/quotation-item';
-import { QuotationStatus } from '../../models/entities/simple-masters';
+import { LeadStatus, QuotationStatus } from '../../models/entities/simple-masters';
 import { Tax } from '../../models/entities/tax';
 import { QuotationItemInput, QuotationListFilter } from './quotations.schema';
 
@@ -326,6 +328,39 @@ export class QuotationRepository {
     });
   }
 
+  async ensureQuotationSharedStatus(
+    organizationId: string,
+    userId: string,
+    now: number,
+  ): Promise<QuotationStatus> {
+    const repo = dbConfig.getRepository(QuotationStatus);
+    const active = await repo.find({
+      where: { organizationId, isActive: true },
+      order: { displayOrder: 'ASC' },
+    });
+    const existing = active.find(
+      (s) => s.name.trim().toLowerCase() === 'quotation shared' || s.code === 'QST_QUOTATION_SHARED',
+    );
+    if (existing) return existing;
+
+    return repo.save(
+      repo.create({
+        organizationId,
+        code: 'QST_QUOTATION_SHARED',
+        name: 'Quotation Shared',
+        description: 'Quotation shared with customer/lead',
+        color: '#f59e0b',
+        displayOrder: active.length + 1,
+        isDefault: false,
+        isActive: true,
+        createdDate: now,
+        updatedDate: now,
+        createdBy: userId,
+        updatedBy: userId,
+      }),
+    );
+  }
+
   async findSource(organizationId: string, leadSourceId: string): Promise<LeadSource | null> {
     return dbConfig.getRepository(LeadSource).findOneBy({ organizationId, leadSourceId });
   }
@@ -439,8 +474,251 @@ export class QuotationRepository {
         })),
       );
 
+      await this.syncLeadOnQuotationCreate(
+        manager,
+        organizationId,
+        userId,
+        now,
+        quotation,
+        row,
+      );
+
       return quotation;
     });
+  }
+
+  private async syncLeadOnQuotationCreate(
+    manager: EntityManager,
+    organizationId: string,
+    userId: string,
+    now: number,
+    quotation: Quotation,
+    row: CreateQuotationRow,
+  ): Promise<void> {
+    const leadStatuses = await manager.getRepository(LeadStatus).find({
+      where: { organizationId, isActive: true },
+      order: { isDefault: 'DESC', name: 'ASC' },
+    });
+
+    const statusById = new Map(leadStatuses.map((s) => [s.leadStatusId, s]));
+    let quotationSharedStatus =
+      leadStatuses.find(
+        (s) => s.name.trim().toLowerCase() === 'quotation shared' || s.code === 'LST_QUOTATION_SHARED',
+      ) ?? null;
+    if (!quotationSharedStatus) {
+      const statusRepo = manager.getRepository(LeadStatus);
+      quotationSharedStatus = await statusRepo.save(
+        statusRepo.create({
+          organizationId,
+          code: 'LST_QUOTATION_SHARED',
+          name: 'Quotation Shared',
+          description: 'Quotation has been shared with the lead',
+          color: '#f59e0b',
+          displayOrder: leadStatuses.length + 1,
+          isDefault: false,
+          isActive: true,
+          createdDate: now,
+          updatedDate: now,
+          createdBy: userId,
+          updatedBy: userId,
+        }),
+      );
+      statusById.set(quotationSharedStatus.leadStatusId, quotationSharedStatus);
+    }
+
+    const leadRepo = manager.getRepository(Lead);
+    const logRepo = manager.getRepository(LeadLog);
+    const quoteAmountText = `₹${Number(quotation.grandTotal || 0).toLocaleString('en-IN')}`;
+    const quoteMeta = {
+      quotationId: quotation.quotationId,
+      quotationCode: quotation.code,
+      grandTotal: Number(quotation.grandTotal || 0),
+      quoteDate: Number(quotation.quoteDate || 0),
+    };
+
+    let targetLead: Lead | null = null;
+    if (row.leadId) {
+      targetLead = await leadRepo.findOne({
+        where: { organizationId, leadId: row.leadId, isDeleted: false },
+      });
+    } else if (row.customerPhone) {
+      const candidates = await leadRepo.find({
+        where: { organizationId, phone: row.customerPhone, isDeleted: false },
+        order: { createdDate: 'DESC' },
+      });
+      targetLead =
+        candidates.find((l) => {
+          const stName = (statusById.get(l.leadStatusId)?.name || '').toLowerCase();
+          return (
+            !stName.includes('converted') &&
+            !stName.includes('won') &&
+            !stName.includes('lost') &&
+            !stName.includes('not interested')
+          );
+        }) ?? null;
+    }
+
+    if (targetLead) {
+      if (!quotation.leadId) {
+        quotation.leadId = targetLead.leadId;
+        await manager.getRepository(Quotation).update(
+          { organizationId, quotationId: quotation.quotationId },
+          { leadId: targetLead.leadId, updatedBy: userId },
+        );
+      }
+
+      const prevStatusId = targetLead.leadStatusId;
+      const prevStatusName = statusById.get(prevStatusId)?.name ?? 'Previous Status';
+      if (prevStatusId !== quotationSharedStatus.leadStatusId) {
+        await leadRepo.update(
+          { organizationId, leadId: targetLead.leadId },
+          { leadStatusId: quotationSharedStatus.leadStatusId, updatedBy: userId },
+        );
+        await logRepo.save(
+          logRepo.create({
+            organizationId,
+            leadId: targetLead.leadId,
+            logType: 'status_change',
+            message: `Lead ${targetLead.code} status changed from ${prevStatusName} to ${quotationSharedStatus.name}`,
+            metadata: {
+              previousStatusId: prevStatusId,
+              newStatusId: quotationSharedStatus.leadStatusId,
+              quotationId: quotation.quotationId,
+              quotationCode: quotation.code,
+            },
+            performedBy: userId,
+            createdDate: now,
+          }),
+        );
+      }
+
+      await logRepo.save(
+        logRepo.create({
+          organizationId,
+          leadId: targetLead.leadId,
+          logType: 'quotation',
+          message: `Quotation ${quotation.code} shared (${quoteAmountText})`,
+          metadata: quoteMeta,
+          performedBy: userId,
+          createdDate: now,
+        }),
+      );
+      return;
+    }
+
+    // Auto-create a new Lead when creating a quotation with no existing open lead
+    const leadCode = await this.allocateNextLeadCode(manager, organizationId, now);
+    const createdLead = await leadRepo.save(
+      leadRepo.create({
+        organizationId,
+        code: leadCode,
+        customerName: row.customerName,
+        phone: row.customerPhone,
+        email: null,
+        address: row.address ?? '',
+        sourceType: 'lead_source',
+        leadSourceId: row.leadSourceId,
+        referralId: null,
+        referrerName: row.referrerName,
+        referrerPhone: row.referrerPhone,
+        leadStatusId: quotationSharedStatus.leadStatusId,
+        lostReasonId: null,
+        assignedTo: null,
+        priorityId: null,
+        catalogMrp: Number(row.grossMrp || 0),
+        estimatedValue: Number(row.grandTotal || 0),
+        initialNote: `Auto-created from Quotation ${quotation.code}`,
+        nextFollowUpAt: null,
+        convertedCustomerId: row.customerId ?? null,
+        convertedAt: row.customerId ? now : null,
+        origin: 'quotation',
+        isDeleted: false,
+        createdDate: now,
+        updatedDate: now,
+        createdBy: userId,
+        updatedBy: userId,
+      }),
+    );
+
+    const productItems = row.items.filter((it) => Boolean(it.productId));
+    if (productItems.length > 0) {
+      await manager.getRepository(LeadProduct).insert(
+        productItems.map((it) => ({
+          organizationId,
+          leadId: createdLead.leadId,
+          productId: it.productId as string,
+          quantity: it.quantity,
+          unitMrp: it.mrp,
+          lineMrp: Number((it.mrp * it.quantity).toFixed(2)),
+          createdDate: now,
+          updatedDate: now,
+        })),
+      );
+    }
+
+    quotation.leadId = createdLead.leadId;
+    await manager.getRepository(Quotation).update(
+      { organizationId, quotationId: quotation.quotationId },
+      { leadId: createdLead.leadId, updatedBy: userId },
+    );
+
+    await logRepo.save([
+      logRepo.create({
+        organizationId,
+        leadId: createdLead.leadId,
+        logType: 'system',
+        message: `Lead ${createdLead.code} auto-created from Quotation ${quotation.code} (${quotationSharedStatus.name})`,
+        metadata: quoteMeta,
+        performedBy: userId,
+        createdDate: now,
+      }),
+      logRepo.create({
+        organizationId,
+        leadId: createdLead.leadId,
+        logType: 'quotation',
+        message: `Quotation ${quotation.code} shared (${quoteAmountText})`,
+        metadata: quoteMeta,
+        performedBy: userId,
+        createdDate: now,
+      }),
+    ]);
+  }
+
+  private async allocateNextLeadCode(
+    manager: EntityManager,
+    organizationId: string,
+    now: number,
+  ): Promise<string> {
+    await manager
+      .createQueryBuilder()
+      .insert()
+      .into(OrganizationCodeSequence)
+      .values({
+        organizationId,
+        masterTable: 'leads',
+        codePrefix: 'LD',
+        lastNumber: 0,
+        createdDate: now,
+        updatedDate: now,
+      })
+      .orIgnore()
+      .execute();
+
+    const seq = await manager
+      .getRepository(OrganizationCodeSequence)
+      .createQueryBuilder('s')
+      .setLock('pessimistic_write')
+      .where('s.organizationId = :organizationId', { organizationId })
+      .andWhere('s.masterTable = :masterTable', { masterTable: 'leads' })
+      .getOneOrFail();
+
+    const nextNumber = seq.lastNumber + 1;
+    seq.lastNumber = nextNumber;
+    seq.codePrefix = 'LD';
+    seq.updatedDate = now;
+    await manager.save(seq);
+
+    return `LD${String(nextNumber).padStart(5, '0')}`;
   }
 
   /** Maps a validated item input onto quotation_items columns. */

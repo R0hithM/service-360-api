@@ -1443,9 +1443,7 @@ describe('Customer Service Request Test Suite', () => {
         assert.strictEqual(result.officeVerifiedCash, 850);
         assert.strictEqual(result.cashShortfall, 150); // 1000 - 850 = 150 total shortfall
         assert.strictEqual(result.shortfallReason, 'Emergency Fuel & Travel Advance');
-        assert.strictEqual(harness.expenses.length, 1);
-        assert.strictEqual(harness.expenses[0].amount, 100); // 1000 - 900 = 100 advance
-        assert.strictEqual(harness.expenses[0].expenseCategory, 'Travel & Conveyance');
+        assert.strictEqual(harness.expenses.length, 0);
       } finally {
         harness.restore();
       }

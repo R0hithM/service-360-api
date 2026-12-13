@@ -100,15 +100,28 @@ export class QuotationService {
       throw new ApiError(scope, 'Lead source not found for this organization');
     }
 
+    const nowSec = unixSeconds();
     let quotationStatusId = input.quotationStatusId;
     if (quotationStatusId) {
       await this.requireStatus(scope, organizationId, quotationStatusId);
-    } else {
-      const defaultStatus = await this.quotationRepository.findDefaultStatus(organizationId);
-      if (!defaultStatus) {
-        throw new ApiError(scope, 'No default quotation status configured for this organization');
+      const activeStatuses = await this.quotationRepository.findActiveStatuses(organizationId);
+      const requested = activeStatuses.find((s) => s.quotationStatusId === quotationStatusId);
+      const reqName = requested?.name.trim().toLowerCase() ?? '';
+      if (reqName === 'new' || reqName === 'draft') {
+        const sharedStatus = await this.quotationRepository.ensureQuotationSharedStatus(
+          organizationId,
+          userId,
+          nowSec,
+        );
+        quotationStatusId = sharedStatus.quotationStatusId;
       }
-      quotationStatusId = defaultStatus.quotationStatusId;
+    } else {
+      const sharedStatus = await this.quotationRepository.ensureQuotationSharedStatus(
+        organizationId,
+        userId,
+        nowSec,
+      );
+      quotationStatusId = sharedStatus.quotationStatusId;
     }
 
     if (input.customerId) {

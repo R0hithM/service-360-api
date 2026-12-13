@@ -317,8 +317,15 @@ export interface LeadDetailDto {
   openFollowUp: LeadFollowUpDto | null;
   followUps: LeadFollowUpDto[];
   logs: LeadLogDto[];
-  /** Placeholder — empty until the quotations module lands. */
-  quotations: unknown[];
+  quotations: Array<{
+    id: string;
+    quotationNumber: string;
+    amount: number;
+    totalAmount: number;
+    quoteDate: number;
+    status: string;
+    createdAt: number;
+  }>;
   valueAdjustments: LeadValueAdjustmentDto[];
   createdAt: number;
   updatedAt: number;

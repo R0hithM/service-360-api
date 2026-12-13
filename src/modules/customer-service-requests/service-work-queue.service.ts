@@ -54,6 +54,8 @@ export interface WorkQueueItemDto {
   cashHandedOver: number;
   officeVerifiedCash: number;
   cashShortfall: number;
+  shortfallReason?: string | null;
+  shortfallSettlementNotes?: string | null;
   paymentMode: string | null;
   collectedAt: number | null;
   settledAt: number | null;
@@ -126,6 +128,8 @@ interface RawCsrRow {
   cashHandedOver: number;
   officeVerifiedCash: number;
   cashShortfall: number;
+  shortfallReason?: string | null;
+  shortfallSettlementNotes?: string | null;
   paymentMode: string | null;
   collectedAt: number | null;
   settledAt: number | null;
@@ -207,6 +211,15 @@ export function isPendingApprovalItem(item: Pick<WorkQueueItemDto, 'workStatus' 
     item.paymentStatus === 'customer_unpaid' ||
     item.paymentStatus === 'direct_office'
   );
+}
+
+export function isPendingListItem(
+  item: Pick<WorkQueueItemDto, 'workStatus' | 'overdue' | 'overdueHours' | 'scheduledDate'>,
+  todayIso: string,
+): boolean {
+  if (item.workStatus === 'unassigned') return true;
+  if (item.workStatus !== 'assigned' && item.workStatus !== 'in_progress') return false;
+  return item.overdue && (item.scheduledDate < todayIso || item.overdueHours >= 24);
 }
 
 /**
@@ -341,6 +354,8 @@ export function enrichWorkQueueRow(
     cashHandedOver: Number(row.cashHandedOver || 0),
     officeVerifiedCash: Number(row.officeVerifiedCash || 0),
     cashShortfall: Number(row.cashShortfall || 0),
+    shortfallReason: row.shortfallReason ?? null,
+    shortfallSettlementNotes: row.shortfallSettlementNotes ?? null,
     paymentMode: row.paymentMode,
     collectedAt: row.collectedAt ? Number(row.collectedAt) : null,
     settledAt: row.settledAt ? Number(row.settledAt) : null,
@@ -481,6 +496,8 @@ export class ServiceWorkQueueService {
          COALESCE(csr.cash_handed_over, 0)::numeric AS "cashHandedOver",
          COALESCE(csr.office_verified_cash, 0)::numeric AS "officeVerifiedCash",
          COALESCE(csr.cash_shortfall, 0)::numeric AS "cashShortfall",
+         csr.shortfall_reason AS "shortfallReason",
+         csr.shortfall_settlement_notes AS "shortfallSettlementNotes",
          csr.payment_mode AS "paymentMode",
          csr.collected_at AS "collectedAt",
          csr.settled_at AS "settledAt",
@@ -522,7 +539,7 @@ export class ServiceWorkQueueService {
 
     for (const item of enriched) {
       if (item.overdue) overdue += 1;
-      if (item.workStatus === 'unassigned' || (item.overdue && (item.workStatus === 'assigned' || item.workStatus === 'in_progress'))) {
+      if (isPendingListItem(item, todayIso)) {
         pendingList += 1;
       } else if (item.workStatus === 'assigned' || item.workStatus === 'in_progress') {
         assigned += 1;
@@ -581,13 +598,10 @@ export class ServiceWorkQueueService {
         case 'assigned':
           return (
             (item.workStatus === 'assigned' || item.workStatus === 'in_progress') &&
-            !item.overdue
+            !isPendingListItem(item, todayIso)
           );
         case 'pending_list':
-          return (
-            item.workStatus === 'unassigned' ||
-            (item.overdue && (item.workStatus === 'assigned' || item.workStatus === 'in_progress'))
-          );
+          return isPendingListItem(item, todayIso);
         case 'pending_payment':
           return isPendingApprovalItem(item);
         case 'work_complete':
@@ -1000,7 +1014,7 @@ export class ServiceWorkQueueService {
 
         const newDirectTotal =
           input.collectionChannel === 'direct_office' && prevTechCollected === 0
-            ? directOfficeAdd
+            ? (directOfficeAdd > 0 ? directOfficeAdd : prevDirect)
             : prevDirect + directOfficeAdd;
 
         const newPaidTotal = Math.min(

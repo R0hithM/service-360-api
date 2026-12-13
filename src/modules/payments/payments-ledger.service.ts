@@ -645,6 +645,10 @@ export function projectOrgTransactions(
         inv.sourceType === 'service_closure')
         ? inv.sourceId
         : null;
+    if (serviceRequestId) {
+      const sr = serviceRequestMap.get(serviceRequestId);
+      if (sr && sr.approvalStatus === 'pending') continue;
+    }
 
     const effectiveMode = entry.mergedPaymentMode || ip.paymentMode;
     const cleanRemarks = stripHandoverSplitPrefix(ip.notes) || `${invCategory} payment`;
@@ -681,6 +685,8 @@ export function projectOrgTransactions(
       remainingDue: invDue,
       documentStatus: invDocStatus,
       serviceRequestId,
+      serviceScheduledDate: serviceRequestId ? (serviceRequestMap.get(serviceRequestId)?.scheduledDate ?? null) : null,
+      serviceCompletedDate: serviceRequestId ? (serviceRequestMap.get(serviceRequestId)?.completedDate ?? null) : null,
       agentHandover: buildAgentHandover(serviceRequestId, effectiveMode),
       channelSplit: entry.channelSplit ?? null,
     });
@@ -699,6 +705,8 @@ export function projectOrgTransactions(
       invSrc === 'service_request' ||
       invSrc === 'service_closure';
     if (!isServiceBookingInvoice) continue;
+    const zeroSr = inv.sourceId ? serviceRequestMap.get(inv.sourceId) : undefined;
+    if (zeroSr && zeroSr.approvalStatus === 'pending') continue;
 
     if (toPaise(Number(inv.grandTotal || 0)) !== 0 || toPaise(Number(inv.balanceDue || 0)) !== 0) {
       continue;
@@ -749,6 +757,8 @@ export function projectOrgTransactions(
       remainingDue: 0,
       documentStatus: 'Paid',
       serviceRequestId: inv.sourceId || null,
+      serviceScheduledDate: inv.sourceId ? (serviceRequestMap.get(inv.sourceId)?.scheduledDate ?? null) : null,
+      serviceCompletedDate: inv.sourceId ? (serviceRequestMap.get(inv.sourceId)?.completedDate ?? null) : null,
       agentHandover: buildAgentHandover(inv.sourceId || null, 'Warranty / Covered'),
     });
   }
@@ -958,6 +968,9 @@ export function projectOrgTransactions(
 
   // 6. Operating & Technician Expenses (EXP-xxxxx)
   for (const exp of dataset.expenses) {
+    if (exp.paidBy === 'Cash Collected Retention') {
+      continue;
+    }
     const amountPaise = toPaise(Number(exp.amount || 0));
     if (amountPaise <= 0) continue;
 
