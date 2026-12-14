@@ -41,19 +41,56 @@ test('requirePermission returns 401 when unauthenticated', async () => {
   assert.equal(state.nextCalled, false);
 });
 
-test('requirePermission allows ADMINISTRATOR without DB lookup', async () => {
-  const mw = requirePermission('users:manage');
-  const { res, next, state } = mockRes({
-    userId: 'u-admin',
-    organizationId: 'org-1',
-    securityRoleCode: 'ADMINISTRATOR',
-  });
-  await mw(mockReq('POST'), res, next);
-  assert.equal(state.nextCalled, true);
-  assert.equal(state.statusCode, 200);
+test('requirePermission validates ADMINISTRATOR against DB and blocks stale JWT claims', async () => {
+  const originalQuery = dbConfig.query.bind(dbConfig);
+  try {
+    // 1. Active ADMINISTRATOR in DB -> allowed
+    (dbConfig as unknown as { query: typeof dbConfig.query }).query = (async () => [
+      { role_code: 'ADMINISTRATOR', perm_code: null },
+    ]) as unknown as typeof dbConfig.query;
+
+    const mw = requirePermission('users:manage');
+    const activeAdmin = mockRes({
+      userId: 'u-admin',
+      organizationId: 'org-1',
+      securityRoleCode: 'ADMINISTRATOR',
+    });
+    await mw(mockReq('POST'), activeAdmin.res, activeAdmin.next);
+    assert.equal(activeAdmin.state.nextCalled, true);
+    assert.equal(activeAdmin.state.statusCode, 200);
+
+    // 2. Stale ADMINISTRATOR JWT after demotion in DB -> 403 Forbidden
+    (dbConfig as unknown as { query: typeof dbConfig.query }).query = (async () => [
+      { role_code: 'SUPPORT_AGENT', perm_code: 'dashboard:view' },
+    ]) as unknown as typeof dbConfig.query;
+
+    const demotedAdmin = mockRes({
+      userId: 'u-admin',
+      organizationId: 'org-1',
+      securityRoleCode: 'ADMINISTRATOR',
+    });
+    await mw(mockReq('POST'), demotedAdmin.res, demotedAdmin.next);
+    assert.equal(demotedAdmin.state.statusCode, 403);
+    assert.equal(demotedAdmin.state.nextCalled, false);
+
+    // 3. Stale ADMINISTRATOR JWT after deactivation or inactive security role -> 403 Forbidden
+    (dbConfig as unknown as { query: typeof dbConfig.query }).query = (async () =>
+      []) as unknown as typeof dbConfig.query;
+
+    const deactivated = mockRes({
+      userId: 'u-admin',
+      organizationId: 'org-1',
+      securityRoleCode: 'ADMINISTRATOR',
+    });
+    await mw(mockReq('POST'), deactivated.res, deactivated.next);
+    assert.equal(deactivated.state.statusCode, 403);
+    assert.equal(deactivated.state.nextCalled, false);
+  } finally {
+    (dbConfig as unknown as { query: typeof dbConfig.query }).query = originalQuery;
+  }
 });
 
-test('Dashboard-only user (e.g. RAM 4488) gets 200 on dashboard:view and 403 on restricted APIs', async () => {
+test('Dashboard-only user (e.g. RAM 4488) gets 200 on dashboard:view and 403 on restricted APIs and /options', async () => {
   const originalQuery = dbConfig.query.bind(dbConfig);
   (dbConfig as unknown as { query: typeof dbConfig.query }).query = (async () => [
     { role_code: 'CUSTOM_DASHBOARD', perm_code: 'dashboard:view' },
@@ -76,16 +113,31 @@ test('Dashboard-only user (e.g. RAM 4488) gets 200 on dashboard:view and 403 on 
     assert.equal(deniedSr.state.statusCode, 403);
     assert.equal(deniedSr.state.nextCalled, false);
 
-    // Denied: GET /api/staff (staff:view)
-    const staffMw = requireMethodPermissions({ GET: ['staff:view'], allowOptions: true });
-    const deniedStaff = mockRes({ userId: 'u-ram', organizationId: 'org-1', securityRoleCode: 'CUSTOM_DASHBOARD' });
-    await staffMw(mockReq('GET', '/'), deniedStaff.res, deniedStaff.next);
-    assert.equal(deniedStaff.state.statusCode, 403);
-    assert.equal(deniedStaff.state.nextCalled, false);
+    // Denied: GET /api/staff/options without operational permission
+    const staffMw = requireMethodPermissions({
+      GET: ['staff:view'],
+      optionsPermissions: ['staff:view', 'users:manage', 'services:assign'],
+    });
+    const deniedStaffOpts = mockRes({ userId: 'u-ram', organizationId: 'org-1', securityRoleCode: 'CUSTOM_DASHBOARD' });
+    await staffMw(mockReq('GET', '/options'), deniedStaffOpts.res, deniedStaffOpts.next);
+    assert.equal(deniedStaffOpts.state.statusCode, 403);
+    assert.equal(deniedStaffOpts.state.nextCalled, false);
 
-    // Allowed: GET /api/masters/products/options (shared dropdown options)
-    const mastersMw = requireMethodPermissions({ GET: ['masters:view'], allowOptions: true });
-    const allowedOpts = mockRes({ userId: 'u-ram', organizationId: 'org-1', securityRoleCode: 'CUSTOM_DASHBOARD' });
+    // Denied: GET /api/masters/products/options for dashboard-only user
+    const mastersMw = requireMethodPermissions({
+      GET: ['masters:view'],
+      optionsPermissions: ['masters:view', 'leads:view', 'services:view'],
+    });
+    const deniedMasterOpts = mockRes({ userId: 'u-ram', organizationId: 'org-1', securityRoleCode: 'CUSTOM_DASHBOARD' });
+    await mastersMw(mockReq('GET', '/products/options'), deniedMasterOpts.res, deniedMasterOpts.next);
+    assert.equal(deniedMasterOpts.state.statusCode, 403);
+    assert.equal(deniedMasterOpts.state.nextCalled, false);
+
+    // Allowed: GET /api/masters/products/options for user with leads:view
+    (dbConfig as unknown as { query: typeof dbConfig.query }).query = (async () => [
+      { role_code: 'SALES_EXECUTIVE', perm_code: 'leads:view' },
+    ]) as unknown as typeof dbConfig.query;
+    const allowedOpts = mockRes({ userId: 'u-sales', organizationId: 'org-1', securityRoleCode: 'SALES_EXECUTIVE' });
     await mastersMw(mockReq('GET', '/products/options'), allowedOpts.res, allowedOpts.next);
     assert.equal(allowedOpts.state.nextCalled, true);
 

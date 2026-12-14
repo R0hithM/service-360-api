@@ -811,6 +811,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'service_request_work_queue.sql',
     'gst_filing_bundles.sql',
     'security_roles_and_rbac.sql',
+    'public_enquiries.sql',
   ]) {
     try {
       const candidates = [

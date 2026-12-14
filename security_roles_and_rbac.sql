@@ -245,12 +245,35 @@ BEGIN
         CALL sp_seed_organization_security_roles(v_org.organization_id);
     END LOOP;
 
+    -- Backfill system admin users only (never escalate legacy staff to ADMINISTRATOR)
     UPDATE users u
     SET security_role_id = sr.security_role_id
     FROM security_roles sr
+    JOIN roles r ON r.organization_id = sr.organization_id
     WHERE sr.organization_id = u.organization_id
       AND sr.code = 'ADMINISTRATOR'
-      AND u.security_role_id IS NULL;
+      AND sr.is_active = TRUE
+      AND u.role_id = r.role_id
+      AND u.security_role_id IS NULL
+      AND u.staff_member_id IS NULL
+      AND (r.is_system = TRUE OR UPPER(TRIM(r.name)) IN ('ADMIN', 'ADMINISTRATOR'));
+
+    -- Map matching legacy non-system role names to their corresponding seeded security role
+    UPDATE users u
+    SET security_role_id = sr.security_role_id
+    FROM roles r
+    JOIN security_roles sr ON sr.organization_id = r.organization_id
+    WHERE u.role_id = r.role_id
+      AND u.organization_id = sr.organization_id
+      AND sr.is_active = TRUE
+      AND u.security_role_id IS NULL
+      AND (
+        (LOWER(TRIM(r.name)) = 'branch manager' AND sr.code = 'BRANCH_MANAGER') OR
+        (LOWER(TRIM(r.name)) = 'sales executive' AND sr.code = 'SALES_EXECUTIVE') OR
+        (LOWER(TRIM(r.name)) = 'service technician' AND sr.code = 'SERVICE_TECHNICIAN') OR
+        (LOWER(TRIM(r.name)) = 'accounts' AND sr.code = 'ACCOUNTS') OR
+        (LOWER(TRIM(r.name)) = 'support agent' AND sr.code = 'SUPPORT_AGENT')
+      );
 
     -- Ensure existing Administrator & Branch Manager roles receive summary:view
     INSERT INTO security_role_permissions (security_role_id, permission_id)

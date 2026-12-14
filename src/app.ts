@@ -8,6 +8,7 @@ import { setupSwagger } from './middlewares/swagger';
 import { authMiddleware } from './middlewares/auth';
 import authRouter from './modules/auth/auth.router';
 import publicDocumentsRouter from './modules/document-share/public-documents.router';
+import publicEnquiriesRouter from './modules/public-enquiries/public-enquiries.router';
 import mainRouter from './modules/routes';
 
 const app: Application = express();
@@ -31,6 +32,7 @@ app.get('/health', (_req: Request, res: Response) => {
 // --- API routes ------------------------------------------------------------
 app.use('/api/auth', authRouter);
 app.use('/api/public', publicDocumentsRouter);
+app.use('/api/public', publicEnquiriesRouter);
 app.use('/api', authMiddleware, mainRouter);
 
 //Call Error Middleware

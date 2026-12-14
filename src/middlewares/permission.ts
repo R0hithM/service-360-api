@@ -8,8 +8,8 @@ export interface MethodPermissionMap {
   PUT?: string[];
   PATCH?: string[];
   DELETE?: string[];
-  /** Allows authenticated org users to read lightweight `/options` dropdown endpoints. */
-  allowOptions?: boolean;
+  /** Required permission(s) for lightweight `GET .../options` dropdown endpoints. */
+  optionsPermissions?: string[];
 }
 
 async function resolveUserPermissions(
@@ -21,12 +21,6 @@ async function resolveUserPermissions(
     | undefined;
   if (cached) return cached;
 
-  if (user.securityRoleCode === 'ADMINISTRATOR') {
-    const result = { roleCode: 'ADMINISTRATOR', granted: new Set<string>() };
-    res.locals._rbacResolved = result;
-    return result;
-  }
-
   const rows = (await dbConfig.query(
     `
     SELECT sr.code AS role_code, p.code AS perm_code
@@ -34,7 +28,10 @@ async function resolveUserPermissions(
     JOIN security_roles sr ON sr.security_role_id = u.security_role_id
     LEFT JOIN security_role_permissions srp ON srp.security_role_id = sr.security_role_id
     LEFT JOIN permissions p ON p.permission_id = srp.permission_id
-    WHERE u.user_id = $1 AND u.organization_id = $2 AND u.is_active = TRUE
+    WHERE u.user_id = $1
+      AND u.organization_id = $2
+      AND u.is_active = TRUE
+      AND sr.is_active = TRUE
     `,
     [user.userId, user.organizationId],
   )) as Array<{ role_code: string; perm_code: string | null }>;
@@ -101,15 +98,16 @@ export function requirePermission(...requiredCodes: string[]): RequestHandler {
  */
 export function requireMethodPermissions(map: MethodPermissionMap): RequestHandler {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
-    const method = req.method.toUpperCase() as keyof Omit<MethodPermissionMap, 'allowOptions'>;
+    const method = req.method.toUpperCase() as keyof Omit<MethodPermissionMap, 'optionsPermissions'>;
 
-    if (map.allowOptions && method === 'GET' && req.path.endsWith('/options')) {
-      const user = res.locals.user as JwtPayload | undefined;
-      if (!user) {
-        res.status(401).json({ success: false, message: 'Unauthorized' });
-        return;
-      }
-      next();
+    if (
+      method === 'GET' &&
+      req.path.endsWith('/options') &&
+      map.optionsPermissions &&
+      map.optionsPermissions.length > 0
+    ) {
+      const handler = requirePermission(...map.optionsPermissions);
+      await handler(req, res, next);
       return;
     }
 

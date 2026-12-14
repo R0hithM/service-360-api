@@ -58,19 +58,7 @@ export class AuthRepository {
     permissions: string[];
   }> {
     const org = await this.findOrganizationById(user.organizationId);
-    let securityRoleId = user.securityRoleId;
-
-    if (!securityRoleId) {
-      await dbConfig.query('CALL sp_seed_organization_security_roles($1)', [user.organizationId]);
-      const fallback = (await dbConfig.query(
-        `SELECT security_role_id FROM security_roles WHERE organization_id = $1 AND code = 'ADMINISTRATOR' LIMIT 1`,
-        [user.organizationId],
-      )) as Array<{ security_role_id: string }>;
-      if (fallback[0]) {
-        securityRoleId = fallback[0].security_role_id;
-        await this.userRepo.update({ userId: user.userId }, { securityRoleId });
-      }
-    }
+    const securityRoleId = user.securityRoleId;
 
     if (!securityRoleId) {
       return { organizationName: org?.name, securityRole: null, permissions: [] };
@@ -78,7 +66,7 @@ export class AuthRepository {
 
     const role = await dbConfig
       .getRepository(SecurityRole)
-      .findOne({ where: { securityRoleId, organizationId: user.organizationId } });
+      .findOne({ where: { securityRoleId, organizationId: user.organizationId, isActive: true } });
 
     if (!role) {
       return { organizationName: org?.name, securityRole: null, permissions: [] };
