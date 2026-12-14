@@ -136,7 +136,13 @@ describe('Invoice Branding, PDF Generation & Document Share - Live HTTP & Postgr
     ]);
 
     org1AdminToken = jwt.sign(
-      { userId: randomUUID(), email: 'admin1@test.local', roleId: org1AdminRoleId, organizationId: org1Id },
+      {
+        userId: randomUUID(),
+        email: 'admin1@test.local',
+        roleId: org1AdminRoleId,
+        organizationId: org1Id,
+        securityRoleCode: 'ADMINISTRATOR',
+      },
       env.JWT_SECRET,
     );
     org1StaffToken = jwt.sign(
@@ -144,7 +150,13 @@ describe('Invoice Branding, PDF Generation & Document Share - Live HTTP & Postgr
       env.JWT_SECRET,
     );
     org2AdminToken = jwt.sign(
-      { userId: randomUUID(), email: 'admin2@test.local', roleId: org2AdminRoleId, organizationId: org2Id },
+      {
+        userId: randomUUID(),
+        email: 'admin2@test.local',
+        roleId: org2AdminRoleId,
+        organizationId: org2Id,
+        securityRoleCode: 'ADMINISTRATOR',
+      },
       env.JWT_SECRET,
     );
 
