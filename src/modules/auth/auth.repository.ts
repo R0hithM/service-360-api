@@ -7,6 +7,7 @@ import { Organization } from '../../models/entities/organization';
 import { Permission } from '../../models/entities/permission';
 import { Role } from '../../models/entities/role';
 import { RolePermission } from '../../models/entities/role-permission';
+import { SecurityRole } from '../../models/entities/security-role';
 import { User } from '../../models/entities/user';
 import { slugify } from '../../utils/slug';
 import { unixSeconds } from '../../utils/unix-time';
@@ -45,6 +46,67 @@ export class AuthRepository {
       .then(() => undefined);
   }
 
+  async findUserById(userId: string): Promise<User | null> {
+    return this.userRepo.findOne({ where: { userId } });
+  }
+
+  async findUserSecurityContext(
+    user: User,
+  ): Promise<{
+    organizationName?: string;
+    securityRole: { id: string; code: string; name: string; isPermanent: boolean } | null;
+    permissions: string[];
+  }> {
+    const org = await this.findOrganizationById(user.organizationId);
+    let securityRoleId = user.securityRoleId;
+
+    if (!securityRoleId) {
+      await dbConfig.query('CALL sp_seed_organization_security_roles($1)', [user.organizationId]);
+      const fallback = (await dbConfig.query(
+        `SELECT security_role_id FROM security_roles WHERE organization_id = $1 AND code = 'ADMINISTRATOR' LIMIT 1`,
+        [user.organizationId],
+      )) as Array<{ security_role_id: string }>;
+      if (fallback[0]) {
+        securityRoleId = fallback[0].security_role_id;
+        await this.userRepo.update({ userId: user.userId }, { securityRoleId });
+      }
+    }
+
+    if (!securityRoleId) {
+      return { organizationName: org?.name, securityRole: null, permissions: [] };
+    }
+
+    const role = await dbConfig
+      .getRepository(SecurityRole)
+      .findOne({ where: { securityRoleId, organizationId: user.organizationId } });
+
+    if (!role) {
+      return { organizationName: org?.name, securityRole: null, permissions: [] };
+    }
+
+    const permRows = (await dbConfig.query(
+      `
+      SELECT p.code
+      FROM security_role_permissions srp
+      JOIN permissions p ON p.permission_id = srp.permission_id
+      WHERE srp.security_role_id = $1
+      ORDER BY p.code ASC
+      `,
+      [role.securityRoleId],
+    )) as Array<{ code: string }>;
+
+    return {
+      organizationName: org?.name,
+      securityRole: {
+        id: role.securityRoleId,
+        code: role.code,
+        name: role.name,
+        isPermanent: role.isPermanent,
+      },
+      permissions: permRows.map((r) => r.code),
+    };
+  }
+
   /**
    * Creates organization, default Admin role (all catalog permissions), and first user
    * in a single transaction.
@@ -75,6 +137,13 @@ export class AuthRepository {
         // is idempotent (ON CONFLICT DO NOTHING), so a retry with a different
         // slug is safe.
         await manager.query('CALL sp_seed_organization_masters($1)', [organization.organizationId]);
+        await manager.query('CALL sp_seed_organization_security_roles($1)', [organization.organizationId]);
+
+        const adminSecurityRoles = (await manager.query(
+          `SELECT security_role_id FROM security_roles WHERE organization_id = $1 AND code = 'ADMINISTRATOR' LIMIT 1`,
+          [organization.organizationId],
+        )) as Array<{ security_role_id: string }>;
+        const adminSecurityRoleId = adminSecurityRoles[0]?.security_role_id ?? null;
 
         const role = manager.create(Role, {
           organizationId: organization.organizationId,
@@ -100,6 +169,7 @@ export class AuthRepository {
         const user = manager.create(User, {
           organizationId: organization.organizationId,
           roleId: role.roleId,
+          securityRoleId: adminSecurityRoleId,
           fullName: input.fullName,
           email: input.email,
           mobileNumber: input.mobileNumber,

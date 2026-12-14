@@ -1,45 +1,158 @@
 import { Service } from 'typedi';
 import { ApiError } from '../../models/api-error';
-import { User } from '../../models/entities/user';
+import { hashPassword } from '../../utils/password';
 import { UserRepository } from './user.repository';
-import { CreateUserInput } from './users.schema';
-
-function omitPasswordHash(user: User): User {
-  const copy = { ...user };
-  delete (copy as { passwordHash?: string }).passwordHash;
-  return copy;
-}
+import { CreateUserInput, UpdateUserInput, UserDto } from './users.schema';
 
 @Service()
 export class UserService {
   constructor(private readonly userRepository: UserRepository) {}
 
-  async createUser(_userData: CreateUserInput): Promise<User> {
-    throw new ApiError(
-      'Users.createUser',
-      'Use POST /api/auth/register to create an organization and the first user',
-    );
-  }
-
-  async getUsers(): Promise<User[]> {
-    const users = await this.userRepository.getUsers();
-    return users.map(omitPasswordHash);
-  }
-
-  async getUserById(userId: string): Promise<User> {
-    const user = await this.userRepository.getUserById(userId);
-    if (!user) {
-      throw new Error('User not found');
+  async createUser(
+    organizationId: string,
+    actorUserId: string,
+    input: CreateUserInput,
+  ): Promise<UserDto> {
+    const normalizedEmail = input.email.trim().toLowerCase();
+    const existing = await this.userRepository.findByEmail(normalizedEmail);
+    if (existing) {
+      throw new ApiError('Users.createUser', 'A user with this email address already exists');
     }
-    return omitPasswordHash(user);
+
+    const securityRole = await this.userRepository.findSecurityRole(
+      organizationId,
+      input.securityRoleId,
+    );
+    if (!securityRole) {
+      throw new ApiError('Users.createUser', 'Selected security role not found');
+    }
+
+    let staffRoleId: string | null = null;
+    let staffPhone: string | null = null;
+    if (input.staffMemberId) {
+      const staff = await this.userRepository.findStaffMember(
+        organizationId,
+        input.staffMemberId,
+      );
+      if (!staff) {
+        throw new ApiError('Users.createUser', 'Selected staff member not found');
+      }
+      if (staff.userId) {
+        throw new ApiError('Users.createUser', 'This staff member already has a registered user');
+      }
+      staffRoleId = staff.roleId;
+      staffPhone = staff.phone;
+    }
+
+    const legacyRoleId =
+      staffRoleId ?? (await this.userRepository.findFallbackLegacyRoleId(organizationId));
+    const passwordHash = await hashPassword(input.password);
+
+    let mobileNumberToSave: string | null = staffPhone;
+    if (mobileNumberToSave) {
+      const existingMobile = await this.userRepository.findByMobileNumber(mobileNumberToSave);
+      if (existingMobile) {
+        mobileNumberToSave = null;
+      }
+    }
+
+    return this.userRepository.createUser({
+      organizationId,
+      actorUserId,
+      roleId: legacyRoleId,
+      securityRoleId: securityRole.securityRoleId,
+      staffMemberId: input.staffMemberId ?? null,
+      fullName: input.fullName.trim(),
+      email: normalizedEmail,
+      mobileNumber: mobileNumberToSave,
+      passwordHash,
+      isActive: input.isActive ?? true,
+    });
   }
 
-  async updateUser(userId: string, updatedData: Partial<User>): Promise<boolean> {
-    const { passwordHash: _ignored, ...safeData } = updatedData;
-    return this.userRepository.updateUser(userId, safeData);
+  async getUsers(organizationId: string): Promise<UserDto[]> {
+    return this.userRepository.getUsers(organizationId);
   }
 
-  async deleteUser(userId: string): Promise<boolean> {
-    return this.userRepository.deleteUser(userId);
+  async getUserById(organizationId: string, userId: string): Promise<UserDto> {
+    const user = await this.userRepository.getUserById(organizationId, userId);
+    if (!user) {
+      throw new ApiError('Users.getUserById', 'User not found');
+    }
+    return user;
+  }
+
+  async updateUser(
+    organizationId: string,
+    userId: string,
+    actorUserId: string,
+    input: UpdateUserInput,
+  ): Promise<UserDto> {
+    const existing = await this.userRepository.getUserById(organizationId, userId);
+    if (!existing) {
+      throw new ApiError('Users.updateUser', 'User not found');
+    }
+    if (existing.securityRole?.code === 'ADMINISTRATOR') {
+      throw new ApiError(
+        'Users.updateUser',
+        'Default Administrator user cannot be edited; only password reset is permitted',
+      );
+    }
+
+    const patch: Record<string, unknown> = {};
+    if (input.fullName !== undefined) patch.fullName = input.fullName.trim();
+    if (input.email !== undefined) {
+      const normalized = input.email.trim().toLowerCase();
+      if (normalized !== existing.email.toLowerCase()) {
+        const dup = await this.userRepository.findByEmail(normalized);
+        if (dup) {
+          throw new ApiError('Users.updateUser', 'A user with this email address already exists');
+        }
+      }
+      patch.email = normalized;
+    }
+    if (input.securityRoleId !== undefined) {
+      const role = await this.userRepository.findSecurityRole(
+        organizationId,
+        input.securityRoleId,
+      );
+      if (!role) {
+        throw new ApiError('Users.updateUser', 'Selected security role not found');
+      }
+      patch.securityRoleId = role.securityRoleId;
+    }
+    if (input.isActive !== undefined) patch.isActive = input.isActive;
+
+    const updated = await this.userRepository.updateUser(organizationId, userId, actorUserId, patch);
+    if (!updated) {
+      throw new ApiError('Users.updateUser', 'User not found');
+    }
+    return updated;
+  }
+
+  async resetPassword(
+    organizationId: string,
+    userId: string,
+    actorUserId: string,
+    password: string,
+  ): Promise<{ success: boolean }> {
+    const existing = await this.userRepository.getUserById(organizationId, userId);
+    if (!existing) {
+      throw new ApiError('Users.resetPassword', 'User not found');
+    }
+    const passwordHash = await hashPassword(password);
+    await this.userRepository.updateUser(organizationId, userId, actorUserId, { passwordHash });
+    return { success: true };
+  }
+
+  async deleteUser(organizationId: string, userId: string): Promise<boolean> {
+    const existing = await this.userRepository.getUserById(organizationId, userId);
+    if (!existing) {
+      throw new ApiError('Users.deleteUser', 'User not found');
+    }
+    if (existing.securityRole?.code === 'ADMINISTRATOR') {
+      throw new ApiError('Users.deleteUser', 'Default Administrator user cannot be deleted');
+    }
+    return this.userRepository.deleteUser(organizationId, userId);
   }
 }

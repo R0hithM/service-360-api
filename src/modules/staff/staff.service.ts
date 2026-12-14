@@ -78,6 +78,7 @@ export class StaffService {
       code: row.code,
       name: row.name,
       phone: row.phone,
+      email: row.email ?? null,
       staffType: row.staffType as StaffType,
       role: {
         id: row.roleId,

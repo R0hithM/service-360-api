@@ -69,13 +69,35 @@ export class AuthService {
     return this.toAuthResponse(user);
   }
 
-  private toAuthResponse(user: User): AuthResponse {
+  async getMe(userId: string): Promise<AuthUser> {
+    const user = await this.authRepository.findUserById(userId);
+    if (!user || !user.isActive) {
+      throw new AuthCredentialsError();
+    }
+    const ctx = await this.authRepository.findUserSecurityContext(user);
+    return {
+      userId: user.userId,
+      fullName: user.fullName,
+      email: user.email,
+      organizationId: user.organizationId,
+      organizationName: ctx.organizationName,
+      roleId: user.roleId,
+      securityRole: ctx.securityRole,
+      permissions: ctx.permissions,
+    };
+  }
+
+  private async toAuthResponse(user: User): Promise<AuthResponse> {
+    const ctx = await this.authRepository.findUserSecurityContext(user);
     const publicUser: AuthUser = {
       userId: user.userId,
       fullName: user.fullName,
       email: user.email,
       organizationId: user.organizationId,
+      organizationName: ctx.organizationName,
       roleId: user.roleId,
+      securityRole: ctx.securityRole,
+      permissions: ctx.permissions,
     };
 
     return {
@@ -84,6 +106,8 @@ export class AuthService {
         email: user.email,
         roleId: user.roleId,
         organizationId: user.organizationId,
+        securityRoleId: ctx.securityRole?.id,
+        securityRoleCode: ctx.securityRole?.code,
       }),
       user: publicUser,
     };
