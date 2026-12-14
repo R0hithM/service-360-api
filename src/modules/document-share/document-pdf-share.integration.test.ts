@@ -11,6 +11,7 @@ import { dbConfig, initializeDatabase } from '../../config/db';
 import { env } from '../../config/env';
 import { Organization } from '../../models/entities/organization';
 import { Role } from '../../models/entities/role';
+import { User } from '../../models/entities/user';
 import { DocumentPdfCache } from '../../models/entities/document-pdf-cache';
 import { DocumentShareToken } from '../../models/entities/document-share-token';
 import { DocumentSnapshot } from '../../models/entities/document-snapshot';
@@ -22,6 +23,9 @@ describe('Invoice Branding, PDF Generation & Document Share - Live HTTP & Postgr
   const org1AdminRoleId = randomUUID();
   const org1StaffRoleId = randomUUID();
   const org2AdminRoleId = randomUUID();
+  const org1AdminUserId = randomUUID();
+  const org1StaffUserId = randomUUID();
+  const org2AdminUserId = randomUUID();
   const runTag = org1Id.slice(0, 8);
   const docId = `INV-IT-${runTag}`;
   const cacheDir = path.resolve(process.cwd(), '.cache', 'pdf');
@@ -54,6 +58,12 @@ describe('Invoice Branding, PDF Generation & Document Share - Live HTTP & Postgr
         await dbConfig.query('DELETE FROM document_pdf_cache WHERE organization_id = $1', [oid]);
         await dbConfig.query('DELETE FROM document_snapshots WHERE organization_id = $1', [oid]);
         await dbConfig.query('DELETE FROM organization_invoice_settings WHERE organization_id = $1', [oid]);
+        await dbConfig.query('DELETE FROM users WHERE organization_id = $1', [oid]);
+        await dbConfig.query(
+          'DELETE FROM security_role_permissions WHERE security_role_id IN (SELECT security_role_id FROM security_roles WHERE organization_id = $1)',
+          [oid],
+        );
+        await dbConfig.query('DELETE FROM security_roles WHERE organization_id = $1', [oid]);
         await dbConfig.query('DELETE FROM roles WHERE organization_id = $1', [oid]);
         await dbConfig.query('DELETE FROM organizations WHERE organization_id = $1', [oid]);
       }
@@ -135,26 +145,95 @@ describe('Invoice Branding, PDF Generation & Document Share - Live HTTP & Postgr
       }),
     ]);
 
+    await dbConfig.query('CALL sp_seed_organization_security_roles($1)', [org1Id]);
+    await dbConfig.query('CALL sp_seed_organization_security_roles($1)', [org2Id]);
+
+    const org1SecRoles = (await dbConfig.query(
+      `SELECT security_role_id, code FROM security_roles WHERE organization_id = $1 AND code IN ('ADMINISTRATOR', 'SERVICE_TECHNICIAN')`,
+      [org1Id],
+    )) as Array<{ security_role_id: string; code: string }>;
+    const org2SecRoles = (await dbConfig.query(
+      `SELECT security_role_id, code FROM security_roles WHERE organization_id = $1 AND code = 'ADMINISTRATOR'`,
+      [org2Id],
+    )) as Array<{ security_role_id: string; code: string }>;
+
+    const org1AdminSecRoleId = org1SecRoles.find((r) => r.code === 'ADMINISTRATOR')?.security_role_id ?? null;
+    const org1StaffSecRoleId = org1SecRoles.find((r) => r.code === 'SERVICE_TECHNICIAN')?.security_role_id ?? null;
+    const org2AdminSecRoleId = org2SecRoles[0]?.security_role_id ?? null;
+
+    assert.ok(org1AdminSecRoleId, 'Expected seeded ADMINISTRATOR security role for org1');
+    assert.ok(org1StaffSecRoleId, 'Expected seeded SERVICE_TECHNICIAN security role for org1');
+    assert.ok(org2AdminSecRoleId, 'Expected seeded ADMINISTRATOR security role for org2');
+
+    const userRepo = dbConfig.getRepository(User);
+    await userRepo.save([
+      userRepo.create({
+        userId: org1AdminUserId,
+        organizationId: org1Id,
+        roleId: org1AdminRoleId,
+        securityRoleId: org1AdminSecRoleId,
+        fullName: 'Doc Share Org1 Admin',
+        email: `admin1-${runTag}@test.local`,
+        passwordHash: 'hashed',
+        isActive: true,
+        createdDate: now,
+        updatedDate: now,
+      }),
+      userRepo.create({
+        userId: org1StaffUserId,
+        organizationId: org1Id,
+        roleId: org1StaffRoleId,
+        securityRoleId: org1StaffSecRoleId,
+        fullName: 'Doc Share Org1 Staff',
+        email: `staff1-${runTag}@test.local`,
+        passwordHash: 'hashed',
+        isActive: true,
+        createdDate: now,
+        updatedDate: now,
+      }),
+      userRepo.create({
+        userId: org2AdminUserId,
+        organizationId: org2Id,
+        roleId: org2AdminRoleId,
+        securityRoleId: org2AdminSecRoleId,
+        fullName: 'Doc Share Org2 Admin',
+        email: `admin2-${runTag}@test.local`,
+        passwordHash: 'hashed',
+        isActive: true,
+        createdDate: now,
+        updatedDate: now,
+      }),
+    ]);
+
     org1AdminToken = jwt.sign(
       {
-        userId: randomUUID(),
-        email: 'admin1@test.local',
+        userId: org1AdminUserId,
+        email: `admin1-${runTag}@test.local`,
         roleId: org1AdminRoleId,
         organizationId: org1Id,
+        securityRoleId: org1AdminSecRoleId,
         securityRoleCode: 'ADMINISTRATOR',
       },
       env.JWT_SECRET,
     );
     org1StaffToken = jwt.sign(
-      { userId: randomUUID(), email: 'staff1@test.local', roleId: org1StaffRoleId, organizationId: org1Id },
+      {
+        userId: org1StaffUserId,
+        email: `staff1-${runTag}@test.local`,
+        roleId: org1StaffRoleId,
+        organizationId: org1Id,
+        securityRoleId: org1StaffSecRoleId,
+        securityRoleCode: 'SERVICE_TECHNICIAN',
+      },
       env.JWT_SECRET,
     );
     org2AdminToken = jwt.sign(
       {
-        userId: randomUUID(),
-        email: 'admin2@test.local',
+        userId: org2AdminUserId,
+        email: `admin2-${runTag}@test.local`,
         roleId: org2AdminRoleId,
         organizationId: org2Id,
+        securityRoleId: org2AdminSecRoleId,
         securityRoleCode: 'ADMINISTRATOR',
       },
       env.JWT_SECRET,
