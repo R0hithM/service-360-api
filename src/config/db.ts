@@ -102,6 +102,7 @@ import { StaffLeaveRequest } from '../models/entities/staff-leave-request';
 import { StaffSalaryStructure } from '../models/entities/staff-salary-structure';
 import { StaffAllowance } from '../models/entities/staff-allowance';
 import { StaffPayrollSlip } from '../models/entities/staff-payroll-slip';
+import { StaffCashHandover } from '../models/entities/staff-cash-handover';
 import { CreateStaffSparePartsTables1732274400000 } from '../migrations/1732274400000-CreateStaffSparePartsTables';
 import { AddEnterpriseReferralModule1733220000000 } from '../migrations/1733220000000-AddEnterpriseReferralModule';
 import { Supplier } from '../models/entities/supplier';
@@ -194,6 +195,7 @@ export const dbConfig = new DataSource({
     StaffSalaryStructure,
     StaffAllowance,
     StaffPayrollSlip,
+    StaffCashHandover,
     PurchaseOrder,
     PurchaseOrderItem,
     PurchaseOrderPayment,

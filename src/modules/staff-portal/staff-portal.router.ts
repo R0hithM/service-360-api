@@ -14,6 +14,7 @@ import { customerServiceRequestSchemas } from '../customer-service-requests/cust
 import { MEDIA_MAX_FILES_PER_REQUEST } from '../media/media.config';
 import { staffAttendanceSchemas } from '../staff/staff-attendance.schema';
 import {
+  completePortalServiceSchema,
   createAllowanceClaimSchema,
   returnPortalSpareSchema,
   startPortalServiceSchema,
@@ -267,7 +268,7 @@ staffPortalRouter.post(
 staffPortalRouter.post(
   '/services/:id/complete',
   requireFieldAgent,
-  validate({ body: customerServiceRequestSchemas.completeAndClose }),
+  validate({ body: completePortalServiceSchema }),
   async (req, res, next) => {
     try {
       const { organizationId, staffMemberId, userId } = ctx(res);

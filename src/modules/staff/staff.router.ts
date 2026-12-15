@@ -329,6 +329,58 @@ staffRouter.post(
   },
 );
 
+staffRouter.post(
+  '/:id/cash-submissions/handovers/:handoverId/approve',
+  validate({
+    params: z.object({ id: z.string().uuid(), handoverId: z.string().uuid() }),
+  }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await StaffCashSubmissionsService.approveHandoverRequest(
+        organizationId,
+        req.params.id,
+        req.params.handoverId,
+        userId,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Staff.approveCashHandover', error));
+    }
+  },
+);
+
+staffRouter.post(
+  '/:id/cash-submissions/handovers/:handoverId/reject',
+  validate({
+    params: z.object({ id: z.string().uuid(), handoverId: z.string().uuid() }),
+    body: z.object({ reason: z.string().trim().max(500).optional().nullable() }).optional(),
+  }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await StaffCashSubmissionsService.rejectHandoverRequest(
+        organizationId,
+        req.params.id,
+        req.params.handoverId,
+        userId,
+        req.body?.reason,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Staff.rejectCashHandover', error));
+    }
+  },
+);
+
 // GET /api/staff/:id/attendance — monthly attendance calendar, summary, shift state & leave requests.
 staffRouter.get(
   '/:id/attendance',

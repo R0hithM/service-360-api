@@ -5188,3 +5188,25 @@ BEGIN
     ON CONFLICT DO NOTHING;
 END $$;
 
+CREATE TABLE IF NOT EXISTS staff_cash_handovers (
+    handover_id      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id  UUID NOT NULL REFERENCES organizations(organization_id) ON DELETE CASCADE,
+    staff_member_id  UUID NOT NULL REFERENCES staff_members(staff_member_id) ON DELETE CASCADE,
+    submitted_cash   NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    submitted_upi    NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    upi_reference    VARCHAR(120),
+    notes            TEXT,
+    status           VARCHAR(20) NOT NULL DEFAULT 'Pending'
+        CHECK (status IN ('Pending', 'Approved', 'Rejected')),
+    submitted_by     UUID,
+    submitted_at     BIGINT NOT NULL,
+    verified_by      UUID,
+    verified_at      BIGINT,
+    rejection_reason TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_staff_cash_handovers_org_staff
+    ON staff_cash_handovers (organization_id, staff_member_id);
+CREATE INDEX IF NOT EXISTS idx_staff_cash_handovers_status
+    ON staff_cash_handovers (organization_id, status);
+

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { completeAndCloseServiceRequestSchema } from '../customer-service-requests/customer-service-request.schema';
 
 export const createAllowanceClaimSchema = z
   .object({
@@ -61,3 +62,17 @@ export const startPortalServiceSchema = z
   .strict();
 
 export type StartPortalServiceInput = z.infer<typeof startPortalServiceSchema>;
+
+export const completePortalServiceSchema = completeAndCloseServiceRequestSchema
+  .omit({
+    cashHandedOver: true,
+    handoverCashAmount: true,
+    handoverUpiAmount: true,
+    officeVerifiedCash: true,
+    shortfallReason: true,
+    settlementRemarks: true,
+    officeNotes: true,
+  })
+  .strict();
+
+export type CompletePortalServiceInput = z.infer<typeof completePortalServiceSchema>;

@@ -536,6 +536,15 @@ export class StaffPortalService {
     const safeInput: CompleteAndCloseServiceRequestInput = {
       ...input,
       isFullCoverage: sr.serviceType === 'Paid Service' ? false : input.isFullCoverage,
+      // Field agents cannot self-certify office cash verification or shortfalls
+      cashHandedOver: 0,
+      handoverCashAmount: 0,
+      handoverUpiAmount: 0,
+      officeVerifiedCash: 0,
+      shortfallReason: null,
+      settlementRemarks: null,
+      officeNotes: null,
+      verifiedBy: sr.technicianName || 'Field Agent',
     };
     return this.serviceRequestService.completeAndClose(
       organizationId,
@@ -643,22 +652,16 @@ export class StaffPortalService {
     userId: string,
     input: SubmitPortalPaymentInput,
   ) {
-    const combinedNotes = [
-      input.upiReference ? `UPI Ref: ${input.upiReference}` : null,
-      input.notes ?? null,
-    ]
-      .filter(Boolean)
-      .join(' | ');
-
-    return StaffCashSubmissionsService.settleForStaff(
+    return StaffCashSubmissionsService.submitHandoverRequest(
       organizationId,
       staffMemberId,
+      userId,
       {
         submittedCash: input.submittedCash,
         submittedUpi: input.submittedUpi,
-        settlementNotes: combinedNotes || undefined,
+        upiReference: input.upiReference ?? null,
+        notes: input.notes ?? null,
       },
-      userId,
     );
   }
 }
