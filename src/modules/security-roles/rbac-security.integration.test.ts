@@ -328,4 +328,100 @@ describe('RBAC Security Enforcement - Live PostgreSQL Integration', () => {
       assert.equal(res.status, 403);
     });
   });
+
+  it('prevents non-Admin with users:manage from creating/promoting to ADMINISTRATOR or resetting Admin password (403)', async (t) => {
+    if (!isDbConnected) {
+      t.skip('PostgreSQL is not available');
+      return;
+    }
+
+    const now = unixSeconds();
+    const userMgrRole = await dbConfig.getRepository(SecurityRole).save(
+      dbConfig.getRepository(SecurityRole).create({
+        organizationId: orgId,
+        code: 'USER_MANAGER_TEST',
+        name: 'User Manager Test',
+        isPermanent: false,
+        isActive: true,
+        createdDate: now,
+        updatedDate: now,
+      }),
+    );
+
+    await dbConfig.query(
+      `INSERT INTO security_role_permissions (security_role_id, permission_id)
+       SELECT $1, permission_id FROM permissions WHERE code IN ('users:view', 'users:manage', 'dashboard:view')
+       ON CONFLICT DO NOTHING`,
+      [userMgrRole.securityRoleId],
+    );
+
+    const mgrUserId = '99990000-4444-4444-8444-444400000023';
+    await dbConfig.getRepository(User).save(
+      dbConfig.getRepository(User).create({
+        userId: mgrUserId,
+        organizationId: orgId,
+        roleId: legacyRoleId,
+        securityRoleId: userMgrRole.securityRoleId,
+        fullName: 'User Manager',
+        email: 'rbac-usermgr@test.local',
+        passwordHash: 'hashed',
+        isActive: true,
+        createdDate: now,
+        updatedDate: now,
+      }),
+    );
+
+    const mgrJwt = signToken({
+      userId: mgrUserId,
+      email: 'rbac-usermgr@test.local',
+      roleId: legacyRoleId,
+      organizationId: orgId,
+      securityRoleId: userMgrRole.securityRoleId,
+      securityRoleCode: 'USER_MANAGER_TEST',
+    });
+
+    await withServer(async (baseUrl) => {
+      // 1. POST /api/users assigning ADMINISTRATOR -> 403
+      const createAdminRes = await fetch(`${baseUrl}/api/users`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${mgrJwt}`,
+        },
+        body: JSON.stringify({
+          fullName: 'Sneaky Admin',
+          email: 'sneaky-admin@test.local',
+          password: 'Password@123',
+          securityRoleId: adminSecRoleId,
+        }),
+      });
+      assert.equal(createAdminRes.status, 403);
+
+      // 2. PUT /api/users/:id promoting dashboard user to ADMINISTRATOR -> 403
+      const promoteRes = await fetch(`${baseUrl}/api/users/${dashUserId}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${mgrJwt}`,
+        },
+        body: JSON.stringify({
+          securityRoleId: adminSecRoleId,
+        }),
+      });
+      assert.equal(promoteRes.status, 403);
+
+      // 3. PUT /api/users/:id/password resetting ADMINISTRATOR password -> 403
+      const resetAdminPwRes = await fetch(`${baseUrl}/api/users/${adminUserId}/password`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${mgrJwt}`,
+        },
+        body: JSON.stringify({
+          password: 'HijackedPassword@123',
+        }),
+      });
+      assert.equal(resetAdminPwRes.status, 403);
+    });
+  });
 });

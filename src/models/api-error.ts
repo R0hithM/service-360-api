@@ -5,13 +5,16 @@
  */
 export class ApiError extends Error {
   public type: string;
+  public statusCode: number;
   /**
    * Constructor method for the ApiError class.
    * @param {string} type Error type
    * @param {string} message Error message details
+   * @param {number} statusCode Optional HTTP status code (defaults to 400)
    */
-  constructor(type: string, message: string) {
+  constructor(type: string, message: string, statusCode = 400) {
     super(message);
     this.type = type;
+    this.statusCode = statusCode;
   }
 }

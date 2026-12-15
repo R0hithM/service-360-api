@@ -1,5 +1,6 @@
 import { Service } from 'typedi';
 import { ApiError } from '../../models/api-error';
+import { SecurityRole } from '../../models/entities/security-role';
 import { hashPassword } from '../../utils/password';
 import { UserRepository } from './user.repository';
 import { CreateUserInput, UpdateUserInput, UserDto } from './users.schema';
@@ -7,6 +8,48 @@ import { CreateUserInput, UpdateUserInput, UserDto } from './users.schema';
 @Service()
 export class UserService {
   constructor(private readonly userRepository: UserRepository) {}
+
+  private async requireActorContext(
+    organizationId: string,
+    actorUserId: string,
+  ): Promise<{ roleCode: string; permissions: Set<string> }> {
+    const actor = await this.userRepository.getActorSecurityContext(organizationId, actorUserId);
+    if (!actor) {
+      throw new ApiError('Forbidden', 'Forbidden: no active security role assigned', 403);
+    }
+    return actor;
+  }
+
+  private async assertCanAssignSecurityRole(
+    organizationId: string,
+    actorUserId: string,
+    targetRole: Pick<SecurityRole, 'securityRoleId' | 'code'>,
+  ): Promise<void> {
+    const actor = await this.requireActorContext(organizationId, actorUserId);
+    if (actor.roleCode === 'ADMINISTRATOR') {
+      return;
+    }
+    if (targetRole.code === 'ADMINISTRATOR') {
+      throw new ApiError(
+        'Forbidden',
+        'Forbidden: only an Administrator can assign the Administrator security role',
+        403,
+      );
+    }
+    const targetPerms = await this.userRepository.getSecurityRolePermissions(
+      targetRole.securityRoleId,
+    );
+    const hasEscalatedPerm = targetPerms.some(
+      (perm) => perm === 'roles:manage' || !actor.permissions.has(perm),
+    );
+    if (hasEscalatedPerm) {
+      throw new ApiError(
+        'Forbidden',
+        'Forbidden: cannot assign a security role with permissions you do not hold',
+        403,
+      );
+    }
+  }
 
   async createUser(
     organizationId: string,
@@ -26,6 +69,7 @@ export class UserService {
     if (!securityRole) {
       throw new ApiError('Users.createUser', 'Selected security role not found');
     }
+    await this.assertCanAssignSecurityRole(organizationId, actorUserId, securityRole);
 
     let staffRoleId: string | null = null;
     let staffPhone: string | null = null;
@@ -119,6 +163,7 @@ export class UserService {
       if (!role) {
         throw new ApiError('Users.updateUser', 'Selected security role not found');
       }
+      await this.assertCanAssignSecurityRole(organizationId, actorUserId, role);
       patch.securityRoleId = role.securityRoleId;
     }
     if (input.isActive !== undefined) patch.isActive = input.isActive;
@@ -139,6 +184,16 @@ export class UserService {
     const existing = await this.userRepository.getUserById(organizationId, userId);
     if (!existing) {
       throw new ApiError('Users.resetPassword', 'User not found');
+    }
+    if (existing.securityRole?.code === 'ADMINISTRATOR') {
+      const actor = await this.requireActorContext(organizationId, actorUserId);
+      if (actor.roleCode !== 'ADMINISTRATOR') {
+        throw new ApiError(
+          'Forbidden',
+          'Forbidden: only an Administrator can reset an Administrator password',
+          403,
+        );
+      }
     }
     const passwordHash = await hashPassword(password);
     await this.userRepository.updateUser(organizationId, userId, actorUserId, { passwordHash });
