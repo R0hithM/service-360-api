@@ -67,6 +67,7 @@ export interface StaffOptionRow {
   code: string;
   name: string;
   phone: string;
+  email: string | null;
   staffType: string;
   /** Role id taken from the staff row itself (always set), used as role ref id. */
   roleId: string;
@@ -168,6 +169,7 @@ export class StaffRepository {
       .addSelect('s.code', 'code')
       .addSelect('s.name', 'name')
       .addSelect('s.phone', 'phone')
+      .addSelect('s.email', 'email')
       .addSelect('s.staffType', 'staffType')
       .addSelect('s.roleId', 'roleId')
       .addSelect('role.name', 'roleName')

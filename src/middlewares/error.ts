@@ -12,7 +12,7 @@ export default class ErrorsMiddlewar {
     //Application errors
     app.use((err: Error, req: Request, res: Response, next: NextFunction) => {
       if (err instanceof ApiError) {
-        return res.status(400).json({
+        return res.status(err.statusCode || 400).json({
           success: false,
           errors: {
             type: err.type,

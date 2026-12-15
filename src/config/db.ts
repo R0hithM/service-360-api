@@ -43,6 +43,8 @@ import { Quotation } from '../models/entities/quotation';
 import { QuotationItem } from '../models/entities/quotation-item';
 import { Role } from '../models/entities/role';
 import { RolePermission } from '../models/entities/role-permission';
+import { SecurityRole } from '../models/entities/security-role';
+import { SecurityRolePermission } from '../models/entities/security-role-permission';
 import { SalesOrder } from '../models/entities/sales-order';
 import { SalesOrderItem } from '../models/entities/sales-order-item';
 import { SalesOrderPayment } from '../models/entities/sales-order-payment';
@@ -211,6 +213,8 @@ export const dbConfig = new DataSource({
     CustomerRefund,
     CustomerRefundAllocation,
     MediaAsset,
+    SecurityRole,
+    SecurityRolePermission,
   ],
   migrations: [
     CreateStaffSparePartsTables1732274400000,
@@ -806,6 +810,8 @@ export async function initializeDatabase(): Promise<DataSource> {
     'staff_targets.sql',
     'service_request_work_queue.sql',
     'gst_filing_bundles.sql',
+    'security_roles_and_rbac.sql',
+    'public_enquiries.sql',
   ]) {
     try {
       const candidates = [

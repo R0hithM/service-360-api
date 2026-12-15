@@ -22,13 +22,23 @@ export interface LoginInput {
   password: string;
 }
 
+export interface AuthSecurityRole {
+  id: string;
+  code: string;
+  name: string;
+  isPermanent: boolean;
+}
+
 /** Public user fields returned from auth endpoints (never includes password). */
 export interface AuthUser {
   userId: string;
   fullName: string;
   email: string;
   organizationId: string;
+  organizationName?: string;
   roleId: string;
+  securityRole?: AuthSecurityRole | null;
+  permissions: string[];
 }
 
 /** Successful register or login payload. */

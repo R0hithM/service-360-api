@@ -18,6 +18,12 @@ export class User {
   @Column({ type: 'uuid', name: 'role_id' })
   roleId!: string;
 
+  @Column({ type: 'uuid', name: 'security_role_id', nullable: true })
+  securityRoleId!: string | null;
+
+  @Column({ type: 'uuid', name: 'staff_member_id', nullable: true })
+  staffMemberId!: string | null;
+
   @Column({ type: 'varchar', length: 200, name: 'full_name' })
   fullName!: string;
 

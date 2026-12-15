@@ -1,4 +1,5 @@
 import express from 'express';
+import { requireMethodPermissions } from '../middlewares/permission';
 import userRouter from './users/users.router';
 import mastersRouter from './masters/masters.router';
 import leadsRouter from './leads/leads.router';
@@ -8,6 +9,7 @@ import referralsRouter from './referrals/referrals.router';
 import customersRouter from './customers/customers.router';
 import quotationsRouter from './quotations/quotations.router';
 import rolesRouter from './roles/roles.router';
+import securityRolesRouter from './security-roles/security-roles.router';
 import staffRouter from './staff/staff.router';
 import purchaseOrdersRouter from './purchase-orders/purchase-orders.router';
 import salesOrdersRouter from './sales-orders/sales-orders.router';
@@ -37,41 +39,435 @@ import summaryRouter from './summary/summary.router';
 import dashboardRouter from './dashboard/dashboard.router';
 
 const mainRouter = express.Router();
+
+// Admin & Security (granular per-route requirePermission inside each router)
 mainRouter.use('/users', userRouter);
-mainRouter.use('/masters', mastersRouter);
-mainRouter.use('/leads', leadsRouter);
-mainRouter.use('/follow-ups', followUpsRouter);
-mainRouter.use('/calendar', calendarRouter);
-mainRouter.use('/referrals', referralsRouter);
-mainRouter.use('/customers', customersRouter);
-mainRouter.use('/customer-products', customerProductsRouter);
-mainRouter.use('/customer-spares', customerSparesRouter);
-mainRouter.use('/customer-warranties', customerWarrantiesRouter);
-mainRouter.use('/invoices', invoicesRouter);
-mainRouter.use('/due-payments', duePaymentsRouter);
-mainRouter.use('/exchange-transactions', exchangeTransactionsRouter);
-mainRouter.use('/amc-contracts', amcContractsRouter);
-mainRouter.use('/customer-service-requests', customerServiceRequestsRouter);
-mainRouter.use('/complaints', complaintRouter);
-mainRouter.use('/uploads', uploadsRouter);
-mainRouter.use('/quotations', quotationsRouter);
-mainRouter.use('/roles', rolesRouter);
-mainRouter.use('/staff', staffRouter);
-mainRouter.use('/purchase-orders', purchaseOrdersRouter);
-mainRouter.use('/sales-orders', salesOrdersRouter);
-mainRouter.use('/inventory', inventoryRouter);
-mainRouter.use('/expenses', expenseRouter);
-mainRouter.use('/order-requests', orderRequestsRouter);
-mainRouter.use('/staff-spares', staffSparesRouter);
-mainRouter.use('/payments', paymentsRouter);
-mainRouter.use('/credit-notes', creditNotesRouter);
-mainRouter.use('/media', mediaRouter);
-mainRouter.use('/settings', invoiceSettingsRouter);
-mainRouter.use('/documents', documentPdfRouter);
-mainRouter.use('/documents', documentShareRouter);
-mainRouter.use('/reports', reportsRouter);
-mainRouter.use('/gst-filing', gstFilingRouter);
-mainRouter.use('/summary', summaryRouter);
-mainRouter.use('/dashboard', dashboardRouter);
+mainRouter.use('/security-roles', securityRolesRouter);
+
+// Overview
+mainRouter.use('/dashboard', requireMethodPermissions({ GET: ['dashboard:view'] }), dashboardRouter);
+mainRouter.use('/summary', requireMethodPermissions({ GET: ['summary:view'] }), summaryRouter);
+
+// Sales & CRM
+mainRouter.use(
+  '/leads',
+  requireMethodPermissions({
+    GET: ['leads:view'],
+    POST: ['leads:create'],
+    PUT: ['leads:edit'],
+    PATCH: ['leads:edit'],
+    DELETE: ['leads:edit'],
+    optionsPermissions: ['leads:view', 'leads:create', 'leads:edit', 'quotations:create', 'services:create'],
+  }),
+  leadsRouter,
+);
+mainRouter.use(
+  '/follow-ups',
+  requireMethodPermissions({
+    GET: ['leads:view', 'leads:edit'],
+    POST: ['leads:edit'],
+    PUT: ['leads:edit'],
+    PATCH: ['leads:edit'],
+    DELETE: ['leads:edit'],
+  }),
+  followUpsRouter,
+);
+mainRouter.use(
+  '/referrals',
+  requireMethodPermissions({
+    GET: ['referrals:view'],
+    POST: ['referrals:manage'],
+    PUT: ['referrals:manage'],
+    PATCH: ['referrals:manage'],
+    DELETE: ['referrals:manage'],
+    optionsPermissions: ['referrals:view', 'referrals:manage', 'leads:create', 'leads:edit', 'customers:manage', 'sales:create', 'billing:create'],
+  }),
+  referralsRouter,
+);
+mainRouter.use(
+  '/customers',
+  requireMethodPermissions({
+    GET: ['customers:view', 'services:view', 'amc:view', 'warranty:view', 'billing:view', 'complaints:view'],
+    POST: ['customers:manage', 'leads:convert'],
+    PUT: ['customers:manage'],
+    PATCH: ['customers:manage'],
+    DELETE: ['customers:manage'],
+    optionsPermissions: [
+      'customers:view', 'customers:manage',
+      'leads:view', 'leads:create',
+      'quotations:view', 'quotations:create',
+      'sales:view', 'sales:create',
+      'services:view', 'services:create',
+      'amc:view', 'amc:manage',
+      'warranty:view',
+      'billing:view', 'billing:create',
+      'payments:view', 'payments:collect',
+      'complaints:view', 'complaints:manage',
+    ],
+  }),
+  customersRouter,
+);
+mainRouter.use(
+  '/customer-products',
+  requireMethodPermissions({
+    GET: ['customers:view', 'services:view', 'amc:view', 'warranty:view', 'complaints:view'],
+    POST: ['customers:manage'],
+    PUT: ['customers:manage'],
+    PATCH: ['customers:manage'],
+    DELETE: ['customers:manage'],
+    optionsPermissions: [
+      'customers:view',
+      'services:view', 'services:create',
+      'amc:view', 'amc:manage',
+      'warranty:view',
+      'complaints:view', 'complaints:manage',
+    ],
+  }),
+  customerProductsRouter,
+);
+mainRouter.use(
+  '/customer-spares',
+  requireMethodPermissions({
+    GET: ['customers:view', 'services:view', 'warranty:view'],
+    POST: ['customers:manage', 'services:close'],
+    PUT: ['customers:manage', 'services:close'],
+    PATCH: ['customers:manage', 'services:close'],
+    DELETE: ['customers:manage'],
+  }),
+  customerSparesRouter,
+);
+mainRouter.use(
+  '/customer-warranties',
+  requireMethodPermissions({
+    GET: ['warranty:view', 'customers:view', 'services:view'],
+    POST: ['customers:manage'],
+    PUT: ['customers:manage'],
+    PATCH: ['customers:manage'],
+    DELETE: ['customers:manage'],
+  }),
+  customerWarrantiesRouter,
+);
+mainRouter.use(
+  '/quotations',
+  requireMethodPermissions({
+    GET: ['quotations:view'],
+    POST: ['quotations:create'],
+    PUT: ['quotations:create'],
+    PATCH: ['quotations:create'],
+    DELETE: ['quotations:create'],
+  }),
+  quotationsRouter,
+);
+mainRouter.use(
+  '/sales-orders',
+  requireMethodPermissions({
+    GET: ['sales:view'],
+    POST: ['sales:create'],
+    PUT: ['sales:create'],
+    PATCH: ['sales:create'],
+    DELETE: ['sales:create'],
+  }),
+  salesOrdersRouter,
+);
+
+// Operations & Contracts
+mainRouter.use(
+  '/inventory',
+  requireMethodPermissions({
+    GET: ['inventory:view'],
+    POST: ['inventory:adjust'],
+    PUT: ['inventory:adjust'],
+    PATCH: ['inventory:adjust'],
+    DELETE: ['inventory:adjust'],
+  }),
+  inventoryRouter,
+);
+mainRouter.use(
+  '/customer-service-requests',
+  requireMethodPermissions({
+    GET: ['services:view', 'services:close'],
+    POST: ['services:create'],
+    PUT: ['services:assign', 'services:close'],
+    PATCH: ['services:assign', 'services:close'],
+    DELETE: ['services:assign'],
+  }),
+  customerServiceRequestsRouter,
+);
+mainRouter.use(
+  '/calendar',
+  requireMethodPermissions({
+    GET: ['services:assign', 'services:view'],
+    POST: ['services:assign'],
+    PUT: ['services:assign'],
+    PATCH: ['services:assign'],
+    DELETE: ['services:assign'],
+  }),
+  calendarRouter,
+);
+mainRouter.use(
+  '/amc-contracts',
+  requireMethodPermissions({
+    GET: ['amc:view'],
+    POST: ['amc:manage'],
+    PUT: ['amc:manage'],
+    PATCH: ['amc:manage'],
+    DELETE: ['amc:manage'],
+  }),
+  amcContractsRouter,
+);
+mainRouter.use(
+  '/complaints',
+  requireMethodPermissions({
+    GET: ['complaints:view'],
+    POST: ['complaints:manage'],
+    PUT: ['complaints:manage'],
+    PATCH: ['complaints:manage'],
+    DELETE: ['complaints:manage'],
+  }),
+  complaintRouter,
+);
+
+// Billing, Payments, Expenses & Purchasing
+mainRouter.use(
+  '/invoices',
+  requireMethodPermissions({
+    GET: ['billing:view', 'payments:view'],
+    POST: ['billing:create'],
+    PUT: ['billing:create'],
+    PATCH: ['billing:create'],
+    DELETE: ['billing:create'],
+  }),
+  invoicesRouter,
+);
+mainRouter.use(
+  '/credit-notes',
+  requireMethodPermissions({
+    GET: ['billing:view'],
+    POST: ['billing:create'],
+    PUT: ['billing:create'],
+    PATCH: ['billing:create'],
+    DELETE: ['billing:create'],
+  }),
+  creditNotesRouter,
+);
+mainRouter.use(
+  '/documents',
+  requireMethodPermissions({
+    GET: ['billing:view', 'quotations:view', 'sales:view', 'purchase:view'],
+    POST: ['billing:create', 'quotations:create', 'sales:create', 'purchase:manage'],
+    PUT: ['billing:create'],
+    DELETE: ['billing:create'],
+  }),
+  documentPdfRouter,
+);
+mainRouter.use(
+  '/documents',
+  requireMethodPermissions({
+    GET: ['billing:view', 'quotations:view', 'sales:view', 'purchase:view'],
+    POST: ['billing:create', 'quotations:create', 'sales:create', 'purchase:manage'],
+    PUT: ['billing:create'],
+    DELETE: ['billing:create'],
+  }),
+  documentShareRouter,
+);
+mainRouter.use(
+  '/payments',
+  requireMethodPermissions({
+    GET: ['payments:view'],
+    POST: ['payments:collect', 'payments:refund'],
+    PUT: ['payments:collect'],
+    PATCH: ['payments:collect'],
+    DELETE: ['payments:refund'],
+  }),
+  paymentsRouter,
+);
+mainRouter.use(
+  '/due-payments',
+  requireMethodPermissions({
+    GET: ['payments:view'],
+    POST: ['payments:collect'],
+    PUT: ['payments:collect'],
+    PATCH: ['payments:collect'],
+    DELETE: ['payments:refund'],
+  }),
+  duePaymentsRouter,
+);
+mainRouter.use(
+  '/exchange-transactions',
+  requireMethodPermissions({
+    GET: ['payments:view', 'billing:view'],
+    POST: ['payments:collect', 'billing:create'],
+    PUT: ['payments:collect'],
+    PATCH: ['payments:collect'],
+    DELETE: ['payments:refund'],
+  }),
+  exchangeTransactionsRouter,
+);
+mainRouter.use(
+  '/expenses',
+  requireMethodPermissions({
+    GET: ['expenses:view'],
+    POST: ['expenses:view'],
+    PUT: ['expenses:approve', 'expenses:view'],
+    PATCH: ['expenses:approve', 'expenses:view'],
+    DELETE: ['expenses:approve'],
+  }),
+  expenseRouter,
+);
+mainRouter.use(
+  '/purchase-orders',
+  requireMethodPermissions({
+    GET: ['purchase:view'],
+    POST: ['purchase:manage'],
+    PUT: ['purchase:manage'],
+    PATCH: ['purchase:manage'],
+    DELETE: ['purchase:manage'],
+  }),
+  purchaseOrdersRouter,
+);
+mainRouter.use(
+  '/order-requests',
+  requireMethodPermissions({
+    GET: ['purchase:view'],
+    POST: ['purchase:manage'],
+    PUT: ['purchase:manage'],
+    PATCH: ['purchase:manage'],
+    DELETE: ['purchase:manage'],
+  }),
+  orderRequestsRouter,
+);
+
+// Staff, Masters, Reports & Settings
+mainRouter.use(
+  '/staff',
+  requireMethodPermissions({
+    GET: ['staff:view'],
+    POST: ['staff:manage'],
+    PUT: ['staff:manage'],
+    PATCH: ['staff:manage'],
+    DELETE: ['staff:manage'],
+    optionsPermissions: [
+      'staff:view', 'staff:manage',
+      'users:view', 'users:manage',
+      'leads:create', 'leads:edit',
+      'services:assign',
+      'expenses:view',
+    ],
+  }),
+  staffRouter,
+);
+mainRouter.use(
+  '/staff-spares',
+  requireMethodPermissions({
+    GET: ['staff:view', 'services:view', 'inventory:view'],
+    POST: ['staff:manage', 'inventory:adjust'],
+    PUT: ['staff:manage', 'inventory:adjust'],
+    PATCH: ['staff:manage', 'inventory:adjust'],
+    DELETE: ['staff:manage'],
+  }),
+  staffSparesRouter,
+);
+mainRouter.use(
+  '/masters',
+  requireMethodPermissions({
+    GET: ['masters:view'],
+    POST: ['masters:manage'],
+    PUT: ['masters:manage'],
+    PATCH: ['masters:manage'],
+    DELETE: ['masters:manage'],
+    optionsPermissions: [
+      'masters:view', 'masters:manage',
+      'leads:view', 'leads:create',
+      'quotations:view', 'quotations:create',
+      'sales:view', 'sales:create',
+      'inventory:view', 'inventory:adjust',
+      'services:view', 'services:create', 'services:close',
+      'amc:view', 'warranty:view',
+      'billing:view', 'billing:create',
+      'purchase:view', 'purchase:manage',
+      'expenses:view', 'complaints:view',
+    ],
+  }),
+  mastersRouter,
+);
+mainRouter.use(
+  '/roles',
+  requireMethodPermissions({
+    GET: ['masters:view'],
+    POST: ['masters:manage'],
+    PUT: ['masters:manage'],
+    PATCH: ['masters:manage'],
+    DELETE: ['masters:manage'],
+    optionsPermissions: ['masters:view', 'masters:manage', 'staff:view', 'staff:manage', 'users:view', 'users:manage'],
+  }),
+  rolesRouter,
+);
+mainRouter.use(
+  '/reports',
+  requireMethodPermissions({
+    GET: ['reports:view'],
+    POST: ['reports:view'],
+  }),
+  reportsRouter,
+);
+mainRouter.use(
+  '/gst-filing',
+  requireMethodPermissions({
+    GET: ['reports:view'],
+    POST: ['reports:view'],
+    PUT: ['reports:view'],
+    DELETE: ['reports:view'],
+  }),
+  gstFilingRouter,
+);
+mainRouter.use(
+  '/settings',
+  requireMethodPermissions({
+    GET: ['settings:manage', 'billing:view'],
+    POST: ['settings:manage'],
+    PUT: ['settings:manage'],
+    PATCH: ['settings:manage'],
+    DELETE: ['settings:manage'],
+  }),
+  invoiceSettingsRouter,
+);
+mainRouter.use(
+  '/media',
+  requireMethodPermissions({
+    GET: [
+      'dashboard:view',
+      'leads:view',
+      'customers:view',
+      'inventory:view',
+      'services:view',
+      'complaints:view',
+      'expenses:view',
+      'billing:view',
+      'masters:view',
+    ],
+    POST: [
+      'leads:create',
+      'leads:edit',
+      'customers:manage',
+      'inventory:adjust',
+      'services:create',
+      'services:close',
+      'complaints:manage',
+      'expenses:view',
+      'billing:create',
+      'masters:manage',
+    ],
+    DELETE: ['inventory:adjust', 'masters:manage', 'settings:manage'],
+  }),
+  mediaRouter,
+);
+mainRouter.use(
+  '/uploads',
+  requireMethodPermissions({
+    GET: ['dashboard:view', 'leads:view', 'customers:view', 'inventory:view', 'services:view', 'masters:view'],
+    POST: ['leads:create', 'customers:manage', 'inventory:adjust', 'services:create', 'services:close', 'masters:manage'],
+  }),
+  uploadsRouter,
+);
 
 export default mainRouter;

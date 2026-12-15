@@ -9,6 +9,8 @@ export type JwtPayload = {
   email: string;
   roleId: string;
   organizationId: string;
+  securityRoleId?: string;
+  securityRoleCode?: string;
 };
 
 export function authMiddleware(req: Request, _res: Response, next: NextFunction): void {

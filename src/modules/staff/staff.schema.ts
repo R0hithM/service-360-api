@@ -152,6 +152,8 @@ export interface StaffOption {
   name: string;
   /** Contact phone, included to disambiguate duplicate names. */
   phone: string;
+  /** Staff email address, when configured, for pre-filling user registration. */
+  email: string | null;
   staffType: StaffType;
   /** Role reference so the UI can group or badge the options. */
   role: StaffRoleRef;
