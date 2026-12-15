@@ -79,9 +79,10 @@ export class UserRepository {
         u.created_date,
         u.updated_date
       FROM users u
-      LEFT JOIN security_roles sr ON sr.security_role_id = u.security_role_id
+      JOIN security_roles sr ON sr.security_role_id = u.security_role_id
       LEFT JOIN staff_members sm ON sm.staff_member_id = u.staff_member_id
       WHERE u.organization_id = $1
+        AND u.security_role_id IS NOT NULL
       ORDER BY u.created_date DESC
       `,
       [organizationId],

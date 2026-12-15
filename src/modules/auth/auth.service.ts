@@ -84,6 +84,9 @@ export class AuthService {
       roleId: user.roleId,
       securityRole: ctx.securityRole,
       permissions: ctx.permissions,
+      staffContext: ctx.staffContext,
+      portalAccess: ctx.portalAccess,
+      mustChangePassword: user.mustChangePassword,
     };
   }
 
@@ -98,6 +101,9 @@ export class AuthService {
       roleId: user.roleId,
       securityRole: ctx.securityRole,
       permissions: ctx.permissions,
+      staffContext: ctx.staffContext,
+      portalAccess: ctx.portalAccess,
+      mustChangePassword: user.mustChangePassword,
     };
 
     return {

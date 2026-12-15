@@ -99,6 +99,9 @@ import { CustomerActivityLog } from '../models/entities/customer-activity-log';
 import { StaffAttendanceLog } from '../models/entities/staff-attendance-log';
 import { StaffAttendanceBreak } from '../models/entities/staff-attendance-break';
 import { StaffLeaveRequest } from '../models/entities/staff-leave-request';
+import { StaffSalaryStructure } from '../models/entities/staff-salary-structure';
+import { StaffAllowance } from '../models/entities/staff-allowance';
+import { StaffPayrollSlip } from '../models/entities/staff-payroll-slip';
 import { CreateStaffSparePartsTables1732274400000 } from '../migrations/1732274400000-CreateStaffSparePartsTables';
 import { AddEnterpriseReferralModule1733220000000 } from '../migrations/1733220000000-AddEnterpriseReferralModule';
 import { Supplier } from '../models/entities/supplier';
@@ -188,6 +191,9 @@ export const dbConfig = new DataSource({
     StaffAttendanceLog,
     StaffAttendanceBreak,
     StaffLeaveRequest,
+    StaffSalaryStructure,
+    StaffAllowance,
+    StaffPayrollSlip,
     PurchaseOrder,
     PurchaseOrderItem,
     PurchaseOrderPayment,
@@ -812,6 +818,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'gst_filing_bundles.sql',
     'security_roles_and_rbac.sql',
     'public_enquiries.sql',
+    'staff_portal_and_payroll.sql',
   ]) {
     try {
       const candidates = [

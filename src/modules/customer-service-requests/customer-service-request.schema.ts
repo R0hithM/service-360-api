@@ -52,6 +52,15 @@ export interface CustomerServiceRequestDto {
   shortfallSettlementNotes?: string | null;
   closedBy?: string | null;
   closureTimestamp?: number | null;
+  approvalStatus?: 'pending' | 'approved' | 'rejected' | null;
+  paymentStatus?: string | null;
+  directOfficeAmount?: number | null;
+  agentFeedbackType?: 'reschedule_request' | 'cancel_request' | null;
+  agentFeedbackNote?: string | null;
+  agentRequestedDate?: string | null;
+  agentFeedbackAt?: number | null;
+  startImages?: Array<{ mediaId: string; url: string; originalName?: string | null }>;
+  completeImages?: Array<{ mediaId: string; url: string; originalName?: string | null }>;
   createdDate: number;
   updatedDate: number;
 }

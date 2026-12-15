@@ -3681,6 +3681,11 @@ CREATE TABLE IF NOT EXISTS customer_service_requests (
     shortfall_settlement_notes TEXT,
     closed_by            VARCHAR(150),
     closure_timestamp    BIGINT,
+    agent_feedback_type  VARCHAR(30),
+    agent_feedback_note  TEXT,
+    agent_requested_date VARCHAR(30),
+    agent_feedback_at    BIGINT,
+    agent_feedback_by    UUID,
     is_deleted           BOOLEAN NOT NULL DEFAULT FALSE,
     created_by           UUID,
     updated_by           UUID,
@@ -3730,6 +3735,11 @@ ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS direct_office_amo
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS approved_at BIGINT;
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS approved_by VARCHAR(150);
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS approved_by_id UUID;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_feedback_type VARCHAR(30);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_feedback_note TEXT;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_requested_date VARCHAR(30);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_feedback_at BIGINT;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_feedback_by UUID;
 
 CREATE TABLE IF NOT EXISTS service_request_audit_logs (
     audit_log_id       UUID PRIMARY KEY DEFAULT gen_random_uuid(),

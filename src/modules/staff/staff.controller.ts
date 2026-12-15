@@ -66,9 +66,16 @@ export class StaffController {
     @Query() search?: string,
     @Query() staffType?: StaffType,
     @Query() roleId?: string,
+    @Query() forErpRegistration?: boolean,
     @Hidden() @Query() organizationId = '',
   ): Promise<StaffOption[]> {
-    return this.staffService.listOptions({ organizationId, search, staffType, roleId });
+    return this.staffService.listOptions({
+      organizationId,
+      search,
+      staffType,
+      roleId,
+      forErpRegistration,
+    });
   }
 
   /** Fetch a single non-deleted staff member. */

@@ -11,6 +11,7 @@ import quotationsRouter from './quotations/quotations.router';
 import rolesRouter from './roles/roles.router';
 import securityRolesRouter from './security-roles/security-roles.router';
 import staffRouter from './staff/staff.router';
+import staffPortalRouter from './staff-portal/staff-portal.router';
 import purchaseOrdersRouter from './purchase-orders/purchase-orders.router';
 import salesOrdersRouter from './sales-orders/sales-orders.router';
 import inventoryRouter from './inventory/inventory.router';
@@ -43,6 +44,7 @@ const mainRouter = express.Router();
 // Admin & Security (granular per-route requirePermission inside each router)
 mainRouter.use('/users', userRouter);
 mainRouter.use('/security-roles', securityRolesRouter);
+mainRouter.use('/staff-portal', staffPortalRouter);
 
 // Overview
 mainRouter.use('/dashboard', requireMethodPermissions({ GET: ['dashboard:view'] }), dashboardRouter);
@@ -444,6 +446,7 @@ mainRouter.use(
       'expenses:view',
       'billing:view',
       'masters:view',
+      'staff:view',
     ],
     POST: [
       'leads:create',
@@ -456,8 +459,22 @@ mainRouter.use(
       'expenses:view',
       'billing:create',
       'masters:manage',
+      'staff:manage',
     ],
-    DELETE: ['inventory:adjust', 'masters:manage', 'settings:manage'],
+    PUT: [
+      'leads:create',
+      'leads:edit',
+      'customers:manage',
+      'inventory:adjust',
+      'services:create',
+      'services:close',
+      'complaints:manage',
+      'expenses:view',
+      'billing:create',
+      'masters:manage',
+      'staff:manage',
+    ],
+    DELETE: ['inventory:adjust', 'masters:manage', 'settings:manage', 'staff:manage'],
   }),
   mediaRouter,
 );

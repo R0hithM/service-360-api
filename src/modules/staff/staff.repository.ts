@@ -4,6 +4,7 @@ import { dbConfig } from '../../config/db';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { Role } from '../../models/entities/role';
 import { StaffMember } from '../../models/entities/staff-member';
+import { User } from '../../models/entities/user';
 import { StaffListFilter, StaffOptionsFilter } from './staff.schema';
 
 /** Staff codes (STF00001 style) are allocated per organization. */
@@ -45,7 +46,11 @@ export interface CreateStaffRow {
   dailyWorkingHours: number | null;
   monthlyWeekOffs: number;
   notes: string | null;
+  reportsTo?: string | null;
+  bloodGroup?: string | null;
+  skills?: string[] | null;
   isActive: boolean;
+  portalPasswordHash?: string | null;
 }
 
 /** Raw aggregates for GET /api/staff/stats. */
@@ -73,6 +78,8 @@ export interface StaffOptionRow {
   roleId: string;
   /** Role name resolved via a left join, null when the role row is missing. */
   roleName: string | null;
+  hasPortalAccount?: boolean;
+  hasErpAccess?: boolean;
 }
 
 @Service()
@@ -165,17 +172,24 @@ export class StaffRepository {
       .getRepository(StaffMember)
       .createQueryBuilder('s')
       .leftJoin('s.role', 'role')
+      .leftJoin(User, 'u', 'u.userId = s.userId')
       .select('s.staffMemberId', 'id')
       .addSelect('s.code', 'code')
       .addSelect('s.name', 'name')
       .addSelect('s.phone', 'phone')
-      .addSelect('s.email', 'email')
+      .addSelect('COALESCE(u.email, s.email)', 'email')
       .addSelect('s.staffType', 'staffType')
       .addSelect('s.roleId', 'roleId')
       .addSelect('role.name', 'roleName')
+      .addSelect('(u.user_id IS NOT NULL)', 'hasPortalAccount')
+      .addSelect('(u.security_role_id IS NOT NULL)', 'hasErpAccess')
       .where('s.organizationId = :organizationId', { organizationId: filter.organizationId })
       .andWhere('s.isDeleted = false')
       .andWhere('s.isActive = true');
+
+    if (filter.forErpRegistration) {
+      qb.andWhere('u.security_role_id IS NULL');
+    }
 
     if (filter.search) {
       qb.andWhere(
@@ -265,11 +279,11 @@ export class StaffRepository {
     userId: string,
     now: number,
     row: CreateStaffRow,
-  ): Promise<StaffMember> {
+  ): Promise<{ staff: StaffMember; portalEmail: string | null }> {
     return dbConfig.transaction(async (manager) => {
       const code = await this.allocateNextStaffCode(manager, organizationId, now);
 
-      return manager.getRepository(StaffMember).save(
+      const savedStaff = await manager.getRepository(StaffMember).save(
         manager.getRepository(StaffMember).create({
           organizationId,
           code,
@@ -288,6 +302,9 @@ export class StaffRepository {
           dailyWorkingHours: row.dailyWorkingHours,
           monthlyWeekOffs: row.monthlyWeekOffs,
           notes: row.notes,
+          reportsTo: row.reportsTo ?? null,
+          bloodGroup: row.bloodGroup ?? null,
+          skills: row.skills ?? null,
           isActive: row.isActive,
           isDeleted: false,
           createdDate: now,
@@ -296,6 +313,51 @@ export class StaffRepository {
           updatedBy: userId,
         }),
       );
+
+      let portalEmail: string | null = null;
+      if (row.portalPasswordHash) {
+        portalEmail = row.email?.trim()
+          ? row.email.trim().toLowerCase()
+          : `${code.toLowerCase()}.${organizationId.slice(0, 8)}@staff.vyavastha.local`;
+
+        const userRepo = manager.getRepository(User);
+        const existingEmail = await userRepo.findOne({ where: { email: portalEmail } });
+        if (existingEmail) {
+          throw new Error('A user with this email address already exists');
+        }
+
+        const existingMobile = row.phone
+          ? await userRepo.findOne({ where: { mobileNumber: row.phone } })
+          : null;
+
+        const createdUser = await userRepo.save(
+          userRepo.create({
+            organizationId,
+            roleId: row.roleId,
+            securityRoleId: null,
+            staffMemberId: savedStaff.staffMemberId,
+            fullName: row.name,
+            email: portalEmail,
+            mobileNumber: existingMobile ? null : row.phone || null,
+            passwordHash: row.portalPasswordHash,
+            isActive: row.isActive,
+            mustChangePassword: false,
+            createdDate: now,
+            updatedDate: now,
+            createdBy: userId || null,
+            updatedBy: userId || null,
+          }),
+        );
+
+        await manager.update(
+          StaffMember,
+          { organizationId, staffMemberId: savedStaff.staffMemberId },
+          { userId: createdUser.userId, email: savedStaff.email ?? portalEmail },
+        );
+        savedStaff.userId = createdUser.userId;
+      }
+
+      return { staff: savedStaff, portalEmail };
     });
   }
 

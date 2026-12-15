@@ -35,7 +35,7 @@ export interface UserDto {
 export interface CreateUserInput {
   fullName: string;
   email: string;
-  password: string;
+  password?: string;
   securityRoleId: string;
   staffMemberId?: string | null;
   isActive?: boolean;
@@ -64,7 +64,7 @@ export const createUserSchema: z.ZodType<CreateUserInput> = z
   .object({
     fullName: z.string().trim().min(1, 'Full name is required').max(200),
     email: z.string().trim().email('A valid email is required'),
-    password: z.string().min(6, 'Password must be at least 6 characters').max(128),
+    password: z.string().min(6, 'Password must be at least 6 characters').max(128).optional(),
     securityRoleId: z.string().uuid('Valid securityRoleId is required'),
     staffMemberId: z.string().uuid().nullable().optional(),
     isActive: z.boolean().optional(),
