@@ -115,6 +115,15 @@ export class StaffMember {
   @Column({ type: 'text', nullable: true })
   notes!: string | null;
 
+  @Column({ type: 'text', name: 'reports_to', nullable: true })
+  reportsTo!: string | null;
+
+  @Column({ type: 'varchar', length: 20, name: 'blood_group', nullable: true })
+  bloodGroup!: string | null;
+
+  @Column({ type: 'jsonb', nullable: true })
+  skills!: string[] | null;
+
   @Column({ type: 'uuid', name: 'user_id', nullable: true })
   userId?: string | null;
 

@@ -1,9 +1,11 @@
 import { Router, Response } from 'express';
 import { Container } from 'typedi';
+import { z } from 'zod';
 import { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { StaffController } from './staff.controller';
+import { StaffService } from './staff.service';
 import { StaffCashSubmissionsService } from './staff-cash-submissions.service';
 import { StaffAttendanceService } from './staff-attendance.service';
 import { staffAttendanceSchemas } from './staff-attendance.schema';
@@ -18,7 +20,30 @@ import {
 import { ListStaffQuery, StaffOptionsQuery, staffSchemas } from './staff.schema';
 
 const staffController = Container.get(StaffController);
+const staffService = Container.get(StaffService);
 const staffRouter = Router();
+const changePortalPasswordSchema = z
+  .object({
+    password: z.string().min(6, 'Password must be at least 6 characters').max(128),
+  })
+  .strict();
+
+const upsertSalaryStructureSchema = z
+  .object({
+    basicSalary: z.coerce.number().min(0),
+    hra: z.coerce.number().min(0).default(0),
+    conveyanceAllowance: z.coerce.number().min(0).default(0),
+    medicalAllowance: z.coerce.number().min(0).optional(),
+    specialAllowance: z.coerce.number().min(0).default(0),
+    pfDeduction: z.coerce.number().min(0).default(0),
+    esiDeduction: z.coerce.number().min(0).optional(),
+    tdsDeduction: z.coerce.number().min(0).optional(),
+    bankAccountNumber: z.string().max(64).nullable().optional(),
+    ifscCode: z.string().max(32).nullable().optional(),
+    panNumber: z.string().max(32).nullable().optional(),
+    uanNumber: z.string().max(32).nullable().optional(),
+  })
+  .strict();
 
 function currentUser(res: Response): JwtPayload {
   return res.locals.user as JwtPayload;
@@ -101,7 +126,13 @@ staffRouter.get('/options', validate({ query: staffSchemas.options }), async (re
     const { organizationId } = currentUser(res);
     const query = req.query as unknown as StaffOptionsQuery;
     res.json(
-      await staffController.options(query.search, query.staffType, query.roleId, organizationId),
+      await staffController.options(
+        query.search,
+        query.staffType,
+        query.roleId,
+        query.forErpRegistration,
+        organizationId,
+      ),
     );
   } catch (error: unknown) {
     if (error instanceof ApiError) {
@@ -298,6 +329,58 @@ staffRouter.post(
   },
 );
 
+staffRouter.post(
+  '/:id/cash-submissions/handovers/:handoverId/approve',
+  validate({
+    params: z.object({ id: z.string().uuid(), handoverId: z.string().uuid() }),
+  }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await StaffCashSubmissionsService.approveHandoverRequest(
+        organizationId,
+        req.params.id,
+        req.params.handoverId,
+        userId,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Staff.approveCashHandover', error));
+    }
+  },
+);
+
+staffRouter.post(
+  '/:id/cash-submissions/handovers/:handoverId/reject',
+  validate({
+    params: z.object({ id: z.string().uuid(), handoverId: z.string().uuid() }),
+    body: z.object({ reason: z.string().trim().max(500).optional().nullable() }).optional(),
+  }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await StaffCashSubmissionsService.rejectHandoverRequest(
+        organizationId,
+        req.params.id,
+        req.params.handoverId,
+        userId,
+        req.body?.reason,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Staff.rejectCashHandover', error));
+    }
+  },
+);
+
 // GET /api/staff/:id/attendance — monthly attendance calendar, summary, shift state & leave requests.
 staffRouter.get(
   '/:id/attendance',
@@ -488,6 +571,73 @@ staffRouter.put(
         return;
       }
       next(wrapError('Staff.update', error));
+    }
+  },
+);
+
+// GET /api/staff/:id/salary-structure — read staff salary & financial structure.
+staffRouter.get(
+  '/:id/salary-structure',
+  validate({ params: staffSchemas.idParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const data = await staffService.getSalaryStructure(req.params.id, organizationId);
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Staff.getSalaryStructure', error));
+    }
+  },
+);
+
+// PUT /api/staff/:id/salary-structure — upsert staff salary & financial structure.
+staffRouter.put(
+  '/:id/salary-structure',
+  validate({ params: staffSchemas.idParams, body: upsertSalaryStructureSchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await staffService.upsertSalaryStructure(
+        req.params.id,
+        req.body,
+        organizationId,
+        userId,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Staff.upsertSalaryStructure', error));
+    }
+  },
+);
+
+// POST /api/staff/:id/portal-password — change or initialize Staff Portal password.
+staffRouter.post(
+  '/:id/portal-password',
+  validate({ params: staffSchemas.idParams, body: changePortalPasswordSchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await staffService.changePortalPassword(
+        req.params.id,
+        req.body.password,
+        organizationId,
+        userId,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Staff.changePortalPassword', error));
     }
   },
 );

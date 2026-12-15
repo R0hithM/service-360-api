@@ -64,6 +64,9 @@ export class User {
   @Column({ type: 'boolean', default: true, name: 'is_active' })
   isActive!: boolean;
 
+  @Column({ type: 'boolean', default: false, name: 'must_change_password' })
+  mustChangePassword!: boolean;
+
   @Column({ type: 'bigint', name: 'created_date', transformer: unixTimestampTransformer })
   createdDate!: number;
 

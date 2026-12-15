@@ -262,26 +262,32 @@ customerProductsRouter.get(
            cp.warranty_start_date AS "warrantyStartDate",
            cp.warranty_end_date AS "warrantyEndDate",
            CASE
-             WHEN NULLIF(TRIM(cp.warranty_end_date), '') ~ '^\\d{4}-\\d{2}-\\d{2}'
-                  AND SUBSTRING(TRIM(cp.warranty_end_date) FROM 1 FOR 10)::date >= CURRENT_DATE
-                  AND (
-                    NULLIF(TRIM(cp.warranty_start_date), '') IS NULL
-                    OR NOT (TRIM(cp.warranty_start_date) ~ '^\\d{4}-\\d{2}-\\d{2}')
-                    OR SUBSTRING(TRIM(cp.warranty_start_date) FROM 1 FOR 10)::date <= CURRENT_DATE
-                  )
-             THEN 'Active'
-             WHEN NULLIF(TRIM(cp.warranty_end_date), '') ~ '^\\d{4}-\\d{2}-\\d{2}'
-                  AND SUBSTRING(TRIM(cp.warranty_end_date) FROM 1 FOR 10)::date < CURRENT_DATE
-             THEN 'Expired'
+             WHEN COALESCE(TRIM(cp.warranty_end_date), '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+             THEN
+               CASE
+                 WHEN SUBSTRING(TRIM(cp.warranty_end_date) FROM 1 FOR 10)::date >= CURRENT_DATE
+                      AND (
+                        COALESCE(TRIM(cp.warranty_start_date), '') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+                        OR SUBSTRING(TRIM(cp.warranty_start_date) FROM 1 FOR 10)::date <= CURRENT_DATE
+                      )
+                 THEN 'Active'
+                 WHEN SUBSTRING(TRIM(cp.warranty_end_date) FROM 1 FOR 10)::date < CURRENT_DATE
+                 THEN 'Expired'
+                 ELSE NULL
+               END
              ELSE NULL
            END AS "warrantyStatus",
            amc.contract_number AS "amcContractNumber",
            amc.plan_name AS "amcPlanName",
            CASE
              WHEN amc.contract_number IS NOT NULL
-                  AND NULLIF(TRIM(amc.end_date), '') ~ '^\\d{4}-\\d{2}-\\d{2}'
-                  AND SUBSTRING(TRIM(amc.end_date) FROM 1 FOR 10)::date < CURRENT_DATE
-             THEN 'Expired'
+                  AND COALESCE(TRIM(amc.end_date), '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+             THEN
+               CASE
+                 WHEN SUBSTRING(TRIM(amc.end_date) FROM 1 FOR 10)::date < CURRENT_DATE
+                 THEN 'Expired'
+                 ELSE amc.status
+               END
              ELSE amc.status
            END AS "amcStatus",
            amc.start_date AS "amcStartDate",

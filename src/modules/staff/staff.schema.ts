@@ -64,8 +64,13 @@ export interface CreateStaffInput {
   /** Defaults to 4. */
   monthlyWeekOffs?: number;
   notes?: string | null;
+  reportsTo?: string | null;
+  bloodGroup?: string | null;
+  skills?: string[] | null;
   /** Defaults to true when omitted. */
   isActive?: boolean;
+  /** Optional initial Staff Portal password (auto-generated if omitted). */
+  portalPassword?: string | null;
 }
 
 /** Request body for editing a staff member (all fields optional; null clears). */
@@ -85,6 +90,9 @@ export interface UpdateStaffInput {
   dailyWorkingHours?: number | null;
   monthlyWeekOffs?: number;
   notes?: string | null;
+  reportsTo?: string | null;
+  bloodGroup?: string | null;
+  skills?: string[] | null;
   isActive?: boolean;
 }
 
@@ -130,7 +138,11 @@ export interface StaffDetailDto {
   dailyWorkingHours: number | null;
   monthlyWeekOffs: number;
   notes: string | null;
+  reportsTo: string | null;
+  bloodGroup: string | null;
+  skills: string[];
   isActive: boolean;
+  portalCredentials?: { email: string; password: string } | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -157,6 +169,8 @@ export interface StaffOption {
   staffType: StaffType;
   /** Role reference so the UI can group or badge the options. */
   role: StaffRoleRef;
+  hasPortalAccount?: boolean;
+  hasErpAccess?: boolean;
 }
 
 /** Query string for the lightweight staff options endpoint (no pagination). */
@@ -167,6 +181,8 @@ export interface StaffOptionsQuery {
   staffType?: StaffType;
   /** Filter by role. */
   roleId?: string;
+  /** When true, returns only active staff not yet assigned an ERP security role. */
+  forErpRegistration?: boolean;
 }
 
 /** Tenant-scoped options filter handed to the repository. */
@@ -246,6 +262,10 @@ export const staffOptionsQuerySchema = z
     search: z.string().min(1).max(255).optional(),
     staffType: z.enum(STAFF_TYPES).optional(),
     roleId: z.string().uuid().optional(),
+    forErpRegistration: z
+      .enum(['true', 'false'])
+      .optional()
+      .transform((value) => (value === undefined ? undefined : value === 'true')),
   })
   .strict();
 
@@ -266,7 +286,11 @@ export const createStaffSchema: z.ZodType<CreateStaffInput> = z
     dailyWorkingHours,
     monthlyWeekOffs: monthlyWeekOffs.optional(),
     notes: optionalNullableText(),
+    reportsTo: optionalNullableText(200),
+    bloodGroup: optionalNullableText(20),
+    skills: z.array(z.string().trim().min(1).max(100)).max(50).nullable().optional(),
     isActive: z.boolean().optional(),
+    portalPassword: z.string().min(6, 'Password must be at least 6 characters').max(128).nullable().optional(),
   })
   .strict() as z.ZodType<CreateStaffInput>;
 
@@ -287,6 +311,9 @@ export const updateStaffSchema: z.ZodType<UpdateStaffInput> = z
     dailyWorkingHours,
     monthlyWeekOffs: monthlyWeekOffs.optional(),
     notes: optionalNullableText(),
+    reportsTo: optionalNullableText(200),
+    bloodGroup: optionalNullableText(20),
+    skills: z.array(z.string().trim().min(1).max(100)).max(50).nullable().optional(),
     isActive: z.boolean().optional(),
   })
   .strict() as z.ZodType<UpdateStaffInput>;

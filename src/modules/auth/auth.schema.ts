@@ -29,6 +29,15 @@ export interface AuthSecurityRole {
   isPermanent: boolean;
 }
 
+export interface AuthStaffContext {
+  staffMemberId: string;
+  code: string;
+  name: string;
+  staffType: string;
+}
+
+export type PortalAccessMode = 'staff_only' | 'erp_only' | 'both';
+
 /** Public user fields returned from auth endpoints (never includes password). */
 export interface AuthUser {
   userId: string;
@@ -39,6 +48,9 @@ export interface AuthUser {
   roleId: string;
   securityRole?: AuthSecurityRole | null;
   permissions: string[];
+  staffContext?: AuthStaffContext | null;
+  portalAccess?: PortalAccessMode;
+  mustChangePassword?: boolean;
 }
 
 /** Successful register or login payload. */

@@ -1,0 +1,344 @@
+import { Response, Router } from 'express';
+import multer from 'multer';
+import { Container } from 'typedi';
+import { z } from 'zod';
+import { env } from '../../config/env';
+import {
+  requireFieldAgent,
+  requireStaffPortalAccess,
+  StaffPortalContext,
+} from '../../middlewares/staff-portal';
+import { validate } from '../../middlewares/validation';
+import { ApiError } from '../../models/api-error';
+import { customerServiceRequestSchemas } from '../customer-service-requests/customer-service-request.schema';
+import { MEDIA_MAX_FILES_PER_REQUEST } from '../media/media.config';
+import { staffAttendanceSchemas } from '../staff/staff-attendance.schema';
+import {
+  completePortalServiceSchema,
+  createAllowanceClaimSchema,
+  returnPortalSpareSchema,
+  startPortalServiceSchema,
+  submitPortalPaymentSchema,
+  submitServiceFeedbackSchema,
+} from './staff-portal.schema';
+import { StaffPortalService } from './staff-portal.service';
+
+const service = Container.get(StaffPortalService);
+const staffPortalRouter = Router();
+const changeOwnPasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Current password is required'),
+    newPassword: z.string().min(6, 'New password must be at least 6 characters').max(128),
+  })
+  .strict();
+
+staffPortalRouter.use(requireStaffPortalAccess);
+
+function ctx(res: Response): StaffPortalContext {
+  return res.locals.staffMember as StaffPortalContext;
+}
+
+function wrapError(scope: string, error: unknown): ApiError {
+  if (error instanceof ApiError) return error;
+  return new ApiError(scope, error instanceof Error ? error.message : String(error));
+}
+
+// --- Shared Staff Endpoints (Office / Sales Staff & Field Agent) ---
+
+staffPortalRouter.get('/dashboard', async (_req, res, next) => {
+  try {
+    const data = await service.getDashboard(ctx(res));
+    res.json({ success: true, data });
+  } catch (err) {
+    next(wrapError('StaffPortal.dashboard', err));
+  }
+});
+
+staffPortalRouter.get('/attendance', async (req, res, next) => {
+  try {
+    const { organizationId, staffMemberId } = ctx(res);
+    const month = typeof req.query.month === 'string' ? req.query.month : undefined;
+    const data = await service.getAttendance(organizationId, staffMemberId, month);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(wrapError('StaffPortal.attendance', err));
+  }
+});
+
+staffPortalRouter.post(
+  '/attendance/shift',
+  validate({ body: staffAttendanceSchemas.shiftAction }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, staffMemberId, userId } = ctx(res);
+      const data = await service.recordShiftAction(organizationId, staffMemberId, userId, req.body);
+      res.json({ success: true, data });
+    } catch (err) {
+      next(wrapError('StaffPortal.shiftAction', err));
+    }
+  },
+);
+
+staffPortalRouter.post(
+  '/attendance/leaves',
+  validate({ body: staffAttendanceSchemas.createLeave }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, staffMemberId, userId } = ctx(res);
+      const data = await service.applyLeave(organizationId, staffMemberId, userId, req.body);
+      res.status(201).json({ success: true, data });
+    } catch (err) {
+      next(wrapError('StaffPortal.applyLeave', err));
+    }
+  },
+);
+
+staffPortalRouter.get('/payroll', async (req, res, next) => {
+  try {
+    const { organizationId, staffMemberId } = ctx(res);
+    const month = typeof req.query.month === 'string' ? req.query.month : undefined;
+    const data = await service.getPayroll(organizationId, staffMemberId, month);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(wrapError('StaffPortal.payroll', err));
+  }
+});
+
+staffPortalRouter.post(
+  '/allowances',
+  validate({ body: createAllowanceClaimSchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, staffMemberId } = ctx(res);
+      const data = await service.createAllowanceClaim(organizationId, staffMemberId, req.body);
+      res.status(201).json({ success: true, data });
+    } catch (err) {
+      next(wrapError('StaffPortal.createAllowance', err));
+    }
+  },
+);
+
+staffPortalRouter.get('/targets', async (req, res, next) => {
+  try {
+    const { organizationId, staffMemberId } = ctx(res);
+    const month = typeof req.query.month === 'string' ? req.query.month : undefined;
+    const data = await service.getTargets(organizationId, staffMemberId, month);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(wrapError('StaffPortal.targets', err));
+  }
+});
+
+staffPortalRouter.post(
+  '/change-password',
+  validate({ body: changeOwnPasswordSchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = ctx(res);
+      const data = await service.changeOwnPassword(
+        organizationId,
+        userId,
+        req.body.currentPassword,
+        req.body.newPassword,
+      );
+      res.json({ success: true, data });
+    } catch (err) {
+      next(wrapError('StaffPortal.changePassword', err));
+    }
+  },
+);
+
+// --- Field Agent Only Endpoints ---
+
+staffPortalRouter.get('/services', requireFieldAgent, async (req, res, next) => {
+  try {
+    const { organizationId, staffMemberId } = ctx(res);
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const data = await service.listAssignedServices(organizationId, staffMemberId, status);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(wrapError('StaffPortal.services', err));
+  }
+});
+
+staffPortalRouter.get('/services/:id', requireFieldAgent, async (req, res, next) => {
+  try {
+    const { organizationId, staffMemberId } = ctx(res);
+    const data = await service.getAssignedServiceById(organizationId, staffMemberId, req.params.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(wrapError('StaffPortal.serviceDetail', err));
+  }
+});
+
+const uploadServicePhoto = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: Math.floor(env.MEDIA_MAX_FILE_SIZE_MB * 1024 * 1024),
+    files: MEDIA_MAX_FILES_PER_REQUEST,
+    fields: 5,
+    fieldSize: 1024,
+  },
+}).array('files', MEDIA_MAX_FILES_PER_REQUEST);
+
+staffPortalRouter.post(
+  '/services/:id/feedback',
+  requireFieldAgent,
+  validate({ body: submitServiceFeedbackSchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, staffMemberId, userId } = ctx(res);
+      const data = await service.submitServiceFeedback(
+        organizationId,
+        staffMemberId,
+        userId,
+        req.params.id,
+        req.body,
+      );
+      res.json({ success: true, data });
+    } catch (err) {
+      next(wrapError('StaffPortal.serviceFeedback', err));
+    }
+  },
+);
+
+staffPortalRouter.post(
+  '/services/:id/media',
+  requireFieldAgent,
+  (req, res, next) => {
+    if (!req.is('multipart/form-data')) {
+      next(new ApiError('StaffPortal.serviceMedia', 'Content-Type must be multipart/form-data.'));
+      return;
+    }
+    uploadServicePhoto(req, res, (err: unknown) => {
+      if (err) {
+        next(new ApiError('StaffPortal.serviceMedia', err instanceof Error ? err.message : String(err)));
+        return;
+      }
+      next();
+    });
+  },
+  async (req, res, next) => {
+    try {
+      const { organizationId, staffMemberId, userId } = ctx(res);
+      const entityType = req.body?.entityType;
+      if (entityType !== 'service_request_start' && entityType !== 'service_request_complete') {
+        throw new ApiError(
+          'StaffPortal.serviceMedia',
+          'entityType must be service_request_start or service_request_complete',
+          400,
+        );
+      }
+      const data = await service.uploadServiceMedia(
+        organizationId,
+        staffMemberId,
+        userId,
+        req.params.id,
+        entityType,
+        (req.files as Express.Multer.File[]) ?? [],
+      );
+      res.status(201).json({ success: true, data });
+    } catch (err) {
+      next(wrapError('StaffPortal.serviceMedia', err));
+    }
+  },
+);
+
+staffPortalRouter.post(
+  '/services/:id/start',
+  requireFieldAgent,
+  validate({ body: startPortalServiceSchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, staffMemberId, userId } = ctx(res);
+      const data = await service.startAssignedService(
+        organizationId,
+        staffMemberId,
+        userId,
+        req.params.id,
+        req.body,
+      );
+      res.json({ success: true, data });
+    } catch (err) {
+      next(wrapError('StaffPortal.startService', err));
+    }
+  },
+);
+
+staffPortalRouter.post(
+  '/services/:id/complete',
+  requireFieldAgent,
+  validate({ body: completePortalServiceSchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, staffMemberId, userId } = ctx(res);
+      const data = await service.completeAssignedService(
+        organizationId,
+        staffMemberId,
+        userId,
+        req.params.id,
+        req.body,
+      );
+      res.json({ success: true, data });
+    } catch (err) {
+      next(wrapError('StaffPortal.completeService', err));
+    }
+  },
+);
+
+staffPortalRouter.get('/spares', requireFieldAgent, async (_req, res, next) => {
+  try {
+    const { organizationId, staffMemberId } = ctx(res);
+    const data = await service.getTrunkSpares(organizationId, staffMemberId);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(wrapError('StaffPortal.spares', err));
+  }
+});
+
+staffPortalRouter.post(
+  '/spares/return',
+  requireFieldAgent,
+  validate({ body: returnPortalSpareSchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, staffMemberId, userId } = ctx(res);
+      const data = await service.returnTrunkSpare(organizationId, staffMemberId, userId, req.body);
+      res.json({ success: true, data });
+    } catch (err) {
+      next(wrapError('StaffPortal.returnSpare', err));
+    }
+  },
+);
+
+staffPortalRouter.get('/payments', requireFieldAgent, async (_req, res, next) => {
+  try {
+    const { organizationId, staffMemberId } = ctx(res);
+    const data = await service.getPayments(organizationId, staffMemberId);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(wrapError('StaffPortal.payments', err));
+  }
+});
+
+staffPortalRouter.post(
+  '/payments/submit',
+  requireFieldAgent,
+  validate({ body: submitPortalPaymentSchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, staffMemberId, userId } = ctx(res);
+      const data = await service.submitPaymentHandover(
+        organizationId,
+        staffMemberId,
+        userId,
+        req.body,
+      );
+      res.json({ success: true, data });
+    } catch (err) {
+      next(wrapError('StaffPortal.submitPayment', err));
+    }
+  },
+);
+
+export default staffPortalRouter;

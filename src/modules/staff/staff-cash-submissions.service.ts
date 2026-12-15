@@ -5,7 +5,9 @@ import { Customer } from '../../models/entities/customer';
 import { CustomerServiceRequest } from '../../models/entities/customer-service-request';
 import { Invoice } from '../../models/entities/invoice';
 import { InvoicePayment } from '../../models/entities/invoice-payment';
+import { StaffCashHandover } from '../../models/entities/staff-cash-handover';
 import { fromPaise, toPaise } from '../../utils/currency';
+import { unixSeconds } from '../../utils/unix-time';
 import {
   computeHandoverAmounts,
   formatHandoverSplitNote,
@@ -32,9 +34,23 @@ export interface StaffCashSubmissionItemDto {
   closureTimestamp: number;
 }
 
+export interface StaffCashHandoverRequestDto {
+  handoverId: string;
+  staffMemberId: string;
+  submittedCash: number;
+  submittedUpi: number;
+  upiReference: string | null;
+  notes: string | null;
+  status: 'Pending' | 'Approved' | 'Rejected';
+  submittedAt: number;
+  verifiedAt: number | null;
+  rejectionReason: string | null;
+}
+
 export interface StaffCashSubmissionsResponseDto {
   staffId: string;
   items: StaffCashSubmissionItemDto[];
+  handoverRequests?: StaffCashHandoverRequestDto[];
   summary: {
     totalCollected: number;
     totalSubmitted: number;
@@ -73,10 +89,13 @@ export class StaffCashSubmissionsService {
       return collectedPaise > 0 || submittedPaise > 0 || pendingPaise > 0;
     });
 
+    const handoverRequests = await this.listHandoverRequests(organizationId, staffId);
+
     if (relevant.length === 0) {
       return {
         staffId,
         items: [],
+        handoverRequests,
         summary: {
           totalCollected: 0,
           totalSubmitted: 0,
@@ -166,6 +185,7 @@ export class StaffCashSubmissionsService {
     return {
       staffId,
       items,
+      handoverRequests,
       summary: {
         totalCollected: fromPaise(totalCollectedPaise),
         totalSubmitted: fromPaise(totalSubmittedPaise),
@@ -415,5 +435,180 @@ export class StaffCashSubmissionsService {
         updatedInvoices,
       };
     });
+  }
+
+  static async listHandoverRequests(
+    organizationId: string,
+    staffId: string,
+  ): Promise<StaffCashHandoverRequestDto[]> {
+    if (!dbConfig.isInitialized) return [];
+    try {
+      const rows = await dbConfig.getRepository(StaffCashHandover).find({
+        where: { organizationId, staffMemberId: staffId },
+        order: { submittedAt: 'DESC' },
+      });
+      return rows.map((r) => ({
+        handoverId: r.handoverId,
+        staffMemberId: r.staffMemberId,
+        submittedCash: Number(r.submittedCash || 0),
+        submittedUpi: Number(r.submittedUpi || 0),
+        upiReference: r.upiReference ?? null,
+        notes: r.notes ?? null,
+        status: r.status,
+        submittedAt: Number(r.submittedAt),
+        verifiedAt: r.verifiedAt ? Number(r.verifiedAt) : null,
+        rejectionReason: r.rejectionReason ?? null,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  static async submitHandoverRequest(
+    organizationId: string,
+    staffId: string,
+    userId: string,
+    input: {
+      submittedCash: number;
+      submittedUpi: number;
+      upiReference?: string | null;
+      notes?: string | null;
+    },
+  ): Promise<StaffCashHandoverRequestDto> {
+    const cashPaise = Math.max(0, toPaise(Number(input.submittedCash || 0)));
+    const upiPaise = Math.max(0, toPaise(Number(input.submittedUpi || 0)));
+    const totalSubmittingPaise = cashPaise + upiPaise;
+    if (totalSubmittingPaise <= 0) {
+      throw new ApiError(
+        'Staff.submitHandoverRequest',
+        'Please enter a Cash or UPI handover amount greater than zero.',
+      );
+    }
+
+    const [cashData, existingRequests] = await Promise.all([
+      this.listForStaff(organizationId, staffId),
+      this.listHandoverRequests(organizationId, staffId),
+    ]);
+
+    const totalPendingPaise = toPaise(Number(cashData.summary?.totalPending ?? 0));
+    const alreadyPendingPaise = existingRequests
+      .filter((r) => r.status === 'Pending')
+      .reduce((sum, r) => sum + toPaise(r.submittedCash) + toPaise(r.submittedUpi), 0);
+    const availablePaise = Math.max(0, totalPendingPaise - alreadyPendingPaise);
+
+    if (totalSubmittingPaise > availablePaise) {
+      throw new ApiError(
+        'Staff.submitHandoverRequest',
+        `Submitted amount (₹${fromPaise(totalSubmittingPaise).toFixed(2)}) exceeds available pending balance (₹${fromPaise(availablePaise).toFixed(2)}).`,
+      );
+    }
+
+    const repo = dbConfig.getRepository(StaffCashHandover);
+    const now = unixSeconds();
+    const entity = repo.create({
+      organizationId,
+      staffMemberId: staffId,
+      submittedCash: fromPaise(cashPaise),
+      submittedUpi: fromPaise(upiPaise),
+      upiReference: input.upiReference?.trim() || null,
+      notes: input.notes?.trim() || null,
+      status: 'Pending',
+      submittedBy: userId,
+      submittedAt: now,
+      verifiedBy: null,
+      verifiedAt: null,
+      rejectionReason: null,
+    });
+    const saved = await repo.save(entity);
+    return {
+      handoverId: saved.handoverId,
+      staffMemberId: saved.staffMemberId,
+      submittedCash: Number(saved.submittedCash),
+      submittedUpi: Number(saved.submittedUpi),
+      upiReference: saved.upiReference ?? null,
+      notes: saved.notes ?? null,
+      status: saved.status,
+      submittedAt: Number(saved.submittedAt),
+      verifiedAt: null,
+      rejectionReason: null,
+    };
+  }
+
+  static async approveHandoverRequest(
+    organizationId: string,
+    staffId: string,
+    handoverId: string,
+    adminUserId: string,
+  ) {
+    const repo = dbConfig.getRepository(StaffCashHandover);
+    const handover = await repo.findOne({
+      where: { organizationId, staffMemberId: staffId, handoverId },
+    });
+    if (!handover) {
+      throw new ApiError('Staff.approveHandover', 'Cash handover request not found', 404);
+    }
+    if (handover.status !== 'Pending') {
+      throw new ApiError(
+        'Staff.approveHandover',
+        `Handover request is already ${handover.status}`,
+        400,
+      );
+    }
+
+    const notes = [
+      handover.upiReference ? `UPI Ref: ${handover.upiReference}` : null,
+      handover.notes ?? null,
+    ]
+      .filter(Boolean)
+      .join(' | ');
+
+    const settlement = await this.settleForStaff(
+      organizationId,
+      staffId,
+      {
+        submittedCash: Number(handover.submittedCash),
+        submittedUpi: Number(handover.submittedUpi),
+        settlementNotes: notes || 'Approved from Field Agent Handover Request',
+      },
+      adminUserId,
+    );
+
+    handover.status = 'Approved';
+    handover.verifiedBy = adminUserId;
+    handover.verifiedAt = unixSeconds();
+    await repo.save(handover);
+
+    return { handover, settlement };
+  }
+
+  static async rejectHandoverRequest(
+    organizationId: string,
+    staffId: string,
+    handoverId: string,
+    adminUserId: string,
+    reason?: string | null,
+  ) {
+    const repo = dbConfig.getRepository(StaffCashHandover);
+    const handover = await repo.findOne({
+      where: { organizationId, staffMemberId: staffId, handoverId },
+    });
+    if (!handover) {
+      throw new ApiError('Staff.rejectHandover', 'Cash handover request not found', 404);
+    }
+    if (handover.status !== 'Pending') {
+      throw new ApiError(
+        'Staff.rejectHandover',
+        `Handover request is already ${handover.status}`,
+        400,
+      );
+    }
+
+    handover.status = 'Rejected';
+    handover.verifiedBy = adminUserId;
+    handover.verifiedAt = unixSeconds();
+    handover.rejectionReason = reason?.trim() || 'Rejected by Office/Finance';
+    await repo.save(handover);
+
+    return handover;
   }
 }

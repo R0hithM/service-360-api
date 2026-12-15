@@ -56,12 +56,6 @@ export class UserService {
     actorUserId: string,
     input: CreateUserInput,
   ): Promise<UserDto> {
-    const normalizedEmail = input.email.trim().toLowerCase();
-    const existing = await this.userRepository.findByEmail(normalizedEmail);
-    if (existing) {
-      throw new ApiError('Users.createUser', 'A user with this email address already exists');
-    }
-
     const securityRole = await this.userRepository.findSecurityRole(
       organizationId,
       input.securityRoleId,
@@ -82,10 +76,48 @@ export class UserService {
         throw new ApiError('Users.createUser', 'Selected staff member not found');
       }
       if (staff.userId) {
-        throw new ApiError('Users.createUser', 'This staff member already has a registered user');
+        const existingPortalUser = await this.userRepository.getUserById(
+          organizationId,
+          staff.userId,
+        );
+        if (!existingPortalUser) {
+          throw new ApiError('Users.createUser', 'Linked staff portal account not found');
+        }
+        if (existingPortalUser.securityRoleId) {
+          throw new ApiError(
+            'Users.createUser',
+            'This staff member already has an ERP security role assigned',
+          );
+        }
+        const updated = await this.userRepository.updateUser(
+          organizationId,
+          staff.userId,
+          actorUserId,
+          {
+            securityRoleId: securityRole.securityRoleId,
+            isActive: input.isActive ?? true,
+          },
+        );
+        if (!updated) {
+          throw new ApiError('Users.createUser', 'Failed to grant ERP access to staff member');
+        }
+        return updated;
       }
       staffRoleId = staff.roleId;
       staffPhone = staff.phone;
+    }
+
+    if (!input.password) {
+      throw new ApiError(
+        'Users.createUser',
+        'Password is required when creating a user without an existing Staff Portal account',
+      );
+    }
+
+    const normalizedEmail = input.email.trim().toLowerCase();
+    const existing = await this.userRepository.findByEmail(normalizedEmail);
+    if (existing) {
+      throw new ApiError('Users.createUser', 'A user with this email address already exists');
     }
 
     const legacyRoleId =

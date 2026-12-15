@@ -1,8 +1,13 @@
+import { randomBytes } from 'node:crypto';
 import { Service } from 'typedi';
 import { QueryFailedError } from 'typeorm';
+import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { Role } from '../../models/entities/role';
 import { StaffMember } from '../../models/entities/staff-member';
+import { StaffSalaryStructure } from '../../models/entities/staff-salary-structure';
+import { User } from '../../models/entities/user';
+import { hashPassword } from '../../utils/password';
 import { unixSeconds } from '../../utils/unix-time';
 import { CreateStaffRow, StaffRepository } from './staff.repository';
 import {
@@ -84,6 +89,8 @@ export class StaffService {
         id: row.roleId,
         name: row.roleName ?? '',
       },
+      hasPortalAccount: Boolean(row.hasPortalAccount),
+      hasErpAccess: Boolean(row.hasErpAccess),
     }));
   }
 
@@ -102,9 +109,14 @@ export class StaffService {
     const scope = 'Staff.create';
     await this.requireRole(scope, organizationId, input.roleId);
 
-    let member: StaffMember;
+    const rawPortalPassword =
+      input.portalPassword?.trim() ||
+      `Vya@${randomBytes(4).toString('hex')}`;
+    const portalPasswordHash = await hashPassword(rawPortalPassword);
+
+    let created: { staff: StaffMember; portalEmail: string | null };
     try {
-      member = await this.staffRepository.create(organizationId, userId, unixSeconds(), {
+      created = await this.staffRepository.create(organizationId, userId, unixSeconds(), {
         name: input.name,
         phone: input.phone,
         email: input.email ?? null,
@@ -124,20 +136,34 @@ export class StaffService {
         dailyWorkingHours: input.dailyWorkingHours === undefined ? 8 : input.dailyWorkingHours,
         monthlyWeekOffs: input.monthlyWeekOffs ?? 4,
         notes: input.notes ?? null,
+        reportsTo: input.reportsTo ?? null,
+        bloodGroup: input.bloodGroup ?? null,
+        skills: input.skills ?? null,
         isActive: input.isActive ?? true,
+        portalPasswordHash,
       } satisfies CreateStaffRow);
     } catch (error: unknown) {
       if (isUniquePhoneViolation(error)) {
         throw new ApiError(scope, 'Phone already exists for this organization');
       }
+      if (error instanceof Error && error.message.includes('email address already exists')) {
+        throw new ApiError(scope, error.message);
+      }
       throw error;
     }
 
-    const saved = await this.staffRepository.findById(organizationId, member.staffMemberId);
+    const saved = await this.staffRepository.findById(organizationId, created.staff.staffMemberId);
     if (!saved) {
       throw new ApiError(scope, 'Staff member not found');
     }
-    return this.toDetailDto(saved);
+    const dto = this.toDetailDto(saved);
+    if (created.portalEmail) {
+      dto.portalCredentials = {
+        email: created.portalEmail,
+        password: rawPortalPassword,
+      };
+    }
+    return dto;
   }
 
   /** Partial profile edit; validates a changed role before patching. */
@@ -175,6 +201,9 @@ export class StaffService {
     }
     if (input.monthlyWeekOffs !== undefined) patch.monthlyWeekOffs = input.monthlyWeekOffs;
     if (input.notes !== undefined) patch.notes = input.notes ?? null;
+    if (input.reportsTo !== undefined) patch.reportsTo = input.reportsTo ?? null;
+    if (input.bloodGroup !== undefined) patch.bloodGroup = input.bloodGroup ?? null;
+    if (input.skills !== undefined) patch.skills = input.skills ?? null;
     if (input.isActive !== undefined) patch.isActive = input.isActive;
 
     if (input.roleId !== undefined) {
@@ -210,6 +239,225 @@ export class StaffService {
     await this.requireStaff(scope, organizationId, staffMemberId);
     await this.staffRepository.softDelete(organizationId, userId, staffMemberId);
     return { success: true };
+  }
+
+  /** Sets or resets the Staff Portal password for a staff member's linked user account. */
+  async changePortalPassword(
+    staffMemberId: string,
+    password: string,
+    organizationId: string,
+    actorUserId: string,
+  ): Promise<{ success: boolean; email: string }> {
+    const scope = 'Staff.changePortalPassword';
+    const member = await this.requireStaff(scope, organizationId, staffMemberId);
+    const passwordHash = await hashPassword(password);
+    const now = unixSeconds();
+
+    if (member.userId) {
+      // Prevent non-Administrator from resetting an Administrator's password
+      const targetRows = (await dbConfig.query(
+        `
+        SELECT u.user_id, sr.code AS role_code
+        FROM users u
+        LEFT JOIN security_roles sr ON sr.security_role_id = u.security_role_id
+        WHERE u.user_id = $1 AND u.organization_id = $2
+        LIMIT 1
+        `,
+        [member.userId, organizationId],
+      )) as Array<{ user_id: string; role_code: string | null }>;
+
+      if (targetRows[0]?.role_code === 'ADMINISTRATOR') {
+        const actorRows = (await dbConfig.query(
+          `
+          SELECT sr.code AS role_code
+          FROM users u
+          JOIN security_roles sr ON sr.security_role_id = u.security_role_id
+          WHERE u.user_id = $1 AND u.organization_id = $2 AND u.is_active = TRUE AND sr.is_active = TRUE
+          LIMIT 1
+          `,
+          [actorUserId, organizationId],
+        )) as Array<{ role_code: string }>;
+
+        if (actorRows[0]?.role_code !== 'ADMINISTRATOR') {
+          throw new ApiError(
+            'Forbidden',
+            'Forbidden: only an Administrator can change an Administrator password',
+            403,
+          );
+        }
+      }
+
+      await dbConfig.getRepository(User).update(
+        { organizationId, userId: member.userId },
+        { passwordHash, updatedDate: now, updatedBy: actorUserId || null },
+      );
+      const updatedUser = await dbConfig
+        .getRepository(User)
+        .findOne({ where: { organizationId, userId: member.userId } });
+      return { success: true, email: updatedUser?.email ?? member.email ?? '' };
+    }
+
+    // Legacy staff without a portal account yet: provision one with security_role_id = NULL
+    const portalEmail = member.email?.trim()
+      ? member.email.trim().toLowerCase()
+      : `${member.code.toLowerCase()}.${organizationId.slice(0, 8)}@staff.vyavastha.local`;
+
+    const existingEmail = await dbConfig
+      .getRepository(User)
+      .findOne({ where: { email: portalEmail } });
+    if (existingEmail) {
+      throw new ApiError(scope, 'A user with this email address already exists');
+    }
+
+    const existingMobile = member.phone
+      ? await dbConfig.getRepository(User).findOne({ where: { mobileNumber: member.phone } })
+      : null;
+
+    const createdUser = await dbConfig.getRepository(User).save(
+      dbConfig.getRepository(User).create({
+        organizationId,
+        roleId: member.roleId,
+        securityRoleId: null,
+        staffMemberId: member.staffMemberId,
+        fullName: member.name,
+        email: portalEmail,
+        mobileNumber: existingMobile ? null : member.phone || null,
+        passwordHash,
+        isActive: member.isActive,
+        mustChangePassword: false,
+        createdDate: now,
+        updatedDate: now,
+        createdBy: actorUserId || null,
+        updatedBy: actorUserId || null,
+      }),
+    );
+
+    await dbConfig
+      .getRepository(StaffMember)
+      .update(
+        { organizationId, staffMemberId: member.staffMemberId },
+        { userId: createdUser.userId, email: member.email ?? portalEmail },
+      );
+
+    return { success: true, email: portalEmail };
+  }
+
+  async getSalaryStructure(staffMemberId: string, organizationId: string) {
+    const member = await this.requireStaff('Staff.getSalaryStructure', organizationId, staffMemberId);
+    const existing = await dbConfig.getRepository(StaffSalaryStructure).findOne({
+      where: { organizationId, staffMemberId },
+    });
+    if (!existing) {
+      return {
+        staffMemberId,
+        basicSalary: Number(member.monthlyBaseSalary ?? 0),
+        hra: 0,
+        conveyanceAllowance: 0,
+        medicalAllowance: 0,
+        specialAllowance: 0,
+        pfDeduction: 0,
+        esiDeduction: 0,
+        tdsDeduction: 0,
+        bankAccountNumber: null,
+        ifscCode: null,
+        panNumber: null,
+        uanNumber: null,
+      };
+    }
+    return {
+      staffMemberId,
+      basicSalary: Number(existing.basicSalary),
+      hra: Number(existing.hra),
+      conveyanceAllowance: Number(existing.conveyanceAllowance),
+      medicalAllowance: Number(existing.medicalAllowance),
+      specialAllowance: Number(existing.specialAllowance),
+      pfDeduction: Number(existing.pfDeduction),
+      esiDeduction: Number(existing.esiDeduction),
+      tdsDeduction: Number(existing.tdsDeduction),
+      bankAccountNumber: existing.bankAccountNumber,
+      ifscCode: existing.ifscCode,
+      panNumber: existing.panNumber,
+      uanNumber: existing.uanNumber,
+    };
+  }
+
+  async upsertSalaryStructure(
+    staffMemberId: string,
+    input: {
+      basicSalary: number;
+      hra: number;
+      conveyanceAllowance: number;
+      medicalAllowance?: number;
+      specialAllowance: number;
+      pfDeduction: number;
+      esiDeduction?: number;
+      tdsDeduction?: number;
+      bankAccountNumber?: string | null;
+      ifscCode?: string | null;
+      panNumber?: string | null;
+      uanNumber?: string | null;
+    },
+    organizationId: string,
+    actorUserId: string,
+  ) {
+    await this.requireStaff('Staff.upsertSalaryStructure', organizationId, staffMemberId);
+    const now = unixSeconds();
+    const repo = dbConfig.getRepository(StaffSalaryStructure);
+    const existing = await repo.findOne({ where: { organizationId, staffMemberId } });
+
+    if (existing) {
+      await repo.update(
+        { salaryStructureId: existing.salaryStructureId },
+        {
+          basicSalary: input.basicSalary,
+          hra: input.hra,
+          conveyanceAllowance: input.conveyanceAllowance,
+          medicalAllowance: input.medicalAllowance ?? existing.medicalAllowance,
+          specialAllowance: input.specialAllowance,
+          pfDeduction: input.pfDeduction,
+          esiDeduction: input.esiDeduction ?? existing.esiDeduction,
+          tdsDeduction: input.tdsDeduction ?? existing.tdsDeduction,
+          bankAccountNumber:
+            input.bankAccountNumber !== undefined
+              ? input.bankAccountNumber
+              : existing.bankAccountNumber,
+          ifscCode: input.ifscCode !== undefined ? input.ifscCode : existing.ifscCode,
+          panNumber: input.panNumber !== undefined ? input.panNumber : existing.panNumber,
+          uanNumber: input.uanNumber !== undefined ? input.uanNumber : existing.uanNumber,
+          updatedDate: now,
+          updatedBy: actorUserId || null,
+        },
+      );
+    } else {
+      await repo.save(
+        repo.create({
+          organizationId,
+          staffMemberId,
+          basicSalary: input.basicSalary,
+          hra: input.hra,
+          conveyanceAllowance: input.conveyanceAllowance,
+          medicalAllowance: input.medicalAllowance ?? 0,
+          specialAllowance: input.specialAllowance,
+          pfDeduction: input.pfDeduction,
+          esiDeduction: input.esiDeduction ?? 0,
+          tdsDeduction: input.tdsDeduction ?? 0,
+          bankAccountNumber: input.bankAccountNumber ?? null,
+          ifscCode: input.ifscCode ?? null,
+          panNumber: input.panNumber ?? null,
+          uanNumber: input.uanNumber ?? null,
+          createdDate: now,
+          updatedDate: now,
+          updatedBy: actorUserId || null,
+        }),
+      );
+    }
+
+    await dbConfig.getRepository(StaffMember).update(
+      { organizationId, staffMemberId },
+      { monthlyBaseSalary: input.basicSalary, updatedDate: now, updatedBy: actorUserId || null },
+    );
+
+    return this.getSalaryStructure(staffMemberId, organizationId);
   }
 
   // ------------------------------------------------------------ guard helpers
@@ -264,6 +512,9 @@ export class StaffService {
       dailyWorkingHours: member.dailyWorkingHours,
       monthlyWeekOffs: member.monthlyWeekOffs,
       notes: member.notes,
+      reportsTo: member.reportsTo ?? null,
+      bloodGroup: member.bloodGroup ?? null,
+      skills: Array.isArray(member.skills) ? member.skills : [],
       isActive: member.isActive,
       createdAt: member.createdDate,
       updatedAt: member.updatedDate,

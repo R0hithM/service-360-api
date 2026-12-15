@@ -8,6 +8,7 @@ import { Permission } from '../../models/entities/permission';
 import { Role } from '../../models/entities/role';
 import { RolePermission } from '../../models/entities/role-permission';
 import { SecurityRole } from '../../models/entities/security-role';
+import { StaffMember } from '../../models/entities/staff-member';
 import { User } from '../../models/entities/user';
 import { slugify } from '../../utils/slug';
 import { unixSeconds } from '../../utils/unix-time';
@@ -56,12 +57,40 @@ export class AuthRepository {
     organizationName?: string;
     securityRole: { id: string; code: string; name: string; isPermanent: boolean } | null;
     permissions: string[];
+    staffContext: { staffMemberId: string; code: string; name: string; staffType: string } | null;
+    portalAccess: 'staff_only' | 'erp_only' | 'both';
   }> {
     const org = await this.findOrganizationById(user.organizationId);
     const securityRoleId = user.securityRoleId;
 
+    let staffContext: { staffMemberId: string; code: string; name: string; staffType: string } | null = null;
+    if (user.staffMemberId) {
+      const staff = await dbConfig.getRepository(StaffMember).findOne({
+        where: {
+          staffMemberId: user.staffMemberId,
+          organizationId: user.organizationId,
+          isActive: true,
+          isDeleted: false,
+        },
+      });
+      if (staff) {
+        staffContext = {
+          staffMemberId: staff.staffMemberId,
+          code: staff.code,
+          name: staff.name,
+          staffType: staff.staffType,
+        };
+      }
+    }
+
     if (!securityRoleId) {
-      return { organizationName: org?.name, securityRole: null, permissions: [] };
+      return {
+        organizationName: org?.name,
+        securityRole: null,
+        permissions: [],
+        staffContext,
+        portalAccess: staffContext ? 'staff_only' : 'erp_only',
+      };
     }
 
     const role = await dbConfig
@@ -69,7 +98,13 @@ export class AuthRepository {
       .findOne({ where: { securityRoleId, organizationId: user.organizationId, isActive: true } });
 
     if (!role) {
-      return { organizationName: org?.name, securityRole: null, permissions: [] };
+      return {
+        organizationName: org?.name,
+        securityRole: null,
+        permissions: [],
+        staffContext,
+        portalAccess: staffContext ? 'staff_only' : 'erp_only',
+      };
     }
 
     const permRows = (await dbConfig.query(
@@ -83,15 +118,19 @@ export class AuthRepository {
       [role.securityRoleId],
     )) as Array<{ code: string }>;
 
+    const securityRole = {
+      id: role.securityRoleId,
+      code: role.code,
+      name: role.name,
+      isPermanent: role.isPermanent,
+    };
+
     return {
       organizationName: org?.name,
-      securityRole: {
-        id: role.securityRoleId,
-        code: role.code,
-        name: role.name,
-        isPermanent: role.isPermanent,
-      },
+      securityRole,
       permissions: permRows.map((r) => r.code),
+      staffContext,
+      portalAccess: staffContext ? 'both' : 'erp_only',
     };
   }
 

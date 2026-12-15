@@ -1,7 +1,8 @@
-import { Service } from 'typedi';
+import { Service, Container } from 'typedi';
 import { EntityManager, In, Repository } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
+import { MediaService } from '../media/media.service';
 import { CustomerServiceRequest } from '../../models/entities/customer-service-request';
 import { ServiceRequestAuditLog } from '../../models/entities/service-request-audit-log';
 import { toIstIsoDateStr } from '../customer-products/customer-product.service';
@@ -508,14 +509,34 @@ export class CustomerServiceRequestService {
       throw new ApiError('ServiceRequest.getById', 'Service request not found');
     }
 
-    const [customer, product] = await Promise.all([
+    const mediaService = Container.get(MediaService);
+    const safeListMedia = (entityType: 'service_request_start' | 'service_request_complete') =>
+      dbConfig.isInitialized
+        ? mediaService.list(organizationId, entityType, serviceRequestId).catch(() => [])
+        : Promise.resolve([]);
+
+    const [customer, product, startImages, completeImages] = await Promise.all([
       this.customerRepo.findOne({ where: { organizationId, customerId: item.customerId } }),
       item.customerProductId
         ? this.productRepo.findOne({ where: { organizationId, customerProductId: item.customerProductId } })
         : Promise.resolve(null),
+      safeListMedia('service_request_start'),
+      safeListMedia('service_request_complete'),
     ]);
 
-    return this.toDto(item, customer || undefined, product || undefined);
+    return {
+      ...this.toDto(item, customer || undefined, product || undefined),
+      startImages: startImages.map((m) => ({
+        mediaId: m.mediaId,
+        url: m.url,
+        originalName: m.originalName,
+      })),
+      completeImages: completeImages.map((m) => ({
+        mediaId: m.mediaId,
+        url: m.url,
+        originalName: m.originalName,
+      })),
+    };
   }
 
   async update(
@@ -1722,6 +1743,13 @@ export class CustomerServiceRequestService {
       shortfallSettlementNotes: entity.shortfallSettlementNotes,
       closedBy: entity.closedBy,
       closureTimestamp: entity.closureTimestamp !== null && entity.closureTimestamp !== undefined ? Number(entity.closureTimestamp) : null,
+      approvalStatus: entity.approvalStatus ?? 'approved',
+      paymentStatus: entity.paymentStatus ?? 'not_applicable',
+      directOfficeAmount: entity.directOfficeAmount !== null && entity.directOfficeAmount !== undefined ? Number(entity.directOfficeAmount) : 0,
+      agentFeedbackType: entity.agentFeedbackType ?? null,
+      agentFeedbackNote: entity.agentFeedbackNote ?? null,
+      agentRequestedDate: entity.agentRequestedDate ?? null,
+      agentFeedbackAt: entity.agentFeedbackAt !== null && entity.agentFeedbackAt !== undefined ? Number(entity.agentFeedbackAt) : null,
       createdDate: Number(entity.createdDate),
       updatedDate: Number(entity.updatedDate),
     };

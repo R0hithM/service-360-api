@@ -186,6 +186,21 @@ export class CustomerServiceRequest {
   @Column({ type: 'bigint', name: 'started_at', nullable: true, transformer: unixTimestampTransformer })
   startedAt?: number | null;
 
+  @Column({ type: 'varchar', length: 30, name: 'agent_feedback_type', nullable: true })
+  agentFeedbackType?: 'reschedule_request' | 'cancel_request' | null;
+
+  @Column({ type: 'text', name: 'agent_feedback_note', nullable: true })
+  agentFeedbackNote?: string | null;
+
+  @Column({ type: 'varchar', length: 30, name: 'agent_requested_date', nullable: true })
+  agentRequestedDate?: string | null;
+
+  @Column({ type: 'bigint', name: 'agent_feedback_at', nullable: true, transformer: unixTimestampTransformer })
+  agentFeedbackAt?: number | null;
+
+  @Column({ type: 'uuid', name: 'agent_feedback_by', nullable: true })
+  agentFeedbackBy?: string | null;
+
   @Column({ type: 'boolean', name: 'is_deleted', default: false })
   isDeleted!: boolean;
 
