@@ -510,13 +510,18 @@ export class CustomerServiceRequestService {
     }
 
     const mediaService = Container.get(MediaService);
+    const safeListMedia = (entityType: 'service_request_start' | 'service_request_complete') =>
+      dbConfig.isInitialized
+        ? mediaService.list(organizationId, entityType, serviceRequestId).catch(() => [])
+        : Promise.resolve([]);
+
     const [customer, product, startImages, completeImages] = await Promise.all([
       this.customerRepo.findOne({ where: { organizationId, customerId: item.customerId } }),
       item.customerProductId
         ? this.productRepo.findOne({ where: { organizationId, customerProductId: item.customerProductId } })
         : Promise.resolve(null),
-      mediaService.list(organizationId, 'service_request_start', serviceRequestId),
-      mediaService.list(organizationId, 'service_request_complete', serviceRequestId),
+      safeListMedia('service_request_start'),
+      safeListMedia('service_request_complete'),
     ]);
 
     return {

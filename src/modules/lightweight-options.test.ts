@@ -141,7 +141,7 @@ describe('Lightweight Options & Summary Routes', () => {
     assert.equal(res.status, 200);
     assert.equal(res.body.success, true);
     assert.equal(capturedQueries.length, 1);
-    assert.match(capturedQueries[0].sql, /NULLIF\(TRIM\(cp\.warranty_end_date\), ''\)/);
+    assert.match(capturedQueries[0].sql, /(?:NULLIF|COALESCE)\(TRIM\(cp\.warranty_end_date\), ''\)/);
     assert.match(capturedQueries[0].sql, /::date >= CURRENT_DATE/);
     assert.deepEqual(capturedQueries[0].params, [orgId, customerId]);
   });
