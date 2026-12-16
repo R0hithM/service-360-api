@@ -8,7 +8,7 @@ import { PAGINATION } from '../../config/constants';
 // ---------------------------------------------------------------------------
 
 export type CustomerStatus = 'Active' | 'Inactive' | 'Blocked';
-export type CustomerSortBy = 'createdAt' | 'name' | 'code' | 'totalSpent';
+export type CustomerSortBy = 'createdAt' | 'name' | 'code' | 'totalSpent' | 'customerSegment';
 export type CustomerSortOrder = 'asc' | 'desc';
 /** Sort options accepted by GET /api/customers/options. */
 export type CustomerOptionOrderBy = 'name' | 'createdDate';
@@ -26,6 +26,8 @@ export interface ListCustomersQuery {
   search?: string;
   /** Filter by customer status (Active / Inactive / Blocked). */
   status?: CustomerStatus;
+  /** Filter by customer segment (B2B / B2C). */
+  customerSegment?: 'B2B' | 'B2C';
   /** Filter by customer type. */
   typeId?: string;
   /** Filter by customer category. */
@@ -292,6 +294,7 @@ export const listCustomersQuerySchema = z
       .default(PAGINATION.DEFAULT_LIMIT),
     search: z.string().min(1).max(255).optional(),
     status: z.enum(['Active', 'Inactive', 'Blocked']).optional(),
+    customerSegment: z.enum(['B2B', 'B2C']).optional(),
     typeId: z.string().uuid().optional(),
     categoryId: z.string().uuid().optional(),
     tagId: z.string().uuid().optional(),
@@ -303,7 +306,9 @@ export const listCustomersQuerySchema = z
         z.enum(['true', 'false']).transform((val) => val === 'true'),
       ])
       .optional(),
-    sortBy: z.enum(['createdAt', 'name', 'code', 'totalSpent']).default('createdAt'),
+    sortBy: z
+      .enum(['createdAt', 'name', 'code', 'totalSpent', 'customerSegment'])
+      .default('createdAt'),
     sortOrder: z.enum(['asc', 'desc']).default('desc'),
   })
   .strict();

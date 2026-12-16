@@ -42,6 +42,7 @@ export class CustomerController {
     @Query() sortBy?: CustomerSortBy,
     @Query() sortOrder?: CustomerSortOrder,
     @Hidden() @Query() organizationId = '',
+    @Query() customerSegment?: 'B2B' | 'B2C',
   ): Promise<CustomerListResult> {
     return this.customerService.list({
       organizationId,
@@ -49,6 +50,7 @@ export class CustomerController {
       limit: limit ?? PAGINATION.DEFAULT_LIMIT,
       search,
       status,
+      customerSegment,
       typeId,
       categoryId,
       tagId,

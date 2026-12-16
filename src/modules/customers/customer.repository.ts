@@ -20,6 +20,7 @@ const SORT_COLUMNS: Record<string, string> = {
   name: 'c.name',
   code: 'c.code',
   totalSpent: 'c.totalSpent',
+  customerSegment: 'c.customerSegment',
 };
 
 /** Master relations eager-loaded for every list row / detail response. */
@@ -38,6 +39,7 @@ const SORT_FIELDS: Record<string, keyof Customer> = {
   name: 'name',
   code: 'code',
   totalSpent: 'totalSpent',
+  customerSegment: 'customerSegment',
 };
 
 /** Fully-validated create payload handed to create(); nulls normalized. */
@@ -106,6 +108,7 @@ export class CustomerRepository {
       isGuest,
     };
     if (filter.status) where.status = filter.status;
+    if (filter.customerSegment) where.customerSegment = filter.customerSegment;
     if (filter.typeId) where.customerTypeId = filter.typeId;
     if (filter.categoryId) where.customerCategoryId = filter.categoryId;
     if (filter.tagId) where.customerTagId = filter.tagId;
@@ -159,6 +162,11 @@ export class CustomerRepository {
       );
 
     if (filter.status) qb.andWhere('c.status = :status', { status: filter.status });
+    if (filter.customerSegment) {
+      qb.andWhere('c.customerSegment = :customerSegment', {
+        customerSegment: filter.customerSegment,
+      });
+    }
     if (filter.typeId) qb.andWhere('c.customerTypeId = :typeId', { typeId: filter.typeId });
     if (filter.categoryId) {
       qb.andWhere('c.customerCategoryId = :categoryId', { categoryId: filter.categoryId });

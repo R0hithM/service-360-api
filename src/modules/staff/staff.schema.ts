@@ -135,6 +135,8 @@ export interface StaffDetailDto {
   shiftStartTime: string | null;
   /** HH:mm:ss, or null when cleared. */
   shiftEndTime: string | null;
+  isOnDuty?: boolean;
+  todayDutyStatus?: 'On Duty' | 'On Break' | 'Off Duty';
   dailyWorkingHours: number | null;
   monthlyWeekOffs: number;
   notes: string | null;

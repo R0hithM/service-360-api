@@ -3684,6 +3684,11 @@ CREATE TABLE IF NOT EXISTS customer_service_requests (
     shortfall_settlement_notes TEXT,
     closed_by            VARCHAR(150),
     closure_timestamp    BIGINT,
+    agent_feedback_type  VARCHAR(30),
+    agent_feedback_note  TEXT,
+    agent_requested_date VARCHAR(30),
+    agent_feedback_at    BIGINT,
+    agent_feedback_by    UUID,
     is_deleted           BOOLEAN NOT NULL DEFAULT FALSE,
     created_by           UUID,
     updated_by           UUID,
@@ -3733,6 +3738,11 @@ ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS direct_office_amo
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS approved_at BIGINT;
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS approved_by VARCHAR(150);
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS approved_by_id UUID;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_feedback_type VARCHAR(30);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_feedback_note TEXT;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_requested_date VARCHAR(30);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_feedback_at BIGINT;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_feedback_by UUID;
 
 CREATE TABLE IF NOT EXISTS service_request_audit_logs (
     audit_log_id       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -5195,4 +5205,26 @@ BEGIN
     WHERE sr.code IN ('ADMINISTRATOR', 'BRANCH_MANAGER', 'ACCOUNTS')
     ON CONFLICT DO NOTHING;
 END $$;
+
+CREATE TABLE IF NOT EXISTS staff_cash_handovers (
+    handover_id      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id  UUID NOT NULL REFERENCES organizations(organization_id) ON DELETE CASCADE,
+    staff_member_id  UUID NOT NULL REFERENCES staff_members(staff_member_id) ON DELETE CASCADE,
+    submitted_cash   NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    submitted_upi    NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    upi_reference    VARCHAR(120),
+    notes            TEXT,
+    status           VARCHAR(20) NOT NULL DEFAULT 'Pending'
+        CHECK (status IN ('Pending', 'Approved', 'Rejected')),
+    submitted_by     UUID,
+    submitted_at     BIGINT NOT NULL,
+    verified_by      UUID,
+    verified_at      BIGINT,
+    rejection_reason TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_staff_cash_handovers_org_staff
+    ON staff_cash_handovers (organization_id, staff_member_id);
+CREATE INDEX IF NOT EXISTS idx_staff_cash_handovers_status
+    ON staff_cash_handovers (organization_id, status);
 
