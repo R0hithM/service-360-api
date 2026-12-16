@@ -3,6 +3,8 @@ import { describe, it } from 'node:test';
 import { completePortalServiceSchema } from './staff-portal.schema';
 import { StaffPortalService } from './staff-portal.service';
 import { StaffCashSubmissionsService } from '../staff/staff-cash-submissions.service';
+import { StaffAttendanceService } from '../staff/staff-attendance.service';
+import { dbConfig } from '../../config/db';
 
 describe('StaffPortal Cash Verification & Settlement Authorization', () => {
   it('rejects office-only cash verification and shortfall fields in completePortalServiceSchema', () => {
@@ -126,6 +128,123 @@ describe('StaffPortal Cash Verification & Settlement Authorization', () => {
     } finally {
       StaffCashSubmissionsService.settleForStaff = origSettle;
       StaffCashSubmissionsService.submitHandoverRequest = origSubmit;
+    }
+  });
+});
+
+describe('StaffAttendance & StaffPortal Payroll Fixes', () => {
+  it('handles request_break as break_requested instead of falling through to logout', async () => {
+    const origTx = dbConfig.transaction;
+    const origGetRepo = dbConfig.getRepository;
+    let savedBreak = false;
+    let savedLogout = false;
+
+    (dbConfig as any).getRepository = () => ({
+      findOne: async () => ({ staffMemberId: 'staff-1', organizationId: 'org-1', isDeleted: false }),
+    });
+    (dbConfig as any).transaction = async (cb: (manager: any) => Promise<any>) => {
+      const fakeManager = {
+        getRepository: (entity: any) => {
+          const name = entity?.name || '';
+          if (name === 'StaffMember') {
+            return { findOne: async () => ({ staffMemberId: 'staff-1', organizationId: 'org-1', isDeleted: false }) };
+          }
+          if (name === 'StaffAttendanceLog') {
+            return {
+              findOne: async () => ({
+                attendanceLogId: 'log-1',
+                organizationId: 'org-1',
+                staffMemberId: 'staff-1',
+                workDate: '2026-12-16',
+                loginAt: 1700000000,
+                logoutAt: null,
+              }),
+              save: async (x: any) => {
+                if (x.logoutAt) savedLogout = true;
+                return x;
+              },
+            };
+          }
+          if (name === 'StaffAttendanceBreak') {
+            return {
+              create: (x: any) => x,
+              save: async (x: any) => {
+                savedBreak = true;
+                return x;
+              },
+            };
+          }
+          return { findOne: async () => null, find: async () => [] };
+        },
+      };
+      return cb(fakeManager);
+    };
+
+    try {
+      const res = await StaffAttendanceService.recordShiftAction(
+        'org-1',
+        'staff-1',
+        {
+          action: 'request_break',
+          workDate: '2026-12-16',
+          breakType: 'Short Break',
+        },
+        'user-1',
+      );
+      assert.equal(res.status, 'break_requested');
+      assert.equal(savedBreak, true);
+      assert.equal(savedLogout, false);
+    } finally {
+      (dbConfig as any).transaction = origTx;
+      (dbConfig as any).getRepository = origGetRepo;
+    }
+  });
+
+  it('filters payroll Expense payouts by requested monthYear', async () => {
+    const portalService = new StaffPortalService();
+    const origGetRepo = dbConfig.getRepository;
+    const origMonthlyAtt = StaffAttendanceService.getMonthlyAttendance;
+    let capturedExpenseWhere: any = null;
+
+    (dbConfig as any).getRepository = (entity: any) => {
+      const name = entity?.name || '';
+      if (name === 'Expense') {
+        return {
+          find: async (opts: any) => {
+            capturedExpenseWhere = opts?.where;
+            return [
+              {
+                expenseId: 'exp-1',
+                expenseNumber: 'EXP-2026-012',
+                expenseDate: '2026-11-10',
+                expenseCategory: 'Travel',
+                amount: 200,
+                paymentMode: 'Cash',
+                description: 'Fuel',
+                notes: null,
+              },
+            ];
+          },
+        };
+      }
+      return {
+        findOne: async () => null,
+        find: async () => [],
+      };
+    };
+    StaffAttendanceService.getMonthlyAttendance = async () => ({
+      summary: { scheduledWorkingDays: 26, presentDays: 10, leaveDays: 0, absentDays: 0 },
+      days: [],
+    } as any);
+
+    try {
+      const res = await portalService.getPayroll('org-1', 'staff-1', '2026-11');
+      assert.equal(res.monthYear, '2026-11');
+      assert.equal(capturedExpenseWhere?.expenseDate?._value, '2026-11-%');
+      assert.equal(res.payoutSummary.totalPaid, 200);
+    } finally {
+      (dbConfig as any).getRepository = origGetRepo;
+      StaffAttendanceService.getMonthlyAttendance = origMonthlyAtt;
     }
   });
 });

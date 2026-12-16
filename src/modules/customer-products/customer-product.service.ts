@@ -828,6 +828,7 @@ export class CustomerProductService {
              AND csr.is_deleted = FALSE
              AND csr.customer_product_id IS NOT NULL
              AND csr.status = 'Completed'
+             AND COALESCE(csr.approval_status, 'approved') = 'approved'
            UNION ALL
            SELECT
              cws.customer_product_id,
@@ -854,6 +855,7 @@ export class CustomerProductService {
          WHERE csr.organization_id = $1
            AND csr.is_deleted = FALSE
            AND csr.status = 'Completed'
+           AND COALESCE(csr.approval_status, 'approved') = 'approved'
            AND (aa.start_date IS NULL OR LEFT(COALESCE(csr.completed_date, csr.scheduled_date, ''), 10) >= LEFT(aa.start_date, 10))
          GROUP BY csr.customer_product_id
        ),
@@ -878,12 +880,19 @@ export class CustomerProductService {
              csr.customer_product_id,
              LEFT(csr.scheduled_date, 10) AS scheduled_date,
              csr.request_number AS service_number,
-             csr.status
+             CASE
+               WHEN csr.status = 'Completed' AND COALESCE(csr.approval_status, 'approved') = 'pending'
+                 THEN 'Pending Approval'
+               ELSE csr.status
+             END AS status
            FROM customer_service_requests csr
            WHERE csr.organization_id = $1
              AND csr.is_deleted = FALSE
              AND csr.customer_product_id IS NOT NULL
-             AND csr.status IN ('Scheduled', 'Assigned', 'In Progress')
+             AND (
+               csr.status IN ('Scheduled', 'Assigned', 'In Progress')
+               OR (csr.status = 'Completed' AND COALESCE(csr.approval_status, 'approved') = 'pending')
+             )
              AND csr.scheduled_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
            UNION ALL
            SELECT
@@ -895,7 +904,7 @@ export class CustomerProductService {
            WHERE cws.organization_id = $1
              AND cws.is_deleted = FALSE
              AND cws.customer_product_id IS NOT NULL
-             AND cws.status IN ('Upcoming', 'Scheduled', 'Assigned', 'In Progress')
+             AND cws.status IN ('Scheduled', 'Assigned', 'In Progress')
              AND cws.scheduled_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
          ) all_open
          ORDER BY customer_product_id, scheduled_date ASC
@@ -1042,6 +1051,9 @@ export class CustomerProductService {
     });
 
     tabFiltered.sort((a, b) => {
+      const aActive = Boolean(a.openServiceNumber);
+      const bActive = Boolean(b.openServiceNumber);
+      if (aActive !== bActive) return aActive ? -1 : 1;
       if (!a.nextServiceDate && !b.nextServiceDate) return 0;
       if (!a.nextServiceDate) return 1;
       if (!b.nextServiceDate) return -1;

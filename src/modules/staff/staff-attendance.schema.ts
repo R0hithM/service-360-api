@@ -22,7 +22,15 @@ export const teamAttendanceQuerySchema = z.object({
 
 export const shiftActionSchema = z
   .object({
-    action: z.enum(['login', 'break_request', 'break_start', 'break_end', 'logout']),
+    action: z.enum([
+      'login',
+      'break_request',
+      'request_break',
+      'break_start',
+      'break_end',
+      'end_break',
+      'logout',
+    ]),
     workDate: isoDateString.optional(),
     location: z.string().trim().max(255).optional().nullable(),
     breakType: z.enum(['Lunch', 'Short Break', 'Personal']).optional(),
