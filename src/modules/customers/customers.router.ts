@@ -54,6 +54,7 @@ customersRouter.get('/', validate({ query: customersSchemas.list }), async (req,
       query.sortBy,
       query.sortOrder,
       organizationId,
+      query.customerSegment,
     );
     res.json(result);
   } catch (error: unknown) {

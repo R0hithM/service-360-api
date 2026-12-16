@@ -45,6 +45,11 @@ CREATE TABLE IF NOT EXISTS customer_service_requests (
     shortfall_settlement_notes TEXT,
     closed_by            VARCHAR(150),
     closure_timestamp    BIGINT,
+    agent_feedback_type  VARCHAR(30),
+    agent_feedback_note  TEXT,
+    agent_requested_date VARCHAR(30),
+    agent_feedback_at    BIGINT,
+    agent_feedback_by    UUID,
     is_deleted           BOOLEAN NOT NULL DEFAULT FALSE,
     created_by           UUID,
     updated_by           UUID,
@@ -81,6 +86,11 @@ ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS shortfall_reason 
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS shortfall_settlement_notes TEXT;
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS closed_by VARCHAR(150);
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS closure_timestamp BIGINT;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_feedback_type VARCHAR(30);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_feedback_note TEXT;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_requested_date VARCHAR(30);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_feedback_at BIGINT;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_feedback_by UUID;
 
 -- Performance & Multi-Tenant Query Indexes
 CREATE INDEX IF NOT EXISTS idx_csr_org ON customer_service_requests (organization_id);

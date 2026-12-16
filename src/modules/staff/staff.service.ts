@@ -1,9 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { Service } from 'typedi';
-import { QueryFailedError } from 'typeorm';
+import { In, IsNull, QueryFailedError } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { Role } from '../../models/entities/role';
+import { StaffAttendanceBreak } from '../../models/entities/staff-attendance-break';
+import { StaffAttendanceLog } from '../../models/entities/staff-attendance-log';
 import { StaffMember } from '../../models/entities/staff-member';
 import { StaffSalaryStructure } from '../../models/entities/staff-salary-structure';
 import { User } from '../../models/entities/user';
@@ -48,12 +50,61 @@ export class StaffService {
   async list(filter: StaffListFilter): Promise<StaffListResult> {
     const { rows, total } = await this.staffRepository.list(filter);
 
+    const dutyMap = new Map<string, { isOnDuty: boolean; todayDutyStatus: 'On Duty' | 'On Break' | 'Off Duty' }>();
+    if (rows.length > 0 && dbConfig.isInitialized) {
+      try {
+        const staffIds = rows.map((r) => r.staffMemberId);
+        const nowIst = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        const [logs, activeBreaks] = await Promise.all([
+          dbConfig.getRepository(StaffAttendanceLog).find({
+            where: {
+              organizationId: filter.organizationId,
+              staffMemberId: In(staffIds),
+              workDate: nowIst,
+            },
+          }),
+          dbConfig.getRepository(StaffAttendanceBreak).find({
+            where: {
+              organizationId: filter.organizationId,
+              staffMemberId: In(staffIds),
+              endedAt: IsNull(),
+            },
+          }),
+        ]);
+        const onBreakSet = new Set(
+          activeBreaks.filter((b) => Boolean(b.startedAt)).map((b) => b.staffMemberId),
+        );
+        for (const log of logs) {
+          const clockedIn = Boolean(log.loginAt) && !log.logoutAt;
+          if (clockedIn) {
+            dutyMap.set(log.staffMemberId, {
+              isOnDuty: true,
+              todayDutyStatus: onBreakSet.has(log.staffMemberId) ? 'On Break' : 'On Duty',
+            });
+          } else {
+            dutyMap.set(log.staffMemberId, { isOnDuty: false, todayDutyStatus: 'Off Duty' });
+          }
+        }
+      } catch {
+        // ignore if attendance tables unavailable in isolated unit tests
+      }
+    }
+
     return {
       totalPages: total === 0 ? 0 : Math.ceil(total / filter.limit),
       totalElements: total,
       pageOffset: filter.page,
       pageSize: filter.limit,
-      data: rows.map((member) => this.toDetailDto(member)),
+      data: rows.map((member) => {
+        const duty = dutyMap.get(member.staffMemberId) ?? {
+          isOnDuty: false,
+          todayDutyStatus: 'Off Duty' as const,
+        };
+        return {
+          ...this.toDetailDto(member),
+          ...duty,
+        };
+      }),
     };
   }
 
