@@ -76,3 +76,28 @@ export const completePortalServiceSchema = completeAndCloseServiceRequestSchema
   .strict();
 
 export type CompletePortalServiceInput = z.infer<typeof completePortalServiceSchema>;
+
+export const portalServiceInvoicePdfSchema = z
+  .object({
+    templateName: z.string().trim().min(1).max(64).optional().default('service-classic'),
+    templateVersion: z.string().trim().min(1).max(32).optional().default('1.0.0'),
+    filename: z.string().trim().min(1).max(160).optional(),
+    html: z.string().min(1).max(10_000_000),
+  })
+  .strict();
+
+export type PortalServiceInvoicePdfInput = z.infer<typeof portalServiceInvoicePdfSchema>;
+
+export const portalServiceInvoiceShareSchema = z
+  .object({
+    documentNumber: z.string().trim().min(1).max(120).optional(),
+    templateName: z.string().trim().min(1).max(64).optional().default('service-classic'),
+    templateVersion: z.string().trim().min(1).max(32).optional().default('1.0.0'),
+    brandingSnapshot: z.record(z.unknown()),
+    documentData: z.record(z.unknown()),
+    html: z.string().min(1).max(10_000_000),
+    expiresInDays: z.coerce.number().int().min(1).max(90).optional().default(7),
+  })
+  .strict();
+
+export type PortalServiceInvoiceShareInput = z.infer<typeof portalServiceInvoiceShareSchema>;

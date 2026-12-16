@@ -726,7 +726,7 @@ export class StaffAttendanceService {
         return { workDate, status: 'on_break' };
       }
 
-      if (input.action === 'break_end') {
+      if (input.action === 'break_end' || input.action === 'end_break') {
         const openBrk = await breakRepo.findOne({
           where: {
             organizationId,

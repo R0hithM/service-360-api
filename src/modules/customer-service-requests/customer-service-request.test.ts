@@ -1842,4 +1842,147 @@ describe('Customer Service Request Test Suite', () => {
       }
     });
   });
+
+  describe('Duplicate Active Service Prevention', () => {
+    it('should reject scheduling when an active service already exists for the same customer and product (409)', async () => {
+      const origTx = dbConfig.transaction;
+      const service = new CustomerServiceRequestService();
+      const orgId = '11111111-1111-1111-1111-111111111111';
+      const custId = '22222222-2222-2222-2222-222222222222';
+      const prodId = '33333333-3333-3333-3333-333333333333';
+
+      (dbConfig as any).transaction = async (cb: (manager: any) => Promise<any>) => {
+        const fakeManager = {
+          getRepository: (entity: any) => {
+            const name = entity?.name || '';
+            if (name === 'Customer') {
+              return { findOne: async () => ({ customerId: custId, organizationId: orgId }) };
+            }
+            if (name === 'CustomerProduct') {
+              return {
+                findOne: async () => ({
+                  customerProductId: prodId,
+                  organizationId: orgId,
+                  customerId: custId,
+                }),
+              };
+            }
+            if (name === 'CustomerServiceRequest') {
+              return {
+                findOne: async () => ({
+                  serviceRequestId: '44444444-4444-4444-4444-444444444444',
+                  requestNumber: 'SR-10099',
+                  status: 'Scheduled',
+                }),
+              };
+            }
+            return { findOne: async () => null };
+          },
+        };
+        return cb(fakeManager);
+      };
+
+      try {
+        await assert.rejects(
+          async () => {
+            await service.create(orgId, {
+              customerId: custId,
+              customerType: 'Existing',
+              customerProductId: prodId,
+              serviceCategory: 'Breakdown Repair',
+              serviceType: 'Paid Service',
+              serviceLocation: '123 Main St',
+              scheduledDate: '2026-12-20',
+              timeSlot: '10:00 AM - 12:00 PM',
+              priority: 'Medium',
+            });
+          },
+          (err: any) => {
+            assert.ok(err instanceof ApiError);
+            assert.strictEqual(err.statusCode, 409);
+            assert.strictEqual(err.type, 'ServiceRequest.duplicateActive');
+            assert.ok(err.message.includes('SR-10099'));
+            return true;
+          }
+        );
+      } finally {
+        (dbConfig as any).transaction = origTx;
+      }
+    });
+
+    it('should allow scheduling when no active service exists for the customer and product', async () => {
+      const origTx = dbConfig.transaction;
+      const service = new CustomerServiceRequestService();
+      const orgId = '11111111-1111-1111-1111-111111111111';
+      const custId = '22222222-2222-2222-2222-222222222222';
+      const prodId = '33333333-3333-3333-3333-333333333333';
+
+      (dbConfig as any).transaction = async (cb: (manager: any) => Promise<any>) => {
+        const qbChain: any = {
+          insert: () => qbChain,
+          into: () => qbChain,
+          values: () => qbChain,
+          orIgnore: () => qbChain,
+          execute: async () => ({}),
+          setLock: () => qbChain,
+          where: () => qbChain,
+          andWhere: () => qbChain,
+          getOneOrFail: async () => ({ lastNumber: 10000 }),
+        };
+        const fakeManager = {
+          query: async () => [{ last_value: 10001 }],
+          createQueryBuilder: () => qbChain,
+          save: async (x: any) => x,
+          getRepository: (entity: any) => {
+            const name = entity?.name || '';
+            if (name === 'Customer') {
+              return { findOne: async () => ({ customerId: custId, organizationId: orgId, name: 'Test Customer', phone: '9876543210' }) };
+            }
+            if (name === 'CustomerProduct') {
+              return {
+                findOne: async () => ({
+                  customerProductId: prodId,
+                  organizationId: orgId,
+                  customerId: custId,
+                  productName: 'RO Purifier',
+                }),
+              };
+            }
+            if (name === 'CustomerServiceRequest') {
+              return {
+                findOne: async () => null,
+                create: (x: any) => x,
+                save: async (x: any) => ({ ...x, serviceRequestId: '55555555-5555-5555-5555-555555555555' }),
+              };
+            }
+            return {
+              findOne: async () => null,
+              createQueryBuilder: () => qbChain,
+              create: (x: any) => x,
+              save: async (x: any) => x,
+            };
+          },
+        };
+        return cb(fakeManager);
+      };
+
+      try {
+        const created = await service.create(orgId, {
+          customerId: custId,
+          customerType: 'Existing',
+          customerProductId: prodId,
+          serviceCategory: 'Breakdown Repair',
+          serviceType: 'Paid Service',
+          serviceLocation: '123 Main St',
+          scheduledDate: '2026-12-20',
+          timeSlot: '10:00 AM - 12:00 PM',
+          priority: 'Medium',
+        });
+        assert.strictEqual(created.status, 'Scheduled');
+        assert.strictEqual(created.customerProductId, prodId);
+      } finally {
+        (dbConfig as any).transaction = origTx;
+      }
+    });
+  });
 });

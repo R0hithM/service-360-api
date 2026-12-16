@@ -1,9 +1,13 @@
 import { Container, Service } from 'typedi';
+import { In } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { StaffPortalContext } from '../../middlewares/staff-portal';
 import { ApiError } from '../../models/api-error';
 import { CustomerProduct } from '../../models/entities/customer-product';
 import { CustomerServiceRequest } from '../../models/entities/customer-service-request';
+import { CustomerSparePart } from '../../models/entities/customer-spare-part';
+import { Expense } from '../../models/entities/expense';
+import { Invoice } from '../../models/entities/invoice';
 import { ServiceRequestAuditLog } from '../../models/entities/service-request-audit-log';
 import { StaffAllowance } from '../../models/entities/staff-allowance';
 import { StaffMember } from '../../models/entities/staff-member';
@@ -14,6 +18,9 @@ import { hashPassword, verifyPassword } from '../../utils/password';
 import { unixSeconds } from '../../utils/unix-time';
 import { CustomerServiceRequestService } from '../customer-service-requests/customer-service-request.service';
 import type { CompleteAndCloseServiceRequestInput } from '../customer-service-requests/customer-service-request.schema';
+import { DocumentPdfService } from '../document-pdf/document-pdf.service';
+import { DocumentShareService } from '../document-share/document-share.service';
+import { InvoiceSettingsService } from '../invoice-settings/invoice-settings.service';
 import type { IncomingFile } from '../media/media.schema';
 import { MediaService } from '../media/media.service';
 import { StaffAttendanceService } from '../staff/staff-attendance.service';
@@ -23,6 +30,8 @@ import { StaffPerformanceService } from '../staff/staff-performance.service';
 import { StaffSparesService } from '../staff-spares/staff-spares.service';
 import type {
   CreateAllowanceClaimInput,
+  PortalServiceInvoicePdfInput,
+  PortalServiceInvoiceShareInput,
   ReturnPortalSpareInput,
   StartPortalServiceInput,
   SubmitPortalPaymentInput,
@@ -49,6 +58,9 @@ export class StaffPortalService {
   private readonly serviceRequestService = Container.get(CustomerServiceRequestService);
   private readonly sparesService = Container.get(StaffSparesService);
   private readonly mediaService = Container.get(MediaService);
+  private readonly invoiceSettingsService = Container.get(InvoiceSettingsService);
+  private readonly documentPdfService = Container.get(DocumentPdfService);
+  private readonly documentShareService = Container.get(DocumentShareService);
 
   async getDashboard(ctx: StaffPortalContext) {
     const { organizationId, staffMemberId, staffType } = ctx;
@@ -72,6 +84,20 @@ export class StaffPortalService {
       completedThisMonth: number;
       pendingCashAmount: number;
       trunkStockItems: number;
+      recentAssignedServices: Array<{
+        serviceRequestId: string;
+        requestNumber: string;
+        customerName: string;
+        customerPhone: string | null;
+        productName: string | null;
+        serviceCategory: string;
+        serviceType: string;
+        serviceLocation: string;
+        scheduledDate: string;
+        timeSlot: string;
+        priority: string;
+        status: string;
+      }>;
     } | null = null;
 
     if (staffType === 'Field Agent') {
@@ -79,19 +105,54 @@ export class StaffPortalService {
         this.serviceRequestService.list(organizationId, {
           technicianId: staffMemberId,
           page: 1,
-          limit: 50,
+          limit: 500,
         }),
         StaffCashSubmissionsService.listForStaff(organizationId, staffMemberId),
         this.sparesService.getStaffTrunk(staffMemberId, organizationId),
       ]);
 
       const items = servicesRes.items ?? [];
+      const currentMonthPrefix = new Date()
+        .toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
+        .slice(0, 7);
+      const activeServices = items.filter(
+        (s) => s.status === 'Assigned' || s.status === 'Scheduled' || s.status === 'In Progress',
+      );
+      const pendingApprovalCash = items
+        .filter(
+          (s) =>
+            s.status === 'Completed' &&
+            s.approvalStatus === 'pending' &&
+            (s.paymentMode === 'Cash' || !s.paymentMode),
+        )
+        .reduce((sum, s) => sum + Number(s.customerPaidAmount ?? 0), 0);
+
       fieldOps = {
-        assignedOpenCount: items.filter((s) => s.status === 'Scheduled').length,
+        assignedOpenCount: items.filter(
+          (s) => s.status === 'Assigned' || s.status === 'Scheduled',
+        ).length,
         inProgressCount: items.filter((s) => s.status === 'In Progress').length,
-        completedThisMonth: items.filter((s) => s.status === 'Completed').length,
-        pendingCashAmount: Number(cashRes.summary?.totalPending ?? 0),
+        completedThisMonth: items.filter((s) => {
+          if (s.status !== 'Completed') return false;
+          const dateVal = String(s.completedDate || s.scheduledDate || '');
+          return dateVal.startsWith(currentMonthPrefix);
+        }).length,
+        pendingCashAmount: Number(cashRes.summary?.totalPending ?? 0) + pendingApprovalCash,
         trunkStockItems: trunkRes.filter((item) => Number(item.quantity ?? 0) > 0).length,
+        recentAssignedServices: activeServices.slice(0, 5).map((s) => ({
+          serviceRequestId: s.serviceRequestId,
+          requestNumber: s.requestNumber,
+          customerName: s.customerName || 'Customer',
+          customerPhone: s.customerPhone ?? null,
+          productName: s.productName ?? null,
+          serviceCategory: s.serviceCategory,
+          serviceType: s.serviceType,
+          serviceLocation: s.serviceLocation,
+          scheduledDate: s.scheduledDate,
+          timeSlot: s.timeSlot,
+          priority: s.priority,
+          status: s.status,
+        })),
       };
     }
 
@@ -156,7 +217,7 @@ export class StaffPortalService {
   async getPayroll(organizationId: string, staffMemberId: string, month?: string) {
     const { year, month1, monthYear } = parseMonthYear(month);
 
-    const [staff, structure, allowances, savedSlip, attendance] = await Promise.all([
+    const [staff, structure, allowances, savedSlip, attendance, expenseRows] = await Promise.all([
       dbConfig.getRepository(StaffMember).findOne({
         where: { organizationId, staffMemberId, isDeleted: false },
       }),
@@ -171,6 +232,11 @@ export class StaffPortalService {
         where: { organizationId, staffMemberId, monthYear },
       }),
       StaffAttendanceService.getMonthlyAttendance(organizationId, staffMemberId, year, month1),
+      dbConfig.getRepository(Expense).find({
+        where: { organizationId, technicianId: staffMemberId },
+        order: { expenseDate: 'DESC', createdDate: 'DESC' },
+        take: 100,
+      }),
     ]);
 
     const baseSalary = Number(structure?.basicSalary ?? staff?.monthlyBaseSalary ?? 0);
@@ -225,6 +291,27 @@ export class StaffPortalService {
           paymentReference: null,
         };
 
+    const payoutLogs = expenseRows.map((exp) => ({
+      expenseId: exp.expenseId,
+      expenseNumber: exp.expenseNumber,
+      expenseDate: exp.expenseDate,
+      category: exp.expenseCategory || 'Other',
+      amount: Number(exp.amount || 0),
+      paymentMode: exp.paymentMode || 'Cash',
+      description: exp.description ?? null,
+      notes: exp.notes ?? null,
+      status: 'Paid' as const,
+    }));
+
+    const totalPaid = payoutLogs.reduce((sum, row) => sum + row.amount, 0);
+    const salaryPaid = payoutLogs
+      .filter((row) => row.category.toLowerCase().includes('salary'))
+      .reduce((sum, row) => sum + row.amount, 0);
+    const otherPayouts = Math.max(0, totalPaid - salaryPaid);
+    const categories = Array.from(new Set(payoutLogs.map((row) => row.category))).sort((a, b) =>
+      a.localeCompare(b),
+    );
+
     return {
       monthYear,
       structure: {
@@ -241,6 +328,14 @@ export class StaffPortalService {
       },
       allowances,
       slip,
+      payoutLogs,
+      payoutSummary: {
+        totalPaid,
+        salaryPaid,
+        otherPayouts,
+        transactionCount: payoutLogs.length,
+        categories,
+      },
     };
   }
 
@@ -402,20 +497,42 @@ export class StaffPortalService {
       }
     }
 
-    const [cpImages, catImages, startImages, completeImages, trunkStock] = await Promise.all([
-      sr.customerProductId
-        ? this.mediaService.list(organizationId, 'customer_product_attachment', sr.customerProductId)
-        : Promise.resolve([]),
-      catalogProductId
-        ? this.mediaService.list(organizationId, 'product', catalogProductId)
-        : Promise.resolve([]),
-      this.mediaService.list(organizationId, 'service_request_start', serviceRequestId),
-      this.mediaService.list(organizationId, 'service_request_complete', serviceRequestId),
-      this.sparesService.getStaffTrunk(staffMemberId, organizationId),
-    ]);
+    const [cpImages, catImages, startImages, completeImages, trunkStock, serviceTypeRows] =
+      await Promise.all([
+        sr.customerProductId
+          ? this.mediaService.list(organizationId, 'customer_product_attachment', sr.customerProductId)
+          : Promise.resolve([]),
+        catalogProductId
+          ? this.mediaService.list(organizationId, 'product', catalogProductId)
+          : Promise.resolve([]),
+        this.mediaService.list(organizationId, 'service_request_start', serviceRequestId),
+        this.mediaService.list(organizationId, 'service_request_complete', serviceRequestId),
+        this.sparesService.getStaffTrunk(staffMemberId, organizationId),
+        sr.serviceCategory
+          ? dbConfig.query(
+              `SELECT price
+               FROM service_types
+               WHERE organization_id = $1 AND is_active = TRUE AND LOWER(name) = LOWER($2)
+               LIMIT 1`,
+              [organizationId, sr.serviceCategory],
+            )
+          : Promise.resolve([]),
+      ]);
+
+    const configuredPrice =
+      Array.isArray(serviceTypeRows) && serviceTypeRows[0]?.price !== undefined
+        ? Number(serviceTypeRows[0].price)
+        : 0;
+    const isCoveredType = sr.serviceType === 'AMC' || sr.serviceType === 'Warranty';
+    const defaultLabourFee = isCoveredType
+      ? 0
+      : configuredPrice > 0
+        ? configuredPrice
+        : 350;
 
     return {
       ...sr,
+      defaultLabourFee,
       productColor,
       warrantyStatus,
       warrantyEndDate,
@@ -663,5 +780,146 @@ export class StaffPortalService {
         notes: input.notes ?? null,
       },
     );
+  }
+
+  private async assertCompletedAssignedService(
+    organizationId: string,
+    staffMemberId: string,
+    serviceRequestId: string,
+  ) {
+    const sr = await this.getAssignedServiceById(organizationId, staffMemberId, serviceRequestId);
+    if (sr.status !== 'Completed') {
+      throw new ApiError(
+        'StaffPortal.invoice',
+        'Invoice is available only after the service is completed/submitted',
+        400,
+      );
+    }
+    return sr;
+  }
+
+  async getServiceInvoiceData(
+    organizationId: string,
+    staffMemberId: string,
+    serviceRequestId: string,
+  ) {
+    const sr = await this.assertCompletedAssignedService(
+      organizationId,
+      staffMemberId,
+      serviceRequestId,
+    );
+
+    const invoiceRepo = dbConfig.getRepository(Invoice);
+    const [invRow, spareRows, branding] = await Promise.all([
+      sr.invoiceId
+        ? invoiceRepo.findOne({ where: { organizationId, invoiceId: sr.invoiceId, isDeleted: false } })
+        : invoiceRepo.findOne({
+            where: {
+              organizationId,
+              sourceType: In(['service_closure', 'service_booking', 'service_request']),
+              sourceId: serviceRequestId,
+              isDeleted: false,
+            },
+            order: { createdDate: 'DESC' },
+          }),
+      dbConfig.getRepository(CustomerSparePart).find({
+        where: { organizationId, serviceRequestId, isDeleted: false },
+        order: { createdDate: 'ASC' },
+      }),
+      this.invoiceSettingsService.getBranding(organizationId),
+    ]);
+
+    const invoice = invRow
+      ? {
+          id: invRow.invoiceId,
+          invoiceId: invRow.invoiceId,
+          invoiceNumber: invRow.invoiceNumber,
+          customerId: invRow.customerId,
+          customerName: invRow.customerName,
+          customerPhone: invRow.customerPhone,
+          customerEmail: invRow.customerEmail,
+          customerAddress: invRow.customerAddress,
+          invoiceCategory: invRow.invoiceCategory,
+          sourceType: invRow.sourceType,
+          sourceId: invRow.sourceId,
+          invoiceDate: invRow.invoiceDate,
+          dueDate: invRow.dueDate,
+          subtotal: invRow.subtotal,
+          taxAmount: invRow.taxAmount,
+          discountAmount: invRow.discountAmount,
+          exchangeAmount: invRow.exchangeAmount,
+          grandTotal: invRow.grandTotal,
+          amountPaid: invRow.amountPaid,
+          balanceDue: invRow.balanceDue,
+          status: invRow.status,
+          paymentTerms: invRow.paymentTerms,
+          notes: invRow.notes,
+        }
+      : null;
+
+    const usedParts = spareRows.map((sp) => ({
+      customerSpareId: sp.customerSparePartId,
+      partName: sp.partName,
+      quantity: sp.quantity,
+      unitPrice: Number(sp.unitPrice ?? 0),
+      totalAmount: Number(sp.totalPrice ?? Number(sp.unitPrice ?? 0) * Math.max(1, sp.quantity)),
+      serviceRequestId: sp.serviceRequestId,
+    }));
+
+    return {
+      serviceRequest: sr,
+      invoice,
+      usedParts,
+      branding,
+    };
+  }
+
+  async generateServiceInvoicePdf(
+    organizationId: string,
+    staffMemberId: string,
+    serviceRequestId: string,
+    input: PortalServiceInvoicePdfInput,
+  ) {
+    const sr = await this.assertCompletedAssignedService(
+      organizationId,
+      staffMemberId,
+      serviceRequestId,
+    );
+    const documentId = sr.invoiceId || serviceRequestId;
+    return this.documentPdfService.generateOrGetCachedPdf(organizationId, {
+      documentType: 'sales_invoice',
+      documentId,
+      documentVersion: 1,
+      templateName: input.templateName,
+      templateVersion: input.templateVersion,
+      filename: input.filename,
+      html: input.html,
+    });
+  }
+
+  async createServiceInvoiceShareLink(
+    organizationId: string,
+    staffMemberId: string,
+    userId: string,
+    serviceRequestId: string,
+    input: PortalServiceInvoiceShareInput,
+  ) {
+    const sr = await this.assertCompletedAssignedService(
+      organizationId,
+      staffMemberId,
+      serviceRequestId,
+    );
+    const documentId = sr.invoiceId || serviceRequestId;
+    return this.documentShareService.createShareLink(organizationId, userId, {
+      documentType: 'sales_invoice',
+      documentId,
+      documentNumber: input.documentNumber || sr.manualBillNumber || sr.requestNumber,
+      templateName: input.templateName,
+      templateVersion: input.templateVersion,
+      brandingSnapshot: input.brandingSnapshot,
+      documentData: input.documentData,
+      html: input.html,
+      expiresInDays: input.expiresInDays,
+    });
   }
 }

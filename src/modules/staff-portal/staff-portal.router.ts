@@ -16,6 +16,8 @@ import { staffAttendanceSchemas } from '../staff/staff-attendance.schema';
 import {
   completePortalServiceSchema,
   createAllowanceClaimSchema,
+  portalServiceInvoicePdfSchema,
+  portalServiceInvoiceShareSchema,
   returnPortalSpareSchema,
   startPortalServiceSchema,
   submitPortalPaymentSchema,
@@ -337,6 +339,82 @@ staffPortalRouter.post(
       res.json({ success: true, data });
     } catch (err) {
       next(wrapError('StaffPortal.submitPayment', err));
+    }
+  },
+);
+
+staffPortalRouter.get(
+  '/services/:id/invoice',
+  requireFieldAgent,
+  async (req, res, next) => {
+    try {
+      const { organizationId, staffMemberId } = ctx(res);
+      const data = await service.getServiceInvoiceData(
+        organizationId,
+        staffMemberId,
+        req.params.id,
+      );
+      res.json({ success: true, data });
+    } catch (err) {
+      next(wrapError('StaffPortal.serviceInvoice', err));
+    }
+  },
+);
+
+staffPortalRouter.post(
+  '/services/:id/invoice-pdf',
+  requireFieldAgent,
+  validate({ body: portalServiceInvoicePdfSchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, staffMemberId } = ctx(res);
+      const { buffer, cacheHit } = await service.generateServiceInvoicePdf(
+        organizationId,
+        staffMemberId,
+        req.params.id,
+        req.body,
+      );
+      const safeName = (
+        req.body.filename || `Service-Invoice-${req.params.id}.pdf`
+      ).replace(/[^a-zA-Z0-9._-]/g, '_');
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+      res.setHeader('X-PDF-Cache', cacheHit ? 'HIT' : 'MISS');
+      res.send(buffer);
+    } catch (err) {
+      next(wrapError('StaffPortal.serviceInvoicePdf', err));
+    }
+  },
+);
+
+staffPortalRouter.post(
+  '/services/:id/invoice-share',
+  requireFieldAgent,
+  validate({ body: portalServiceInvoiceShareSchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, staffMemberId, userId } = ctx(res);
+      const created = await service.createServiceInvoiceShareLink(
+        organizationId,
+        staffMemberId,
+        userId,
+        req.params.id,
+        req.body,
+      );
+      const proto = (req.get('x-forwarded-proto') || req.protocol).split(',')[0].trim();
+      const baseUrl = `${proto}://${req.get('host')}`;
+      const publicUrl = `${baseUrl}/api/public/documents/${created.token}`;
+      const publicPdfUrl = publicUrl;
+      res.status(201).json({
+        success: true,
+        data: {
+          ...created,
+          publicUrl,
+          publicPdfUrl,
+        },
+      });
+    } catch (err) {
+      next(wrapError('StaffPortal.serviceInvoiceShare', err));
     }
   },
 );

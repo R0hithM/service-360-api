@@ -170,6 +170,38 @@ export class CustomerServiceRequestService {
           );
         }
 
+        const existingActive = await manager.getRepository(CustomerServiceRequest).findOne({
+          where: [
+            {
+              organizationId,
+              customerId: effectiveCustomerId!,
+              customerProductId: input.customerProductId,
+              status: In(['Scheduled', 'Assigned', 'In Progress']),
+              isDeleted: false,
+            },
+            {
+              organizationId,
+              customerId: effectiveCustomerId!,
+              customerProductId: input.customerProductId,
+              status: 'Completed',
+              approvalStatus: 'pending',
+              isDeleted: false,
+            },
+          ],
+          order: { createdDate: 'DESC' },
+        });
+        if (existingActive) {
+          const displayStatus =
+            existingActive.status === 'Completed' && existingActive.approvalStatus === 'pending'
+              ? 'Pending Approval'
+              : existingActive.status;
+          throw new ApiError(
+            'ServiceRequest.duplicateActive',
+            `An active service (${existingActive.requestNumber}, status: ${displayStatus}) is already scheduled for this customer and product. Complete/close or cancel it before scheduling a new service.`,
+            409
+          );
+        }
+
         const todayIso = toIstIsoDateStr(new Date());
         if (input.serviceType === 'AMC') {
           const contracts = await manager.getRepository(CustomerAmcContract).find({
