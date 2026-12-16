@@ -146,6 +146,13 @@ export interface TeamRosterEntryDto {
   toDate?: string;
 }
 
+export interface TeamRosterPresentStaffDto {
+  staffId: string;
+  staffName: string;
+  staffType: string;
+  isOnDuty: boolean;
+}
+
 export interface TeamRosterDayDto {
   date: string;
   dayOfMonth: number;
@@ -153,6 +160,7 @@ export interface TeamRosterDayDto {
   isToday: boolean;
   isFuture: boolean;
   presentCount: number;
+  presentStaff: TeamRosterPresentStaffDto[];
   entries: TeamRosterEntryDto[];
 }
 
@@ -1348,6 +1356,7 @@ export class StaffAttendanceService {
       const isToday = date === todayIso;
       const isFuture = date > todayIso;
       const entries: TeamRosterEntryDto[] = [];
+      const presentStaff: TeamRosterPresentStaffDto[] = [];
       let presentCount = 0;
 
       for (const s of filteredStaff) {
@@ -1390,6 +1399,12 @@ export class StaffAttendanceService {
           }
           if (log.status === 'Present' || log.status === 'Late' || log.status === 'Half Day') {
             presentCount += 1;
+            presentStaff.push({
+              staffId: s.staffMemberId,
+              staffName: s.name,
+              staffType: s.staffType,
+              isOnDuty: Boolean(isToday && log.loginAt && !log.logoutAt),
+            });
             continue;
           }
           continue;
@@ -1434,6 +1449,7 @@ export class StaffAttendanceService {
         isToday,
         isFuture,
         presentCount,
+        presentStaff,
         entries,
       });
     }

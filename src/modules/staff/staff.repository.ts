@@ -1,5 +1,5 @@
 import { Service } from 'typedi';
-import { EntityManager, FindOptionsOrder, FindOptionsWhere } from 'typeorm';
+import { EntityManager } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { Role } from '../../models/entities/role';
@@ -18,15 +18,6 @@ const SORT_COLUMNS: Record<string, string> = {
   code: 's.code',
   joiningDate: 's.joiningDate',
   monthlyBaseSalary: 's.monthlyBaseSalary',
-};
-
-/** Entity property names accepted by find options order (no alias prefix). */
-const SORT_FIELDS: Record<string, keyof StaffMember> = {
-  createdAt: 'createdDate',
-  name: 'name',
-  code: 'code',
-  joiningDate: 'joiningDate',
-  monthlyBaseSalary: 'monthlyBaseSalary',
 };
 
 /** Fully-validated create payload handed to create(); nulls normalized. */
@@ -87,39 +78,12 @@ export class StaffRepository {
   // -------------------------------------------------------------- list + stats
 
   async list(filter: StaffListFilter): Promise<{ rows: StaffMember[]; total: number }> {
-    // Free-text search ORs four ILIKE columns, which find options cannot
-    // express - only that path needs the query builder.
-    if (filter.search) {
-      return this.listWithSearch(filter);
-    }
-
-    const where: FindOptionsWhere<StaffMember> = {
-      organizationId: filter.organizationId,
-      isDeleted: false,
-    };
-    if (filter.staffType) where.staffType = filter.staffType;
-    if (filter.roleId) where.roleId = filter.roleId;
-    if (filter.isActive !== undefined) where.isActive = filter.isActive;
-
-    const order: FindOptionsOrder<StaffMember> = {};
-    order[SORT_FIELDS[filter.sortBy] ?? SORT_FIELDS.createdAt] =
-      filter.sortOrder === 'asc' ? 'ASC' : 'DESC';
-
-    const [rows, total] = await dbConfig.getRepository(StaffMember).findAndCount({
-      where,
-      relations: { role: true },
-      order,
-      skip: (filter.page - 1) * filter.limit,
-      take: filter.limit,
-    });
-
-    return { rows, total };
+    return this.listWithSearch(filter);
   }
 
   /**
-   * Search path (OR of four ILIKE columns) - a genuinely complex query, so it
-   * uses the query builder. The role relation is left-joined so rows come
-   * back as fully resolved as the findAndCount() path.
+   * Unified staff list query builder supporting optional free-text search
+   * and SQL-level duty status ordering (On Duty -> On Break -> Off Duty).
    */
   private async listWithSearch(
     filter: StaffListFilter,
@@ -129,8 +93,10 @@ export class StaffRepository {
       .createQueryBuilder('s')
       .leftJoinAndSelect('s.role', 'role')
       .where('s.organizationId = :organizationId', { organizationId: filter.organizationId })
-      .andWhere('s.isDeleted = false')
-      .andWhere(
+      .andWhere('s.isDeleted = false');
+
+    if (filter.search) {
+      qb.andWhere(
         `(
           s.name ILIKE :search
           OR s.phone ILIKE :search
@@ -139,6 +105,7 @@ export class StaffRepository {
         )`,
         { search: `%${filter.search}%` },
       );
+    }
 
     if (filter.staffType) {
       qb.andWhere('s.staffType = :staffType', { staffType: filter.staffType });
@@ -148,15 +115,47 @@ export class StaffRepository {
       qb.andWhere('s.isActive = :isActive', { isActive: filter.isActive });
     }
 
-    qb.orderBy(
+    const nowIst = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    qb.addSelect(
+      `CASE
+        WHEN EXISTS (
+          SELECT 1 FROM staff_attendance_logs sal
+          WHERE sal.organization_id = s.organization_id
+            AND sal.staff_member_id = s.staff_member_id
+            AND sal.work_date = :nowIst
+            AND sal.login_at IS NOT NULL
+            AND sal.logout_at IS NULL
+            AND EXISTS (
+              SELECT 1 FROM staff_attendance_breaks sab
+              WHERE sab.organization_id = s.organization_id
+                AND sab.attendance_log_id = sal.attendance_log_id
+                AND sab.started_at IS NOT NULL
+                AND sab.ended_at IS NULL
+                AND sab.is_deleted = FALSE
+            )
+        ) THEN 1
+        WHEN EXISTS (
+          SELECT 1 FROM staff_attendance_logs sal
+          WHERE sal.organization_id = s.organization_id
+            AND sal.staff_member_id = s.staff_member_id
+            AND sal.work_date = :nowIst
+            AND sal.login_at IS NOT NULL
+            AND sal.logout_at IS NULL
+        ) THEN 0
+        ELSE 2
+      END`,
+      'duty_sort_rank',
+    ).setParameter('nowIst', nowIst);
+
+    qb.orderBy('duty_sort_rank', 'ASC').addOrderBy(
       SORT_COLUMNS[filter.sortBy] ?? SORT_COLUMNS.createdAt,
       filter.sortOrder === 'asc' ? 'ASC' : 'DESC',
     );
 
     const total = await qb.getCount();
     const rows = await qb
-      .skip((filter.page - 1) * filter.limit)
-      .take(filter.limit)
+      .offset((filter.page - 1) * filter.limit)
+      .limit(filter.limit)
       .getMany();
 
     return { rows, total };
