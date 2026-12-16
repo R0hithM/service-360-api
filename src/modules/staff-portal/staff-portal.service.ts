@@ -1,5 +1,5 @@
 import { Container, Service } from 'typedi';
-import { In } from 'typeorm';
+import { In, Like } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { StaffPortalContext } from '../../middlewares/staff-portal';
 import { ApiError } from '../../models/api-error';
@@ -233,9 +233,12 @@ export class StaffPortalService {
       }),
       StaffAttendanceService.getMonthlyAttendance(organizationId, staffMemberId, year, month1),
       dbConfig.getRepository(Expense).find({
-        where: { organizationId, technicianId: staffMemberId },
+        where: {
+          organizationId,
+          technicianId: staffMemberId,
+          expenseDate: Like(`${monthYear}-%`),
+        },
         order: { expenseDate: 'DESC', createdDate: 'DESC' },
-        take: 100,
       }),
     ]);
 

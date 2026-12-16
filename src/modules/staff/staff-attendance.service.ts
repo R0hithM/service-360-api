@@ -643,7 +643,7 @@ export class StaffAttendanceService {
         );
       }
 
-      if (input.action === 'break_request') {
+      if (input.action === 'break_request' || input.action === 'request_break') {
         const brk = breakRepo.create({
           organizationId,
           attendanceLogId: log.attendanceLogId,

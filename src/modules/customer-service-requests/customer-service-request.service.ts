@@ -159,6 +159,7 @@ export class CustomerServiceRequestService {
       if (input.customerProductId) {
         product = await manager.getRepository(CustomerProduct).findOne({
           where: { organizationId, customerProductId: input.customerProductId, isDeleted: false },
+          lock: { mode: 'pessimistic_write' },
         });
         if (!product) {
           throw new ApiError('ServiceRequest.create', 'Customer product not found');
@@ -284,7 +285,21 @@ export class CustomerServiceRequestService {
         updatedDate: now,
       });
 
-      const saved = await manager.getRepository(CustomerServiceRequest).save(entity);
+      let saved: CustomerServiceRequest;
+      try {
+        saved = await manager.getRepository(CustomerServiceRequest).save(entity);
+      } catch (err: any) {
+        const pgCode = err?.code ?? err?.driverError?.code;
+        const constraint = err?.constraint ?? err?.driverError?.constraint;
+        if (pgCode === '23505' && constraint === 'uq_csr_active_customer_product') {
+          throw new ApiError(
+            'ServiceRequest.duplicateActive',
+            'An active service is already scheduled for this customer and product. Complete/close or cancel it before scheduling a new service.',
+            409
+          );
+        }
+        throw err;
+      }
 
       await manager.getRepository(ServiceRequestAuditLog).save(
         manager.getRepository(ServiceRequestAuditLog).create({

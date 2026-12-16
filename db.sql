@@ -5290,3 +5290,13 @@ CREATE TABLE IF NOT EXISTS staff_payroll_slips (
 CREATE UNIQUE INDEX IF NOT EXISTS uq_staff_payroll_slips_org_staff_month
     ON staff_payroll_slips (organization_id, staff_member_id, month_year);
 
+-- Concurrency-safe partial unique index for active service requests per customer product
+CREATE UNIQUE INDEX IF NOT EXISTS uq_csr_active_customer_product
+    ON customer_service_requests (organization_id, customer_id, customer_product_id)
+    WHERE is_deleted = FALSE
+      AND customer_product_id IS NOT NULL
+      AND (
+        status IN ('Scheduled', 'Assigned', 'In Progress')
+        OR (status = 'Completed' AND COALESCE(approval_status, 'approved') = 'pending')
+      );
+

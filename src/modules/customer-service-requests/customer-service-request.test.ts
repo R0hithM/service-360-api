@@ -1984,5 +1984,98 @@ describe('Customer Service Request Test Suite', () => {
         (dbConfig as any).transaction = origTx;
       }
     });
+
+    it('should acquire pessimistic_write lock on CustomerProduct and map 23505 unique constraint to 409', async () => {
+      const origTx = dbConfig.transaction;
+      const service = new CustomerServiceRequestService();
+      const orgId = '11111111-1111-1111-1111-111111111111';
+      const custId = '22222222-2222-2222-2222-222222222222';
+      const prodId = '33333333-3333-3333-3333-333333333333';
+      let capturedLockMode: string | undefined;
+
+      (dbConfig as any).transaction = async (cb: (manager: any) => Promise<any>) => {
+        const qbChain: any = {
+          insert: () => qbChain,
+          into: () => qbChain,
+          values: () => qbChain,
+          orIgnore: () => qbChain,
+          execute: async () => ({}),
+          setLock: () => qbChain,
+          where: () => qbChain,
+          andWhere: () => qbChain,
+          getOneOrFail: async () => ({ lastNumber: 10000 }),
+        };
+        const fakeManager = {
+          query: async () => [{ last_value: 10001 }],
+          createQueryBuilder: () => qbChain,
+          save: async (x: any) => x,
+          getRepository: (entity: any) => {
+            const name = entity?.name || '';
+            if (name === 'Customer') {
+              return { findOne: async () => ({ customerId: custId, organizationId: orgId, name: 'Test Customer', phone: '9876543210' }) };
+            }
+            if (name === 'CustomerProduct') {
+              return {
+                findOne: async (opts: any) => {
+                  capturedLockMode = opts?.lock?.mode;
+                  return {
+                    customerProductId: prodId,
+                    organizationId: orgId,
+                    customerId: custId,
+                    productName: 'RO Purifier',
+                  };
+                },
+              };
+            }
+            if (name === 'CustomerServiceRequest') {
+              return {
+                findOne: async () => null,
+                create: (x: any) => x,
+                save: async () => {
+                  const pgErr: any = new Error('duplicate key value violates unique constraint');
+                  pgErr.code = '23505';
+                  pgErr.constraint = 'uq_csr_active_customer_product';
+                  throw pgErr;
+                },
+              };
+            }
+            return {
+              findOne: async () => null,
+              createQueryBuilder: () => qbChain,
+              create: (x: any) => x,
+              save: async (x: any) => x,
+            };
+          },
+        };
+        return cb(fakeManager);
+      };
+
+      try {
+        await assert.rejects(
+          async () => {
+            await service.create(orgId, {
+              customerId: custId,
+              customerType: 'Existing',
+              customerProductId: prodId,
+              serviceCategory: 'Breakdown Repair',
+              serviceType: 'Paid Service',
+              serviceLocation: '123 Main St',
+              scheduledDate: '2026-12-20',
+              timeSlot: '10:00 AM - 12:00 PM',
+              priority: 'Medium',
+            });
+          },
+          (err: any) => {
+            assert.ok(err instanceof ApiError);
+            assert.strictEqual(err.statusCode, 409);
+            assert.strictEqual(err.type, 'ServiceRequest.duplicateActive');
+            return true;
+          }
+        );
+        assert.strictEqual(capturedLockMode, 'pessimistic_write');
+      } finally {
+        (dbConfig as any).transaction = origTx;
+      }
+    });
   });
 });

@@ -32,6 +32,11 @@ export type ServiceRequestPriority = 'Low' | 'Medium' | 'High' | 'Critical';
 @Index('idx_csr_priority', ['organizationId', 'priority'])
 @Index('idx_csr_technician', ['technicianId'])
 @Index('idx_csr_created', ['createdDate'])
+@Index('uq_csr_active_customer_product', ['organizationId', 'customerId', 'customerProductId'], {
+  unique: true,
+  where:
+    '"is_deleted" = FALSE AND "customer_product_id" IS NOT NULL AND ("status" IN (\'Scheduled\', \'Assigned\', \'In Progress\') OR ("status" = \'Completed\' AND COALESCE("approval_status", \'approved\') = \'pending\'))',
+})
 export class CustomerServiceRequest {
   @PrimaryGeneratedColumn('uuid', { name: 'service_request_id' })
   serviceRequestId!: string;
