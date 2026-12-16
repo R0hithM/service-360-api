@@ -55,22 +55,27 @@ export class StaffService {
       try {
         const staffIds = rows.map((r) => r.staffMemberId);
         const nowIst = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
-        const [logs, activeBreaks] = await Promise.all([
-          dbConfig.getRepository(StaffAttendanceLog).find({
-            where: {
-              organizationId: filter.organizationId,
-              staffMemberId: In(staffIds),
-              workDate: nowIst,
-            },
-          }),
-          dbConfig.getRepository(StaffAttendanceBreak).find({
-            where: {
-              organizationId: filter.organizationId,
-              staffMemberId: In(staffIds),
-              endedAt: IsNull(),
-            },
-          }),
-        ]);
+        const logs = await dbConfig.getRepository(StaffAttendanceLog).find({
+          where: {
+            organizationId: filter.organizationId,
+            staffMemberId: In(staffIds),
+            workDate: nowIst,
+          },
+        });
+        const openLogIds = logs
+          .filter((log) => Boolean(log.loginAt) && !log.logoutAt)
+          .map((log) => log.attendanceLogId);
+        const activeBreaks =
+          openLogIds.length > 0
+            ? await dbConfig.getRepository(StaffAttendanceBreak).find({
+                where: {
+                  organizationId: filter.organizationId,
+                  attendanceLogId: In(openLogIds),
+                  endedAt: IsNull(),
+                  isDeleted: false,
+                },
+              })
+            : [];
         const onBreakSet = new Set(
           activeBreaks.filter((b) => Boolean(b.startedAt)).map((b) => b.staffMemberId),
         );
@@ -90,12 +95,11 @@ export class StaffService {
       }
     }
 
-    return {
-      totalPages: total === 0 ? 0 : Math.ceil(total / filter.limit),
-      totalElements: total,
-      pageOffset: filter.page,
-      pageSize: filter.limit,
-      data: rows.map((member) => {
+    const dutyRank = (status: 'On Duty' | 'On Break' | 'Off Duty') =>
+      status === 'On Duty' ? 0 : status === 'On Break' ? 1 : 2;
+
+    const data = rows
+      .map((member) => {
         const duty = dutyMap.get(member.staffMemberId) ?? {
           isOnDuty: false,
           todayDutyStatus: 'Off Duty' as const,
@@ -104,7 +108,15 @@ export class StaffService {
           ...this.toDetailDto(member),
           ...duty,
         };
-      }),
+      })
+      .sort((a, b) => dutyRank(a.todayDutyStatus) - dutyRank(b.todayDutyStatus));
+
+    return {
+      totalPages: total === 0 ? 0 : Math.ceil(total / filter.limit),
+      totalElements: total,
+      pageOffset: filter.page,
+      pageSize: filter.limit,
+      data,
     };
   }
 
