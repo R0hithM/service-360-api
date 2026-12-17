@@ -207,6 +207,10 @@ export class AuthRepository {
         });
         await manager.save(user);
 
+        organization.ownerUserId = user.userId;
+        organization.updatedDate = now;
+        await manager.save(organization);
+
         role.createdBy = user.userId;
         role.updatedBy = user.userId;
         role.updatedDate = now;

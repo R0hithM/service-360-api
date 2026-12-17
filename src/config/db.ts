@@ -103,6 +103,11 @@ import { StaffSalaryStructure } from '../models/entities/staff-salary-structure'
 import { StaffAllowance } from '../models/entities/staff-allowance';
 import { StaffPayrollSlip } from '../models/entities/staff-payroll-slip';
 import { StaffCashHandover } from '../models/entities/staff-cash-handover';
+import { SuperAdmin } from '../models/entities/super-admin';
+import { UserSession } from '../models/entities/user-session';
+import { LoginActivityLog } from '../models/entities/login-activity-log';
+import { SuperAdminAuditLog } from '../models/entities/super-admin-audit-log';
+import { SuperAdminSetting } from '../models/entities/super-admin-setting';
 import { CreateStaffSparePartsTables1732274400000 } from '../migrations/1732274400000-CreateStaffSparePartsTables';
 import { AddEnterpriseReferralModule1733220000000 } from '../migrations/1733220000000-AddEnterpriseReferralModule';
 import { Supplier } from '../models/entities/supplier';
@@ -196,6 +201,11 @@ export const dbConfig = new DataSource({
     StaffAllowance,
     StaffPayrollSlip,
     StaffCashHandover,
+    SuperAdmin,
+    UserSession,
+    LoginActivityLog,
+    SuperAdminAuditLog,
+    SuperAdminSetting,
     PurchaseOrder,
     PurchaseOrderItem,
     PurchaseOrderPayment,
@@ -821,6 +831,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'security_roles_and_rbac.sql',
     'public_enquiries.sql',
     'staff_portal_and_payroll.sql',
+    'superadmin_control_panel.sql',
   ]) {
     try {
       const candidates = [

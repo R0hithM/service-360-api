@@ -1,10 +1,12 @@
-import { Service } from 'typedi';
+import { Container, Service } from 'typedi';
 import { QueryFailedError } from 'typeorm';
+import type { JwtPayload } from '../../middlewares/auth';
 import { ApiError } from '../../models/api-error';
 import { User } from '../../models/entities/user';
 import { signToken } from '../../utils/jwt';
 import { hashPassword, verifyPassword } from '../../utils/password';
 import { unixSeconds } from '../../utils/unix-time';
+import { ClientRequestMeta, SessionTrackingService } from '../superadmin/sessions/sessions.service';
 import { AuthCredentialsError, AuthRepository } from './auth.repository';
 import { AuthResponse, AuthUser, LoginInput, RegisterInput } from './auth.schema';
 
@@ -20,7 +22,11 @@ function isEmailUniqueViolation(error: unknown): boolean {
 export class AuthService {
   constructor(private readonly authRepository: AuthRepository) {}
 
-  async register(input: RegisterInput): Promise<AuthResponse> {
+  private get sessions(): SessionTrackingService {
+    return Container.get(SessionTrackingService);
+  }
+
+  async register(input: RegisterInput, meta?: ClientRequestMeta): Promise<AuthResponse> {
     const email = input.email.toLowerCase();
     const existing = await this.authRepository.findUserByEmail(email);
     if (existing) {
@@ -37,7 +43,7 @@ export class AuthService {
         organizationName: input.organizationName,
         mobileNumber: input.mobileNumber ?? null,
       });
-      return this.toAuthResponse(user);
+      return this.toAuthResponse(user, meta);
     } catch (error) {
       if (isEmailUniqueViolation(error)) {
         throw new ApiError('Auth.register', 'Email is already registered');
@@ -46,33 +52,76 @@ export class AuthService {
     }
   }
 
-  async login(input: LoginInput): Promise<AuthResponse> {
+  async login(input: LoginInput, meta?: ClientRequestMeta): Promise<AuthResponse> {
     const email = input.email.toLowerCase();
     const user = await this.authRepository.findUserByEmail(email);
     if (!user || !user.isActive) {
+      await this.sessions.recordLoginFailure({
+        userId: user?.userId ?? null,
+        organizationId: user?.organizationId ?? null,
+        usernameOrEmail: email,
+        failureReasonCode: !user ? 'USER_NOT_FOUND' : 'USER_INACTIVE',
+        meta,
+      });
       throw new AuthCredentialsError();
     }
 
     const passwordMatches = await verifyPassword(input.password, user.passwordHash);
     if (!passwordMatches) {
+      await this.sessions.recordLoginFailure({
+        userId: user.userId,
+        organizationId: user.organizationId,
+        usernameOrEmail: email,
+        failureReasonCode: 'INVALID_PASSWORD',
+        meta,
+      });
       throw new AuthCredentialsError();
     }
 
     const organization = await this.authRepository.findOrganizationById(user.organizationId);
-    if (!organization || !organization.isActive) {
+    const orgStatus = organization?.status ?? (organization?.isActive ? 'active' : 'inactive');
+    if (!organization || !organization.isActive || orgStatus !== 'active') {
+      await this.sessions.recordLoginFailure({
+        userId: user.userId,
+        organizationId: user.organizationId,
+        usernameOrEmail: email,
+        failureReasonCode: orgStatus === 'suspended' ? 'ORG_SUSPENDED' : 'ORG_INACTIVE',
+        meta,
+      });
       throw new AuthCredentialsError();
     }
 
     const now = unixSeconds();
     await this.authRepository.updateLastLogin(user.userId, now);
 
-    return this.toAuthResponse(user);
+    return this.toAuthResponse(user, meta);
+  }
+
+  async logout(payload: JwtPayload, meta?: ClientRequestMeta): Promise<{ loggedOut: true }> {
+    await this.sessions.confirmUserLogout({
+      sessionId: payload.sessionId,
+      userId: payload.userId,
+      organizationId: payload.organizationId,
+      email: payload.email,
+      meta,
+    });
+    return { loggedOut: true };
+  }
+
+  async heartbeat(payload: JwtPayload): Promise<{ ok: true }> {
+    await this.sessions.heartbeatSession(payload.sessionId, payload.userId);
+    return { ok: true };
   }
 
   async getMe(userId: string): Promise<AuthUser> {
     const user = await this.authRepository.findUserById(userId);
     if (!user || !user.isActive) {
-      throw new AuthCredentialsError();
+      throw new ApiError('Auth.me', 'User account is inactive', 401);
+    }
+    const org = await this.authRepository.findOrganizationById(user.organizationId);
+    const orgStatus = org?.status ?? (org?.isActive ? 'active' : 'inactive');
+    if (!org || !org.isActive || orgStatus !== 'active') {
+      throw new ApiError('Auth.me', 'Organization is deactivated or suspended', 401);
     }
     const ctx = await this.authRepository.findUserSecurityContext(user);
     return {
@@ -90,8 +139,15 @@ export class AuthService {
     };
   }
 
-  private async toAuthResponse(user: User): Promise<AuthResponse> {
+  private async toAuthResponse(user: User, meta?: ClientRequestMeta): Promise<AuthResponse> {
     const ctx = await this.authRepository.findUserSecurityContext(user);
+    const session = await this.sessions.startUserSession({
+      userId: user.userId,
+      organizationId: user.organizationId,
+      usernameOrEmail: user.email,
+      roleName: ctx.securityRole?.name ?? null,
+      meta,
+    });
     const publicUser: AuthUser = {
       userId: user.userId,
       fullName: user.fullName,
@@ -114,6 +170,7 @@ export class AuthService {
         organizationId: user.organizationId,
         securityRoleId: ctx.securityRole?.id,
         securityRoleCode: ctx.securityRole?.code,
+        sessionId: session?.sessionId,
       }),
       user: publicUser,
     };
