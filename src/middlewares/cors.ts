@@ -12,5 +12,5 @@ export const corsConfig: CorsOptions = {
 };
 
 if (isDevelopment()) {
-  logger.info(`CORS origin: ${env.UI_URL}`);
+  logger.info(`CORS origins: ${env.UI_URL.join(', ')}`);
 }

@@ -28,7 +28,22 @@ export const isR2ApiEndpoint = (url: string): boolean => {
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().int().positive().default(8000),
-  UI_URL: z.string().url().default('https://vyavast.in'),
+  /**
+   * Allowed UI origin(s) for CORS, comma-separated,
+   * e.g. `https://vyavast.in,https://www.vyavast.in`.
+   * Each entry is normalised to its origin (no path / trailing slash).
+   */
+  UI_URL: z
+    .string()
+    .default('https://vyavast.in,https://www.vyavast.in')
+    .transform((v) =>
+      v
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(z.string().url()).min(1))
+    .transform((urls) => [...new Set(urls.map((u) => new URL(u).origin))]),
 
   DATABASE_HOST: z.string().default('localhost'),
   DATABASE_PORT: z.coerce.number().int().positive().default(5432),
