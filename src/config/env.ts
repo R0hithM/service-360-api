@@ -28,7 +28,7 @@ export const isR2ApiEndpoint = (url: string): boolean => {
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().int().positive().default(8000),
-  UI_URL: z.string().url().default('https://service360-nine.vercel.app'),
+  UI_URL: z.string().url().default('https://vyavast.in'),
 
   DATABASE_HOST: z.string().default('localhost'),
   DATABASE_PORT: z.coerce.number().int().positive().default(5432),
