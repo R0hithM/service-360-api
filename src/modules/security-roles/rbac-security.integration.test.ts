@@ -205,7 +205,7 @@ describe('RBAC Security Enforcement - Live PostgreSQL Integration', () => {
       const deactivatedRes = await fetch(`${baseUrl}/api/users`, {
         headers: { Authorization: `Bearer ${staleAdminJwt}` },
       });
-      assert.equal(deactivatedRes.status, 403);
+      assert.equal(deactivatedRes.status, 401);
 
       // Re-activate for subsequent tests
       await dbConfig.query('UPDATE users SET is_active = TRUE WHERE user_id = $1', [adminUserId]);
