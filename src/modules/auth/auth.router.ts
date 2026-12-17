@@ -6,13 +6,18 @@ import { ApiError } from '../../models/api-error';
 import { AuthController } from './auth.controller';
 import { AuthCredentialsError } from './auth.repository';
 import { authSchemas } from './auth.schema';
+import { AuthService } from './auth.service';
 
 const authController = Container.get(AuthController);
+const authService = Container.get(AuthService);
 const authRouter = Router();
 
 authRouter.post('/register', validate({ body: authSchemas.register }), async (req, res, next) => {
   try {
-    const result = await authController.register(req.body);
+    const result = await authService.register(req.body, {
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
     res.status(201).json(result);
   } catch (error: unknown) {
     if (error instanceof ApiError) {
@@ -25,7 +30,10 @@ authRouter.post('/register', validate({ body: authSchemas.register }), async (re
 
 authRouter.post('/login', validate({ body: authSchemas.login }), async (req, res, next) => {
   try {
-    const result = await authController.login(req.body);
+    const result = await authService.login(req.body, {
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
     res.json(result);
   } catch (error: unknown) {
     if (error instanceof AuthCredentialsError) {
@@ -49,6 +57,29 @@ authRouter.get('/me', authMiddleware, async (_req, res, next) => {
     res.json({ success: true, data: user });
   } catch (error: unknown) {
     next(new ApiError('Auth.me', error instanceof Error ? error.message : String(error)));
+  }
+});
+
+authRouter.post('/logout', authMiddleware, async (req, res, next) => {
+  try {
+    const payload = res.locals.user as JwtPayload;
+    const data = await authService.logout(payload, {
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+    res.json({ success: true, data });
+  } catch (error: unknown) {
+    next(new ApiError('Auth.logout', error instanceof Error ? error.message : String(error)));
+  }
+});
+
+authRouter.post('/heartbeat', authMiddleware, async (_req, res, next) => {
+  try {
+    const payload = res.locals.user as JwtPayload;
+    const data = await authService.heartbeat(payload);
+    res.json({ success: true, data });
+  } catch (error: unknown) {
+    next(new ApiError('Auth.heartbeat', error instanceof Error ? error.message : String(error)));
   }
 });
 

@@ -37,6 +37,7 @@ const envSchema = z.object({
   DATABASE_NAME: z.string().default('service_360'),
 
   JWT_SECRET: z.string().min(16),
+  SUPERADMIN_JWT_SECRET: optionalString,
 
   // Cloudflare R2 (S3-compatible) object storage for media uploads.
   // Optional so local dev / CI boot without it; media endpoints return a

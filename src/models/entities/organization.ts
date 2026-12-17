@@ -49,6 +49,21 @@ export class Organization {
   @Column({ type: 'boolean', default: true, name: 'is_active' })
   isActive!: boolean;
 
+  @Column({ type: 'varchar', length: 20, default: 'active' })
+  status!: 'active' | 'inactive' | 'suspended';
+
+  @Column({ type: 'uuid', name: 'owner_user_id', nullable: true })
+  ownerUserId!: string | null;
+
+  @Column({ type: 'varchar', length: 64, name: 'plan_name', nullable: true, default: 'Standard' })
+  planName!: string | null;
+
+  @Column({ type: 'bigint', name: 'suspended_at', nullable: true, transformer: unixTimestampTransformer })
+  suspendedAt!: number | null;
+
+  @Column({ type: 'text', name: 'suspended_reason', nullable: true })
+  suspendedReason!: string | null;
+
   @Column({ type: 'bigint', name: 'created_date', transformer: unixTimestampTransformer })
   createdDate!: number;
 

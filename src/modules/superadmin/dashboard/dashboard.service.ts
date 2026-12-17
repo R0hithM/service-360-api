@@ -1,0 +1,194 @@
+import { Service } from 'typedi';
+import { dbConfig } from '../../../config/db';
+import { unixSeconds } from '../../../utils/unix-time';
+import { SessionTrackingService } from '../sessions/sessions.service';
+
+export type DashboardRangePreset = 'today' | 'yesterday' | '7d' | '30d' | 'custom';
+
+function getRangeBounds(preset: DashboardRangePreset, fromDate?: string, toDate?: string) {
+  const now = new Date();
+  const istOffsetMs = 5.5 * 60 * 60 * 1000;
+  const istNow = new Date(now.getTime() + istOffsetMs);
+  const startOfIstDay = (d: Date) => {
+    const s = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0));
+    return Math.floor((s.getTime() - istOffsetMs) / 1000);
+  };
+  const todayStart = startOfIstDay(istNow);
+  const nowSec = unixSeconds();
+
+  if (preset === 'today') return { fromTs: todayStart, toTs: nowSec };
+  if (preset === 'yesterday') return { fromTs: todayStart - 86400, toTs: todayStart - 1 };
+  if (preset === '30d') return { fromTs: todayStart - 29 * 86400, toTs: nowSec };
+  if (preset === 'custom' && fromDate && toDate) {
+    const f = Math.floor((new Date(`${fromDate}T00:00:00Z`).getTime() - istOffsetMs) / 1000);
+    const t = Math.floor((new Date(`${toDate}T23:59:59Z`).getTime() - istOffsetMs) / 1000);
+    if (Number.isFinite(f) && Number.isFinite(t)) return { fromTs: f, toTs: t };
+  }
+  return { fromTs: todayStart - 6 * 86400, toTs: nowSec };
+}
+
+@Service()
+export class SuperAdminDashboardService {
+  constructor(private readonly sessionsService: SessionTrackingService) {}
+
+  async getOverview(preset: DashboardRangePreset = '7d', fromDate?: string, toDate?: string) {
+    await this.sessionsService.expireStaleSessions();
+    const { fromTs, toTs } = getRangeBounds(preset, fromDate, toDate);
+    const istOffsetMs = 5.5 * 60 * 60 * 1000;
+    const istNow = new Date(Date.now() + istOffsetMs);
+    const todayStart = Math.floor(
+      (Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) - istOffsetMs) / 1000,
+    );
+
+    const [
+      orgCountsRows,
+      userCountsRows,
+      todayEventsRows,
+      rangeSessionRows,
+      failedRangeRows,
+      orgRegTrendRows,
+      orgDistributionRows,
+      recentUsersRows,
+    ] = await Promise.all([
+      dbConfig.query(
+        `SELECT
+          COUNT(*)::int AS total_orgs,
+          COUNT(*) FILTER (WHERE COALESCE(status, CASE WHEN is_active THEN 'active' ELSE 'inactive' END) = 'active')::int AS active_orgs,
+          COUNT(*) FILTER (WHERE COALESCE(status, CASE WHEN is_active THEN 'active' ELSE 'inactive' END) = 'inactive')::int AS inactive_orgs,
+          COUNT(*) FILTER (WHERE status = 'suspended')::int AS suspended_orgs,
+          COUNT(*) FILTER (WHERE created_date >= $1)::int AS new_orgs_today
+        FROM organizations`,
+        [todayStart],
+      ),
+      dbConfig.query(
+        `SELECT
+          COUNT(*)::int AS total_users,
+          COUNT(*) FILTER (WHERE is_active = TRUE)::int AS active_users,
+          COUNT(*) FILTER (WHERE is_active = FALSE)::int AS inactive_users
+        FROM users`,
+      ),
+      dbConfig.query(
+        `SELECT
+          COUNT(*) FILTER (WHERE event_type = 'login_success' AND event_timestamp >= $1)::int AS logins_today,
+          COUNT(*) FILTER (WHERE event_type = 'logout' AND event_timestamp >= $1)::int AS logouts_today,
+          COUNT(*) FILTER (WHERE event_type = 'login_failed' AND event_timestamp >= $1)::int AS failed_today
+        FROM login_activity_logs`,
+        [todayStart],
+      ),
+      dbConfig.query(
+        `SELECT
+          COUNT(*)::int AS total_sessions,
+          COUNT(*) FILTER (WHERE session_status = 'active')::int AS active_sessions,
+          MIN(login_at) AS first_login_at,
+          MAX(login_at) AS last_login_at,
+          MAX(logout_at) AS last_logout_at,
+          COALESCE(AVG(duration_seconds) FILTER (WHERE duration_seconds IS NOT NULL), 0)::int AS avg_duration_seconds
+        FROM user_sessions
+        WHERE login_at >= $1 AND login_at <= $2`,
+        [fromTs, toTs],
+      ),
+      dbConfig.query(
+        `SELECT COUNT(*)::int AS failed_attempts
+         FROM login_activity_logs
+         WHERE event_type = 'login_failed' AND event_timestamp >= $1 AND event_timestamp <= $2`,
+        [fromTs, toTs],
+      ),
+      dbConfig.query(
+        `SELECT
+          TO_CHAR(TO_TIMESTAMP(created_date + 19800), 'YYYY-MM-DD') AS day,
+          COUNT(*)::int AS registrations
+        FROM organizations
+        WHERE created_date >= $1 AND created_date <= $2
+        GROUP BY 1
+        ORDER BY 1 ASC`,
+        [fromTs, toTs],
+      ),
+      dbConfig.query(
+        `SELECT
+          o.organization_id AS "organizationId",
+          o.name AS "organizationName",
+          o.slug AS "organizationCode",
+          COALESCE(o.status, CASE WHEN o.is_active THEN 'active' ELSE 'inactive' END) AS status,
+          COUNT(DISTINCT u.user_id)::int AS "userCount",
+          COUNT(DISTINCT CASE WHEN us.login_at >= $1 THEN us.session_id END)::int AS "sessionCount",
+          MAX(us.login_at) AS "lastLoginAt"
+        FROM organizations o
+        LEFT JOIN users u ON u.organization_id = o.organization_id
+        LEFT JOIN user_sessions us ON us.organization_id = o.organization_id
+        GROUP BY o.organization_id, o.name, o.slug, o.status, o.is_active
+        ORDER BY "sessionCount" DESC, "userCount" DESC
+        LIMIT 20`,
+        [fromTs],
+      ),
+      dbConfig.query(
+        `SELECT
+          u.user_id AS "userId",
+          u.full_name AS "fullName",
+          u.email AS email,
+          o.name AS "organizationName",
+          u.created_date AS "createdDate",
+          u.last_login_date AS "lastLoginDate"
+        FROM users u
+        LEFT JOIN organizations o ON o.organization_id = u.organization_id
+        ORDER BY u.created_date DESC
+        LIMIT 8`,
+      ),
+    ]);
+
+    const orgC = orgCountsRows[0] || {};
+    const usrC = userCountsRows[0] || {};
+    const todC = todayEventsRows[0] || {};
+    const sesC = rangeSessionRows[0] || {};
+    const failC = failedRangeRows[0] || {};
+
+    return {
+      range: { preset, fromTs, toTs },
+      kpis: {
+        totalOrganizations: Number(orgC.total_orgs ?? 0),
+        activeOrganizations: Number(orgC.active_orgs ?? 0),
+        inactiveOrganizations: Number(orgC.inactive_orgs ?? 0),
+        suspendedOrganizations: Number(orgC.suspended_orgs ?? 0),
+        totalRegisteredUsers: Number(usrC.total_users ?? 0),
+        currentlyActiveUsers: Number(sesC.active_sessions ?? 0),
+        totalLoginsToday: Number(todC.logins_today ?? 0),
+        totalLogoutsToday: Number(todC.logouts_today ?? 0),
+        newOrganizationsToday: Number(orgC.new_orgs_today ?? 0),
+        failedLoginAttempts: Number(failC.failed_attempts ?? 0),
+      },
+      userAnalytics: {
+        totalUsers: Number(usrC.total_users ?? 0),
+        activeUsers: Number(usrC.active_users ?? 0),
+        inactiveUsers: Number(usrC.inactive_users ?? 0),
+        currentlyOnline: Number(sesC.active_sessions ?? 0),
+        recentUsers: recentUsersRows.map((r: any) => ({
+          ...r,
+          createdDate: Number(r.createdDate),
+          lastLoginDate: r.lastLoginDate ? Number(r.lastLoginDate) : null,
+        })),
+      },
+      loginLogoutAnalytics: {
+        totalLoginsToday: Number(todC.logins_today ?? 0),
+        totalLogoutsToday: Number(todC.logouts_today ?? 0),
+        firstLoginAt: sesC.first_login_at ? Number(sesC.first_login_at) : null,
+        lastLoginAt: sesC.last_login_at ? Number(sesC.last_login_at) : null,
+        lastLogoutAt: sesC.last_logout_at ? Number(sesC.last_logout_at) : null,
+        totalSessions: Number(sesC.total_sessions ?? 0),
+        avgSessionDurationSeconds: Number(sesC.avg_duration_seconds ?? 0),
+        failedLoginAttempts: Number(failC.failed_attempts ?? 0),
+        currentlyActiveSessions: Number(sesC.active_sessions ?? 0),
+      },
+      organizationAnalytics: {
+        registrationTrend: orgRegTrendRows.map((r: any) => ({
+          day: r.day,
+          registrations: Number(r.registrations),
+        })),
+        topOrganizations: orgDistributionRows.map((r: any) => ({
+          ...r,
+          userCount: Number(r.userCount),
+          sessionCount: Number(r.sessionCount),
+          lastLoginAt: r.lastLoginAt ? Number(r.lastLoginAt) : null,
+        })),
+      },
+    };
+  }
+}
