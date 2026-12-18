@@ -130,6 +130,22 @@ export class SecurityRoleRepository {
   }
 
   async listPermissionsCatalog(): Promise<PermissionCatalogItemDto[]> {
+    await dbConfig.query(
+      `
+      INSERT INTO permissions (code, name, description, module, created_date)
+      VALUES (
+        'notifications:view',
+        'View & Receive Notifications',
+        'Receive staff punch-in/out, service completion & support alerts',
+        'overview',
+        EXTRACT(EPOCH FROM NOW())::BIGINT
+      )
+      ON CONFLICT (code) DO UPDATE SET
+        name = EXCLUDED.name,
+        description = EXCLUDED.description,
+        module = EXCLUDED.module
+      `,
+    );
     const perms = await this.permRepo.find({
       order: { module: 'ASC', code: 'ASC' },
     });

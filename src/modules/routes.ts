@@ -38,6 +38,8 @@ import reportsRouter from './reports/reports.router';
 import gstFilingRouter from './gst-filing/gst-filing.router';
 import summaryRouter from './summary/summary.router';
 import dashboardRouter from './dashboard/dashboard.router';
+import notificationsRouter from './notifications/notifications.router';
+import supportTicketsRouter from './support-tickets/support-tickets.router';
 
 const mainRouter = express.Router();
 
@@ -486,5 +488,15 @@ mainRouter.use(
   }),
   uploadsRouter,
 );
+mainRouter.use(
+  '/notifications',
+  requireMethodPermissions({
+    GET: ['notifications:view'],
+    PATCH: ['notifications:view'],
+    POST: ['notifications:view'],
+  }),
+  notificationsRouter,
+);
+mainRouter.use('/support-tickets', supportTicketsRouter);
 
 export default mainRouter;

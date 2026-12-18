@@ -26,6 +26,7 @@ import { MediaService } from '../media/media.service';
 import { StaffAttendanceService } from '../staff/staff-attendance.service';
 import type { CreateLeaveRequestInput, ShiftActionInput } from '../staff/staff-attendance.schema';
 import { StaffCashSubmissionsService } from '../staff/staff-cash-submissions.service';
+import { AdminNotificationService } from '../notifications/notifications.service';
 import { StaffPerformanceService } from '../staff/staff-performance.service';
 import { StaffSparesService } from '../staff-spares/staff-spares.service';
 import type {
@@ -666,12 +667,22 @@ export class StaffPortalService {
       officeNotes: null,
       verifiedBy: sr.technicianName || 'Field Agent',
     };
-    return this.serviceRequestService.completeAndClose(
+    const result = await this.serviceRequestService.completeAndClose(
       organizationId,
       serviceRequestId,
       safeInput,
       userId,
     );
+    void AdminNotificationService.create({
+      organizationId,
+      eventType: 'service_completed',
+      title: `Service Completed: ${sr.requestNumber}`,
+      message: `${sr.technicianName || 'Field Agent'} completed service ${sr.requestNumber} for ${sr.customerName || 'Customer'}.`,
+      actorName: sr.technicianName || 'Field Agent',
+      referenceId: serviceRequestId,
+      referenceRoute: '/services',
+    });
+    return result;
   }
 
   async getTrunkSpares(organizationId: string, staffMemberId: string) {

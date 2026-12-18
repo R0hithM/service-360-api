@@ -8,6 +8,8 @@ import activityLogsRouter from './activity-logs/activity-logs.router';
 import analyticsRouter from './analytics/analytics.router';
 import reportsRouter from './reports/reports.router';
 import settingsRouter from './settings/settings.router';
+import superAdminSupportRouter from './support/support.router';
+import superAdminNotificationsRouter from './notifications/superadmin-notifications.router';
 
 const superAdminRouter = Router();
 
@@ -20,5 +22,7 @@ superAdminRouter.use('/activity-logs', activityLogsRouter);
 superAdminRouter.use('/analytics', analyticsRouter);
 superAdminRouter.use('/reports', reportsRouter);
 superAdminRouter.use('/settings', settingsRouter);
+superAdminRouter.use('/support', superAdminSupportRouter);
+superAdminRouter.use('/notifications', superAdminNotificationsRouter);
 
 export default superAdminRouter;
