@@ -226,7 +226,10 @@ export class ComplaintService {
           organizationId,
           requestNumber: serviceRequestNumber,
           customerId: effectiveCustomerId!,
-          customerProductId: null,
+          customerProductId:
+            effectiveCustomerType === 'Existing' && input.customerProductId
+              ? input.customerProductId.trim()
+              : null,
           customerType: effectiveCustomerType,
           serviceCategory: 'Customer Complaint',
           serviceType: 'Paid Service',
