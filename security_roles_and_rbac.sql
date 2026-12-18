@@ -50,6 +50,7 @@ INSERT INTO permissions (code, name, description, module, created_date) VALUES
     -- Overview
     ('dashboard:view',            'View Dashboard',                    'Access main ERP dashboard KPIs and quick metrics',     'overview',   EXTRACT(EPOCH FROM NOW())::BIGINT),
     ('summary:view',              'View Summary',                      'Access executive summary and operational overview',    'overview',   EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('notifications:view',        'View & Receive Notifications',      'Receive staff punch-in/out, service completion & support alerts', 'overview', EXTRACT(EPOCH FROM NOW())::BIGINT),
     -- Sales & CRM
     ('leads:view',                'View Leads & Funnel',               'Read CRM leads list, funnel, and lead details',        'crm_sales',  EXTRACT(EPOCH FROM NOW())::BIGINT),
     ('leads:create',              'Create & Bulk Upload Leads',        'Add new leads and import leads via bulk upload',       'crm_sales',  EXTRACT(EPOCH FROM NOW())::BIGINT),
@@ -176,7 +177,7 @@ BEGIN
             'amc:view', 'amc:manage', 'warranty:view', 'complaints:view', 'complaints:manage',
             'billing:view', 'billing:create', 'payments:view', 'payments:collect',
             'expenses:view', 'expenses:approve', 'purchase:view', 'purchase:manage',
-            'staff:view', 'staff:manage', 'users:view', 'reports:view', 'audit:view'
+            'staff:view', 'staff:manage', 'users:view', 'reports:view', 'audit:view', 'notifications:view'
         )
         ON CONFLICT DO NOTHING;
     END IF;

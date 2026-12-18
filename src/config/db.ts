@@ -108,6 +108,10 @@ import { UserSession } from '../models/entities/user-session';
 import { LoginActivityLog } from '../models/entities/login-activity-log';
 import { SuperAdminAuditLog } from '../models/entities/super-admin-audit-log';
 import { SuperAdminSetting } from '../models/entities/super-admin-setting';
+import { SupportTicket } from '../models/entities/support-ticket';
+import { AdminNotification } from '../models/entities/admin-notification';
+import { SuperAdminNotification } from '../models/entities/superadmin-notification';
+import { PublicEnquiry } from '../models/entities/public-enquiry';
 import { CreateStaffSparePartsTables1732274400000 } from '../migrations/1732274400000-CreateStaffSparePartsTables';
 import { AddEnterpriseReferralModule1733220000000 } from '../migrations/1733220000000-AddEnterpriseReferralModule';
 import { Supplier } from '../models/entities/supplier';
@@ -233,6 +237,10 @@ export const dbConfig = new DataSource({
     MediaAsset,
     SecurityRole,
     SecurityRolePermission,
+    SupportTicket,
+    AdminNotification,
+    SuperAdminNotification,
+    PublicEnquiry,
   ],
   migrations: [
     CreateStaffSparePartsTables1732274400000,
@@ -832,6 +840,9 @@ export async function initializeDatabase(): Promise<DataSource> {
     'public_enquiries.sql',
     'staff_portal_and_payroll.sql',
     'superadmin_control_panel.sql',
+    'superadmin_notifications.sql',
+    'support_tickets.sql',
+    'admin_notifications.sql',
   ]) {
     try {
       const candidates = [

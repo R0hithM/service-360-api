@@ -10,6 +10,7 @@ import { StaffLeaveRequest } from '../../models/entities/staff-leave-request';
 import { StaffMember } from '../../models/entities/staff-member';
 import { User } from '../../models/entities/user';
 import { unixSeconds } from '../../utils/unix-time';
+import { AdminNotificationService } from '../notifications/notifications.service';
 import type {
   CreateLeaveRequestInput,
   ShiftActionInput,
@@ -594,7 +595,7 @@ export class StaffAttendanceService {
     input: ShiftActionInput,
     userId?: string,
   ): Promise<{ workDate: string; status: string }> {
-    await this.assertStaffExists(organizationId, staffId);
+    const staff = await this.assertStaffExists(organizationId, staffId);
     const now = unixSeconds();
     const workDate = input.workDate || toIsoDateLocal(new Date());
 
@@ -641,6 +642,15 @@ export class StaffAttendanceService {
           log.updatedDate = now;
         }
         await logRepo.save(log);
+        void AdminNotificationService.create({
+          organizationId,
+          eventType: 'staff_punch_in',
+          title: 'Staff Punched In',
+          message: `${staff.name} punched in for ${workDate}${input.location?.trim() ? ` (${input.location.trim()})` : ''}.`,
+          actorName: staff.name,
+          referenceId: staffId,
+          referenceRoute: `/staff-list/${staffId}`,
+        });
         return { workDate, status: 'on_shift' };
       }
 
@@ -769,6 +779,15 @@ export class StaffAttendanceService {
         log.updatedBy = userId || null;
         log.updatedDate = now;
         await logRepo.save(log);
+        void AdminNotificationService.create({
+          organizationId,
+          eventType: 'staff_punch_in',
+          title: 'Staff Punched In',
+          message: `${staff.name} punched in for ${workDate}${input.location?.trim() ? ` (${input.location.trim()})` : ''}.`,
+          actorName: staff.name,
+          referenceId: staffId,
+          referenceRoute: `/staff-list/${staffId}`,
+        });
         return { workDate, status: 'on_shift' };
       }
 
@@ -797,6 +816,15 @@ export class StaffAttendanceService {
       log.updatedBy = userId || null;
       log.updatedDate = now;
       await logRepo.save(log);
+      void AdminNotificationService.create({
+        organizationId,
+        eventType: 'staff_punch_out',
+        title: 'Staff Punched Out',
+        message: `${staff.name} punched out for ${workDate} (${log.netMinutes} min net work).`,
+        actorName: staff.name,
+        referenceId: staffId,
+        referenceRoute: `/staff-list/${staffId}`,
+      });
       return { workDate, status: 'logged_out' };
     });
   }

@@ -5409,3 +5409,103 @@ CREATE TABLE IF NOT EXISTS super_admin_settings (
     updated_by              UUID
 );
 
+
+-- ---------------------------------------------------------------------------
+-- Public Enquiries (Free Demo & Contact Us)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public_enquiries (
+    enquiry_id        UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    enquiry_type      VARCHAR(30)  NOT NULL,
+    full_name         VARCHAR(200) NOT NULL,
+    organization_name VARCHAR(255),
+    email             VARCHAR(255) NOT NULL,
+    phone             VARCHAR(30),
+    industry          VARCHAR(100),
+    team_size         VARCHAR(50),
+    subject           VARCHAR(255),
+    message           TEXT,
+    status            VARCHAR(30)  NOT NULL DEFAULT 'New',
+    superadmin_notes  TEXT,
+    created_date      BIGINT       NOT NULL
+);
+
+ALTER TABLE public_enquiries ADD COLUMN IF NOT EXISTS status VARCHAR(30) NOT NULL DEFAULT 'New';
+ALTER TABLE public_enquiries ADD COLUMN IF NOT EXISTS superadmin_notes TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_public_enquiries_created_date
+    ON public_enquiries (created_date DESC);
+
+-- ---------------------------------------------------------------------------
+-- Support Tickets (Admin & Staff Portal -> Super Admin)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS support_tickets (
+    ticket_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticket_number          VARCHAR(30)  NOT NULL,
+    organization_id        UUID         NOT NULL,
+    organization_name      VARCHAR(255),
+    submitted_by_user_id   UUID         NOT NULL,
+    submitted_by_name      VARCHAR(255) NOT NULL,
+    submitted_by_email     VARCHAR(255),
+    submitted_by_phone     VARCHAR(30),
+    portal_source          VARCHAR(20)  NOT NULL DEFAULT 'admin',
+    category               VARCHAR(60)  NOT NULL,
+    module_name            VARCHAR(80)  NOT NULL DEFAULT 'General',
+    priority               VARCHAR(20)  NOT NULL DEFAULT 'Medium',
+    subject                VARCHAR(255) NOT NULL,
+    description            TEXT         NOT NULL,
+    status                 VARCHAR(30)  NOT NULL DEFAULT 'Open',
+    superadmin_notes       TEXT,
+    resolved_at            BIGINT,
+    created_date           BIGINT       NOT NULL,
+    updated_date           BIGINT       NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_support_tickets_org_created
+    ON support_tickets (organization_id, created_date DESC);
+
+CREATE INDEX IF NOT EXISTS idx_support_tickets_status_created
+    ON support_tickets (status, created_date DESC);
+
+-- ---------------------------------------------------------------------------
+-- Admin Notifications (Staff Punch In/Out, Service Completion, Support Updates)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS admin_notifications (
+    notification_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID         NOT NULL,
+    event_type      VARCHAR(50)  NOT NULL,
+    title           VARCHAR(255) NOT NULL,
+    message         TEXT         NOT NULL,
+    actor_name      VARCHAR(255),
+    reference_id    VARCHAR(120),
+    reference_route VARCHAR(255),
+    is_read         BOOLEAN      NOT NULL DEFAULT FALSE,
+    created_date    BIGINT       NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_notifications_org_created
+    ON admin_notifications (organization_id, created_date DESC);
+
+CREATE INDEX IF NOT EXISTS idx_admin_notifications_org_unread
+    ON admin_notifications (organization_id, is_read, created_date DESC);
+
+-- ---------------------------------------------------------------------------
+-- Super Admin Notifications (Support Tickets, Free Demo, Contact Enquiries)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS superadmin_notifications (
+    notification_id   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_type        VARCHAR(50)  NOT NULL,
+    title             VARCHAR(255) NOT NULL,
+    message           TEXT         NOT NULL,
+    organization_name VARCHAR(255),
+    actor_name        VARCHAR(255),
+    reference_id      VARCHAR(120),
+    reference_route   VARCHAR(255),
+    is_read           BOOLEAN      NOT NULL DEFAULT FALSE,
+    created_date      BIGINT       NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_superadmin_notifications_created
+    ON superadmin_notifications (created_date DESC);
+
+CREATE INDEX IF NOT EXISTS idx_superadmin_notifications_unread
+    ON superadmin_notifications (is_read, created_date DESC);

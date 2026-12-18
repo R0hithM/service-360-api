@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { dbConfig } from '../../config/db';
 import { validate } from '../../middlewares/validation';
 import { unixSeconds } from '../../utils/unix-time';
+import { SuperAdminNotificationService } from '../superadmin/notifications/superadmin-notifications.service';
 
 const publicEnquiriesRouter = Router();
 
@@ -90,6 +91,17 @@ publicEnquiriesRouter.post(
           now,
         ],
       )) as Array<{ enquiry_id: string; created_date: string | number }>;
+
+      const isDemo = body.enquiryType === 'demo';
+      await SuperAdminNotificationService.create({
+        eventType: isDemo ? 'demo_enquiry_created' : 'contact_enquiry_created',
+        title: isDemo ? 'New Free Demo Request' : 'New Contact Us Enquiry',
+        message: `${body.fullName}${body.organizationName ? ` (${body.organizationName})` : ''} submitted a ${isDemo ? 'demo request' : 'contact enquiry'}.`,
+        organizationName: body.organizationName || null,
+        actorName: body.fullName,
+        referenceId: String(rows[0]?.enquiry_id || ''),
+        referenceRoute: '/superadmin/support',
+      });
 
       res.status(201).json({
         success: true,
