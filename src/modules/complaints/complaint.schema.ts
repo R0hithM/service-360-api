@@ -11,30 +11,20 @@ const UUID_REGEX =
 const TICKET_NUMBER_REGEX = /^CMP-\d+$/i;
 
 /**
- * Normalizes phone numbers to standard numeric digits:
- * - Strips non-digits: "+91 98450-12345" -> "919845012345"
- * - If 11 digits and starts with '0' (STD trunk prefix): strips leading '0' -> 10 digits
- * - If 12 digits and starts with '91' (India country code): strips '91' -> 10 digits
+ * Normalizes phone numbers to raw numeric digits.
  */
 export function normalizePhoneNumber(rawPhone: string): string {
   if (!rawPhone || typeof rawPhone !== 'string') return '';
-  const digits = rawPhone.replace(/\D/g, '');
-  if (digits.length === 11 && digits.startsWith('0')) {
-    return digits.substring(1);
-  }
-  if (digits.length === 12 && digits.startsWith('91')) {
-    return digits.substring(2);
-  }
-  return digits;
+  return rawPhone.replace(/\D/g, '');
 }
 
 /**
- * Validates phone numbers: accepts 10-15 digits after stripping formatting.
+ * Validates phone numbers: strictly 10 numeric digits.
  */
 export function isValidPhoneNumber(rawPhone: string): boolean {
   if (!rawPhone || typeof rawPhone !== 'string') return false;
   const normalized = normalizePhoneNumber(rawPhone);
-  return normalized.length >= 10 && normalized.length <= 15;
+  return /^\d{10}$/.test(normalized);
 }
 
 export function isValidComplaintIdentifier(id: string): boolean {

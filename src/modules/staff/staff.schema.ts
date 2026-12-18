@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  optionalTenDigitPhoneSchema,
+  requiredTenDigitPhoneSchema,
+} from '../../utils/phone.utils';
 import { PAGINATION } from '../../config/constants';
 
 // ---------------------------------------------------------------------------
@@ -274,9 +278,9 @@ export const staffOptionsQuerySchema = z
 export const createStaffSchema: z.ZodType<CreateStaffInput> = z
   .object({
     name: z.string().min(1, 'Staff name is required').max(255),
-    phone: z.string().min(1, 'Phone is required').max(20),
+    phone: requiredTenDigitPhoneSchema('Phone'),
     email: optionalNullableText(255),
-    emergencyContact: z.string().max(20).nullable().optional(),
+    emergencyContact: optionalTenDigitPhoneSchema('Emergency contact'),
     residentialAddress: optionalNullableText(),
     staffType: z.enum(STAFF_TYPES).optional(),
     roleId: z.string().uuid('A valid role id is required'),
@@ -299,9 +303,9 @@ export const createStaffSchema: z.ZodType<CreateStaffInput> = z
 export const updateStaffSchema: z.ZodType<UpdateStaffInput> = z
   .object({
     name: z.string().min(1).max(255).optional(),
-    phone: z.string().min(1).max(20).optional(),
+    phone: requiredTenDigitPhoneSchema('Phone').optional(),
     email: optionalNullableText(255),
-    emergencyContact: z.string().max(20).nullable().optional(),
+    emergencyContact: optionalTenDigitPhoneSchema('Emergency contact'),
     residentialAddress: optionalNullableText(),
     staffType: z.enum(STAFF_TYPES).optional(),
     roleId: z.string().uuid().optional(),

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { requiredTenDigitPhoneSchema } from '../../utils/phone.utils';
 
 export const FollowUpSourceTypeSchema = z.enum(['lead', 'customer', 'manual']);
 export const FollowUpChannelSchema = z.enum(['Call', 'WhatsApp', 'Email', 'In-person']);
@@ -31,7 +32,7 @@ export const CreateFollowUpSchema = z
     sourceType: FollowUpSourceTypeSchema.default('manual'),
     sourceId: z.string().uuid().optional().nullable(),
     contactName: z.string().trim().min(1, 'Contact name is required').max(255),
-    phone: z.string().trim().min(5, 'Phone number is required').max(30),
+    phone: requiredTenDigitPhoneSchema('Phone'),
     productInterest: z.string().trim().max(255).optional().nullable(),
     address: z.string().trim().max(1000).optional().nullable(),
     channel: FollowUpChannelSchema.default('Call'),

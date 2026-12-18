@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { optionalTenDigitPhoneSchema } from '../../utils/phone.utils';
 import {
   ServiceRequestPriority,
   ServiceRequestStatus,
@@ -272,7 +273,7 @@ export const customerServiceRequestSchemas = {
       customerId: z.string().uuid().optional().nullable(),
       customerType: z.enum(['Existing', 'Guest']).optional().default('Existing'),
       customerName: z.string().optional().nullable(),
-      customerPhone: z.string().optional().nullable(),
+      customerPhone: optionalTenDigitPhoneSchema('Customer phone'),
       customerAddress: z.string().optional().nullable(),
       customerProductId: z.string().uuid().optional().nullable(),
       serviceCategory: z.string().min(1, 'Service category is required'),
