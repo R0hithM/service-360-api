@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { requiredTenDigitPhoneSchema } from '../../utils/phone.utils';
 
 export const ReferralStatusSchema = z.enum(['Active', 'Inactive']);
 export const ReferralCommissionStatusSchema = z.enum([
@@ -20,7 +21,7 @@ export const CreateReferralSchema = z.object({
   name: z.string().trim().min(1, 'Referral name is required').max(255),
   companyName: z.string().trim().max(255).optional().nullable(),
   referralCategory: z.string().trim().min(1, 'Referral category is required').max(50),
-  phone: z.string().trim().min(7, 'Valid phone number is required').max(20),
+  phone: requiredTenDigitPhoneSchema('Phone'),
   email: z.string().trim().email('Invalid email address').optional().or(z.literal('')).nullable(),
   address: z.string().trim().max(1000).optional().nullable(),
   city: z.string().trim().max(100).optional().nullable(),

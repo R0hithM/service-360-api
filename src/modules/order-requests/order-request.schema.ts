@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { optionalTenDigitPhoneSchema } from '../../utils/phone.utils';
 import { PAGINATION } from '../../config/constants';
 
 export interface OrderRequestItemDto {
@@ -97,8 +98,8 @@ export const createOrderRequestSchema: z.ZodType<CreateOrderRequestInput, z.ZodT
   supplierId: z.string().uuid().nullish(),
   supplierName: z.string().min(1, 'Supplier name is required'),
   supplierType: z.string().default('Registered Supplier'),
-  supplierPhone: z.string().nullish(),
-  guestPhone: z.string().nullish(),
+  supplierPhone: optionalTenDigitPhoneSchema('Supplier phone'),
+  guestPhone: optionalTenDigitPhoneSchema('Guest phone'),
   orderDate: z.string().min(1, 'Order date is required'),
   expectedDeliveryDate: z.string().min(1, 'Expected delivery date is required'),
   items: z.array(itemSchema).min(1, 'At least one line item is required'),
@@ -109,8 +110,8 @@ export const updateOrderRequestSchema: z.ZodType<UpdateOrderRequestInput, z.ZodT
   supplierId: z.string().uuid().nullish(),
   supplierName: z.string().optional(),
   supplierType: z.string().optional(),
-  supplierPhone: z.string().nullish(),
-  guestPhone: z.string().nullish(),
+  supplierPhone: optionalTenDigitPhoneSchema('Supplier phone'),
+  guestPhone: optionalTenDigitPhoneSchema('Guest phone'),
   orderDate: z.string().optional(),
   expectedDeliveryDate: z.string().optional(),
   items: z.array(itemSchema).optional(),

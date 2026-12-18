@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { optionalTenDigitPhoneSchema } from '../../utils/phone.utils';
 import { PAGINATION } from '../../config/constants';
 
 // ---------------------------------------------------------------------------
@@ -419,7 +420,7 @@ export const createSalesOrderSchema: z.ZodType<CreateSalesOrderInput> = z
   .object({
     customerId: optionalNullableUuid,
     customerName: z.string().min(1, 'Customer name is required').max(255),
-    customerPhone: z.string().max(20).nullable().optional(),
+    customerPhone: optionalTenDigitPhoneSchema('Customer phone'),
     customerGstin: z.string().max(15).nullable().optional(),
     orderDate: z.number().int().min(0, 'orderDate is required (unix seconds)'),
     grossAmount: money.default(0),
@@ -446,7 +447,7 @@ export const updateSalesOrderSchema: z.ZodType<UpdateSalesOrderInput> = z
   .object({
     customerId: optionalNullableUuid,
     customerName: z.string().min(1).max(255).optional(),
-    customerPhone: z.string().max(20).nullable().optional(),
+    customerPhone: optionalTenDigitPhoneSchema('Customer phone'),
     customerGstin: z.string().max(15).nullable().optional(),
     orderDate: z.number().int().min(0).optional(),
     grossAmount: money.optional(),

@@ -209,7 +209,7 @@ describe('Complaints Module Test Suite (PR #48 Review)', () => {
         customerType: 'Existing' as const,
         customerId: validCustomerId,
         customerName: 'John Doe',
-        customerPhone: '+91 9876543210',
+        customerPhone: '9876543210',
         customerEmail: 'john@example.com',
         customerAddress: '123 Main Street',
         subject: 'Air conditioner not cooling',
@@ -232,7 +232,7 @@ describe('Complaints Module Test Suite (PR #48 Review)', () => {
       const payload = {
         customerType: 'Guest' as const,
         customerName: 'Walk-in Guest',
-        customerPhone: '+91 9998887776',
+        customerPhone: '9998887776',
         subject: 'Inquiry regarding broken seal',
         priority: 'Low' as const,
         remarks: 'Guest visited service desk in person',
@@ -402,24 +402,21 @@ describe('Complaints Module Test Suite (PR #48 Review)', () => {
   });
 
   describe('3. Phone Normalization and Validation Edge Cases', () => {
-    it('should normalize +91 prefix and format characters into 10 digits', () => {
-      assert.strictEqual(normalizePhoneNumber('+91 98450 12345'), '9845012345');
-      assert.strictEqual(normalizePhoneNumber('+91-98450-12345'), '9845012345');
-      assert.strictEqual(normalizePhoneNumber('919845012345'), '9845012345');
+    it('should strip formatting characters and accept 10-digit numbers', () => {
+      assert.strictEqual(normalizePhoneNumber('98450-12345'), '9845012345');
+      assert.strictEqual(normalizePhoneNumber('98450 12345'), '9845012345');
+      assert.strictEqual(isValidPhoneNumber('98450 12345'), true);
     });
 
-    it('should strip leading 0 from 11-digit mobile numbers', () => {
-      assert.strictEqual(normalizePhoneNumber('09845012345'), '9845012345');
+    it('should reject 11-digit, 12-digit, and >10-digit phone numbers', () => {
+      assert.strictEqual(isValidPhoneNumber('09845012345'), false);
+      assert.strictEqual(isValidPhoneNumber('+91 98450 12345'), false);
+      assert.strictEqual(isValidPhoneNumber('080-2345678901'), false);
     });
 
-    it('should preserve STD landlines with 10-15 digits without mutilation', () => {
-      assert.strictEqual(normalizePhoneNumber('080-2345678901'), '0802345678901');
-      assert.strictEqual(isValidPhoneNumber('080-2345678901'), true);
-    });
-
-    it('should reject phone numbers with fewer than 10 digits or more than 15 digits', () => {
+    it('should reject phone numbers with fewer than 10 digits or more than 10 digits', () => {
       assert.strictEqual(isValidPhoneNumber('98450123'), false); // 8 digits
-      assert.strictEqual(isValidPhoneNumber('1234567890123456'), false); // 16 digits
+      assert.strictEqual(isValidPhoneNumber('123456789012'), false); // 12 digits
       assert.strictEqual(isValidPhoneNumber('9845012345'), true); // 10 digits
     });
   });

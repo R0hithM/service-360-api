@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  optionalTenDigitPhoneSchema,
+  requiredTenDigitPhoneSchema,
+} from '../../utils/phone.utils';
 import { PAGINATION } from '../../config/constants';
 
 // ---------------------------------------------------------------------------
@@ -336,11 +340,11 @@ export const createQuotationSchema: z.ZodType<CreateQuotationInput> = z
   .object({
     customerId: optionalNullableUuid,
     customerName: z.string().min(1, 'Customer name is required').max(255),
-    customerPhone: z.string().min(1, 'Customer phone is required').max(20),
+    customerPhone: requiredTenDigitPhoneSchema('Customer phone'),
     address: optionalNullableText(),
     leadSourceId: z.string().uuid('A valid lead source id is required'),
     referrerName: optionalNullableText(255),
-    referrerPhone: z.string().max(20).nullable().optional(),
+    referrerPhone: optionalTenDigitPhoneSchema('Referrer phone'),
     leadId: optionalNullableUuid,
     quoteDate: z.number().int().min(0, 'quoteDate is required (unix seconds)'),
     validUntil: z.number().int().min(0, 'validUntil is required (unix seconds)'),
@@ -375,11 +379,11 @@ export const updateQuotationSchema: z.ZodType<UpdateQuotationInput> = z
   .object({
     customerId: optionalNullableUuid,
     customerName: z.string().min(1).max(255).optional(),
-    customerPhone: z.string().min(1).max(20).optional(),
+    customerPhone: requiredTenDigitPhoneSchema('Customer phone').optional(),
     address: optionalNullableText(),
     leadSourceId: z.string().uuid().optional(),
     referrerName: optionalNullableText(255),
-    referrerPhone: z.string().max(20).nullable().optional(),
+    referrerPhone: optionalTenDigitPhoneSchema('Referrer phone'),
     leadId: optionalNullableUuid,
     quoteDate: z.number().int().min(0).optional(),
     validUntil: z.number().int().min(0).optional(),

@@ -66,7 +66,7 @@ describe('Credit Notes Module - Unit Tests', () => {
     const ok = creditNotesSchemas.create.safeParse({
       customerId: validCustomerId,
       customerName: 'Acme Corp',
-      customerPhone: '+91 98450 12345',
+      customerPhone: '9845012345',
       reason: 'Advance received',
       status: 'Issued',
       gstOption: 'Included',

@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  optionalTenDigitPhoneSchema,
+  requiredTenDigitPhoneSchema,
+} from '../../utils/phone.utils';
 import { PAGINATION } from '../../config/constants';
 
 // ---------------------------------------------------------------------------
@@ -335,14 +339,14 @@ export const customerOptionsQuerySchema = z
 export const createCustomerSchema: z.ZodType<CreateCustomerInput> = z
   .object({
     name: z.string().min(1, 'Customer name is required').max(255),
-    phone: z.string().min(1, 'Phone is required').max(20),
+    phone: requiredTenDigitPhoneSchema('Phone'),
     customerSegment: z.enum(['B2C', 'B2B']).nullable().optional(),
     tradeName: optionalNullableText(255),
     contactPerson: optionalNullableText(255),
     designation: optionalNullableText(255),
     pan: z.string().max(10).nullable().optional(),
     email: optionalNullableText(255),
-    whatsapp: z.string().max(20).nullable().optional(),
+    whatsapp: optionalTenDigitPhoneSchema('WhatsApp number'),
     gstin: z.string().max(15).nullable().optional(),
     dob: optionalNullableEpoch,
     specialDay: optionalNullableText(255),
@@ -393,14 +397,14 @@ export const createCustomerSchema: z.ZodType<CreateCustomerInput> = z
 export const updateCustomerSchema: z.ZodType<UpdateCustomerInput> = z
   .object({
     name: z.string().min(1).max(255).optional(),
-    phone: z.string().min(1).max(20).optional(),
+    phone: requiredTenDigitPhoneSchema('Phone').optional(),
     customerSegment: z.enum(['B2C', 'B2B']).nullable().optional(),
     tradeName: optionalNullableText(255),
     contactPerson: optionalNullableText(255),
     designation: optionalNullableText(255),
     pan: z.string().max(10).nullable().optional(),
     email: optionalNullableText(255),
-    whatsapp: z.string().max(20).nullable().optional(),
+    whatsapp: optionalTenDigitPhoneSchema('WhatsApp number'),
     gstin: z.string().max(15).nullable().optional(),
     dob: optionalNullableEpoch,
     specialDay: optionalNullableText(255),

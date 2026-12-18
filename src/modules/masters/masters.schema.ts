@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { optionalTenDigitPhoneSchema } from '../../utils/phone.utils';
 import { PAGINATION } from '../../config/constants';
 import { MasterResourceKey } from './masters.config';
 
@@ -492,14 +493,14 @@ export const createLeadSourceSchema: z.ZodType<CreateMasterInput> = z
   .object({
     ...genericCreateShape,
     referencePerson: z.string().max(150).nullable().optional(),
-    referencePhone: z.string().max(20).nullable().optional(),
+    referencePhone: optionalTenDigitPhoneSchema('Reference phone'),
   })
   .strict() as z.ZodType<CreateMasterInput>;
 export const updateLeadSourceSchema: z.ZodType<UpdateMasterInput> = z
   .object({
     ...genericUpdateShape,
     referencePerson: z.string().max(150).nullable().optional(),
-    referencePhone: z.string().max(20).nullable().optional(),
+    referencePhone: optionalTenDigitPhoneSchema('Reference phone'),
   })
   .strict() as z.ZodType<UpdateMasterInput>;
 
@@ -696,7 +697,7 @@ export const createSupplierSchema: z.ZodType<CreateMasterInput> = z
   .object({
     ...genericCreateShape,
     contactPerson: z.string().max(150).nullable().optional(),
-    phone: z.string().max(20).nullable().optional(),
+    phone: optionalTenDigitPhoneSchema('Phone'),
     email: z.union([z.string().email().max(255), z.null()]).optional(),
     address: z.string().nullable().optional(),
     gstin: z.string().max(15).nullable().optional(),
@@ -710,7 +711,7 @@ export const updateSupplierSchema: z.ZodType<UpdateMasterInput> = z
   .object({
     ...genericUpdateShape,
     contactPerson: z.string().max(150).nullable().optional(),
-    phone: z.string().max(20).nullable().optional(),
+    phone: optionalTenDigitPhoneSchema('Phone'),
     email: z.union([z.string().email().max(255), z.null()]).optional(),
     address: z.string().nullable().optional(),
     gstin: z.string().max(15).nullable().optional(),

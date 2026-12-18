@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { optionalTenDigitPhoneSchema } from '../../utils/phone.utils';
 import { PAGINATION } from '../../config/constants';
 
 export type CreditNoteType = 'product' | 'direct';
@@ -380,7 +381,7 @@ export const creditNotesSchemas = {
       noteType: z.enum(['product', 'direct']).optional().default('product'),
       customerId: optionalUuid,
       customerName: z.string().trim().min(1, 'Customer name is required').max(255),
-      customerPhone: z.string().trim().max(20).nullable().optional(),
+      customerPhone: optionalTenDigitPhoneSchema('Customer phone'),
       customerEmail: z.string().trim().max(255).nullable().optional(),
       customerCity: z.string().trim().max(100).nullable().optional(),
       customerGstin: z.string().trim().max(15).nullable().optional(),
@@ -421,7 +422,7 @@ export const creditNotesSchemas = {
     noteType: z.enum(['product', 'direct']).optional(),
     customerId: optionalUuid,
     customerName: z.string().trim().min(1).max(255).optional(),
-    customerPhone: z.string().trim().max(20).nullable().optional(),
+    customerPhone: optionalTenDigitPhoneSchema('Customer phone'),
     customerEmail: z.string().trim().max(255).nullable().optional(),
     customerCity: z.string().trim().max(100).nullable().optional(),
     customerGstin: z.string().trim().max(15).nullable().optional(),

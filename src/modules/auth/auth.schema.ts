@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { optionalTenDigitPhoneSchema } from '../../utils/phone.utils';
 
 /** Request body for creating an organization and its first admin user. */
 export interface RegisterInput {
@@ -65,7 +66,7 @@ export const registerSchema: z.ZodType<RegisterInput> = z
     email: z.string().email('A valid email is required'),
     password: z.string().min(8, 'Password must be at least 8 characters').max(128),
     organizationName: z.string().min(1, 'Organization name is required').max(255),
-    mobileNumber: z.string().min(8).max(20).optional(),
+    mobileNumber: optionalTenDigitPhoneSchema('Mobile number'),
   })
   .strict() as z.ZodType<RegisterInput>;
 

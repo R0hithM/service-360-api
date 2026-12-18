@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  optionalTenDigitPhoneSchema,
+  requiredTenDigitPhoneSchema,
+} from '../../utils/phone.utils';
 import { PAGINATION } from '../../config/constants';
 
 // ---------------------------------------------------------------------------
@@ -383,14 +387,14 @@ export const listLeadLogsQuerySchema = z
 export const createLeadSchema: z.ZodType<CreateLeadInput> = z
   .object({
     customerName: z.string().min(1, 'Customer name is required').max(255),
-    phone: z.string().min(1, 'Phone is required').max(20),
+    phone: requiredTenDigitPhoneSchema('Phone'),
     email: z.string().email('A valid email is required').max(255).nullable().optional(),
     address: z.string().min(1, 'Address is required'),
     sourceType: z.enum(['lead_source', 'referral']).optional(),
     leadSourceId: z.string().uuid('A valid lead source is required').nullable().optional(),
     referralId: z.string().uuid('A valid referral is required').nullable().optional(),
     referrerName: z.string().max(255).nullable().optional(),
-    referrerPhone: z.string().max(20).nullable().optional(),
+    referrerPhone: optionalTenDigitPhoneSchema('Referrer phone'),
     leadStatusId: z.string().uuid().optional(),
     products: z
       .array(
@@ -428,14 +432,14 @@ export const createLeadSchema: z.ZodType<CreateLeadInput> = z
 export const updateLeadSchema: z.ZodType<UpdateLeadInput> = z
   .object({
     customerName: z.string().min(1).max(255).optional(),
-    phone: z.string().min(1).max(20).optional(),
+    phone: requiredTenDigitPhoneSchema('Phone').optional(),
     email: z.string().email().max(255).nullable().optional(),
     address: z.string().min(1).optional(),
     sourceType: z.enum(['lead_source', 'referral']).optional(),
     leadSourceId: z.string().uuid().nullable().optional(),
     referralId: z.string().uuid().nullable().optional(),
     referrerName: z.string().max(255).nullable().optional(),
-    referrerPhone: z.string().max(20).nullable().optional(),
+    referrerPhone: optionalTenDigitPhoneSchema('Referrer phone'),
     initialNote: z.string().nullable().optional(),
     estimatedValue: z.number().min(0).optional(),
     assignedTo: z.string().uuid().nullable().optional(),
