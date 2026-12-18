@@ -81,6 +81,7 @@ export interface ListComplaintsResponseDto {
 export interface CreateComplaintInput {
   customerType?: ComplaintCustomerType;
   customerId?: string | null;
+  customerProductId?: string | null;
   customerName: string;
   customerPhone: string;
   customerEmail?: string | null;
@@ -122,6 +123,7 @@ export const complaintSchemas = {
   create: z.object({
     customerType: z.enum(['Existing', 'Guest']).optional().default('Existing'),
     customerId: z.string().uuid().nullable().optional(),
+    customerProductId: z.string().uuid().nullable().optional(),
     customerName: z.string().trim().min(2, 'Customer name must be at least 2 characters'),
     customerPhone: z
       .string()
