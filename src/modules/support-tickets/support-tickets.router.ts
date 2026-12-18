@@ -33,11 +33,24 @@ const createTicketSchema = z
 supportTicketsRouter.get('/mine', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = res.locals.user as AuthenticatedUser | undefined;
-    if (!user?.organizationId) {
+    if (!user?.organizationId || !user?.userId) {
       throw new ApiError('Auth.unauthorized', 'Missing organization context', 401);
     }
 
-    const portalFilter = req.query.portal === 'staff' ? 'staff' : null;
+    const roleRows = (await dbConfig.query(
+      `
+      SELECT sr.code AS "roleCode"
+      FROM users u
+      LEFT JOIN security_roles sr ON sr.security_role_id = u.security_role_id
+      WHERE u.user_id = $1 AND u.organization_id = $2 AND u.is_active = TRUE
+      LIMIT 1
+      `,
+      [user.userId, user.organizationId],
+    )) as Array<{ roleCode: string | null }>;
+
+    const isAdministrator = roleRows[0]?.roleCode === 'ADMINISTRATOR';
+    const restrictToOwnTickets = !isAdministrator || req.query.portal === 'staff';
+
     const rows = (await dbConfig.query(
       `
       SELECT
@@ -58,11 +71,11 @@ supportTicketsRouter.get('/mine', async (req: Request, res: Response, next: Next
         updated_date AS "updatedAt"
       FROM support_tickets
       WHERE organization_id = $1
-        AND ($2::text IS NULL OR submitted_by_user_id = $3)
+        AND ($2::boolean = FALSE OR submitted_by_user_id = $3)
       ORDER BY created_date DESC
       LIMIT 100
       `,
-      [user.organizationId, portalFilter, user.userId],
+      [user.organizationId, restrictToOwnTickets, user.userId],
     )) as Array<Record<string, unknown>>;
 
     res.json({

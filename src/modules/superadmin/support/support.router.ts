@@ -239,7 +239,10 @@ superAdminSupportRouter.patch(
         UPDATE support_tickets
         SET status = $1,
             superadmin_notes = COALESCE($2, superadmin_notes),
-            resolved_at = COALESCE($3, resolved_at),
+            resolved_at = CASE
+              WHEN $1 IN ('Resolved', 'Closed') THEN COALESCE(resolved_at, $3)
+              ELSE NULL
+            END,
             updated_date = $4
         WHERE ticket_id = $5
         `,

@@ -779,15 +779,6 @@ export class StaffAttendanceService {
         log.updatedBy = userId || null;
         log.updatedDate = now;
         await logRepo.save(log);
-        void AdminNotificationService.create({
-          organizationId,
-          eventType: 'staff_punch_in',
-          title: 'Staff Punched In',
-          message: `${staff.name} punched in for ${workDate}${input.location?.trim() ? ` (${input.location.trim()})` : ''}.`,
-          actorName: staff.name,
-          referenceId: staffId,
-          referenceRoute: `/staff-list/${staffId}`,
-        });
         return { workDate, status: 'on_shift' };
       }
 
