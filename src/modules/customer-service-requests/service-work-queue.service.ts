@@ -13,6 +13,7 @@ import { InvoicePayment } from '../../models/entities/invoice-payment';
 import { ServiceRequestAuditLog } from '../../models/entities/service-request-audit-log';
 import { StaffMember } from '../../models/entities/staff-member';
 import { unixSeconds } from '../../utils/unix-time';
+import { WebPushService } from '../push/push.service';
 import type {
   ApproveAndSettleInput,
   BulkAssignInput,
@@ -782,6 +783,7 @@ export class ServiceWorkQueueService {
     }
 
     let updatedCount = 0;
+    const newlyAssignedNumbers: string[] = [];
     await dbConfig.transaction(async (manager) => {
       const repo = manager.getRepository(CustomerServiceRequest);
       const auditRepo = manager.getRepository(ServiceRequestAuditLog);
@@ -795,6 +797,7 @@ export class ServiceWorkQueueService {
 
       for (const row of rows) {
         if (row.status === 'Completed' || row.status === 'Cancelled') continue;
+        const wasDifferentTech = row.technicianId !== staff.staffMemberId;
         const prev = row.technicianName ? `${row.status} (${row.technicianName})` : row.status;
         row.technicianId = staff.staffMemberId;
         row.technicianName = staff.name;
@@ -819,8 +822,27 @@ export class ServiceWorkQueueService {
           }),
         );
         updatedCount += 1;
+        if (wasDifferentTech) {
+          newlyAssignedNumbers.push(row.requestNumber);
+        }
       }
     });
+
+    if (newlyAssignedNumbers.length > 0) {
+      const count = newlyAssignedNumbers.length;
+      const body =
+        count === 1
+          ? `Service ${newlyAssignedNumbers[0]} has been assigned to you. Tap to view details.`
+          : `${count} services (${newlyAssignedNumbers.slice(0, 3).join(', ')}${count > 3 ? '...' : ''}) have been assigned to you.`;
+      void WebPushService.dispatchToStaffMember(organizationId, staff.staffMemberId, {
+        title: count === 1 ? 'New Service Assigned' : `${count} Services Assigned`,
+        body,
+        category: 'service_alerts',
+        eventType: 'service_assigned',
+        url: '/staff-portal',
+        tag: `service-bulk-assigned:${staff.staffMemberId}:${now}`,
+      });
+    }
 
     return { updatedCount };
   }

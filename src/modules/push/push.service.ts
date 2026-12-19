@@ -485,30 +485,38 @@ export class WebPushService {
           { TTL: 86_400 },
         );
 
+        // Transport succeeded — never retry transportSend if post-delivery bookkeeping fails
         const now = unixSeconds();
-        await Promise.all([
-          dbConfig.query(
-            `UPDATE push_subscriptions SET last_successful_delivery = $1, last_error = NULL, updated_date = $1 WHERE subscription_id = $2`,
-            [now, sub.subscriptionId],
-          ),
-          dbConfig.query(
-            `
-            INSERT INTO push_delivery_logs (
-              subscription_id, user_id, organization_id, event_category,
-              event_type, status, http_status, attempt_count, created_date
-            ) VALUES ($1, $2, $3, $4, $5, 'sent', 201, $6, $7)
-            `,
-            [
-              sub.subscriptionId,
-              sub.userId,
-              sub.organizationId,
-              meta.category,
-              meta.eventType,
-              attempt,
-              now,
-            ],
-          ),
-        ]);
+        try {
+          await Promise.all([
+            dbConfig.query(
+              `UPDATE push_subscriptions SET last_successful_delivery = $1, last_error = NULL, updated_date = $1 WHERE subscription_id = $2`,
+              [now, sub.subscriptionId],
+            ),
+            dbConfig.query(
+              `
+              INSERT INTO push_delivery_logs (
+                subscription_id, user_id, organization_id, event_category,
+                event_type, status, http_status, attempt_count, created_date
+              ) VALUES ($1, $2, $3, $4, $5, 'sent', 201, $6, $7)
+              `,
+              [
+                sub.subscriptionId,
+                sub.userId,
+                sub.organizationId,
+                meta.category,
+                meta.eventType,
+                attempt,
+                now,
+              ],
+            ),
+          ]);
+        } catch (bookkeepingErr) {
+          console.warn(
+            '[WebPushService.deliverWithRetry] post-delivery bookkeeping failed:',
+            bookkeepingErr instanceof Error ? bookkeepingErr.message : bookkeepingErr,
+          );
+        }
         return;
       } catch (err: unknown) {
         const statusCode =

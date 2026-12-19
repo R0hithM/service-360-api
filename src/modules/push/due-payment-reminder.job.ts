@@ -1,7 +1,7 @@
 import { dbConfig } from '../../config/db';
 import { isTest } from '../../config/env';
 import { logger } from '../../utils/logger';
-import { AdminNotificationService } from '../notifications/notifications.service';
+import { unixSeconds } from '../../utils/unix-time';
 import { WebPushService } from './push.service';
 
 const CHECK_INTERVAL_MS = 60_000;
@@ -68,23 +68,38 @@ export async function runDailyDuePaymentReminderCheck(force = false): Promise<nu
     [startOfDaySec, endOfDaySec, refId],
   )) as Array<{ organizationId: string; dueCount: number }>;
 
+  let sentOrgs = 0;
   for (const org of dueOrgRows) {
     const count = Number(org.dueCount || 0);
     if (count <= 0) continue;
 
     const title = 'Due Payment Reminder (10:00 AM)';
     const message = `${count} customer payment${count === 1 ? ' is' : 's are'} due today. Open Due Payments to follow up.`;
+    const now = unixSeconds();
 
-    await AdminNotificationService.create({
-      organizationId: org.organizationId,
-      eventType: 'due_payment_reminder',
-      title,
-      message,
-      actorName: 'Payment Scheduler',
-      referenceId: refId,
-      referenceRoute: '/due-payments',
-    });
+    // Atomic multi-instance lock via uq_admin_notifications_due_reminder_daily
+    const inserted = (await dbConfig.query(
+      `
+      INSERT INTO admin_notifications (
+        organization_id, event_type, title, message,
+        actor_name, reference_id, reference_route, is_read, created_date
+      ) VALUES ($1, 'due_payment_reminder', $2, $3, 'Payment Scheduler', $4, '/due-payments', FALSE, $5)
+      ON CONFLICT (organization_id, reference_id)
+        WHERE event_type = 'due_payment_reminder' AND reference_id IS NOT NULL
+        DO NOTHING
+      RETURNING notification_id AS "notificationId"
+      `,
+      [org.organizationId, title, message, refId, now],
+    )) as Array<{ notificationId: string }>;
 
+    const flat = Array.isArray(inserted[0])
+      ? (inserted[0] as unknown as Array<{ notificationId: string }>)
+      : inserted;
+    if (!flat[0]?.notificationId) {
+      continue;
+    }
+
+    sentOrgs += 1;
     await WebPushService.dispatchToOrgPermission(
       org.organizationId,
       ['payments:view'],
@@ -99,7 +114,7 @@ export async function runDailyDuePaymentReminderCheck(force = false): Promise<nu
     );
   }
 
-  return dueOrgRows.length;
+  return sentOrgs;
 }
 
 export function startDuePaymentReminderScheduler(): void {

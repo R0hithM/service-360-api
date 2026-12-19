@@ -105,8 +105,8 @@ test('WebPushService & Daily 10 AM Due Payment Reminder Suite', async (t) => {
         return [{ organizationId: 'org-due-1', dueCount: 3 }];
       }
       if (sql.includes('INSERT INTO admin_notifications')) {
-        insertedNotifs.push(String(params?.[1] || ''));
-        return [];
+        insertedNotifs.push(String(params?.[3] || ''));
+        return [{ notificationId: 'notif-1' }];
       }
       return [];
     };
@@ -114,7 +114,7 @@ test('WebPushService & Daily 10 AM Due Payment Reminder Suite', async (t) => {
     try {
       const notified = await runDailyDuePaymentReminderCheck(true);
       assert.equal(notified, 1);
-      assert.deepEqual(insertedNotifs, ['due_payment_reminder']);
+      assert.equal(insertedNotifs.length, 1);
     } finally {
       if (originalIsInitialized) Object.defineProperty(dbConfig, 'isInitialized', originalIsInitialized);
       dbConfig.query = originalQuery;
@@ -234,6 +234,95 @@ test('WebPushService & Daily 10 AM Due Payment Reminder Suite', async (t) => {
       (env as { VAPID_PUBLIC_KEY?: string }).VAPID_PUBLIC_KEY = savedPub;
       (env as { VAPID_PRIVATE_KEY?: string }).VAPID_PRIVATE_KEY = savedPriv;
       resetVapidConfigurationForTest();
+    }
+  });
+
+  await t.test('deliverWithRetry does not retry transportSend if DB bookkeeping fails', async () => {
+    const originalIsInitialized = Object.getOwnPropertyDescriptor(dbConfig, 'isInitialized');
+    const originalQuery = dbConfig.query;
+    const originalSend = WebPushService.transportSend;
+
+    const keys = webpush.generateVAPIDKeys();
+    const savedPub = env.VAPID_PUBLIC_KEY;
+    const savedPriv = env.VAPID_PRIVATE_KEY;
+    resetVapidConfigurationForTest();
+    (env as { VAPID_PUBLIC_KEY?: string }).VAPID_PUBLIC_KEY = keys.publicKey;
+    (env as { VAPID_PRIVATE_KEY?: string }).VAPID_PRIVATE_KEY = keys.privateKey;
+
+    let sendCalls = 0;
+    Object.defineProperty(dbConfig, 'isInitialized', { value: true, configurable: true });
+    (dbConfig as { query: unknown }).query = async (sql: string) => {
+      if (sql.includes('FROM push_subscriptions ps')) {
+        return [
+          {
+            subscriptionId: 'sub-bookkeep',
+            userId: 'user-1',
+            organizationId: 'org-1',
+            endpoint: 'https://fcm.googleapis.com/fcm/send/bookkeep',
+            p256dh: 'p256dh-1',
+            auth: 'auth-1',
+            pushEnabled: true,
+            customerAlerts: true,
+            purchaseAlerts: true,
+            salesAlerts: true,
+            paymentAlerts: true,
+            inventoryAlerts: true,
+            serviceAlerts: true,
+            systemAlerts: true,
+          },
+        ];
+      }
+      if (sql.includes('INSERT INTO push_delivery_logs')) {
+        throw new Error('Transient DB write failure');
+      }
+      return [];
+    };
+
+    WebPushService.transportSend = (async () => {
+      sendCalls += 1;
+      return { statusCode: 201, body: '', headers: {} };
+    }) as unknown as typeof WebPushService.transportSend;
+
+    try {
+      await WebPushService.dispatchToUsers(['user-1'], 'org-1', {
+        title: 'Test',
+        body: 'No duplicate send',
+        category: 'system_alerts',
+        eventType: 'push_test',
+        url: '/settings',
+      });
+      assert.equal(sendCalls, 1);
+    } finally {
+      if (originalIsInitialized) Object.defineProperty(dbConfig, 'isInitialized', originalIsInitialized);
+      dbConfig.query = originalQuery;
+      WebPushService.transportSend = originalSend;
+      (env as { VAPID_PUBLIC_KEY?: string }).VAPID_PUBLIC_KEY = savedPub;
+      (env as { VAPID_PRIVATE_KEY?: string }).VAPID_PRIVATE_KEY = savedPriv;
+      resetVapidConfigurationForTest();
+    }
+  });
+
+  await t.test('runDailyDuePaymentReminderCheck skips org when ON CONFLICT DO NOTHING returns empty', async () => {
+    const originalIsInitialized = Object.getOwnPropertyDescriptor(dbConfig, 'isInitialized');
+    const originalQuery = dbConfig.query;
+
+    Object.defineProperty(dbConfig, 'isInitialized', { value: true, configurable: true });
+    (dbConfig as { query: unknown }).query = async (sql: string) => {
+      if (sql.includes('FROM due_payments dp')) {
+        return [{ organizationId: 'org-due-2', dueCount: 2 }];
+      }
+      if (sql.includes('INSERT INTO admin_notifications')) {
+        return []; // lost race to another instance
+      }
+      return [];
+    };
+
+    try {
+      const sent = await runDailyDuePaymentReminderCheck(true);
+      assert.equal(sent, 0);
+    } finally {
+      if (originalIsInitialized) Object.defineProperty(dbConfig, 'isInitialized', originalIsInitialized);
+      dbConfig.query = originalQuery;
     }
   });
 });

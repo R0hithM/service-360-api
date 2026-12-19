@@ -111,7 +111,7 @@ export class CustomerServiceRequestService {
     input: CreateServiceRequestInput,
     userId?: string | null
   ): Promise<CustomerServiceRequestDto> {
-    return dbConfig.transaction(async (manager: EntityManager) => {
+    const dto = await dbConfig.transaction(async (manager: EntityManager) => {
       const now = unixSeconds();
 
       // 1. Resolve / Validate Customer (Existing vs Shadow Guest)
@@ -318,6 +318,11 @@ export class CustomerServiceRequestService {
 
       return this.toDto(saved, customer, product || undefined);
     });
+
+    if (input.technicianId) {
+      this.notifyAssignedTechnician(organizationId, input.technicianId, dto);
+    }
+    return dto;
   }
 
   async list(

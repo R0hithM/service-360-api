@@ -5488,6 +5488,10 @@ CREATE INDEX IF NOT EXISTS idx_admin_notifications_org_created
 CREATE INDEX IF NOT EXISTS idx_admin_notifications_org_unread
     ON admin_notifications (organization_id, is_read, created_date DESC);
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_admin_notifications_due_reminder_daily
+    ON admin_notifications (organization_id, reference_id)
+    WHERE event_type = 'due_payment_reminder' AND reference_id IS NOT NULL;
+
 -- ---------------------------------------------------------------------------
 -- Super Admin Notifications (Support Tickets, Free Demo, Contact Enquiries)
 -- ---------------------------------------------------------------------------
