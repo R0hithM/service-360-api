@@ -609,6 +609,7 @@ export class CustomerServiceRequestService {
     if (input.complaintRemarks !== undefined) item.complaintRemarks = input.complaintRemarks;
     if (input.internalNotes !== undefined) item.internalNotes = input.internalNotes;
 
+    const prevTechnicianId = item.technicianId;
     if (input.technicianId !== undefined) {
       if (input.technicianId) {
         const staff = await this.staffRepo.findOne({
@@ -639,7 +640,26 @@ export class CustomerServiceRequestService {
     item.updatedDate = unixSeconds();
 
     const saved = await this.reqRepo.save(item);
-    return this.getById(organizationId, saved.serviceRequestId);
+    const dto = await this.getById(organizationId, saved.serviceRequestId);
+    if (input.technicianId && input.technicianId !== prevTechnicianId) {
+      this.notifyAssignedTechnician(organizationId, input.technicianId, dto);
+    }
+    return dto;
+  }
+
+  private notifyAssignedTechnician(
+    organizationId: string,
+    technicianId: string,
+    dto: CustomerServiceRequestDto,
+  ): void {
+    void WebPushService.dispatchToStaffMember(organizationId, technicianId, {
+      title: 'New Service Assigned',
+      body: `Service ${dto.requestNumber || ''} has been assigned to you. Tap to view details.`,
+      category: 'service_alerts',
+      eventType: 'service_assigned',
+      url: '/staff-portal',
+      tag: `service-assigned:${dto.serviceRequestId}`,
+    });
   }
 
   async assignTechnician(
@@ -699,14 +719,7 @@ export class CustomerServiceRequestService {
     });
 
     const dto = await this.getById(organizationId, savedId);
-    void WebPushService.dispatchToStaffMember(organizationId, input.technicianId, {
-      title: 'New Service Assigned',
-      body: `Service ${dto.requestNumber || ''} has been assigned to you. Tap to view details.`,
-      category: 'service_alerts',
-      eventType: 'service_assigned',
-      url: '/staff-portal',
-      tag: `service-assigned:${savedId}`,
-    });
+    this.notifyAssignedTechnician(organizationId, input.technicianId, dto);
     return dto;
   }
 

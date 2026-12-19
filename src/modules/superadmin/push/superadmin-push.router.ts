@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { requireSuperAdmin } from '../superadmin.middleware';
 import { validate } from '../../../middlewares/validation';
 import { WebPushService } from '../../push/push.service';
-import { createPushRateLimiter } from '../../push/push.router';
+import { createPushRateLimiter, pushEndpointSchema } from '../../push/push.router';
 
 const superAdminPushRouter = Router();
 const saPushRateLimiter = createPushRateLimiter();
@@ -12,7 +12,7 @@ superAdminPushRouter.use(requireSuperAdmin);
 
 const subscribeSchema = z
   .object({
-    endpoint: z.string().url().max(2048),
+    endpoint: pushEndpointSchema,
     keys: z.object({
       p256dh: z.string().min(10).max(512),
       auth: z.string().min(6).max(256),

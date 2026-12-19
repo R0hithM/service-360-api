@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import webpush from 'web-push';
 import { dbConfig } from '../../config/db';
 import { env } from '../../config/env';
-import { WebPushService } from './push.service';
+import { WebPushService, resetVapidConfigurationForTest } from './push.service';
+import { isAllowedPushEndpointUrl } from './push.router';
 import { runDailyDuePaymentReminderCheck } from './due-payment-reminder.job';
 
 test('WebPushService & Daily 10 AM Due Payment Reminder Suite', async (t) => {
@@ -187,6 +188,52 @@ test('WebPushService & Daily 10 AM Due Payment Reminder Suite', async (t) => {
       WebPushService.transportSend = originalSend;
       (env as { VAPID_PUBLIC_KEY?: string }).VAPID_PUBLIC_KEY = savedPub;
       (env as { VAPID_PRIVATE_KEY?: string }).VAPID_PRIVATE_KEY = savedPriv;
+      resetVapidConfigurationForTest();
+    }
+  });
+
+  await t.test('isAllowedPushEndpointUrl blocks SSRF targets and allows trusted push hosts', () => {
+    assert.equal(isAllowedPushEndpointUrl('https://fcm.googleapis.com/fcm/send/abc123'), true);
+    assert.equal(isAllowedPushEndpointUrl('https://updates.push.services.mozilla.com/wpush/v2/xyz'), true);
+    assert.equal(isAllowedPushEndpointUrl('https://web.push.apple.com/QABCD1234'), true);
+    assert.equal(isAllowedPushEndpointUrl('https://wns2-bl2p.notify.windows.com/?token=abc'), true);
+
+    assert.equal(isAllowedPushEndpointUrl('http://fcm.googleapis.com/fcm/send/abc'), false);
+    assert.equal(isAllowedPushEndpointUrl('https://127.0.0.1/hook'), false);
+    assert.equal(isAllowedPushEndpointUrl('https://169.254.169.254/latest/meta-data'), false);
+    assert.equal(isAllowedPushEndpointUrl('https://10.0.0.5/internal'), false);
+    assert.equal(isAllowedPushEndpointUrl('https://localhost:9000/api'), false);
+    assert.equal(isAllowedPushEndpointUrl('https://internal.service.local/push'), false);
+    assert.equal(isAllowedPushEndpointUrl('https://evil.example.com/ssrf'), false);
+    assert.equal(isAllowedPushEndpointUrl('https://user:pass@fcm.googleapis.com/fcm/send/abc'), false);
+    assert.equal(isAllowedPushEndpointUrl('https://fcm.googleapis.com:8443/fcm/send/abc'), false);
+  });
+
+  await t.test('dispatchToUsers handles malformed VAPID keys safely without throwing', async () => {
+    const originalIsInitialized = Object.getOwnPropertyDescriptor(dbConfig, 'isInitialized');
+    const savedPub = env.VAPID_PUBLIC_KEY;
+    const savedPriv = env.VAPID_PRIVATE_KEY;
+
+    resetVapidConfigurationForTest();
+    Object.defineProperty(dbConfig, 'isInitialized', { value: true, configurable: true });
+    (env as { VAPID_PUBLIC_KEY?: string }).VAPID_PUBLIC_KEY = 'malformed-key';
+    (env as { VAPID_PRIVATE_KEY?: string }).VAPID_PRIVATE_KEY = 'malformed-priv';
+
+    try {
+      await assert.doesNotReject(() =>
+        WebPushService.dispatchToUsers(['user-1'], 'org-1', {
+          title: 'Test',
+          body: 'Safe',
+          category: 'system_alerts',
+          eventType: 'push_test',
+          url: '/settings',
+        }),
+      );
+    } finally {
+      if (originalIsInitialized) Object.defineProperty(dbConfig, 'isInitialized', originalIsInitialized);
+      (env as { VAPID_PUBLIC_KEY?: string }).VAPID_PUBLIC_KEY = savedPub;
+      (env as { VAPID_PRIVATE_KEY?: string }).VAPID_PRIVATE_KEY = savedPriv;
+      resetVapidConfigurationForTest();
     }
   });
 });

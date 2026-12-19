@@ -1,4 +1,5 @@
 import { NextFunction, Request, Response, Router } from 'express';
+import net from 'node:net';
 import { z } from 'zod';
 import type { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
@@ -44,9 +45,60 @@ function getUser(res: Response): JwtPayload {
   return user;
 }
 
+const ALLOWED_PUSH_EXACT_HOSTS = new Set([
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'updates.push.services.mozilla.com',
+]);
+
+const ALLOWED_PUSH_HOST_SUFFIXES = [
+  '.push.services.mozilla.com',
+  '.push.apple.com',
+  '.notify.windows.com',
+  '.push.samsungosp.com',
+  '.vivopush.com',
+];
+
+export function isAllowedPushEndpointUrl(rawUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+
+  if (parsed.protocol !== 'https:') return false;
+  if (parsed.username || parsed.password) return false;
+  if (parsed.port && parsed.port !== '443') return false;
+
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return false;
+  if (net.isIP(host) !== 0) return false;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.localdomain')
+  ) {
+    return false;
+  }
+
+  if (ALLOWED_PUSH_EXACT_HOSTS.has(host)) return true;
+  return ALLOWED_PUSH_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
+}
+
+export const pushEndpointSchema = z
+  .string()
+  .url()
+  .max(2048)
+  .refine(isAllowedPushEndpointUrl, {
+    message: 'Push subscription endpoint must be an HTTPS URL on a supported push provider host',
+  });
+
 const subscribeSchema = z
   .object({
-    endpoint: z.string().url().max(2048),
+    endpoint: pushEndpointSchema,
     keys: z.object({
       p256dh: z.string().min(10).max(512),
       auth: z.string().min(6).max(256),

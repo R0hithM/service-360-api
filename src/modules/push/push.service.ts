@@ -74,9 +74,18 @@ function ensureVapidConfigured(): boolean {
   if (!env.VAPID_PUBLIC_KEY || !env.VAPID_PRIVATE_KEY) {
     return false;
   }
-  webpush.setVapidDetails(env.VAPID_SUBJECT, env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY);
-  vapidConfigured = true;
-  return true;
+  try {
+    webpush.setVapidDetails(env.VAPID_SUBJECT, env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY);
+    vapidConfigured = true;
+    return true;
+  } catch (err) {
+    console.warn('[WebPushService] Invalid VAPID configuration:', err instanceof Error ? err.message : err);
+    return false;
+  }
+}
+
+export function resetVapidConfigurationForTest(): void {
+  vapidConfigured = false;
 }
 
 const MAX_RETRIES = 3;

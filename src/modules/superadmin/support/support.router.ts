@@ -232,7 +232,8 @@ superAdminSupportRouter.patch(
     try {
       const { status, superadminNotes } = req.body as z.infer<typeof updateTicketSchema>;
       const now = unixSeconds();
-      const resolvedAt = status === 'Resolved' || status === 'Closed' ? now : null;
+      const isTerminal = status === 'Resolved' || status === 'Closed';
+      const resolvedAt = isTerminal ? now : null;
       const ticketId = String(req.params.id);
       await dbConfig.query(
         `
@@ -240,13 +241,13 @@ superAdminSupportRouter.patch(
         SET status = $1,
             superadmin_notes = COALESCE($2, superadmin_notes),
             resolved_at = CASE
-              WHEN $1 IN ('Resolved', 'Closed') THEN COALESCE(resolved_at, $3)
+              WHEN $6::boolean THEN COALESCE(resolved_at, $3::bigint)
               ELSE NULL
             END,
             updated_date = $4
         WHERE ticket_id = $5
         `,
-        [status, superadminNotes ?? null, resolvedAt, now, ticketId],
+        [status, superadminNotes ?? null, resolvedAt, now, ticketId, isTerminal],
       );
 
       const updatedRows = (await dbConfig.query(
