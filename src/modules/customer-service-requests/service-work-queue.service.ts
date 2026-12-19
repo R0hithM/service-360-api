@@ -1286,6 +1286,7 @@ export class ServiceWorkQueueService {
     }
 
     const prevStatus = row.status;
+    const prevTechnicianId = row.technicianId;
     if (input.targetWorkStatus === 'unassigned') {
       row.status = 'Scheduled';
       row.technicianId = null;
@@ -1294,12 +1295,21 @@ export class ServiceWorkQueueService {
     } else if (input.targetWorkStatus === 'assigned') {
       if (input.technicianId) {
         const staff = await dbConfig.getRepository(StaffMember).findOne({
-          where: { organizationId, staffMemberId: input.technicianId, isDeleted: false },
+          where: {
+            organizationId,
+            staffMemberId: input.technicianId,
+            isActive: true,
+            isDeleted: false,
+          },
         });
-        if (staff) {
-          row.technicianId = staff.staffMemberId;
-          row.technicianName = staff.name;
+        if (!staff) {
+          throw new ApiError(
+            'WorkQueue.transition',
+            'Selected technician not found, inactive, or deleted',
+          );
         }
+        row.technicianId = staff.staffMemberId;
+        row.technicianName = staff.name;
       }
       if (!row.technicianId) {
         throw new ApiError('WorkQueue.transition', 'Select a technician to move to Assigned');
@@ -1341,6 +1351,21 @@ export class ServiceWorkQueueService {
         createdDate: now,
       }),
     );
+
+    if (
+      row.status === 'Assigned' &&
+      row.technicianId &&
+      (row.technicianId !== prevTechnicianId || prevStatus !== 'Assigned')
+    ) {
+      void WebPushService.dispatchToStaffMember(organizationId, row.technicianId, {
+        title: 'New Service Assigned',
+        body: `Service ${row.requestNumber || ''} has been assigned to you. Tap to view details.`,
+        category: 'service_alerts',
+        eventType: 'service_assigned',
+        url: '/staff-portal',
+        tag: `service-assigned:${row.serviceRequestId}`,
+      });
+    }
 
     return { id: row.serviceRequestId, status: row.status };
   }

@@ -119,6 +119,7 @@ import { CreateStaffSparePartsTables1732274400000 } from '../migrations/17322744
 import { AddEnterpriseReferralModule1733220000000 } from '../migrations/1733220000000-AddEnterpriseReferralModule';
 import { AddPushNotificationsTables1734600000000 } from '../migrations/1734600000000-AddPushNotificationsTables';
 import { AddDueReminderUniqueIndex1734610000000 } from '../migrations/1734610000000-AddDueReminderUniqueIndex';
+import { AddActiveEndpointUniqueIndex1734620000000 } from '../migrations/1734620000000-AddActiveEndpointUniqueIndex';
 import { Supplier } from '../models/entities/supplier';
 import { Tax } from '../models/entities/tax';
 import { User } from '../models/entities/user';
@@ -255,6 +256,7 @@ export const dbConfig = new DataSource({
     AddEnterpriseReferralModule1733220000000,
     AddPushNotificationsTables1734600000000,
     AddDueReminderUniqueIndex1734610000000,
+    AddActiveEndpointUniqueIndex1734620000000,
   ],
   logging: false,
 });

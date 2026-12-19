@@ -325,4 +325,70 @@ test('WebPushService & Daily 10 AM Due Payment Reminder Suite', async (t) => {
       dbConfig.query = originalQuery;
     }
   });
+
+  await t.test('deliverWithRetry swallows DB bookkeeping errors on 410 expired without unhandled rejection', async () => {
+    const originalIsInitialized = Object.getOwnPropertyDescriptor(dbConfig, 'isInitialized');
+    const originalQuery = dbConfig.query;
+    const originalSend = WebPushService.transportSend;
+
+    const keys = webpush.generateVAPIDKeys();
+    const savedPub = env.VAPID_PUBLIC_KEY;
+    const savedPriv = env.VAPID_PRIVATE_KEY;
+    resetVapidConfigurationForTest();
+    (env as { VAPID_PUBLIC_KEY?: string }).VAPID_PUBLIC_KEY = keys.publicKey;
+    (env as { VAPID_PRIVATE_KEY?: string }).VAPID_PRIVATE_KEY = keys.privateKey;
+
+    Object.defineProperty(dbConfig, 'isInitialized', { value: true, configurable: true });
+    (dbConfig as { query: unknown }).query = async (sql: string) => {
+      if (sql.includes('FROM push_subscriptions ps')) {
+        return [
+          {
+            subscriptionId: 'sub-exp-err',
+            userId: 'user-1',
+            organizationId: 'org-1',
+            endpoint: 'https://fcm.googleapis.com/fcm/send/exp-err',
+            p256dh: 'p256dh-1',
+            auth: 'auth-1',
+            pushEnabled: true,
+            customerAlerts: true,
+            purchaseAlerts: true,
+            salesAlerts: true,
+            paymentAlerts: true,
+            inventoryAlerts: true,
+            serviceAlerts: true,
+            systemAlerts: true,
+          },
+        ];
+      }
+      if (sql.includes('UPDATE push_subscriptions SET is_active = FALSE') || sql.includes('INSERT INTO push_delivery_logs')) {
+        throw new Error('Bookkeeping DB unavailable');
+      }
+      return [];
+    };
+
+    WebPushService.transportSend = (async () => {
+      const err = new Error('Gone') as Error & { statusCode?: number };
+      err.statusCode = 410;
+      throw err;
+    }) as unknown as typeof WebPushService.transportSend;
+
+    try {
+      await assert.doesNotReject(() =>
+        WebPushService.dispatchToUsers(['user-1'], 'org-1', {
+          title: 'Test',
+          body: 'Safe expired error boundary',
+          category: 'system_alerts',
+          eventType: 'push_test',
+          url: '/settings',
+        }),
+      );
+    } finally {
+      if (originalIsInitialized) Object.defineProperty(dbConfig, 'isInitialized', originalIsInitialized);
+      dbConfig.query = originalQuery;
+      WebPushService.transportSend = originalSend;
+      (env as { VAPID_PUBLIC_KEY?: string }).VAPID_PUBLIC_KEY = savedPub;
+      (env as { VAPID_PRIVATE_KEY?: string }).VAPID_PRIVATE_KEY = savedPriv;
+      resetVapidConfigurationForTest();
+    }
+  });
 });

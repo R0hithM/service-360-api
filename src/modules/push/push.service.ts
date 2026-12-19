@@ -105,58 +105,62 @@ export class WebPushService {
 
   static async upsertSubscription(input: UpsertSubscriptionInput): Promise<{ subscriptionId: string }> {
     const now = unixSeconds();
-    // Prevent cross-user leakage if another user previously signed in on the same browser profile
-    await dbConfig.query(
-      `
-      UPDATE push_subscriptions
-      SET is_active = FALSE, updated_date = $1
-      WHERE subscription_endpoint = $2 AND user_id <> $3 AND is_active = TRUE
-      `,
-      [now, input.endpoint, input.userId],
-    );
+    return dbConfig.transaction(async (manager) => {
+      // Prevent cross-user leakage atomically under uq_push_subscriptions_active_endpoint
+      await manager.query(
+        `
+        UPDATE push_subscriptions
+        SET is_active = FALSE, updated_date = $1
+        WHERE subscription_endpoint = $2 AND user_id <> $3 AND is_active = TRUE
+        `,
+        [now, input.endpoint, input.userId],
+      );
 
-    const rows = (await dbConfig.query(
-      `
-      INSERT INTO push_subscriptions (
-        user_id, organization_id, principal_type, subscription_endpoint,
-        p256dh_key, auth_key, device_type, browser_name, platform,
-        installed_pwa, notification_permission, is_active, created_date, updated_date
-      ) VALUES (
-        $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, TRUE, $12, $12
-      )
-      ON CONFLICT (user_id, subscription_endpoint) DO UPDATE SET
-        organization_id = EXCLUDED.organization_id,
-        principal_type = EXCLUDED.principal_type,
-        p256dh_key = EXCLUDED.p256dh_key,
-        auth_key = EXCLUDED.auth_key,
-        device_type = EXCLUDED.device_type,
-        browser_name = EXCLUDED.browser_name,
-        platform = EXCLUDED.platform,
-        installed_pwa = EXCLUDED.installed_pwa,
-        notification_permission = EXCLUDED.notification_permission,
-        is_active = TRUE,
-        last_error = NULL,
-        updated_date = EXCLUDED.updated_date
-      RETURNING subscription_id AS "subscriptionId"
-      `,
-      [
-        input.userId,
-        input.organizationId,
-        input.principalType,
-        input.endpoint,
-        input.p256dh,
-        input.auth,
-        input.deviceType ?? null,
-        input.browserName ?? null,
-        input.platform ?? null,
-        Boolean(input.installedPwa),
-        input.notificationPermission ?? 'granted',
-        now,
-      ],
-    )) as Array<{ subscriptionId: string }>;
+      const rows = (await manager.query(
+        `
+        INSERT INTO push_subscriptions (
+          user_id, organization_id, principal_type, subscription_endpoint,
+          p256dh_key, auth_key, device_type, browser_name, platform,
+          installed_pwa, notification_permission, is_active, created_date, updated_date
+        ) VALUES (
+          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, TRUE, $12, $12
+        )
+        ON CONFLICT (user_id, subscription_endpoint) DO UPDATE SET
+          organization_id = EXCLUDED.organization_id,
+          principal_type = EXCLUDED.principal_type,
+          p256dh_key = EXCLUDED.p256dh_key,
+          auth_key = EXCLUDED.auth_key,
+          device_type = EXCLUDED.device_type,
+          browser_name = EXCLUDED.browser_name,
+          platform = EXCLUDED.platform,
+          installed_pwa = EXCLUDED.installed_pwa,
+          notification_permission = EXCLUDED.notification_permission,
+          is_active = TRUE,
+          last_error = NULL,
+          updated_date = EXCLUDED.updated_date
+        RETURNING subscription_id AS "subscriptionId"
+        `,
+        [
+          input.userId,
+          input.organizationId,
+          input.principalType,
+          input.endpoint,
+          input.p256dh,
+          input.auth,
+          input.deviceType ?? null,
+          input.browserName ?? null,
+          input.platform ?? null,
+          Boolean(input.installedPwa),
+          input.notificationPermission ?? 'granted',
+          now,
+        ],
+      )) as Array<{ subscriptionId: string }>;
 
-    const flat = Array.isArray(rows[0]) ? (rows[0] as unknown as Array<{ subscriptionId: string }>) : rows;
-    return { subscriptionId: String(flat[0]?.subscriptionId || '') };
+      const flat = Array.isArray(rows[0])
+        ? (rows[0] as unknown as Array<{ subscriptionId: string }>)
+        : rows;
+      return { subscriptionId: String(flat[0]?.subscriptionId || '') };
+    });
   }
 
   static async unsubscribeDevice(userId: string, endpoint?: string | null): Promise<void> {
@@ -529,31 +533,38 @@ export class WebPushService {
         // 404 or 410 means the browser subscription has expired or been revoked — deactivate immediately
         if (lastStatus === 404 || lastStatus === 410) {
           const now = unixSeconds();
-          await Promise.all([
-            dbConfig.query(
-              `UPDATE push_subscriptions SET is_active = FALSE, last_error = $1, updated_date = $2 WHERE subscription_id = $3`,
-              [`Endpoint expired (${lastStatus})`, now, sub.subscriptionId],
-            ),
-            dbConfig.query(
-              `
-              INSERT INTO push_delivery_logs (
-                subscription_id, user_id, organization_id, event_category,
-                event_type, status, http_status, error_message, attempt_count, created_date
-              ) VALUES ($1, $2, $3, $4, $5, 'expired', $6, $7, $8, $9)
-              `,
-              [
-                sub.subscriptionId,
-                sub.userId,
-                sub.organizationId,
-                meta.category,
-                meta.eventType,
-                lastStatus,
-                lastError,
-                attempt,
-                now,
-              ],
-            ),
-          ]);
+          try {
+            await Promise.all([
+              dbConfig.query(
+                `UPDATE push_subscriptions SET is_active = FALSE, last_error = $1, updated_date = $2 WHERE subscription_id = $3`,
+                [`Endpoint expired (${lastStatus})`, now, sub.subscriptionId],
+              ),
+              dbConfig.query(
+                `
+                INSERT INTO push_delivery_logs (
+                  subscription_id, user_id, organization_id, event_category,
+                  event_type, status, http_status, error_message, attempt_count, created_date
+                ) VALUES ($1, $2, $3, $4, $5, 'expired', $6, $7, $8, $9)
+                `,
+                [
+                  sub.subscriptionId,
+                  sub.userId,
+                  sub.organizationId,
+                  meta.category,
+                  meta.eventType,
+                  lastStatus,
+                  lastError,
+                  attempt,
+                  now,
+                ],
+              ),
+            ]);
+          } catch (bookkeepingErr) {
+            console.warn(
+              '[WebPushService.deliverWithRetry] expired-endpoint bookkeeping failed:',
+              bookkeepingErr instanceof Error ? bookkeepingErr.message : bookkeepingErr,
+            );
+          }
           return;
         }
 
@@ -564,30 +575,37 @@ export class WebPushService {
     }
 
     const now = unixSeconds();
-    await Promise.all([
-      dbConfig.query(
-        `UPDATE push_subscriptions SET last_error = $1, updated_date = $2 WHERE subscription_id = $3`,
-        [lastError, now, sub.subscriptionId],
-      ),
-      dbConfig.query(
-        `
-        INSERT INTO push_delivery_logs (
-          subscription_id, user_id, organization_id, event_category,
-          event_type, status, http_status, error_message, attempt_count, created_date
-        ) VALUES ($1, $2, $3, $4, $5, 'failed', $6, $7, $8, $9)
-        `,
-        [
-          sub.subscriptionId,
-          sub.userId,
-          sub.organizationId,
-          meta.category,
-          meta.eventType,
-          lastStatus,
-          lastError,
-          attempt,
-          now,
-        ],
-      ),
-    ]);
+    try {
+      await Promise.all([
+        dbConfig.query(
+          `UPDATE push_subscriptions SET last_error = $1, updated_date = $2 WHERE subscription_id = $3`,
+          [lastError, now, sub.subscriptionId],
+        ),
+        dbConfig.query(
+          `
+          INSERT INTO push_delivery_logs (
+            subscription_id, user_id, organization_id, event_category,
+            event_type, status, http_status, error_message, attempt_count, created_date
+          ) VALUES ($1, $2, $3, $4, $5, 'failed', $6, $7, $8, $9)
+          `,
+          [
+            sub.subscriptionId,
+            sub.userId,
+            sub.organizationId,
+            meta.category,
+            meta.eventType,
+            lastStatus,
+            lastError,
+            attempt,
+            now,
+          ],
+        ),
+      ]);
+    } catch (bookkeepingErr) {
+      console.warn(
+        '[WebPushService.deliverWithRetry] failed-delivery bookkeeping failed:',
+        bookkeepingErr instanceof Error ? bookkeepingErr.message : bookkeepingErr,
+      );
+    }
   }
 }

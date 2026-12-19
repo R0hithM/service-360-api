@@ -21,6 +21,10 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 CREATE UNIQUE INDEX IF NOT EXISTS uq_push_subscriptions_user_endpoint
     ON push_subscriptions (user_id, subscription_endpoint);
 
+CREATE UNIQUE INDEX IF NOT EXISTS uq_push_subscriptions_active_endpoint
+    ON push_subscriptions (subscription_endpoint)
+    WHERE is_active = TRUE;
+
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_org_active
     ON push_subscriptions (organization_id, is_active);
 
