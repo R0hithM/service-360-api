@@ -112,6 +112,9 @@ import { SupportTicket } from '../models/entities/support-ticket';
 import { AdminNotification } from '../models/entities/admin-notification';
 import { SuperAdminNotification } from '../models/entities/superadmin-notification';
 import { PublicEnquiry } from '../models/entities/public-enquiry';
+import { PushSubscription } from '../models/entities/push-subscription';
+import { NotificationPreference } from '../models/entities/notification-preference';
+import { PushDeliveryLog } from '../models/entities/push-delivery-log';
 import { CreateStaffSparePartsTables1732274400000 } from '../migrations/1732274400000-CreateStaffSparePartsTables';
 import { AddEnterpriseReferralModule1733220000000 } from '../migrations/1733220000000-AddEnterpriseReferralModule';
 import { Supplier } from '../models/entities/supplier';
@@ -241,6 +244,9 @@ export const dbConfig = new DataSource({
     AdminNotification,
     SuperAdminNotification,
     PublicEnquiry,
+    PushSubscription,
+    NotificationPreference,
+    PushDeliveryLog,
   ],
   migrations: [
     CreateStaffSparePartsTables1732274400000,
@@ -843,6 +849,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'superadmin_notifications.sql',
     'support_tickets.sql',
     'admin_notifications.sql',
+    'push_notifications.sql',
   ]) {
     try {
       const candidates = [

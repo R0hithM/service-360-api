@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { validate } from '../../../middlewares/validation';
 import { requireSuperAdmin, SuperAdminContext } from '../superadmin.middleware';
 import { SuperAdminOrganizationsService } from './organizations.service';
+import { SuperAdminNotificationService } from '../notifications/superadmin-notifications.service';
 
 const orgsRouter = Router();
 const service = Container.get(SuperAdminOrganizationsService);
@@ -44,6 +45,13 @@ orgsRouter.patch(
     try {
       const sa = res.locals.superAdmin as SuperAdminContext;
       const data = await service.updateStatus(req.params.id, sa.superAdminId, req.body, req.ip);
+      void SuperAdminNotificationService.create({
+        eventType: 'organization_status_changed',
+        title: `Organization ${req.body.status}`,
+        message: `Organization status updated to ${req.body.status}.`,
+        referenceId: String(req.params.id),
+        referenceRoute: '/superadmin/organizations',
+      });
       res.json({ success: true, data });
     } catch (err) {
       next(err);

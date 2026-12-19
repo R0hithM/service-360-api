@@ -23,6 +23,7 @@ import { Expense } from '../../models/entities/expense';
 import { Complaint } from '../../models/entities/complaint';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { unixSeconds } from '../../utils/unix-time';
+import { WebPushService } from '../push/push.service';
 import { assertWithinEditWindow } from '../../utils/edit-window';
 import { getSchedulePeriodDates } from '../../utils/date';
 import {
@@ -697,7 +698,16 @@ export class CustomerServiceRequestService {
       return saved.serviceRequestId;
     });
 
-    return this.getById(organizationId, savedId);
+    const dto = await this.getById(organizationId, savedId);
+    void WebPushService.dispatchToStaffMember(organizationId, input.technicianId, {
+      title: 'New Service Assigned',
+      body: `Service ${dto.requestNumber || ''} has been assigned to you. Tap to view details.`,
+      category: 'service_alerts',
+      eventType: 'service_assigned',
+      url: '/staff-portal',
+      tag: `service-assigned:${savedId}`,
+    });
+    return dto;
   }
 
   async updateStatus(

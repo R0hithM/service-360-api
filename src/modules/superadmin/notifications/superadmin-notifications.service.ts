@@ -1,10 +1,12 @@
 import { dbConfig } from '../../../config/db';
 import { unixSeconds } from '../../../utils/unix-time';
+import { WebPushService } from '../../push/push.service';
 
 export type SuperAdminNotificationEventType =
   | 'support_ticket_created'
   | 'demo_enquiry_created'
-  | 'contact_enquiry_created';
+  | 'contact_enquiry_created'
+  | 'organization_status_changed';
 
 export interface CreateSuperAdminNotificationInput {
   eventType: SuperAdminNotificationEventType;
@@ -39,6 +41,15 @@ export class SuperAdminNotificationService {
           now,
         ],
       );
+
+      void WebPushService.dispatchToSuperAdmins({
+        title: input.title,
+        body: input.message,
+        category: 'system_alerts',
+        eventType: input.eventType,
+        url: input.referenceRoute || '/superadmin/notifications',
+        tag: `sa:${input.eventType}:${input.referenceId || now}`,
+      });
     } catch (err) {
       console.warn('[SuperAdminNotificationService.create] non-blocking insert warning:', err);
     }
