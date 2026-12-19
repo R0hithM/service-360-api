@@ -54,6 +54,11 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(16),
   SUPERADMIN_JWT_SECRET: optionalString,
 
+  // Web Push (VAPID) keys for background push notifications
+  VAPID_PUBLIC_KEY: optionalString,
+  VAPID_PRIVATE_KEY: optionalString,
+  VAPID_SUBJECT: z.preprocess(blankToUndefined, z.string().trim().default('mailto:support@vyavast.in')),
+
   // Cloudflare R2 (S3-compatible) object storage for media uploads.
   // Optional so local dev / CI boot without it; media endpoints return a
   // clear "not configured" error until all R2_* keys are set.

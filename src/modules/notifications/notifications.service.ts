@@ -1,11 +1,13 @@
 import { dbConfig } from '../../config/db';
 import { unixSeconds } from '../../utils/unix-time';
+import { WebPushService, type PushCategoryKey } from '../push/push.service';
 
 export type AdminNotificationEventType =
   | 'staff_punch_in'
   | 'staff_punch_out'
   | 'service_completed'
-  | 'support_ticket_updated';
+  | 'support_ticket_updated'
+  | 'due_payment_reminder';
 
 export interface CreateAdminNotificationInput {
   organizationId: string;
@@ -42,6 +44,28 @@ export class AdminNotificationService {
           now,
         ],
       );
+
+      if (input.eventType !== 'due_payment_reminder') {
+        const category: PushCategoryKey =
+          input.eventType === 'service_completed' ||
+          input.eventType === 'staff_punch_in' ||
+          input.eventType === 'staff_punch_out'
+            ? 'service_alerts'
+            : 'system_alerts';
+
+        void WebPushService.dispatchToOrgPermission(
+          input.organizationId,
+          ['notifications:view'],
+          {
+            title: input.title,
+            body: input.message,
+            category,
+            eventType: input.eventType,
+            url: input.referenceRoute || '/dashboard',
+            tag: `${input.eventType}:${input.referenceId || now}`,
+          },
+        );
+      }
     } catch (err) {
       console.warn('[AdminNotificationService.create] non-fatal error:', err);
     }

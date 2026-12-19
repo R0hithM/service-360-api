@@ -112,8 +112,14 @@ import { SupportTicket } from '../models/entities/support-ticket';
 import { AdminNotification } from '../models/entities/admin-notification';
 import { SuperAdminNotification } from '../models/entities/superadmin-notification';
 import { PublicEnquiry } from '../models/entities/public-enquiry';
+import { PushSubscription } from '../models/entities/push-subscription';
+import { NotificationPreference } from '../models/entities/notification-preference';
+import { PushDeliveryLog } from '../models/entities/push-delivery-log';
 import { CreateStaffSparePartsTables1732274400000 } from '../migrations/1732274400000-CreateStaffSparePartsTables';
 import { AddEnterpriseReferralModule1733220000000 } from '../migrations/1733220000000-AddEnterpriseReferralModule';
+import { AddPushNotificationsTables1734600000000 } from '../migrations/1734600000000-AddPushNotificationsTables';
+import { AddDueReminderUniqueIndex1734610000000 } from '../migrations/1734610000000-AddDueReminderUniqueIndex';
+import { AddActiveEndpointUniqueIndex1734620000000 } from '../migrations/1734620000000-AddActiveEndpointUniqueIndex';
 import { Supplier } from '../models/entities/supplier';
 import { Tax } from '../models/entities/tax';
 import { User } from '../models/entities/user';
@@ -241,10 +247,16 @@ export const dbConfig = new DataSource({
     AdminNotification,
     SuperAdminNotification,
     PublicEnquiry,
+    PushSubscription,
+    NotificationPreference,
+    PushDeliveryLog,
   ],
   migrations: [
     CreateStaffSparePartsTables1732274400000,
     AddEnterpriseReferralModule1733220000000,
+    AddPushNotificationsTables1734600000000,
+    AddDueReminderUniqueIndex1734610000000,
+    AddActiveEndpointUniqueIndex1734620000000,
   ],
   logging: false,
 });
@@ -843,6 +855,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'superadmin_notifications.sql',
     'support_tickets.sql',
     'admin_notifications.sql',
+    'push_notifications.sql',
   ]) {
     try {
       const candidates = [

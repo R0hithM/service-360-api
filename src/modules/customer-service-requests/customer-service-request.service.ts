@@ -23,6 +23,7 @@ import { Expense } from '../../models/entities/expense';
 import { Complaint } from '../../models/entities/complaint';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { unixSeconds } from '../../utils/unix-time';
+import { WebPushService } from '../push/push.service';
 import { assertWithinEditWindow } from '../../utils/edit-window';
 import { getSchedulePeriodDates } from '../../utils/date';
 import {
@@ -110,7 +111,7 @@ export class CustomerServiceRequestService {
     input: CreateServiceRequestInput,
     userId?: string | null
   ): Promise<CustomerServiceRequestDto> {
-    return dbConfig.transaction(async (manager: EntityManager) => {
+    const dto = await dbConfig.transaction(async (manager: EntityManager) => {
       const now = unixSeconds();
 
       // 1. Resolve / Validate Customer (Existing vs Shadow Guest)
@@ -317,6 +318,11 @@ export class CustomerServiceRequestService {
 
       return this.toDto(saved, customer, product || undefined);
     });
+
+    if (input.technicianId) {
+      this.notifyAssignedTechnician(organizationId, input.technicianId, dto);
+    }
+    return dto;
   }
 
   async list(
@@ -608,6 +614,7 @@ export class CustomerServiceRequestService {
     if (input.complaintRemarks !== undefined) item.complaintRemarks = input.complaintRemarks;
     if (input.internalNotes !== undefined) item.internalNotes = input.internalNotes;
 
+    const prevTechnicianId = item.technicianId;
     if (input.technicianId !== undefined) {
       if (input.technicianId) {
         const staff = await this.staffRepo.findOne({
@@ -638,7 +645,26 @@ export class CustomerServiceRequestService {
     item.updatedDate = unixSeconds();
 
     const saved = await this.reqRepo.save(item);
-    return this.getById(organizationId, saved.serviceRequestId);
+    const dto = await this.getById(organizationId, saved.serviceRequestId);
+    if (input.technicianId && input.technicianId !== prevTechnicianId) {
+      this.notifyAssignedTechnician(organizationId, input.technicianId, dto);
+    }
+    return dto;
+  }
+
+  private notifyAssignedTechnician(
+    organizationId: string,
+    technicianId: string,
+    dto: CustomerServiceRequestDto,
+  ): void {
+    void WebPushService.dispatchToStaffMember(organizationId, technicianId, {
+      title: 'New Service Assigned',
+      body: `Service ${dto.requestNumber || ''} has been assigned to you. Tap to view details.`,
+      category: 'service_alerts',
+      eventType: 'service_assigned',
+      url: '/staff-portal',
+      tag: `service-assigned:${dto.serviceRequestId}`,
+    });
   }
 
   async assignTechnician(
@@ -697,7 +723,9 @@ export class CustomerServiceRequestService {
       return saved.serviceRequestId;
     });
 
-    return this.getById(organizationId, savedId);
+    const dto = await this.getById(organizationId, savedId);
+    this.notifyAssignedTechnician(organizationId, input.technicianId, dto);
+    return dto;
   }
 
   async updateStatus(
