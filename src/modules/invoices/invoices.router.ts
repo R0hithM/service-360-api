@@ -16,7 +16,7 @@ import { CustomerProduct } from '../../models/entities/customer-product';
 import { fromPaise, toPaise } from '../../utils/currency';
 import { assertWithinEditWindow } from '../../utils/edit-window';
 import { computeProductCommissionPaise } from '../referrals/referrals.service';
-import { requireOrgId } from '../../utils/tenant-context';
+import { requireOrgId, resolveTenantCustomer } from '../../utils/tenant-context';
 
 class InvoiceValidationError extends Error {
   constructor(message: string) {
@@ -46,20 +46,6 @@ function getUserId(res: Response): string | null {
 
 const isUuid = (val?: string | null): boolean =>
   Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
-
-async function resolveCustomerUuid(idOrCode: string, orgId: string): Promise<{ customerId: string; orgId?: string }> {
-  try {
-    const custRepo = dbConfig.getRepository(Customer);
-    if (isUuid(idOrCode)) {
-      const found = await custRepo.findOne({ where: { customerId: idOrCode, organizationId: orgId } });
-      if (found) return { customerId: found.customerId, orgId: found.organizationId };
-      return { customerId: idOrCode };
-    }
-    const found = await custRepo.findOne({ where: { code: idOrCode, organizationId: orgId } });
-    if (found) return { customerId: found.customerId, orgId: found.organizationId };
-  } catch {}
-  return { customerId: idOrCode };
-}
 
 /**
  * GET /api/invoices
@@ -170,10 +156,9 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
   try {
     const orgId = getOrgId(res, req);
     const { customerId: idOrCode } = req.params;
-    const resolved = await resolveCustomerUuid(idOrCode, orgId);
-    const targetCustId = resolved.customerId;
+    const targetCustId = await resolveTenantCustomer(idOrCode, orgId, { allowBlank: true });
 
-    if (!isUuid(targetCustId)) {
+    if (!targetCustId || !isUuid(targetCustId)) {
       res.json([]);
       return;
     }
@@ -314,9 +299,8 @@ router.post('/', async (req: Request, res: Response) => {
       commissionItems,
     } = req.body;
 
-    const resolved = rawCustId ? await resolveCustomerUuid(rawCustId, tokenOrg) : { customerId: '' };
-    const effOrgId = resolved.orgId || tokenOrg;
-    const effCustId: string | null = isUuid(resolved.customerId) ? resolved.customerId : null;
+    const effOrgId = tokenOrg;
+    const effCustId = await resolveTenantCustomer(rawCustId, tokenOrg, { allowBlank: true });
     const effectiveCustomerName = (customerName && String(customerName).trim()) || 'Walk-in Customer';
 
     const effectiveExchangeAmount =
@@ -1198,9 +1182,9 @@ router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
     } = req.body;
 
     const nowEpoch = Math.floor(Date.now() / 1000);
-    const resolvedCust =
+    const resolvedCustId =
       rawCustId !== undefined && rawCustId !== null && String(rawCustId).trim()
-        ? await resolveCustomerUuid(String(rawCustId).trim(), orgId)
+        ? await resolveTenantCustomer(String(rawCustId).trim(), orgId, { allowBlank: true })
         : null;
 
     const updatedInvoice = await dbConfig.transaction(async (manager) => {
@@ -1236,8 +1220,7 @@ router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
       }
 
       if (rawCustId !== undefined) {
-        invoice.customerId =
-          resolvedCust && isUuid(resolvedCust.customerId) ? resolvedCust.customerId : null;
+        invoice.customerId = resolvedCustId && isUuid(resolvedCustId) ? resolvedCustId : null;
       }
       if (customerName !== undefined) {
         invoice.customerName = String(customerName).trim() || invoice.customerName;

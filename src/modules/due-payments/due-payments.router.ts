@@ -5,7 +5,8 @@ import { Invoice } from '../../models/entities/invoice';
 import { InvoicePayment } from '../../models/entities/invoice-payment';
 import { Customer } from '../../models/entities/customer';
 import { fromPaise, toPaise } from '../../utils/currency';
-import { requireOrgId } from '../../utils/tenant-context';
+import { ApiError } from '../../models/api-error';
+import { requireOrgId, resolveTenantCustomer } from '../../utils/tenant-context';
 
 const router = Router();
 
@@ -29,18 +30,9 @@ function getUserId(res: Response): string | null {
 const isUuid = (val?: string | null): boolean =>
   Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
 
-async function resolveCustomerUuid(idOrCode: string, orgId: string): Promise<{ customerId: string; orgId?: string }> {
-  try {
-    const custRepo = dbConfig.getRepository(Customer);
-    if (isUuid(idOrCode)) {
-      const found = await custRepo.findOne({ where: { customerId: idOrCode, organizationId: orgId } });
-      if (found) return { customerId: found.customerId, orgId: found.organizationId };
-      return { customerId: idOrCode };
-    }
-    const found = await custRepo.findOne({ where: { code: idOrCode, organizationId: orgId } });
-    if (found) return { customerId: found.customerId, orgId: found.organizationId };
-  } catch {}
-  return { customerId: idOrCode };
+async function resolveCustomerUuid(idOrCode: string, orgId: string): Promise<{ customerId: string; orgId: string }> {
+  const customerId = await resolveTenantCustomer(idOrCode, orgId);
+  return { customerId: customerId!, orgId };
 }
 
 /**
@@ -85,6 +77,10 @@ router.get('/', async (req: Request, res: Response) => {
       total: records.length,
     });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -114,6 +110,10 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
 
     res.json(records.map((r) => ({ ...r, id: r.duePaymentId })));
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }

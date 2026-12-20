@@ -4,7 +4,8 @@ import { dbConfig } from '../../config/db';
 import { ExchangeTransaction } from '../../models/entities/exchange-transaction';
 import { Customer } from '../../models/entities/customer';
 import { unixSeconds } from '../../utils/unix-time';
-import { requireOrgId } from '../../utils/tenant-context';
+import { ApiError } from '../../models/api-error';
+import { requireOrgId, resolveTenantCustomer } from '../../utils/tenant-context';
 
 const router = Router();
 
@@ -35,35 +36,6 @@ const isUuid = (val?: string | null): boolean =>
 
 const isValidFilterValue = (val?: string | null): boolean =>
   Boolean(val && typeof val === 'string' && val.trim() && val !== 'All' && val !== 'undefined' && val !== 'null');
-
-/**
- * Resolves customer UUID from either raw UUID or human-readable customer code (e.g. CUS0001)
- */
-async function resolveCustomerUuid(idOrCode?: string | null): Promise<{ customerId: string | null; orgId?: string }> {
-  if (!isValidFilterValue(idOrCode)) {
-    return { customerId: null };
-  }
-  const clean = String(idOrCode).trim();
-
-  try {
-    const custRepo = dbConfig.getRepository(Customer);
-    if (isUuid(clean)) {
-      const found = await custRepo.findOne({
-        where: { customerId: clean },
-        select: ['customerId', 'organizationId'],
-      });
-      if (found) return { customerId: found.customerId, orgId: found.organizationId };
-      return { customerId: clean };
-    }
-    const found = await custRepo.findOne({
-      where: { code: clean },
-      select: ['customerId', 'organizationId'],
-    });
-    if (found) return { customerId: found.customerId, orgId: found.organizationId };
-  } catch {}
-
-  return { customerId: clean };
-}
 
 /**
  * Maps database entity to public API contract with consistent identifiers and customer summary
@@ -128,14 +100,11 @@ router.get('/', async (req: Request, res: Response) => {
       qb.andWhere('et.organizationId = :orgId', { orgId });
     }
 
-    // Filter by customer (UUID or code)
+    // Filter by customer (UUID or code) strictly within authenticated organization
     if (isValidFilterValue(rawCustomerId)) {
-      const resolved = await resolveCustomerUuid(rawCustomerId);
-      if (resolved.customerId) {
-        qb.andWhere('(et.customerId = :cId OR et.customerId = :rawId)', {
-          cId: resolved.customerId,
-          rawId: rawCustomerId!.trim(),
-        });
+      const resolvedCustId = await resolveTenantCustomer(rawCustomerId, orgId, { allowBlank: true });
+      if (resolvedCustId) {
+        qb.andWhere('et.customerId = :cId', { cId: resolvedCustId });
       }
     }
 
@@ -154,7 +123,7 @@ router.get('/', async (req: Request, res: Response) => {
 
     // Free text search (joins Customer table only when search term is active)
     if (search) {
-      qb.leftJoin(Customer, 'c', 'c.customerId = et.customerId');
+      qb.leftJoin(Customer, 'c', 'c.customerId = et.customerId AND c.organizationId = et.organizationId');
       const term = `%${search.toLowerCase()}%`;
       qb.andWhere(
         '(LOWER(et.exchangeProductName) LIKE :term OR LOWER(et.invoiceNumber) LIKE :term OR LOWER(et.brand) LIKE :term OR LOWER(et.modelNumber) LIKE :term OR LOWER(et.serialNumber) LIKE :term OR LOWER(c.name) LIKE :term OR LOWER(c.phone) LIKE :term)',
@@ -174,7 +143,7 @@ router.get('/', async (req: Request, res: Response) => {
       try {
         const custRepo = dbConfig.getRepository(Customer);
         const custList = await custRepo.find({
-          where: { customerId: In(uniqueCustIds) },
+          where: { customerId: In(uniqueCustIds), organizationId: orgId },
           select: ['customerId', 'name', 'phone', 'email'],
         });
         for (const c of custList) {
@@ -197,6 +166,10 @@ router.get('/', async (req: Request, res: Response) => {
       limit,
     });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -208,6 +181,7 @@ router.get('/', async (req: Request, res: Response) => {
  */
 router.get('/:id', async (req: Request, res: Response) => {
   try {
+    const orgId = getOrgId(res, req);
     const { id } = req.params;
     if (!id || !isUuid(id)) {
       res.status(400).json({ success: false, message: 'Valid exchange transaction ID is required' });
@@ -216,7 +190,7 @@ router.get('/:id', async (req: Request, res: Response) => {
 
     const repo = dbConfig.getRepository(ExchangeTransaction);
     const item = await repo.findOne({
-      where: { exchangeTransactionId: id, isDeleted: false },
+      where: { exchangeTransactionId: id, organizationId: orgId, isDeleted: false },
     });
 
     if (!item) {
@@ -229,7 +203,7 @@ router.get('/:id', async (req: Request, res: Response) => {
       try {
         const custRepo = dbConfig.getRepository(Customer);
         const cust = await custRepo.findOne({
-          where: { customerId: item.customerId },
+          where: { customerId: item.customerId, organizationId: orgId },
           select: ['customerId', 'name', 'phone', 'email'],
         });
         if (cust) {
@@ -277,19 +251,12 @@ router.post('/', async (req: Request, res: Response) => {
       return;
     }
 
-    const resolved = await resolveCustomerUuid(customerId);
-    const effectiveCustId = resolved.customerId || customerId;
-    const effectiveOrgId = resolved.orgId || orgId;
-
-    if (!effectiveOrgId) {
-      res.status(400).json({ success: false, message: 'Organization context is required' });
-      return;
-    }
+    const effectiveCustId = await resolveTenantCustomer(customerId, orgId, { allowBlank: true });
 
     const now = unixSeconds();
     const repo = dbConfig.getRepository(ExchangeTransaction);
     const newEx = repo.create({
-      organizationId: effectiveOrgId,
+      organizationId: orgId,
       customerId: effectiveCustId,
       invoiceId: isUuid(invoiceId) ? invoiceId : null,
       invoiceNumber: invoiceNumber ? String(invoiceNumber).trim() : null,
@@ -316,6 +283,10 @@ router.post('/', async (req: Request, res: Response) => {
       data: formatExchangeDto(saved),
     });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -327,6 +298,7 @@ router.post('/', async (req: Request, res: Response) => {
  */
 router.patch('/:id', async (req: Request, res: Response) => {
   try {
+    const orgId = getOrgId(res, req);
     const { id } = req.params;
     if (!id || !isUuid(id)) {
       res.status(400).json({ success: false, message: 'Valid exchange transaction ID is required' });
@@ -337,7 +309,7 @@ router.patch('/:id', async (req: Request, res: Response) => {
     const repo = dbConfig.getRepository(ExchangeTransaction);
 
     const existing = await repo.findOne({
-      where: { exchangeTransactionId: id, isDeleted: false },
+      where: { exchangeTransactionId: id, organizationId: orgId, isDeleted: false },
     });
 
     if (!existing) {
@@ -389,6 +361,7 @@ router.patch('/:id', async (req: Request, res: Response) => {
  */
 router.delete('/:id', async (req: Request, res: Response) => {
   try {
+    const orgId = getOrgId(res, req);
     const { id } = req.params;
     if (!id || !isUuid(id)) {
       res.status(400).json({ success: false, message: 'Valid exchange transaction ID is required' });
@@ -398,7 +371,7 @@ router.delete('/:id', async (req: Request, res: Response) => {
     const userId = getUserId(res);
     const repo = dbConfig.getRepository(ExchangeTransaction);
     const existing = await repo.findOne({
-      where: { exchangeTransactionId: id, isDeleted: false },
+      where: { exchangeTransactionId: id, organizationId: orgId, isDeleted: false },
     });
 
     if (!existing) {
