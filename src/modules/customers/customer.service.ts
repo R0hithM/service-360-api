@@ -31,6 +31,10 @@ export class CustomerService {
   async list(filter: CustomerListFilter): Promise<CustomerListResult> {
     const { rows, total } = await this.customerRepository.list(filter);
 
+    const leadCodeMap = await this.customerRepository.findSourceLeadCodes(
+      filter.organizationId,
+      rows.map((r) => r.sourceLeadId).filter((id): id is string => Boolean(id)),
+    );
     return {
       totalPages: total === 0 ? 0 : Math.ceil(total / filter.limit),
       totalElements: total,
@@ -38,7 +42,7 @@ export class CustomerService {
       pageSize: filter.limit,
       // Rows come back with all master relations loaded (typeorm `relations`),
       // so every value is mapped synchronously - no extra lookups per row.
-      data: rows.map((customer) => this.toDetailDto(customer)),
+      data: rows.map((customer) => this.toDetailDto(customer, leadCodeMap)),
     };
   }
 
@@ -87,7 +91,10 @@ export class CustomerService {
     if (!updated) {
       throw new ApiError(scope, 'Failed to convert guest customer');
     }
-    return this.toDetailDto(updated);
+    const leadCodeMap = updated.sourceLeadId
+      ? await this.customerRepository.findSourceLeadCodes(organizationId, [updated.sourceLeadId])
+      : undefined;
+    return this.toDetailDto(updated, leadCodeMap);
   }
 
   /** Retrieves single customer profile by ID. */
@@ -97,7 +104,10 @@ export class CustomerService {
     if (!customer || customer.isDeleted) {
       throw new ApiError(scope, 'Customer not found');
     }
-    return this.toDetailDto(customer);
+    const leadCodeMap = customer.sourceLeadId
+      ? await this.customerRepository.findSourceLeadCodes(organizationId, [customer.sourceLeadId])
+      : undefined;
+    return this.toDetailDto(customer, leadCodeMap);
   }
 
   /** Creates a customer (staff or lead conversion) after validating all refs. */
@@ -198,7 +208,10 @@ export class CustomerService {
       referenceId: saved.code,
       performedBy: userId,
     });
-    return this.toDetailDto(saved);
+    const leadCodeMap = saved.sourceLeadId
+      ? await this.customerRepository.findSourceLeadCodes(organizationId, [saved.sourceLeadId])
+      : undefined;
+    return this.toDetailDto(saved, leadCodeMap);
   }
 
   /** Partial profile edit; validates every changed reference before patching. */
@@ -322,7 +335,10 @@ export class CustomerService {
     if (!updated) {
       throw new ApiError(scope, 'Customer not found');
     }
-    return this.toDetailDto(updated);
+    const leadCodeMap = updated.sourceLeadId
+      ? await this.customerRepository.findSourceLeadCodes(organizationId, [updated.sourceLeadId])
+      : undefined;
+    return this.toDetailDto(updated, leadCodeMap);
   }
 
   /** Soft delete - hides the customer from all list endpoints. */
@@ -455,7 +471,7 @@ export class CustomerService {
    * are eager-loaded via typeorm relations, so this is a pure mapper with no
    * extra queries.
    */
-  private toDetailDto(customer: Customer): CustomerDetailDto {
+  private toDetailDto(customer: Customer, leadCodeMap?: Map<string, string>): CustomerDetailDto {
     const { customerType: type, customerCategory: category, customerTag: tag } = customer;
     return {
       id: customer.customerId,
@@ -507,6 +523,7 @@ export class CustomerService {
       siteAddress: customer.siteAddress ?? null,
       status: customer.status as CustomerStatus,
       sourceLeadId: customer.sourceLeadId,
+      sourceLeadCode: customer.sourceLeadId ? (leadCodeMap?.get(customer.sourceLeadId) ?? null) : null,
       totalSpent: customer.totalSpent,
       productsCount: customer.productsCount,
       isGuest: Boolean(customer.isGuest),

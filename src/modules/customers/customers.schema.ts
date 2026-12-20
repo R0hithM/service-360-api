@@ -244,6 +244,7 @@ export interface CustomerDetailDto {
   siteAddress: string | null;
   status: CustomerStatus;
   sourceLeadId: string | null;
+  sourceLeadCode?: string | null;
   totalSpent: number;
   productsCount: number;
   isGuest?: boolean;

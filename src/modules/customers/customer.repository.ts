@@ -361,6 +361,23 @@ export class CustomerRepository {
     return dbConfig.getRepository(Lead).findOneBy({ organizationId, leadId });
   }
 
+  /** Batch-resolves lead codes for a list of sourceLeadIds within the same tenant. */
+  async findSourceLeadCodes(organizationId: string, leadIds: string[]): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    const unique = Array.from(new Set(leadIds.filter(Boolean)));
+    if (unique.length === 0) return map;
+
+    const rows = (await dbConfig.query(
+      `SELECT lead_id, code FROM leads WHERE organization_id = $1 AND lead_id = ANY($2::uuid[])`,
+      [organizationId, unique],
+    )) as Array<{ lead_id: string; code: string | null }>;
+
+    for (const r of rows) {
+      if (r.code) map.set(r.lead_id, r.code);
+    }
+    return map;
+  }
+
   // ------------------------------------------------------------------- writes
 
   /**
