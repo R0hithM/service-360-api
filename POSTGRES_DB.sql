@@ -2799,7 +2799,14 @@ BEGIN
         (p_organization_id,'TAX005','GST 28%','Luxury slab',28,14,14,28,50,'#EF4444',FALSE,TRUE,v_now,v_now)
     ON CONFLICT (organization_id, code) DO NOTHING;
 
-    -- warranty_types, products, spare_parts, service_types, complaint_types: no pre-filled seed data (user-managed)
+    -- warranty_types
+    INSERT INTO warranty_types (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'WTY001','Internal Warranty','Company / service center warranty','#3B82F6',10,TRUE,TRUE,v_now,v_now),
+        (p_organization_id,'WTY002','Manufacturer Warranty','OEM / brand warranty','#10B981',20,FALSE,TRUE,v_now,v_now)
+    ON CONFLICT DO NOTHING;
+
+    -- products, spare_parts, service_types, complaint_types: no pre-filled seed data (user-managed)
 
     -- service_statuses
     INSERT INTO service_statuses (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
@@ -2814,7 +2821,12 @@ BEGIN
 
     -- skills, visit_types, amc_plans, warranties, suppliers: no pre-filled seed data (user-managed)
 
-    -- stock_adjustment_reasons: no pre-filled seed data (user-managed)
+    -- stock_adjustment_reasons
+    INSERT INTO stock_adjustment_reasons (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
+    VALUES
+        (p_organization_id,'SAR001','Broken','Damaged or broken item','#EF4444',10,TRUE,TRUE,v_now,v_now),
+        (p_organization_id,'SAR002','Expired','Shelf life or validity expired','#F59E0B',20,FALSE,TRUE,v_now,v_now)
+    ON CONFLICT DO NOTHING;
 
     -- quotation_statuses
     INSERT INTO quotation_statuses (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)

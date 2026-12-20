@@ -51,6 +51,10 @@ export class AuthRepository {
     return this.userRepo.findOne({ where: { userId } });
   }
 
+  async findUserByMobileNumber(mobileNumber: string): Promise<User | null> {
+    return this.userRepo.findOne({ where: { mobileNumber } });
+  }
+
   async findUserSecurityContext(
     user: User,
   ): Promise<{
@@ -164,6 +168,22 @@ export class AuthRepository {
         // is idempotent (ON CONFLICT DO NOTHING), so a retry with a different
         // slug is safe.
         await manager.query('CALL sp_seed_organization_masters($1)', [organization.organizationId]);
+        await manager.query(
+          `INSERT INTO warranty_types (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
+           VALUES
+             ($1, 'WTY001', 'Internal Warranty', 'Company / service center warranty', '#3B82F6', 10, TRUE, TRUE, EXTRACT(EPOCH FROM NOW())::BIGINT, EXTRACT(EPOCH FROM NOW())::BIGINT),
+             ($1, 'WTY002', 'Manufacturer Warranty', 'OEM / brand warranty', '#10B981', 20, FALSE, TRUE, EXTRACT(EPOCH FROM NOW())::BIGINT, EXTRACT(EPOCH FROM NOW())::BIGINT)
+           ON CONFLICT DO NOTHING`,
+          [organization.organizationId],
+        );
+        await manager.query(
+          `INSERT INTO stock_adjustment_reasons (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
+           VALUES
+             ($1, 'SAR001', 'Broken', 'Damaged or broken item', '#EF4444', 10, TRUE, TRUE, EXTRACT(EPOCH FROM NOW())::BIGINT, EXTRACT(EPOCH FROM NOW())::BIGINT),
+             ($1, 'SAR002', 'Expired', 'Shelf life or validity expired', '#F59E0B', 20, FALSE, TRUE, EXTRACT(EPOCH FROM NOW())::BIGINT, EXTRACT(EPOCH FROM NOW())::BIGINT)
+           ON CONFLICT DO NOTHING`,
+          [organization.organizationId],
+        );
         await manager.query('CALL sp_seed_organization_security_roles($1)', [organization.organizationId]);
 
         const adminSecurityRoles = (await manager.query(

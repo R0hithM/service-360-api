@@ -114,6 +114,7 @@ import { SuperAdminNotification } from '../models/entities/superadmin-notificati
 import { PublicEnquiry } from '../models/entities/public-enquiry';
 import { CreateStaffSparePartsTables1732274400000 } from '../migrations/1732274400000-CreateStaffSparePartsTables';
 import { AddEnterpriseReferralModule1733220000000 } from '../migrations/1733220000000-AddEnterpriseReferralModule';
+import { SeedWarrantyTypesAndStockAdjustmentReasons1734700000000 } from '../migrations/1734700000000-SeedWarrantyTypesAndStockAdjustmentReasons';
 import { Supplier } from '../models/entities/supplier';
 import { Tax } from '../models/entities/tax';
 import { User } from '../models/entities/user';
@@ -245,6 +246,7 @@ export const dbConfig = new DataSource({
   migrations: [
     CreateStaffSparePartsTables1732274400000,
     AddEnterpriseReferralModule1733220000000,
+    SeedWarrantyTypesAndStockAdjustmentReasons1734700000000,
   ],
   logging: false,
 });
