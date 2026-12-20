@@ -343,6 +343,7 @@ export interface MasterOption {
   sellPrice?: number;
   cost?: number;
   sku?: string;
+  hsn?: string | null;
   warrantyMonths?: number | null;
   taxId?: string | null;
   visits?: number;

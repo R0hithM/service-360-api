@@ -13,10 +13,8 @@ const router = Router();
 const isUuid = (val?: string | null): boolean =>
   Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
 
-function requireOrgId(res: Response, req: Request): string | null {
-  const raw =
-    res.locals.user?.organizationId ||
-    (req.headers['x-organization-id'] as string | undefined);
+function requireOrgId(res: Response, _req?: Request): string | null {
+  const raw = res.locals.user?.organizationId;
   if (!isUuid(raw)) {
     res.status(401).json({ success: false, message: 'Organization context is required' });
     return null;

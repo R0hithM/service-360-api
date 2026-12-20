@@ -5,11 +5,22 @@ import { Invoice } from '../../models/entities/invoice';
 import { InvoicePayment } from '../../models/entities/invoice-payment';
 import { Customer } from '../../models/entities/customer';
 import { fromPaise, toPaise } from '../../utils/currency';
+import { ApiError } from '../../models/api-error';
+import { requireOrgId, resolveTenantCustomer } from '../../utils/tenant-context';
 
 const router = Router();
 
-function getOrgId(res: Response, req: Request): string {
-  return res.locals.user?.organizationId || req.headers['x-organization-id'] as string || '69fcc13f-7399-44f6-a17d-edd409bf5a3e';
+router.use((_req, res, next) => {
+  try {
+    requireOrgId(res);
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
+
+function getOrgId(res: Response, _req?: Request): string {
+  return requireOrgId(res);
 }
 
 function getUserId(res: Response): string | null {
@@ -19,18 +30,9 @@ function getUserId(res: Response): string | null {
 const isUuid = (val?: string | null): boolean =>
   Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
 
-async function resolveCustomerUuid(idOrCode: string): Promise<{ customerId: string; orgId?: string }> {
-  try {
-    const custRepo = dbConfig.getRepository(Customer);
-    if (isUuid(idOrCode)) {
-      const found = await custRepo.findOne({ where: { customerId: idOrCode } });
-      if (found) return { customerId: found.customerId, orgId: found.organizationId };
-      return { customerId: idOrCode };
-    }
-    const found = await custRepo.findOne({ where: { code: idOrCode } });
-    if (found) return { customerId: found.customerId, orgId: found.organizationId };
-  } catch {}
-  return { customerId: idOrCode };
+async function resolveCustomerUuid(idOrCode: string, orgId: string): Promise<{ customerId: string; orgId: string }> {
+  const customerId = await resolveTenantCustomer(idOrCode, orgId);
+  return { customerId: customerId!, orgId };
 }
 
 /**
@@ -58,7 +60,7 @@ router.get('/', async (req: Request, res: Response) => {
       qb.andWhere('dp.status = :status', { status });
     }
     if (customerId) {
-      const resolved = await resolveCustomerUuid(customerId);
+      const resolved = await resolveCustomerUuid(customerId, orgId);
       qb.andWhere('(dp.customerId = :cId OR dp.customerId = :rawId)', { cId: resolved.customerId, rawId: customerId });
     }
     if (search && search.trim()) {
@@ -75,6 +77,10 @@ router.get('/', async (req: Request, res: Response) => {
       total: records.length,
     });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -88,7 +94,7 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
   try {
     const orgId = getOrgId(res, req);
     const { customerId: idOrCode } = req.params;
-    const resolved = await resolveCustomerUuid(idOrCode);
+    const resolved = await resolveCustomerUuid(idOrCode, orgId);
     const targetCustId = resolved.customerId;
 
     if (!isUuid(targetCustId)) {
@@ -104,6 +110,10 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
 
     res.json(records.map((r) => ({ ...r, id: r.duePaymentId })));
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }

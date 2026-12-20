@@ -3,11 +3,12 @@ import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { CustomerSparePart } from '../../models/entities/customer-spare-part';
 import { Customer } from '../../models/entities/customer';
+import { requireOrgId, resolveTenantCustomer } from '../../utils/tenant-context';
 
 const router = Router();
 
-function getOrgId(res: Response, req: Request): string {
-  return res.locals.user?.organizationId || req.headers['x-organization-id'] as string || '69fcc13f-7399-44f6-a17d-edd409bf5a3e';
+function getOrgId(res: Response, _req?: Request): string {
+  return requireOrgId(res);
 }
 
 function getUserId(res: Response): string | null {
@@ -16,20 +17,6 @@ function getUserId(res: Response): string | null {
 
 const isUuid = (val?: string | null): boolean =>
   Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
-
-async function resolveCustomerUuid(idOrCode: string): Promise<{ customerId: string; orgId?: string }> {
-  try {
-    const custRepo = dbConfig.getRepository(Customer);
-    if (isUuid(idOrCode)) {
-      const found = await custRepo.findOne({ where: { customerId: idOrCode } });
-      if (found) return { customerId: found.customerId, orgId: found.organizationId };
-      return { customerId: idOrCode };
-    }
-    const found = await custRepo.findOne({ where: { code: idOrCode } });
-    if (found) return { customerId: found.customerId, orgId: found.organizationId };
-  } catch {}
-  return { customerId: idOrCode };
-}
 
 /**
  * GET /api/customer-spares/overview
@@ -231,10 +218,9 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
   try {
     const defaultOrg = getOrgId(res, req);
     const { customerId: idOrCode } = req.params;
-    const resolved = await resolveCustomerUuid(idOrCode);
-    const targetCustId = resolved.customerId;
+    const targetCustId = await resolveTenantCustomer(idOrCode, defaultOrg, { allowBlank: true });
 
-    if (!isUuid(targetCustId)) {
+    if (!targetCustId || !isUuid(targetCustId)) {
       // If neither the parameter nor the resolved customer has a valid UUID, return empty array
       res.json([]);
       return;
@@ -242,11 +228,15 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
 
     const repo = dbConfig.getRepository(CustomerSparePart);
     const items = await repo.find({
-      where: { customerId: targetCustId, isDeleted: false },
+      where: { organizationId: defaultOrg, customerId: targetCustId, isDeleted: false },
       order: { createdDate: 'DESC' },
     });
     res.json(items.map((i) => ({ ...i, id: i.customerSparePartId })));
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, error: msg });
   }
@@ -258,18 +248,19 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
  */
 router.get('/:id', async (req: Request, res: Response) => {
   try {
+    const orgId = getOrgId(res, req);
     const { id } = req.params;
     const repo = dbConfig.getRepository(CustomerSparePart);
 
     let item = null;
     if (isUuid(id)) {
       item = await repo.findOne({
-        where: { customerSparePartId: id, isDeleted: false },
+        where: { organizationId: orgId, customerSparePartId: id, isDeleted: false },
       });
     }
     if (!item) {
       item = await repo.findOne({
-        where: { partCode: id, isDeleted: false },
+        where: { organizationId: orgId, partCode: id, isDeleted: false },
       });
     }
 
@@ -327,11 +318,8 @@ router.post('/', async (req: Request, res: Response) => {
       notes,
     } = req.body;
 
-    const resolved: { customerId: string | null; orgId?: string } = rawCustId
-      ? await resolveCustomerUuid(rawCustId)
-      : { customerId: null };
-    const effOrgId = resolved.orgId || tokenOrg;
-    const effCustId = resolved.customerId && isUuid(resolved.customerId) ? resolved.customerId : null;
+    const effOrgId = tokenOrg;
+    const effCustId = await resolveTenantCustomer(rawCustId, tokenOrg, { allowBlank: true });
 
     const cleanCustName = String(customerName || '').trim();
     const cleanCustPhone = String(customerPhone || '').trim();
@@ -361,6 +349,7 @@ router.post('/', async (req: Request, res: Response) => {
     if (effCustId && isUuid(customerProductId) && partName) {
       const existing = await repo.findOne({
         where: {
+          organizationId: effOrgId,
           customerId: effCustId,
           customerProductId,
           partName: String(partName).trim(),
@@ -446,6 +435,7 @@ router.post('/', async (req: Request, res: Response) => {
  */
 router.put('/:id', async (req: Request, res: Response) => {
   try {
+    const orgId = getOrgId(res, req);
     const userId = getUserId(res);
     const { id } = req.params;
     const repo = dbConfig.getRepository(CustomerSparePart);
@@ -453,12 +443,12 @@ router.put('/:id', async (req: Request, res: Response) => {
     let existing = null;
     if (isUuid(id)) {
       existing = await repo.findOne({
-        where: { customerSparePartId: id, isDeleted: false },
+        where: { organizationId: orgId, customerSparePartId: id, isDeleted: false },
       });
     }
     if (!existing) {
       existing = await repo.findOne({
-        where: { partCode: id, isDeleted: false },
+        where: { organizationId: orgId, partCode: id, isDeleted: false },
       });
     }
 
@@ -523,6 +513,7 @@ router.put('/:id', async (req: Request, res: Response) => {
  */
 router.delete('/:id', async (req: Request, res: Response) => {
   try {
+    const orgId = getOrgId(res, req);
     const userId = getUserId(res);
     const { id } = req.params;
     const repo = dbConfig.getRepository(CustomerSparePart);
@@ -530,12 +521,12 @@ router.delete('/:id', async (req: Request, res: Response) => {
     let existing = null;
     if (isUuid(id)) {
       existing = await repo.findOne({
-        where: { customerSparePartId: id, isDeleted: false },
+        where: { organizationId: orgId, customerSparePartId: id, isDeleted: false },
       });
     }
     if (!existing) {
       existing = await repo.findOne({
-        where: { partCode: id, isDeleted: false },
+        where: { organizationId: orgId, partCode: id, isDeleted: false },
       });
     }
 

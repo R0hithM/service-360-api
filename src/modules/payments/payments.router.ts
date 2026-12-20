@@ -11,15 +11,22 @@ import {
 } from './payments.schema';
 import { formatOrgLedgerCsv, PaymentsLedgerService } from './payments-ledger.service';
 import { PaymentsService } from './payments.service';
+import { ApiError } from '../../models/api-error';
+import { requireOrgId, resolveTenantCustomer } from '../../utils/tenant-context';
 
 const router = Router();
 
-function getOrgId(res: Response, req: Request): string {
-  return (
-    res.locals.user?.organizationId ||
-    (req.headers['x-organization-id'] as string) ||
-    '69fcc13f-7399-44f6-a17d-edd409bf5a3e'
-  );
+router.use((_req, res, next) => {
+  try {
+    requireOrgId(res);
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
+
+function getOrgId(res: Response, _req?: Request): string {
+  return requireOrgId(res);
 }
 
 function getUserId(res: Response): string | null {
@@ -33,19 +40,8 @@ async function resolveCustomerUuid(
   idOrCode: string,
   organizationId: string
 ): Promise<{ customerId: string; orgId: string }> {
-  if (idOrCode.startsWith('walkin:')) {
-    return { customerId: idOrCode, orgId: organizationId };
-  }
-  try {
-    const custRepo = dbConfig.getRepository(Customer);
-    const found = isUuid(idOrCode)
-      ? await custRepo.findOne({ where: { customerId: idOrCode, organizationId } })
-      : await custRepo.findOne({ where: { code: idOrCode, organizationId } });
-    if (found) {
-      return { customerId: found.customerId, orgId: found.organizationId };
-    }
-  } catch {}
-  return { customerId: idOrCode, orgId: organizationId };
+  const customerId = await resolveTenantCustomer(idOrCode, organizationId, { allowWalkin: true });
+  return { customerId: customerId!, orgId: organizationId };
 }
 
 /**
@@ -121,6 +117,10 @@ router.get('/due-customers', async (req: Request, res: Response) => {
     const list = await PaymentsService.getDueCustomersSummary(orgId);
     res.json({ success: true, data: list, total: list.length });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, message: msg });
   }
@@ -149,6 +149,10 @@ router.get('/overview', async (req: Request, res: Response) => {
     });
     res.json({ success: true, data: overview });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, message: msg });
   }
@@ -173,6 +177,10 @@ router.get('/transactions', async (req: Request, res: Response) => {
     const result = await PaymentsLedgerService.listTransactions(orgId, parsed.data);
     res.json({ success: true, ...result });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, message: msg });
   }
@@ -201,6 +209,10 @@ router.get('/ledger/export', async (req: Request, res: Response) => {
     res.setHeader('Content-Disposition', `attachment; filename="payments-ledger-${dateStamp || 'all'}.csv"`);
     res.send(csv);
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, message: msg });
   }
@@ -225,6 +237,10 @@ router.get('/ledger', async (req: Request, res: Response) => {
     const ledger = await PaymentsLedgerService.getDayWiseLedger(orgId, parsed.data);
     res.json({ success: true, data: ledger });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, message: msg });
   }
@@ -249,6 +265,10 @@ router.get('/dues', async (req: Request, res: Response) => {
     const dues = await PaymentsLedgerService.listDues(orgId, parsed.data);
     res.json({ success: true, data: dues, total: dues.length });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, message: msg });
   }
@@ -271,6 +291,10 @@ router.get('/receipt/:receiptNumberOrId', async (req: Request, res: Response) =>
 
     res.json({ success: true, data: receipt });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, message: msg });
   }
@@ -289,6 +313,10 @@ router.get('/customer/:customerId/due-invoices', async (req: Request, res: Respo
     const invoiceIds = await PaymentsService.getCustomerDueInvoiceIds(resolved.customerId, resolved.orgId);
     res.json({ success: true, data: invoiceIds, total: invoiceIds.length });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, message: msg });
   }
@@ -307,6 +335,10 @@ router.get('/customer/:customerId/advance-summary', async (req: Request, res: Re
     const summary = await PaymentsService.getCustomerAdvanceSummary(resolved.customerId, resolved.orgId);
     res.json({ success: true, data: summary });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, message: msg });
   }
@@ -365,6 +397,10 @@ router.get('/refund-receipt/:refundIdOrCode', async (req: Request, res: Response
     }
     res.json({ success: true, data: receipt });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, message: msg });
   }
@@ -415,6 +451,10 @@ router.get('/customer/:customerId/ledger', async (req: Request, res: Response) =
     const ledger = await PaymentsService.getCustomerLedger(resolved.customerId, resolved.orgId);
     res.json({ success: true, data: ledger });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, message: msg });
   }
@@ -433,6 +473,10 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
     const payments = await PaymentsService.getCustomerPayments(resolved.customerId, resolved.orgId);
     res.json({ success: true, data: payments, total: payments.length });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, message: msg });
   }
@@ -449,6 +493,10 @@ router.get('/invoice/:invoiceId', async (req: Request, res: Response) => {
     const history = await PaymentsService.getInvoicePaymentHistory(invoiceId, orgId);
     res.json({ success: true, data: history, total: history.length });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(500).json({ success: false, message: msg });
   }

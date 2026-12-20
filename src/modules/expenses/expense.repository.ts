@@ -48,7 +48,7 @@ export class ExpenseRepository {
       // 3. Resolve technician name if technicianId provided
       let techName = input.technicianName || input.technician || null;
       if (input.technicianId && !techName) {
-        const staff = await manager.getRepository(StaffMember).findOne({ where: { staffMemberId: input.technicianId } });
+        const staff = await manager.getRepository(StaffMember).findOne({ where: { staffMemberId: input.technicianId, organizationId } });
         if (staff) techName = staff.name;
       }
 

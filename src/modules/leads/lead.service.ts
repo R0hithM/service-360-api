@@ -279,6 +279,7 @@ export class LeadService {
         message: log.message,
         metadata: log.metadata ?? null,
         performedBy: log.performedBy,
+        performedByName: log.performedByName ?? null,
         createdAt: log.createdDate,
       })),
       quotations,
@@ -993,6 +994,7 @@ export class LeadService {
         message: log.message,
         metadata: log.metadata ?? null,
         performedBy: log.performedBy,
+        performedByName: log.performedByName ?? null,
         createdAt: log.createdDate,
       })),
     };

@@ -16,6 +16,7 @@ import { CustomerProduct } from '../../models/entities/customer-product';
 import { fromPaise, toPaise } from '../../utils/currency';
 import { assertWithinEditWindow } from '../../utils/edit-window';
 import { computeProductCommissionPaise } from '../referrals/referrals.service';
+import { requireOrgId, resolveTenantCustomer } from '../../utils/tenant-context';
 
 class InvoiceValidationError extends Error {
   constructor(message: string) {
@@ -26,8 +27,17 @@ class InvoiceValidationError extends Error {
 
 const router = Router();
 
-function getOrgId(res: Response, req: Request): string {
-  return res.locals.user?.organizationId || req.headers['x-organization-id'] as string || '69fcc13f-7399-44f6-a17d-edd409bf5a3e';
+router.use((_req, res, next) => {
+  try {
+    requireOrgId(res);
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
+
+function getOrgId(res: Response, _req?: Request): string {
+  return requireOrgId(res);
 }
 
 function getUserId(res: Response): string | null {
@@ -36,20 +46,6 @@ function getUserId(res: Response): string | null {
 
 const isUuid = (val?: string | null): boolean =>
   Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
-
-async function resolveCustomerUuid(idOrCode: string): Promise<{ customerId: string; orgId?: string }> {
-  try {
-    const custRepo = dbConfig.getRepository(Customer);
-    if (isUuid(idOrCode)) {
-      const found = await custRepo.findOne({ where: { customerId: idOrCode } });
-      if (found) return { customerId: found.customerId, orgId: found.organizationId };
-      return { customerId: idOrCode };
-    }
-    const found = await custRepo.findOne({ where: { code: idOrCode } });
-    if (found) return { customerId: found.customerId, orgId: found.organizationId };
-  } catch {}
-  return { customerId: idOrCode };
-}
 
 /**
  * GET /api/invoices
@@ -160,10 +156,9 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
   try {
     const orgId = getOrgId(res, req);
     const { customerId: idOrCode } = req.params;
-    const resolved = await resolveCustomerUuid(idOrCode);
-    const targetCustId = resolved.customerId;
+    const targetCustId = await resolveTenantCustomer(idOrCode, orgId, { allowBlank: true });
 
-    if (!isUuid(targetCustId)) {
+    if (!targetCustId || !isUuid(targetCustId)) {
       res.json([]);
       return;
     }
@@ -304,9 +299,8 @@ router.post('/', async (req: Request, res: Response) => {
       commissionItems,
     } = req.body;
 
-    const resolved = rawCustId ? await resolveCustomerUuid(rawCustId) : { customerId: '' };
-    const effOrgId = resolved.orgId || tokenOrg;
-    const effCustId: string | null = isUuid(resolved.customerId) ? resolved.customerId : null;
+    const effOrgId = tokenOrg;
+    const effCustId = await resolveTenantCustomer(rawCustId, tokenOrg, { allowBlank: true });
     const effectiveCustomerName = (customerName && String(customerName).trim()) || 'Walk-in Customer';
 
     const effectiveExchangeAmount =
@@ -1188,9 +1182,9 @@ router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
     } = req.body;
 
     const nowEpoch = Math.floor(Date.now() / 1000);
-    const resolvedCust =
+    const resolvedCustId =
       rawCustId !== undefined && rawCustId !== null && String(rawCustId).trim()
-        ? await resolveCustomerUuid(String(rawCustId).trim())
+        ? await resolveTenantCustomer(String(rawCustId).trim(), orgId, { allowBlank: true })
         : null;
 
     const updatedInvoice = await dbConfig.transaction(async (manager) => {
@@ -1226,8 +1220,7 @@ router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
       }
 
       if (rawCustId !== undefined) {
-        invoice.customerId =
-          resolvedCust && isUuid(resolvedCust.customerId) ? resolvedCust.customerId : null;
+        invoice.customerId = resolvedCustId && isUuid(resolvedCustId) ? resolvedCustId : null;
       }
       if (customerName !== undefined) {
         invoice.customerName = String(customerName).trim() || invoice.customerName;
