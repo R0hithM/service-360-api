@@ -247,6 +247,7 @@ export interface LeadLogDto {
   message: string;
   metadata: Record<string, unknown> | null;
   performedBy: string | null;
+  performedByName?: string | null;
   createdAt: number;
 }
 

@@ -11,15 +11,21 @@ import {
 } from './payments.schema';
 import { formatOrgLedgerCsv, PaymentsLedgerService } from './payments-ledger.service';
 import { PaymentsService } from './payments.service';
+import { requireOrgId } from '../../utils/tenant-context';
 
 const router = Router();
 
-function getOrgId(res: Response, req: Request): string {
-  return (
-    res.locals.user?.organizationId ||
-    (req.headers['x-organization-id'] as string) ||
-    '69fcc13f-7399-44f6-a17d-edd409bf5a3e'
-  );
+router.use((_req, res, next) => {
+  try {
+    requireOrgId(res);
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
+
+function getOrgId(res: Response, _req?: Request): string {
+  return requireOrgId(res);
 }
 
 function getUserId(res: Response): string | null {

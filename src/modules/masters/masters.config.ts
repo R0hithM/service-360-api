@@ -154,6 +154,7 @@ export const MASTER_CONFIGS: Record<MasterResourceKey, MasterResourceConfig> = {
     'productCategoryId',
     ProductCategory,
     'PCT',
+    'product-category',
   ),
   'warranty-types': standard('warranty_types', 'warrantyTypeId', WarrantyType, 'WTY'),
   'service-types': standard('service_types', 'serviceTypeId', ServiceType, 'SVT', 'service-type'),

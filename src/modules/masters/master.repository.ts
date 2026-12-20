@@ -163,6 +163,9 @@ export class MasterRepository {
       if (config.extraKind === 'location' && 'mainAreas' in row) {
         option.mainAreas = (row as any).mainAreas ?? [];
       }
+      if ('hsn' in row && (row as { hsn?: string | null }).hsn) {
+        option.hsn = (row as { hsn?: string | null }).hsn ?? null;
+      }
       if (config.extraKind === 'tax' && 'rate' in row) {
         option.rate = Number((row as Record<string, unknown>).rate ?? 0);
       }

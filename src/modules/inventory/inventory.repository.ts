@@ -65,11 +65,11 @@ export class InventoryRepository {
 
         // Fetch brand and unit if set
         if (spare.brandId) {
-          const b = await manager.getRepository(Brand).findOne({ where: { brandId: spare.brandId } });
+          const b = await manager.getRepository(Brand).findOne({ where: { brandId: spare.brandId, organizationId } });
           if (b) brand = b.name;
         }
         if (spare.unitId) {
-          const u = await manager.getRepository(Unit).findOne({ where: { unitId: spare.unitId } });
+          const u = await manager.getRepository(Unit).findOne({ where: { unitId: spare.unitId, organizationId } });
           if (u) uom = u.name;
         }
       } else {
@@ -99,11 +99,11 @@ export class InventoryRepository {
 
         // Fetch brand and unit if set
         if (product.brandId) {
-          const b = await manager.getRepository(Brand).findOne({ where: { brandId: product.brandId } });
+          const b = await manager.getRepository(Brand).findOne({ where: { brandId: product.brandId, organizationId } });
           if (b) brand = b.name;
         }
         if (product.unitId) {
-          const u = await manager.getRepository(Unit).findOne({ where: { unitId: product.unitId } });
+          const u = await manager.getRepository(Unit).findOne({ where: { unitId: product.unitId, organizationId } });
           if (u) uom = u.name;
         }
       }
@@ -337,11 +337,11 @@ export class InventoryRepository {
     let brand: string | null = null;
     let uom = 'PCS';
     if (item?.brandId) {
-      const b = await dbConfig.getRepository(Brand).findOne({ where: { brandId: item.brandId } });
+      const b = await dbConfig.getRepository(Brand).findOne({ where: { brandId: item.brandId, organizationId: e.organizationId } });
       if (b) brand = b.name;
     }
     if (item?.unitId) {
-      const u = await dbConfig.getRepository(Unit).findOne({ where: { unitId: item.unitId } });
+      const u = await dbConfig.getRepository(Unit).findOne({ where: { unitId: item.unitId, organizationId: e.organizationId } });
       if (u) uom = u.name;
     }
 

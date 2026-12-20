@@ -16,6 +16,7 @@ import { CustomerProduct } from '../../models/entities/customer-product';
 import { fromPaise, toPaise } from '../../utils/currency';
 import { assertWithinEditWindow } from '../../utils/edit-window';
 import { computeProductCommissionPaise } from '../referrals/referrals.service';
+import { requireOrgId } from '../../utils/tenant-context';
 
 class InvoiceValidationError extends Error {
   constructor(message: string) {
@@ -26,8 +27,17 @@ class InvoiceValidationError extends Error {
 
 const router = Router();
 
-function getOrgId(res: Response, req: Request): string {
-  return res.locals.user?.organizationId || req.headers['x-organization-id'] as string || '69fcc13f-7399-44f6-a17d-edd409bf5a3e';
+router.use((_req, res, next) => {
+  try {
+    requireOrgId(res);
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
+
+function getOrgId(res: Response, _req?: Request): string {
+  return requireOrgId(res);
 }
 
 function getUserId(res: Response): string | null {
@@ -37,15 +47,15 @@ function getUserId(res: Response): string | null {
 const isUuid = (val?: string | null): boolean =>
   Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
 
-async function resolveCustomerUuid(idOrCode: string): Promise<{ customerId: string; orgId?: string }> {
+async function resolveCustomerUuid(idOrCode: string, orgId: string): Promise<{ customerId: string; orgId?: string }> {
   try {
     const custRepo = dbConfig.getRepository(Customer);
     if (isUuid(idOrCode)) {
-      const found = await custRepo.findOne({ where: { customerId: idOrCode } });
+      const found = await custRepo.findOne({ where: { customerId: idOrCode, organizationId: orgId } });
       if (found) return { customerId: found.customerId, orgId: found.organizationId };
       return { customerId: idOrCode };
     }
-    const found = await custRepo.findOne({ where: { code: idOrCode } });
+    const found = await custRepo.findOne({ where: { code: idOrCode, organizationId: orgId } });
     if (found) return { customerId: found.customerId, orgId: found.organizationId };
   } catch {}
   return { customerId: idOrCode };
@@ -160,7 +170,7 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
   try {
     const orgId = getOrgId(res, req);
     const { customerId: idOrCode } = req.params;
-    const resolved = await resolveCustomerUuid(idOrCode);
+    const resolved = await resolveCustomerUuid(idOrCode, orgId);
     const targetCustId = resolved.customerId;
 
     if (!isUuid(targetCustId)) {
@@ -304,7 +314,7 @@ router.post('/', async (req: Request, res: Response) => {
       commissionItems,
     } = req.body;
 
-    const resolved = rawCustId ? await resolveCustomerUuid(rawCustId) : { customerId: '' };
+    const resolved = rawCustId ? await resolveCustomerUuid(rawCustId, tokenOrg) : { customerId: '' };
     const effOrgId = resolved.orgId || tokenOrg;
     const effCustId: string | null = isUuid(resolved.customerId) ? resolved.customerId : null;
     const effectiveCustomerName = (customerName && String(customerName).trim()) || 'Walk-in Customer';
@@ -1190,7 +1200,7 @@ router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
     const nowEpoch = Math.floor(Date.now() / 1000);
     const resolvedCust =
       rawCustId !== undefined && rawCustId !== null && String(rawCustId).trim()
-        ? await resolveCustomerUuid(String(rawCustId).trim())
+        ? await resolveCustomerUuid(String(rawCustId).trim(), orgId)
         : null;
 
     const updatedInvoice = await dbConfig.transaction(async (manager) => {

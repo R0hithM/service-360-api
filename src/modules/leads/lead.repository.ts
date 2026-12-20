@@ -114,10 +114,16 @@ export class LeadRepository {
     }
 
     if (filter.search) {
+      const searchDigits = filter.search.replace(/\D/g, '');
+      const phoneDigitsClause =
+        searchDigits.length >= 4
+          ? `OR REGEXP_REPLACE(COALESCE(l.phone, ''), '[^0-9]', '', 'g') LIKE :digitsSearch`
+          : '';
       qb.andWhere(
         `(
           l.customerName ILIKE :search
           OR l.phone ILIKE :search
+          ${phoneDigitsClause}
           OR l.code ILIKE :search
           OR EXISTS (
             SELECT 1 FROM lead_sources s
@@ -131,7 +137,10 @@ export class LeadRepository {
             WHERE lp.lead_id = l.lead_id AND p.name ILIKE :search
           )
         )`,
-        { search: `%${filter.search}%` },
+        {
+          search: `%${filter.search}%`,
+          ...(searchDigits.length >= 4 ? { digitsSearch: `%${searchDigits}%` } : {}),
+        },
       );
     }
 
@@ -488,12 +497,48 @@ export class LeadRepository {
     });
   }
 
-  async findLogs(organizationId: string, leadId: string, limit = 20): Promise<LeadLog[]> {
-    return dbConfig.getRepository(LeadLog).find({
+  private async resolveLogUserNames(
+    organizationId: string,
+    rows: LeadLog[],
+  ): Promise<Map<string, string>> {
+    const userIds = Array.from(
+      new Set(
+        rows
+          .map((r) => r.performedBy)
+          .filter((id): id is string => Boolean(id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))),
+      ),
+    );
+    const nameMap = new Map<string, string>();
+    if (userIds.length === 0) return nameMap;
+
+    const users = (await dbConfig.query(
+      `SELECT user_id, full_name FROM users WHERE organization_id = $1 AND user_id = ANY($2::uuid[])`,
+      [organizationId, userIds],
+    )) as Array<{ user_id: string; full_name: string | null }>;
+
+    for (const u of users) {
+      if (u.full_name) {
+        nameMap.set(u.user_id, u.full_name);
+      }
+    }
+    return nameMap;
+  }
+
+  async findLogs(
+    organizationId: string,
+    leadId: string,
+    limit = 20,
+  ): Promise<Array<LeadLog & { performedByName: string | null }>> {
+    const rows = await dbConfig.getRepository(LeadLog).find({
       where: { organizationId, leadId },
       order: { createdDate: 'DESC', leadLogId: 'DESC' },
       take: limit,
     });
+    const nameMap = await this.resolveLogUserNames(organizationId, rows);
+    return rows.map((row) => ({
+      ...row,
+      performedByName: row.performedBy ? (nameMap.get(row.performedBy) ?? null) : null,
+    }));
   }
 
   /**
@@ -507,7 +552,7 @@ export class LeadRepository {
     page: number,
     limit: number,
     logType?: string,
-  ): Promise<{ rows: LeadLog[]; total: number }> {
+  ): Promise<{ rows: Array<LeadLog & { performedByName: string | null }>; total: number }> {
     const qb = dbConfig
       .getRepository(LeadLog)
       .createQueryBuilder('ll')
@@ -526,7 +571,14 @@ export class LeadRepository {
       .take(limit)
       .getMany();
 
-    return { rows, total };
+    const nameMap = await this.resolveLogUserNames(organizationId, rows);
+    return {
+      rows: rows.map((row) => ({
+        ...row,
+        performedByName: row.performedBy ? (nameMap.get(row.performedBy) ?? null) : null,
+      })),
+      total,
+    };
   }
 
   async findValueAdjustments(

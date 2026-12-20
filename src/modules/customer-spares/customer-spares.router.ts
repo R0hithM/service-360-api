@@ -3,11 +3,12 @@ import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { CustomerSparePart } from '../../models/entities/customer-spare-part';
 import { Customer } from '../../models/entities/customer';
+import { requireOrgId } from '../../utils/tenant-context';
 
 const router = Router();
 
-function getOrgId(res: Response, req: Request): string {
-  return res.locals.user?.organizationId || req.headers['x-organization-id'] as string || '69fcc13f-7399-44f6-a17d-edd409bf5a3e';
+function getOrgId(res: Response, _req?: Request): string {
+  return requireOrgId(res);
 }
 
 function getUserId(res: Response): string | null {
@@ -17,15 +18,15 @@ function getUserId(res: Response): string | null {
 const isUuid = (val?: string | null): boolean =>
   Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
 
-async function resolveCustomerUuid(idOrCode: string): Promise<{ customerId: string; orgId?: string }> {
+async function resolveCustomerUuid(idOrCode: string, orgId: string): Promise<{ customerId: string; orgId?: string }> {
   try {
     const custRepo = dbConfig.getRepository(Customer);
     if (isUuid(idOrCode)) {
-      const found = await custRepo.findOne({ where: { customerId: idOrCode } });
+      const found = await custRepo.findOne({ where: { customerId: idOrCode, organizationId: orgId } });
       if (found) return { customerId: found.customerId, orgId: found.organizationId };
       return { customerId: idOrCode };
     }
-    const found = await custRepo.findOne({ where: { code: idOrCode } });
+    const found = await custRepo.findOne({ where: { code: idOrCode, organizationId: orgId } });
     if (found) return { customerId: found.customerId, orgId: found.organizationId };
   } catch {}
   return { customerId: idOrCode };
@@ -231,7 +232,7 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
   try {
     const defaultOrg = getOrgId(res, req);
     const { customerId: idOrCode } = req.params;
-    const resolved = await resolveCustomerUuid(idOrCode);
+    const resolved = await resolveCustomerUuid(idOrCode, defaultOrg);
     const targetCustId = resolved.customerId;
 
     if (!isUuid(targetCustId)) {
@@ -328,7 +329,7 @@ router.post('/', async (req: Request, res: Response) => {
     } = req.body;
 
     const resolved: { customerId: string | null; orgId?: string } = rawCustId
-      ? await resolveCustomerUuid(rawCustId)
+      ? await resolveCustomerUuid(rawCustId, tokenOrg)
       : { customerId: null };
     const effOrgId = resolved.orgId || tokenOrg;
     const effCustId = resolved.customerId && isUuid(resolved.customerId) ? resolved.customerId : null;

@@ -149,6 +149,9 @@ function applyCreateExtras(
       row.renewalMonths = input.renewalMonths ?? null;
       row.renewalType = input.renewalType ?? null;
       break;
+    case 'product-category':
+      row.hsn = input.hsn ?? null;
+      break;
     case 'amc-plan':
       row.visits = input.visits ?? 0;
       row.price = input.price ?? 0;
@@ -270,6 +273,9 @@ function applyUpdateExtras(
       setIfDefined(patch, 'specs', input.specs);
       setIfDefined(patch, 'renewalMonths', input.renewalMonths);
       setIfDefined(patch, 'renewalType', input.renewalType);
+      break;
+    case 'product-category':
+      setIfDefined(patch, 'hsn', input.hsn);
       break;
     case 'amc-plan':
       setIfDefined(patch, 'visits', input.visits);

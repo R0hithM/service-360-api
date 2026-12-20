@@ -4,22 +4,25 @@ import { dbConfig } from '../../config/db';
 import { ExchangeTransaction } from '../../models/entities/exchange-transaction';
 import { Customer } from '../../models/entities/customer';
 import { unixSeconds } from '../../utils/unix-time';
+import { requireOrgId } from '../../utils/tenant-context';
 
 const router = Router();
+
+router.use((_req, res, next) => {
+  try {
+    requireOrgId(res);
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 /**
  * Resolves current organization ID from authenticated token context or request headers.
  * Never defaults to hardcoded fallback UUIDs to preserve strict multi-tenant isolation.
  */
-function getOrgId(res: Response, req: Request): string | null {
-  const org =
-    res.locals.user?.organizationId ||
-    (req.headers['x-organization-id'] as string) ||
-    (req.query.organizationId as string) ||
-    null;
-  return org && typeof org === 'string' && org.trim() && org !== 'undefined' && org !== 'null'
-    ? org.trim()
-    : null;
+function getOrgId(res: Response, _req?: Request): string {
+  return requireOrgId(res);
 }
 
 function getUserId(res: Response): string | null {
@@ -251,7 +254,7 @@ router.get('/:id', async (req: Request, res: Response) => {
  */
 router.post('/', async (req: Request, res: Response) => {
   try {
-    const orgId = req.body.organizationId || getOrgId(res, req);
+    const orgId = getOrgId(res, req);
     const userId = getUserId(res);
     const {
       customerId,
