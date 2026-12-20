@@ -18,6 +18,20 @@ function isEmailUniqueViolation(error: unknown): boolean {
   return driverError.code === '23505' && driverError.constraint === 'idx_users_email';
 }
 
+function isMobileUniqueViolation(error: unknown): boolean {
+  if (!(error instanceof QueryFailedError)) {
+    return false;
+  }
+  const driverError = error.driverError as { code?: string; constraint?: string; detail?: string };
+  return (
+    driverError.code === '23505' &&
+    Boolean(
+      driverError.constraint?.toLowerCase().includes('mobile') ||
+        driverError.detail?.toLowerCase().includes('mobile'),
+    )
+  );
+}
+
 @Service()
 export class AuthService {
   constructor(private readonly authRepository: AuthRepository) {}
@@ -30,7 +44,15 @@ export class AuthService {
     const email = input.email.toLowerCase();
     const existing = await this.authRepository.findUserByEmail(email);
     if (existing) {
-      throw new ApiError('Auth.register', 'Email is already registered');
+      throw new ApiError('Auth.register', 'Email is already registered', 409);
+    }
+
+    const cleanMobile = input.mobileNumber?.trim() || null;
+    if (cleanMobile) {
+      const existingMobile = await this.authRepository.findUserByMobileNumber(cleanMobile);
+      if (existingMobile) {
+        throw new ApiError('Auth.register', 'Mobile number is already registered', 409);
+      }
     }
 
     const passwordHash = await hashPassword(input.password);
@@ -41,12 +63,15 @@ export class AuthService {
         email,
         passwordHash,
         organizationName: input.organizationName,
-        mobileNumber: input.mobileNumber ?? null,
+        mobileNumber: cleanMobile,
       });
       return this.toAuthResponse(user, meta);
     } catch (error) {
       if (isEmailUniqueViolation(error)) {
-        throw new ApiError('Auth.register', 'Email is already registered');
+        throw new ApiError('Auth.register', 'Email is already registered', 409);
+      }
+      if (isMobileUniqueViolation(error)) {
+        throw new ApiError('Auth.register', 'Mobile number is already registered', 409);
       }
       throw error;
     }
