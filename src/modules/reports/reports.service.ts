@@ -1887,10 +1887,24 @@ export class ReportsService {
       }
 
       case 'purchase-register': {
+        const dueExpr = `GREATEST(0, COALESCE(po.balance_due, po.grand_total - COALESCE(po.amount_paid, 0)))::numeric`;
+        const paidExpr = `COALESCE(po.amount_paid, 0)::numeric`;
+        const paymentStatusExpr = `CASE
+          WHEN po.status = 'Draft' THEN 'Draft'
+          WHEN po.status = 'Cancelled' THEN 'Cancelled'
+          WHEN ${dueExpr} <= 0 AND po.grand_total > 0 THEN 'Paid'
+          WHEN ${paidExpr} > 0 AND ${dueExpr} > 0 THEN 'Partially Paid'
+          ELSE 'Unpaid'
+        END`;
         const where = `po.organization_id = $1 AND po.is_deleted = FALSE
           AND po.po_date >= $2 AND po.po_date <= $3
           AND ($4::text IS NULL OR po.code ILIKE $4 OR po.supplier_name ILIKE $4)
-          AND ($5::text IS NULL OR po.status = $5)`;
+          AND (
+            $5::text IS NULL
+            OR ${paymentStatusExpr} = $5
+            OR ($5 = 'Due' AND ${dueExpr} > 0 AND po.status NOT IN ('Draft', 'Cancelled'))
+            OR po.status = $5
+          )`;
         const params = [organizationId, p.fromDate, p.toDate, p.search, p.status];
 
         if (p.granularity === 'month') {
@@ -2050,14 +2064,20 @@ export class ReportsService {
           dbConfig.query(
             `SELECT po.code, po.po_date AS "poDate", po.supplier_name AS "supplierName",
                     po.taxable_amount::numeric AS "taxableAmount", po.tax_amount::numeric AS "taxAmount",
-                    po.grand_total::numeric AS "grandTotal", po.status
+                    po.grand_total::numeric AS "grandTotal",
+                    ${paidExpr} AS "amountPaid",
+                    ${dueExpr} AS "balanceDue",
+                    ${paymentStatusExpr} AS status
              FROM purchase_orders po WHERE ${where}
              ORDER BY po.po_date DESC
              LIMIT $6 OFFSET $7`,
             [...params, p.limit, p.offset],
           ) as Promise<ReportRow[]>,
           dbConfig.query(
-            `SELECT COUNT(*)::int AS total, COALESCE(SUM(po.grand_total),0)::numeric AS "totalSpend"
+            `SELECT COUNT(*)::int AS total,
+                    COALESCE(SUM(po.grand_total),0)::numeric AS "totalSpend",
+                    COALESCE(SUM(${paidExpr}),0)::numeric AS "totalPaid",
+                    COALESCE(SUM(${dueExpr}),0)::numeric AS "totalDue"
              FROM purchase_orders po WHERE ${where}`,
             params,
           ) as Promise<Array<Record<string, number | string>>>,
@@ -2069,6 +2089,8 @@ export class ReportsService {
           summary: [
             { label: 'Purchase Orders', value: Number(a.total || 0), format: 'number' },
             { label: 'Total Spend', value: Number(a.totalSpend || 0), format: 'currency' },
+            { label: 'Total Paid', value: Number(a.totalPaid || 0), format: 'currency' },
+            { label: 'Total Due', value: Number(a.totalDue || 0), format: 'currency' },
           ],
         };
       }
