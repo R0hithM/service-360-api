@@ -36,7 +36,7 @@ export const inventoryProvider: SearchProvider = {
 
     const [products, spares] = await Promise.all([
       dbConfig.query(
-        `SELECT p.product_id AS id, p.code, p.name, p.sku, p.hsn, p.stock, p.sell_price::numeric AS sell_price,
+        `SELECT p.product_id AS id, p.code, p.name, p.sku, p.barcode, p.hsn, p.stock, p.sell_price::numeric AS sell_price,
                 pc.name AS category_name, b.name AS brand_name,
                 COALESCE(p.updated_date, p.created_date, 0) AS ts,
                 COUNT(*) OVER()::int AS total_count
@@ -54,6 +54,7 @@ export const inventoryProvider: SearchProvider = {
           code: string;
           name: string;
           sku: string;
+          barcode?: string | null;
           hsn: string | null;
           stock: number;
           sell_price: number;
@@ -64,7 +65,7 @@ export const inventoryProvider: SearchProvider = {
         }>
       >,
       dbConfig.query(
-        `SELECT s.spare_part_id AS id, s.code, s.name, s.sku, s.hsn, s.stock, s.sell_price::numeric AS sell_price,
+        `SELECT s.spare_part_id AS id, s.code, s.name, s.sku, s.barcode, s.hsn, s.stock, s.sell_price::numeric AS sell_price,
                 b.name AS brand_name,
                 COALESCE(s.updated_date, s.created_date, 0) AS ts,
                 COUNT(*) OVER()::int AS total_count
@@ -81,6 +82,7 @@ export const inventoryProvider: SearchProvider = {
           code: string;
           name: string;
           sku: string;
+          barcode?: string | null;
           hsn: string | null;
           stock: number;
           sell_price: number;
@@ -95,6 +97,7 @@ export const inventoryProvider: SearchProvider = {
       const { score, matchType } = scoreFieldMatch(ctx.query, ctx.normalizedDigits, {
         code: p.code,
         skuOrBarcode: p.sku,
+        barcode: p.barcode,
         name: p.name,
         extra: `${p.brand_name ?? ''} ${p.hsn ?? ''} ${p.category_name ?? ''}`,
       });
@@ -119,6 +122,7 @@ export const inventoryProvider: SearchProvider = {
       const { score, matchType } = scoreFieldMatch(ctx.query, ctx.normalizedDigits, {
         code: s.code,
         skuOrBarcode: s.sku,
+        barcode: s.barcode,
         name: s.name,
         extra: `${s.brand_name ?? ''} ${s.hsn ?? ''}`,
       });

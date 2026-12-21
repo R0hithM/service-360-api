@@ -4,7 +4,7 @@ import {
   SearchProvider,
   SearchProviderContext,
 } from '../search-provider.types';
-import { buildOrderByClause, formatInr, scoreFieldMatch } from '../search-ranking.service';
+import { buildOrderByClause, formatInr, getPhoneSearchParams, scoreFieldMatch } from '../search-ranking.service';
 
 export const invoicesProvider: SearchProvider = {
   category: 'billing',
@@ -12,11 +12,16 @@ export const invoicesProvider: SearchProvider = {
   requiredPermissions: ['billing:view'],
   vertical: 'shared',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
+    const { digitsPattern, exactDigits, suffixDigits } = getPhoneSearchParams(ctx.normalizedDigits);
     const orderBy = buildOrderByClause(
       ctx.sort,
       `CASE
          WHEN LOWER(invoice_number) = LOWER($4) THEN 0
-         WHEN COALESCE(customer_phone,'') = $4 THEN 1
+         WHEN COALESCE(customer_phone,'') = $4
+           OR ($7::text IS NOT NULL AND (
+             regexp_replace(COALESCE(customer_phone,''), '[^0-9]', '', 'g') = $7
+             OR regexp_replace(COALESCE(customer_phone,''), '[^0-9]', '', 'g') LIKE $8
+           )) THEN 1
          WHEN invoice_number ILIKE $5 OR customer_name ILIKE $5 THEN 2
          ELSE 3
        END ASC`,
@@ -33,10 +38,13 @@ export const invoicesProvider: SearchProvider = {
               COUNT(*) OVER()::int AS total_count
        FROM invoices
        WHERE organization_id = $1 AND is_deleted = FALSE
-         AND (invoice_number ILIKE $2 OR customer_name ILIKE $2 OR COALESCE(customer_phone,'') ILIKE $2)
+         AND (
+           invoice_number ILIKE $2 OR customer_name ILIKE $2 OR COALESCE(customer_phone,'') ILIKE $2
+           OR ($6::text IS NOT NULL AND regexp_replace(COALESCE(customer_phone,''), '[^0-9]', '', 'g') ILIKE $6)
+         )
        ${orderBy}
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
+      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern, digitsPattern, exactDigits, suffixDigits],
     )) as Array<{
       id: string;
       code: string;
@@ -109,11 +117,16 @@ export const quotationsProvider: SearchProvider = {
   requiredPermissions: ['quotations:view'],
   vertical: 'shared',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
+    const { digitsPattern, exactDigits, suffixDigits } = getPhoneSearchParams(ctx.normalizedDigits);
     const orderBy = buildOrderByClause(
       ctx.sort,
       `CASE
          WHEN LOWER(q.code) = LOWER($4) THEN 0
-         WHEN q.customer_phone = $4 THEN 1
+         WHEN q.customer_phone = $4
+           OR ($7::text IS NOT NULL AND (
+             regexp_replace(q.customer_phone, '[^0-9]', '', 'g') = $7
+             OR regexp_replace(q.customer_phone, '[^0-9]', '', 'g') LIKE $8
+           )) THEN 1
          WHEN q.code ILIKE $5 OR q.customer_name ILIKE $5 THEN 2
          ELSE 3
        END ASC`,
@@ -127,10 +140,13 @@ export const quotationsProvider: SearchProvider = {
        FROM quotations q
        LEFT JOIN quotation_statuses qs ON qs.quotation_status_id = q.quotation_status_id AND qs.organization_id = q.organization_id
        WHERE q.organization_id = $1 AND q.is_deleted = FALSE
-         AND (q.code ILIKE $2 OR q.customer_name ILIKE $2 OR q.customer_phone ILIKE $2)
+         AND (
+           q.code ILIKE $2 OR q.customer_name ILIKE $2 OR q.customer_phone ILIKE $2
+           OR ($6::text IS NOT NULL AND regexp_replace(q.customer_phone, '[^0-9]', '', 'g') ILIKE $6)
+         )
        ${orderBy}
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
+      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern, digitsPattern, exactDigits, suffixDigits],
     )) as Array<{
       id: string;
       code: string;
@@ -176,11 +192,16 @@ export const salesOrdersProvider: SearchProvider = {
   requiredPermissions: ['sales:view'],
   vertical: 'shared',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
+    const { digitsPattern, exactDigits, suffixDigits } = getPhoneSearchParams(ctx.normalizedDigits);
     const orderBy = buildOrderByClause(
       ctx.sort,
       `CASE
          WHEN LOWER(code) = LOWER($4) THEN 0
-         WHEN COALESCE(customer_phone,'') = $4 THEN 1
+         WHEN COALESCE(customer_phone,'') = $4
+           OR ($7::text IS NOT NULL AND (
+             regexp_replace(COALESCE(customer_phone,''), '[^0-9]', '', 'g') = $7
+             OR regexp_replace(COALESCE(customer_phone,''), '[^0-9]', '', 'g') LIKE $8
+           )) THEN 1
          WHEN code ILIKE $5 OR customer_name ILIKE $5 THEN 2
          ELSE 3
        END ASC`,
@@ -192,10 +213,13 @@ export const salesOrdersProvider: SearchProvider = {
               COUNT(*) OVER()::int AS total_count
        FROM sales_orders
        WHERE organization_id = $1 AND is_deleted = FALSE
-         AND (code ILIKE $2 OR customer_name ILIKE $2 OR COALESCE(customer_phone,'') ILIKE $2)
+         AND (
+           code ILIKE $2 OR customer_name ILIKE $2 OR COALESCE(customer_phone,'') ILIKE $2
+           OR ($6::text IS NOT NULL AND regexp_replace(COALESCE(customer_phone,''), '[^0-9]', '', 'g') ILIKE $6)
+         )
        ${orderBy}
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
+      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern, digitsPattern, exactDigits, suffixDigits],
     )) as Array<{
       id: string;
       code: string;
@@ -240,11 +264,16 @@ export const purchaseOrdersProvider: SearchProvider = {
   requiredPermissions: ['purchase:view'],
   vertical: 'shared',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
+    const { digitsPattern, exactDigits, suffixDigits } = getPhoneSearchParams(ctx.normalizedDigits);
     const orderBy = buildOrderByClause(
       ctx.sort,
       `CASE
          WHEN LOWER(code) = LOWER($4) THEN 0
-         WHEN COALESCE(supplier_phone,'') = $4 THEN 1
+         WHEN COALESCE(supplier_phone,'') = $4
+           OR ($7::text IS NOT NULL AND (
+             regexp_replace(COALESCE(supplier_phone,''), '[^0-9]', '', 'g') = $7
+             OR regexp_replace(COALESCE(supplier_phone,''), '[^0-9]', '', 'g') LIKE $8
+           )) THEN 1
          WHEN code ILIKE $5 OR supplier_name ILIKE $5 THEN 2
          ELSE 3
        END ASC`,
@@ -258,10 +287,13 @@ export const purchaseOrdersProvider: SearchProvider = {
               COUNT(*) OVER()::int AS total_count
        FROM purchase_orders
        WHERE organization_id = $1 AND is_deleted = FALSE
-         AND (code ILIKE $2 OR supplier_name ILIKE $2 OR COALESCE(supplier_phone,'') ILIKE $2)
+         AND (
+           code ILIKE $2 OR supplier_name ILIKE $2 OR COALESCE(supplier_phone,'') ILIKE $2
+           OR ($6::text IS NOT NULL AND regexp_replace(COALESCE(supplier_phone,''), '[^0-9]', '', 'g') ILIKE $6)
+         )
        ${orderBy}
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
+      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern, digitsPattern, exactDigits, suffixDigits],
     )) as Array<{
       id: string;
       code: string;
@@ -319,11 +351,16 @@ export const paymentsProvider: SearchProvider = {
   requiredPermissions: ['payments:view'],
   vertical: 'shared',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
+    const { digitsPattern, exactDigits, suffixDigits } = getPhoneSearchParams(ctx.normalizedDigits);
     const orderBy = buildOrderByClause(
       ctx.sort,
       `CASE
          WHEN LOWER(receipt_number) = LOWER($4) OR LOWER(COALESCE(transaction_reference,'')) = LOWER($4) THEN 0
-         WHEN COALESCE(customer_phone,'') = $4 THEN 1
+         WHEN COALESCE(customer_phone,'') = $4
+           OR ($7::text IS NOT NULL AND (
+             regexp_replace(COALESCE(customer_phone,''), '[^0-9]', '', 'g') = $7
+             OR regexp_replace(COALESCE(customer_phone,''), '[^0-9]', '', 'g') LIKE $8
+           )) THEN 1
          WHEN receipt_number ILIKE $5 OR customer_name ILIKE $5 THEN 2
          ELSE 3
        END ASC`,
@@ -336,10 +373,13 @@ export const paymentsProvider: SearchProvider = {
               COUNT(*) OVER()::int AS total_count
        FROM payment_transactions
        WHERE organization_id = $1 AND is_deleted = FALSE
-         AND (receipt_number ILIKE $2 OR customer_name ILIKE $2 OR COALESCE(customer_phone,'') ILIKE $2 OR COALESCE(transaction_reference,'') ILIKE $2)
+         AND (
+           receipt_number ILIKE $2 OR customer_name ILIKE $2 OR COALESCE(customer_phone,'') ILIKE $2 OR COALESCE(transaction_reference,'') ILIKE $2
+           OR ($6::text IS NOT NULL AND regexp_replace(COALESCE(customer_phone,''), '[^0-9]', '', 'g') ILIKE $6)
+         )
        ${orderBy}
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
+      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern, digitsPattern, exactDigits, suffixDigits],
     )) as Array<{
       id: string;
       receipt_number: string;
@@ -388,11 +428,16 @@ export const creditNotesProvider: SearchProvider = {
   requiredPermissions: ['billing:view'],
   vertical: 'shared',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
+    const { digitsPattern, exactDigits, suffixDigits } = getPhoneSearchParams(ctx.normalizedDigits);
     const orderBy = buildOrderByClause(
       ctx.sort,
       `CASE
          WHEN LOWER(code) = LOWER($4) THEN 0
-         WHEN COALESCE(customer_phone,'') = $4 THEN 1
+         WHEN COALESCE(customer_phone,'') = $4
+           OR ($7::text IS NOT NULL AND (
+             regexp_replace(COALESCE(customer_phone,''), '[^0-9]', '', 'g') = $7
+             OR regexp_replace(COALESCE(customer_phone,''), '[^0-9]', '', 'g') LIKE $8
+           )) THEN 1
          WHEN code ILIKE $5 OR customer_name ILIKE $5 THEN 2
          ELSE 3
        END ASC`,
@@ -404,10 +449,13 @@ export const creditNotesProvider: SearchProvider = {
               COUNT(*) OVER()::int AS total_count
        FROM credit_notes
        WHERE organization_id = $1 AND is_deleted = FALSE
-         AND (code ILIKE $2 OR customer_name ILIKE $2 OR COALESCE(customer_phone,'') ILIKE $2)
+         AND (
+           code ILIKE $2 OR customer_name ILIKE $2 OR COALESCE(customer_phone,'') ILIKE $2
+           OR ($6::text IS NOT NULL AND regexp_replace(COALESCE(customer_phone,''), '[^0-9]', '', 'g') ILIKE $6)
+         )
        ${orderBy}
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
+      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern, digitsPattern, exactDigits, suffixDigits],
     )) as Array<{
       id: string;
       code: string;

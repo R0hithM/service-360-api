@@ -4,14 +4,7 @@ import {
   SearchProvider,
   SearchProviderContext,
 } from '../search-provider.types';
-import { buildOrderByClause, formatInr, scoreFieldMatch } from '../search-ranking.service';
-
-function phoneParams(ctx: SearchProviderContext) {
-  const digitsPattern = ctx.normalizedDigits.length >= 4 ? `%${ctx.normalizedDigits}%` : null;
-  const exactDigits = ctx.normalizedDigits.length >= 6 ? ctx.normalizedDigits : null;
-  const suffixDigits = ctx.normalizedDigits.length >= 6 ? `%${ctx.normalizedDigits}` : null;
-  return { digitsPattern, exactDigits, suffixDigits };
-}
+import { buildOrderByClause, formatInr, getPhoneSearchParams, scoreFieldMatch } from '../search-ranking.service';
 
 export const customersProvider: SearchProvider = {
   category: 'customers',
@@ -19,7 +12,7 @@ export const customersProvider: SearchProvider = {
   requiredPermissions: ['customers:view'],
   vertical: 'shared',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
-    const { digitsPattern, exactDigits, suffixDigits } = phoneParams(ctx);
+    const { digitsPattern, exactDigits, suffixDigits } = getPhoneSearchParams(ctx.normalizedDigits);
     const orderBy = buildOrderByClause(
       ctx.sort,
       `CASE
@@ -105,7 +98,7 @@ export const suppliersProvider: SearchProvider = {
   requiredPermissions: ['purchase:view'],
   vertical: 'shared',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
-    const { digitsPattern, exactDigits, suffixDigits } = phoneParams(ctx);
+    const { digitsPattern, exactDigits, suffixDigits } = getPhoneSearchParams(ctx.normalizedDigits);
     const orderBy = buildOrderByClause(
       ctx.sort,
       `CASE
@@ -189,7 +182,7 @@ export const leadsProvider: SearchProvider = {
   requiredPermissions: ['leads:view'],
   vertical: 'shared',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
-    const { digitsPattern, exactDigits, suffixDigits } = phoneParams(ctx);
+    const { digitsPattern, exactDigits, suffixDigits } = getPhoneSearchParams(ctx.normalizedDigits);
     const orderBy = buildOrderByClause(
       ctx.sort,
       `CASE
@@ -261,7 +254,7 @@ export const staffProvider: SearchProvider = {
   requiredPermissions: ['staff:view'],
   vertical: 'shared',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
-    const { digitsPattern, exactDigits, suffixDigits } = phoneParams(ctx);
+    const { digitsPattern, exactDigits, suffixDigits } = getPhoneSearchParams(ctx.normalizedDigits);
     const orderBy = buildOrderByClause(
       ctx.sort,
       `CASE

@@ -5,6 +5,13 @@ export interface MatchScoreResult {
   matchType: SearchMatchType;
 }
 
+export function getPhoneSearchParams(normalizedDigits: string) {
+  const digitsPattern = normalizedDigits.length >= 4 ? `%${normalizedDigits}%` : null;
+  const exactDigits = normalizedDigits.length >= 6 ? normalizedDigits : null;
+  const suffixDigits = normalizedDigits.length >= 6 ? `%${normalizedDigits}` : null;
+  return { digitsPattern, exactDigits, suffixDigits };
+}
+
 export function scoreFieldMatch(
   query: string,
   normalizedDigits: string,
@@ -12,6 +19,7 @@ export function scoreFieldMatch(
     code?: string | null;
     phone?: string | null;
     skuOrBarcode?: string | null;
+    barcode?: string | null;
     name?: string | null;
     extra?: string | null;
     relatedCustomer?: string | null;
@@ -21,6 +29,7 @@ export function scoreFieldMatch(
   const code = (fields.code ?? '').trim().toLowerCase();
   const phoneDigits = (fields.phone ?? '').replace(/\D/g, '');
   const sku = (fields.skuOrBarcode ?? '').trim().toLowerCase();
+  const barcode = (fields.barcode ?? '').trim().toLowerCase();
   const name = (fields.name ?? '').trim().toLowerCase();
   const extra = (fields.extra ?? '').trim().toLowerCase();
   const related = (fields.relatedCustomer ?? '').trim().toLowerCase();
@@ -29,13 +38,18 @@ export function scoreFieldMatch(
   if (normalizedDigits.length >= 6 && phoneDigits && (phoneDigits === normalizedDigits || phoneDigits.endsWith(normalizedDigits))) {
     return { score: 95, matchType: 'exact_phone' };
   }
-  if (sku && sku === q) return { score: 90, matchType: 'exact_sku' };
+  if ((sku && sku === q) || (barcode && barcode === q)) return { score: 90, matchType: 'exact_sku' };
   if (name && name === q) return { score: 85, matchType: 'exact_name' };
 
-  if ((code && code.startsWith(q)) || (sku && sku.startsWith(q)) || (name && name.startsWith(q))) {
+  if (
+    (code && code.startsWith(q)) ||
+    (sku && sku.startsWith(q)) ||
+    (barcode && barcode.startsWith(q)) ||
+    (name && name.startsWith(q))
+  ) {
     return { score: 70, matchType: 'prefix' };
   }
-  if (code.includes(q) || sku.includes(q)) {
+  if (code.includes(q) || sku.includes(q) || barcode.includes(q)) {
     return { score: 60, matchType: 'partial_code' };
   }
   if (name.includes(q) || extra.includes(q) || (normalizedDigits.length >= 3 && phoneDigits.includes(normalizedDigits))) {

@@ -262,4 +262,69 @@ describe('GlobalSearch Module', () => {
       (dbConfig as unknown as { query: typeof originalQuery }).query = originalQuery;
     }
   });
+
+  it('prioritizes HSN exact matches in mastersProvider, scores inventory barcodes, and normalizes finance phones', async () => {
+    const capturedQueries: Array<{ sql: string; params: unknown[] }> = [];
+    const originalQuery = dbConfig.query.bind(dbConfig);
+
+    (dbConfig as unknown as { query: (sql: string, params?: unknown[]) => Promise<unknown[]> }).query = async (
+      sql: string,
+      params: unknown[] = [],
+    ) => {
+      capturedQueries.push({ sql, params });
+      if (sql.includes('FROM products')) {
+        return [
+          {
+            id: 'p-bc',
+            code: 'PRD099',
+            name: 'Filter Cartridge',
+            sku: 'FC-10',
+            barcode: 'BC915300242781',
+            hsn: '8421',
+            stock: 5,
+            sell_price: 500,
+            category_name: 'Filters',
+            brand_name: 'Kent',
+            ts: 1700000000,
+            total_count: 1,
+          },
+        ];
+      }
+      return [];
+    };
+
+    try {
+      await GlobalSearchService.search(
+        'org-tenant-1',
+        '8421',
+        'masters',
+        { roleCode: 'ADMINISTRATOR', granted: new Set() },
+      );
+      const catQuery = capturedQueries.find((q) => q.sql.includes('FROM product_categories'));
+      assert.ok(catQuery);
+      assert.match(catQuery.sql, /LOWER\(COALESCE\(hsn,''\)\) = LOWER\(\$3\)/);
+
+      const invRes = await GlobalSearchService.search(
+        'org-tenant-1',
+        'BC915300242781',
+        'inventory',
+        { roleCode: 'ADMINISTRATOR', granted: new Set() },
+      );
+      assert.equal(invRes.groups[0].items[0].score, 90);
+
+      capturedQueries.length = 0;
+      await GlobalSearchService.search(
+        'org-tenant-1',
+        '+91 98765 43210',
+        'billing',
+        { roleCode: 'ADMINISTRATOR', granted: new Set() },
+      );
+      assert.equal(capturedQueries.length, 1);
+      assert.match(capturedQueries[0].sql, /regexp_replace\(COALESCE\(customer_phone,''\), '\[\^0-9\]', '', 'g'\) = \$7/);
+      assert.equal(capturedQueries[0].params[5], '%919876543210%');
+      assert.equal(capturedQueries[0].params[6], '919876543210');
+    } finally {
+      (dbConfig as unknown as { query: typeof originalQuery }).query = originalQuery;
+    }
+  });
 });

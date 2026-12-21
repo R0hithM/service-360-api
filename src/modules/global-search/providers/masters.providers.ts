@@ -36,8 +36,8 @@ export const mastersProvider: SearchProvider = {
         const orderBy = buildOrderByClause(
           ctx.sort,
           `CASE
-             WHEN LOWER(code) = LOWER($3) OR LOWER(name) = LOWER($3) THEN 0
-             WHEN code ILIKE $4 OR name ILIKE $4 THEN 1
+             WHEN LOWER(code) = LOWER($3) OR LOWER(name) = LOWER($3)${m.hasHsn ? ` OR LOWER(COALESCE(hsn,'')) = LOWER($3)` : ''} THEN 0
+             WHEN code ILIKE $4 OR name ILIKE $4${m.hasHsn ? ` OR COALESCE(hsn,'') ILIKE $4` : ''} THEN 1
              ELSE 2
            END ASC`,
           `COALESCE(updated_date, created_date, 0) DESC, name ASC`,
