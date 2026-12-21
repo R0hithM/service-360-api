@@ -1,5 +1,9 @@
 import { dbConfig } from '../../../config/db';
-import { GlobalSearchItem, SearchProvider, SearchProviderContext } from '../search-provider.types';
+import {
+  ProviderSearchOutput,
+  SearchProvider,
+  SearchProviderContext,
+} from '../search-provider.types';
 import { formatInr, scoreFieldMatch } from '../search-ranking.service';
 
 export const customersProvider: SearchProvider = {
@@ -7,12 +11,13 @@ export const customersProvider: SearchProvider = {
   label: 'Customers',
   requiredPermissions: ['customers:view'],
   vertical: 'shared',
-  async search(ctx: SearchProviderContext): Promise<GlobalSearchItem[]> {
+  async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
     const digitsPattern = ctx.normalizedDigits.length >= 4 ? `%${ctx.normalizedDigits}%` : null;
     const rows = (await dbConfig.query(
       `SELECT c.customer_id AS id, c.code, c.name, c.phone, c.city, c.status,
               COALESCE(c.updated_date, c.created_date, 0) AS ts,
-              COALESCE(dp.outstanding, 0)::numeric AS outstanding
+              COALESCE(dp.outstanding, 0)::numeric AS outstanding,
+              COUNT(*) OVER()::int AS total_count
        FROM customers c
        LEFT JOIN (
          SELECT customer_id, SUM(outstanding_amount) AS outstanding
@@ -44,33 +49,38 @@ export const customersProvider: SearchProvider = {
       status: string;
       ts: number;
       outstanding: number;
+      total_count?: number;
     }>;
 
-    return rows.map((r) => {
-      const { score, matchType } = scoreFieldMatch(ctx.query, ctx.normalizedDigits, {
-        code: r.code,
-        phone: r.phone,
-        name: r.name,
-        extra: r.city,
-      });
-      const outstanding = Number(r.outstanding || 0);
-      return {
-        id: r.id,
-        category: 'customers',
-        title: r.name,
-        code: r.code,
-        subtitle: [r.phone, r.city].filter(Boolean).join(' • '),
-        badge: r.status,
-        badgeTone: r.status === 'Active' ? 'success' : 'muted',
-        metaRightLabel: outstanding > 0 ? 'Outstanding' : undefined,
-        metaRightValue: outstanding > 0 ? formatInr(outstanding) : undefined,
-        actionLabel: 'View Customer',
-        route: `/customers/${r.id}`,
-        score,
-        matchType,
-        timestamp: Number(r.ts || 0),
-      };
-    });
+    const totalCount = rows.length > 0 && rows[0].total_count !== undefined ? Number(rows[0].total_count) : rows.length;
+    return {
+      totalCount,
+      items: rows.map((r) => {
+        const { score, matchType } = scoreFieldMatch(ctx.query, ctx.normalizedDigits, {
+          code: r.code,
+          phone: r.phone,
+          name: r.name,
+          extra: r.city,
+        });
+        const outstanding = Number(r.outstanding || 0);
+        return {
+          id: r.id,
+          category: 'customers',
+          title: r.name,
+          code: r.code,
+          subtitle: [r.phone, r.city].filter(Boolean).join(' • '),
+          badge: r.status,
+          badgeTone: r.status === 'Active' ? 'success' : 'muted',
+          metaRightLabel: outstanding > 0 ? 'Outstanding' : undefined,
+          metaRightValue: outstanding > 0 ? formatInr(outstanding) : undefined,
+          actionLabel: 'View Customer',
+          route: `/customers/${r.id}`,
+          score,
+          matchType,
+          timestamp: Number(r.ts || 0),
+        };
+      }),
+    };
   },
 };
 
@@ -79,11 +89,12 @@ export const suppliersProvider: SearchProvider = {
   label: 'Suppliers',
   requiredPermissions: ['purchase:view'],
   vertical: 'shared',
-  async search(ctx: SearchProviderContext): Promise<GlobalSearchItem[]> {
+  async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
     const digitsPattern = ctx.normalizedDigits.length >= 4 ? `%${ctx.normalizedDigits}%` : null;
     const rows = (await dbConfig.query(
       `SELECT s.supplier_id AS id, s.code, s.name, s.phone, s.contact_person, s.gstin,
-              COALESCE(po_due.outstanding, 0)::numeric AS outstanding
+              COALESCE(po_due.outstanding, 0)::numeric AS outstanding,
+              COUNT(*) OVER()::int AS total_count
        FROM suppliers s
        LEFT JOIN (
          SELECT supplier_id, SUM(GREATEST(0, COALESCE(balance_due, grand_total - COALESCE(amount_paid, 0)))) AS outstanding
@@ -114,30 +125,35 @@ export const suppliersProvider: SearchProvider = {
       contact_person: string | null;
       gstin: string | null;
       outstanding: number;
+      total_count?: number;
     }>;
 
-    return rows.map((r) => {
-      const { score, matchType } = scoreFieldMatch(ctx.query, ctx.normalizedDigits, {
-        code: r.code,
-        phone: r.phone,
-        name: r.name,
-        extra: `${r.contact_person ?? ''} ${r.gstin ?? ''}`,
-      });
-      const outstanding = Number(r.outstanding || 0);
-      return {
-        id: r.id,
-        category: 'suppliers',
-        title: r.name,
-        code: r.code,
-        subtitle: [r.phone, r.contact_person, r.gstin ? `GSTIN: ${r.gstin}` : null].filter(Boolean).join(' • '),
-        metaRightLabel: outstanding > 0 ? 'Payable' : undefined,
-        metaRightValue: outstanding > 0 ? formatInr(outstanding) : undefined,
-        actionLabel: 'View Supplier',
-        route: `/suppliers/${r.id}`,
-        score,
-        matchType,
-      };
-    });
+    const totalCount = rows.length > 0 && rows[0].total_count !== undefined ? Number(rows[0].total_count) : rows.length;
+    return {
+      totalCount,
+      items: rows.map((r) => {
+        const { score, matchType } = scoreFieldMatch(ctx.query, ctx.normalizedDigits, {
+          code: r.code,
+          phone: r.phone,
+          name: r.name,
+          extra: `${r.contact_person ?? ''} ${r.gstin ?? ''}`,
+        });
+        const outstanding = Number(r.outstanding || 0);
+        return {
+          id: r.id,
+          category: 'suppliers',
+          title: r.name,
+          code: r.code,
+          subtitle: [r.phone, r.contact_person, r.gstin ? `GSTIN: ${r.gstin}` : null].filter(Boolean).join(' • '),
+          metaRightLabel: outstanding > 0 ? 'Payable' : undefined,
+          metaRightValue: outstanding > 0 ? formatInr(outstanding) : undefined,
+          actionLabel: 'View Supplier',
+          route: `/suppliers/${r.id}`,
+          score,
+          matchType,
+        };
+      }),
+    };
   },
 };
 
@@ -146,11 +162,12 @@ export const leadsProvider: SearchProvider = {
   label: 'Leads',
   requiredPermissions: ['leads:view'],
   vertical: 'shared',
-  async search(ctx: SearchProviderContext): Promise<GlobalSearchItem[]> {
+  async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
     const digitsPattern = ctx.normalizedDigits.length >= 4 ? `%${ctx.normalizedDigits}%` : null;
     const rows = (await dbConfig.query(
       `SELECT lead_id AS id, code, customer_name AS name, phone, email,
-              COALESCE(updated_date, created_date, 0) AS ts
+              COALESCE(updated_date, created_date, 0) AS ts,
+              COUNT(*) OVER()::int AS total_count
        FROM leads
        WHERE organization_id = $1 AND is_deleted = FALSE
          AND (
@@ -167,28 +184,40 @@ export const leadsProvider: SearchProvider = {
          COALESCE(updated_date, created_date, 0) DESC
        LIMIT $3`,
       [ctx.organizationId, ctx.pattern, ctx.limit, digitsPattern, ctx.query, ctx.prefixPattern],
-    )) as Array<{ id: string; code: string; name: string; phone: string; email: string | null; ts: number }>;
+    )) as Array<{
+      id: string;
+      code: string;
+      name: string;
+      phone: string;
+      email: string | null;
+      ts: number;
+      total_count?: number;
+    }>;
 
-    return rows.map((r) => {
-      const { score, matchType } = scoreFieldMatch(ctx.query, ctx.normalizedDigits, {
-        code: r.code,
-        phone: r.phone,
-        name: r.name,
-        extra: r.email,
-      });
-      return {
-        id: r.id,
-        category: 'leads',
-        title: r.name,
-        code: r.code,
-        subtitle: [r.phone, r.email].filter(Boolean).join(' • '),
-        actionLabel: 'View Lead',
-        route: `/leads/${r.id}`,
-        score,
-        matchType,
-        timestamp: Number(r.ts || 0),
-      };
-    });
+    const totalCount = rows.length > 0 && rows[0].total_count !== undefined ? Number(rows[0].total_count) : rows.length;
+    return {
+      totalCount,
+      items: rows.map((r) => {
+        const { score, matchType } = scoreFieldMatch(ctx.query, ctx.normalizedDigits, {
+          code: r.code,
+          phone: r.phone,
+          name: r.name,
+          extra: r.email,
+        });
+        return {
+          id: r.id,
+          category: 'leads',
+          title: r.name,
+          code: r.code,
+          subtitle: [r.phone, r.email].filter(Boolean).join(' • '),
+          actionLabel: 'View Lead',
+          route: `/leads/${r.id}`,
+          score,
+          matchType,
+          timestamp: Number(r.ts || 0),
+        };
+      }),
+    };
   },
 };
 
@@ -197,10 +226,11 @@ export const staffProvider: SearchProvider = {
   label: 'Staff',
   requiredPermissions: ['staff:view'],
   vertical: 'shared',
-  async search(ctx: SearchProviderContext): Promise<GlobalSearchItem[]> {
+  async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
     const digitsPattern = ctx.normalizedDigits.length >= 4 ? `%${ctx.normalizedDigits}%` : null;
     const rows = (await dbConfig.query(
-      `SELECT staff_member_id AS id, code, name, phone, email
+      `SELECT staff_member_id AS id, code, name, phone, email,
+              COUNT(*) OVER()::int AS total_count
        FROM staff_members
        WHERE organization_id = $1 AND is_deleted = FALSE
          AND (
@@ -217,26 +247,37 @@ export const staffProvider: SearchProvider = {
          name ASC
        LIMIT $3`,
       [ctx.organizationId, ctx.pattern, ctx.limit, digitsPattern, ctx.query, ctx.prefixPattern],
-    )) as Array<{ id: string; code: string; name: string; phone: string; email: string | null }>;
+    )) as Array<{
+      id: string;
+      code: string;
+      name: string;
+      phone: string;
+      email: string | null;
+      total_count?: number;
+    }>;
 
-    return rows.map((r) => {
-      const { score, matchType } = scoreFieldMatch(ctx.query, ctx.normalizedDigits, {
-        code: r.code,
-        phone: r.phone,
-        name: r.name,
-        extra: r.email,
-      });
-      return {
-        id: r.id,
-        category: 'staff',
-        title: r.name,
-        code: r.code,
-        subtitle: [r.phone, r.email].filter(Boolean).join(' • '),
-        actionLabel: 'View Staff',
-        route: `/staff-list/${r.id}`,
-        score,
-        matchType,
-      };
-    });
+    const totalCount = rows.length > 0 && rows[0].total_count !== undefined ? Number(rows[0].total_count) : rows.length;
+    return {
+      totalCount,
+      items: rows.map((r) => {
+        const { score, matchType } = scoreFieldMatch(ctx.query, ctx.normalizedDigits, {
+          code: r.code,
+          phone: r.phone,
+          name: r.name,
+          extra: r.email,
+        });
+        return {
+          id: r.id,
+          category: 'staff',
+          title: r.name,
+          code: r.code,
+          subtitle: [r.phone, r.email].filter(Boolean).join(' • '),
+          actionLabel: 'View Staff',
+          route: `/staff-list/${r.id}`,
+          score,
+          matchType,
+        };
+      }),
+    };
   },
 };

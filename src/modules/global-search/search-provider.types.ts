@@ -50,8 +50,14 @@ export interface SearchProviderContext {
   pattern: string;
   prefixPattern: string;
   limit: number;
+  sort: 'relevance' | 'recent';
   roleCode: string;
   granted: Set<string>;
+}
+
+export interface ProviderSearchOutput {
+  items: GlobalSearchItem[];
+  totalCount: number;
 }
 
 export interface SearchProvider {
@@ -59,5 +65,5 @@ export interface SearchProvider {
   label: string;
   requiredPermissions: string[];
   vertical?: 'shared' | 'ro' | 'fertilizer';
-  search(ctx: SearchProviderContext): Promise<GlobalSearchItem[]>;
+  search(ctx: SearchProviderContext): Promise<ProviderSearchOutput>;
 }

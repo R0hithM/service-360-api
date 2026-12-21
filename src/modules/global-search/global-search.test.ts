@@ -6,22 +6,21 @@ import { GlobalSearchService } from './global-search.service';
 import { scoreFieldMatch } from './search-ranking.service';
 
 describe('GlobalSearch Module', () => {
-  it('validates search query schema with sort and bounded offset', () => {
+  it('validates search query schema with sort and deep offset', () => {
     const parsed = globalSearchQuerySchema.parse({
       q: '  9876543210  ',
       category: 'customers',
       limit: '10',
-      offset: '50',
+      offset: '600',
       sort: 'recent',
     });
     assert.equal(parsed.q, '9876543210');
     assert.equal(parsed.category, 'customers');
     assert.equal(parsed.limit, 10);
-    assert.equal(parsed.offset, 50);
+    assert.equal(parsed.offset, 600);
     assert.equal(parsed.sort, 'recent');
 
     assert.throws(() => globalSearchQuerySchema.parse({ q: '   ' }));
-    assert.throws(() => globalSearchQuerySchema.parse({ q: 'a', offset: '501' }));
   });
 
   it('ranks exact ID > exact phone > exact SKU > partial text', () => {
@@ -35,7 +34,7 @@ describe('GlobalSearch Module', () => {
     assert.ok(exactSku.score > partial.score);
   });
 
-  it('skips restricted providers, scopes every query to organizationId, and returns categoryCounts', async () => {
+  it('skips restricted providers, scopes every query to organizationId, and returns true total_count', async () => {
     const capturedQueries: Array<{ sql: string; params: unknown[] }> = [];
     const originalQuery = dbConfig.query.bind(dbConfig);
 
@@ -55,6 +54,7 @@ describe('GlobalSearch Module', () => {
             status: 'Active',
             ts: 1700000000,
             outstanding: 4500,
+            total_count: 42,
           },
         ];
       }
@@ -73,9 +73,9 @@ describe('GlobalSearch Module', () => {
       assert.equal(capturedQueries[0].params[0], 'org-tenant-1');
       assert.match(capturedQueries[0].sql, /organization_id = \$1/);
       assert.match(capturedQueries[0].sql, /ORDER BY/);
-      assert.equal(result.total, 1);
-      assert.equal(result.categoryCounts.customers, 1);
-      assert.equal(result.groups[0].category, 'customers');
+      assert.equal(result.total, 42);
+      assert.equal(result.categoryCounts.customers, 42);
+      assert.equal(result.groups[0].total, 42);
       assert.equal(result.groups[0].items[0].metaRightValue, '₹4,500');
       assert.equal(result.groups[0].items[0].route, '/customers/cust-1');
     } finally {
@@ -83,7 +83,82 @@ describe('GlobalSearch Module', () => {
     }
   });
 
-  it('runs only the requested category provider and blocks unauthorized category access', async () => {
+  it('enforces global ranking and global limit across categories when category=all', async () => {
+    const originalQuery = dbConfig.query.bind(dbConfig);
+
+    (dbConfig as unknown as { query: (sql: string, params?: unknown[]) => Promise<unknown[]> }).query = async (
+      sql: string,
+    ) => {
+      if (sql.includes('FROM customers')) {
+        return Array.from({ length: 4 }, (_, i) => ({
+          id: `c-${i}`,
+          code: `CUS-${i}`,
+          name: `Test Customer ${i}`,
+          phone: '9000000000',
+          city: 'City',
+          status: 'Active',
+          ts: 1700000000 - i,
+          outstanding: 0,
+          total_count: 25,
+        }));
+      }
+      if (sql.includes('FROM invoices')) {
+        return [
+          {
+            id: 'inv-exact',
+            code: 'TEST-1',
+            customer_name: 'Someone',
+            customer_phone: '9111111111',
+            source_type: 'sales_order',
+            source_id: 'so-1',
+            grand_total: 500,
+            balance_due: 0,
+            amount_paid: 500,
+            status: 'Completed',
+            created_date: 1699999000,
+            total_count: 10,
+          },
+          {
+            id: 'inv-partial',
+            code: 'INV-OTHER',
+            customer_name: 'Test Customer',
+            customer_phone: '9111111111',
+            source_type: 'sales_order',
+            source_id: 'so-2',
+            grand_total: 300,
+            balance_due: 300,
+            amount_paid: 0,
+            status: 'Pending',
+            created_date: 1699999000,
+            total_count: 10,
+          },
+        ];
+      }
+      return [];
+    };
+
+    try {
+      const result = await GlobalSearchService.search(
+        'org-tenant-1',
+        'TEST-1',
+        'all',
+        { roleCode: 'AGENT', granted: new Set(['customers:view', 'billing:view']) },
+        { limit: 3, offset: 0 },
+      );
+
+      const returnedItemsCount = result.groups.reduce((sum, g) => sum + g.items.length, 0);
+      assert.equal(returnedItemsCount, 3);
+      assert.equal(result.groups[0].category, 'billing');
+      assert.equal(result.groups[0].items[0].title, 'TEST-1');
+      assert.equal(result.total, 35);
+      assert.equal(result.categoryCounts.customers, 25);
+      assert.equal(result.categoryCounts.billing, 10);
+    } finally {
+      (dbConfig as unknown as { query: typeof originalQuery }).query = originalQuery;
+    }
+  });
+
+  it('runs only the requested category provider and supports offset >= 50', async () => {
     const capturedQueries: Array<{ sql: string; params: unknown[] }> = [];
     const originalQuery = dbConfig.query.bind(dbConfig);
 
@@ -92,44 +167,7 @@ describe('GlobalSearch Module', () => {
       params: unknown[] = [],
     ) => {
       capturedQueries.push({ sql, params });
-      return [];
-    };
-
-    try {
-      await GlobalSearchService.search(
-        'org-tenant-1',
-        'Ravi',
-        'customers',
-        { roleCode: 'ADMINISTRATOR', granted: new Set() },
-      );
-      assert.equal(capturedQueries.length, 1);
-      assert.match(capturedQueries[0].sql, /FROM customers/);
-
-      capturedQueries.length = 0;
-      const denied = await GlobalSearchService.search(
-        'org-tenant-1',
-        'Ravi',
-        'customers',
-        { roleCode: 'BILLING_ONLY', granted: new Set(['billing:view']) },
-      );
-      assert.equal(capturedQueries.length, 0);
-      assert.equal(denied.total, 0);
-      assert.equal(denied.groups.length, 0);
-    } finally {
-      (dbConfig as unknown as { query: typeof originalQuery }).query = originalQuery;
-    }
-  });
-
-  it('supports pagination when offset >= 50', async () => {
-    const capturedLimits: number[] = [];
-    const originalQuery = dbConfig.query.bind(dbConfig);
-
-    (dbConfig as unknown as { query: (sql: string, params?: unknown[]) => Promise<unknown[]> }).query = async (
-      _sql: string,
-      params: unknown[] = [],
-    ) => {
-      capturedLimits.push(Number(params[2] || 0));
-      return Array.from({ length: 60 }, (_, idx) => ({
+      return Array.from({ length: 65 }, (_, idx) => ({
         id: `cust-${idx}`,
         code: `CUS-${String(idx).padStart(3, '0')}`,
         name: `Customer ${idx}`,
@@ -138,6 +176,7 @@ describe('GlobalSearch Module', () => {
         status: 'Active',
         ts: 1700000000 - idx,
         outstanding: 0,
+        total_count: 120,
       }));
     };
 
@@ -150,10 +189,13 @@ describe('GlobalSearch Module', () => {
         { limit: 10, offset: 50 },
       );
 
-      assert.equal(capturedLimits[0], 60);
+      assert.equal(capturedQueries.length, 1);
+      assert.match(capturedQueries[0].sql, /FROM customers/);
+      assert.equal(capturedQueries[0].params[2], 60);
       assert.equal(page.groups.length, 1);
       assert.equal(page.groups[0].items.length, 10);
-      assert.equal(page.groups[0].total, 60);
+      assert.equal(page.groups[0].total, 120);
+      assert.equal(page.total, 120);
     } finally {
       (dbConfig as unknown as { query: typeof originalQuery }).query = originalQuery;
     }

@@ -1,5 +1,9 @@
 import { dbConfig } from '../../../config/db';
-import { GlobalSearchItem, SearchProvider, SearchProviderContext } from '../search-provider.types';
+import {
+  ProviderSearchOutput,
+  SearchProvider,
+  SearchProviderContext,
+} from '../search-provider.types';
 import { scoreFieldMatch } from '../search-ranking.service';
 
 const MASTER_TABLES: Array<{
@@ -26,11 +30,12 @@ export const mastersProvider: SearchProvider = {
   label: 'Masters',
   requiredPermissions: ['masters:view'],
   vertical: 'shared',
-  async search(ctx: SearchProviderContext): Promise<GlobalSearchItem[]> {
+  async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
     const nested = await Promise.all(
       MASTER_TABLES.map(async (m) => {
         const rows = (await dbConfig.query(
-          `SELECT ${m.idCol} AS id, code, name${m.hasHsn ? ', hsn' : ''}
+          `SELECT ${m.idCol} AS id, code, name${m.hasHsn ? ', hsn' : ''},
+                  COUNT(*) OVER()::int AS total_count
            FROM ${m.table}
            WHERE organization_id = $1 AND is_active = TRUE
              AND (name ILIKE $2 OR code ILIKE $2${m.hasHsn ? ` OR COALESCE(hsn,'') ILIKE $2` : ''})
@@ -43,9 +48,10 @@ export const mastersProvider: SearchProvider = {
              name ASC
            LIMIT 5`,
           [ctx.organizationId, ctx.pattern, ctx.query, ctx.prefixPattern],
-        )) as Array<{ id: string; code: string; name: string; hsn?: string | null }>;
+        )) as Array<{ id: string; code: string; name: string; hsn?: string | null; total_count?: number }>;
 
-        return rows.map((r) => {
+        const tableTotal = rows.length > 0 && rows[0].total_count !== undefined ? Number(rows[0].total_count) : rows.length;
+        const items = rows.map((r) => {
           const { score, matchType } = scoreFieldMatch(ctx.query, ctx.normalizedDigits, {
             code: r.code,
             skuOrBarcode: r.hsn,
@@ -64,8 +70,13 @@ export const mastersProvider: SearchProvider = {
             matchType,
           };
         });
+        return { items, tableTotal };
       }),
     );
-    return nested.flat();
+
+    return {
+      items: nested.flatMap((n) => n.items),
+      totalCount: nested.reduce((sum, n) => sum + n.tableTotal, 0),
+    };
   },
 };

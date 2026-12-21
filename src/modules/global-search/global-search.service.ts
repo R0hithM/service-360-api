@@ -1,7 +1,7 @@
 import { GlobalSearchCategory } from './global-search.schema';
 import { GlobalSearchResult, SearchProviderContext } from './search-provider.types';
 import { getRegisteredProviders } from './search-registry';
-import { formatSearchResponse } from './search-response-formatter';
+import { formatSearchResponse, ProviderGroupResult } from './search-response-formatter';
 
 export interface SearchPermissionContext {
   roleCode: string;
@@ -23,11 +23,11 @@ export class GlobalSearchService {
     options: { limit?: number; offset?: number; sort?: 'relevance' | 'recent' } = {},
   ): Promise<GlobalSearchResult> {
     const trimmed = query.trim();
-    const limit = options.limit ?? (category === 'all' ? 5 : 20);
+    const limit = options.limit ?? (category === 'all' ? 15 : 20);
     const offset = options.offset ?? 0;
     const sort = options.sort ?? 'relevance';
     const normalizedDigits = trimmed.replace(/\D/g, '');
-    const providerFetchLimit = Math.min(Math.max(limit + offset, 12), 550);
+    const providerFetchLimit = limit + offset;
 
     const providerCtx: SearchProviderContext = {
       organizationId,
@@ -36,6 +36,7 @@ export class GlobalSearchService {
       pattern: `%${trimmed}%`,
       prefixPattern: `${trimmed}%`,
       limit: providerFetchLimit,
+      sort,
       roleCode: permCtx.roleCode,
       granted: permCtx.granted,
     };
@@ -46,14 +47,15 @@ export class GlobalSearchService {
         hasAccess(permCtx, p.requiredPermissions),
     );
 
-    const settled = await Promise.all(
+    const settled: ProviderGroupResult[] = await Promise.all(
       activeProviders.map(async (provider) => {
         try {
-          const items = await provider.search(providerCtx);
+          const { items, totalCount } = await provider.search(providerCtx);
           return {
             category: provider.category,
             label: provider.label,
             items,
+            totalCount,
           };
         } catch (err) {
           console.error(`[GlobalSearch] Provider "${provider.category}" failed:`, err);
@@ -61,6 +63,7 @@ export class GlobalSearchService {
             category: provider.category,
             label: provider.label,
             items: [],
+            totalCount: 0,
           };
         }
       }),

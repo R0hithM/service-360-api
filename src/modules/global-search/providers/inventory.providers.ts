@@ -1,5 +1,10 @@
 import { dbConfig } from '../../../config/db';
-import { GlobalSearchItem, SearchProvider, SearchProviderContext } from '../search-provider.types';
+import {
+  GlobalSearchItem,
+  ProviderSearchOutput,
+  SearchProvider,
+  SearchProviderContext,
+} from '../search-provider.types';
 import { formatInr, scoreFieldMatch } from '../search-ranking.service';
 
 export const inventoryProvider: SearchProvider = {
@@ -7,11 +12,12 @@ export const inventoryProvider: SearchProvider = {
   label: 'Products & Spares',
   requiredPermissions: ['inventory:view'],
   vertical: 'shared',
-  async search(ctx: SearchProviderContext): Promise<GlobalSearchItem[]> {
+  async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
     const [products, spares] = await Promise.all([
       dbConfig.query(
         `SELECT p.product_id AS id, p.code, p.name, p.sku, p.hsn, p.stock, p.sell_price::numeric AS sell_price,
-                pc.name AS category_name, b.name AS brand_name
+                pc.name AS category_name, b.name AS brand_name,
+                COUNT(*) OVER()::int AS total_count
          FROM products p
          LEFT JOIN product_categories pc ON pc.product_category_id = p.category_id AND pc.organization_id = p.organization_id
          LEFT JOIN brands b ON b.brand_id = p.brand_id AND b.organization_id = p.organization_id
@@ -38,11 +44,13 @@ export const inventoryProvider: SearchProvider = {
           sell_price: number;
           category_name: string | null;
           brand_name: string | null;
+          total_count?: number;
         }>
       >,
       dbConfig.query(
         `SELECT s.spare_part_id AS id, s.code, s.name, s.sku, s.hsn, s.stock, s.sell_price::numeric AS sell_price,
-                b.name AS brand_name
+                b.name AS brand_name,
+                COUNT(*) OVER()::int AS total_count
          FROM spare_parts s
          LEFT JOIN brands b ON b.brand_id = s.brand_id AND b.organization_id = s.organization_id
          WHERE s.organization_id = $1 AND s.is_active = TRUE
@@ -67,6 +75,7 @@ export const inventoryProvider: SearchProvider = {
           stock: number;
           sell_price: number;
           brand_name: string | null;
+          total_count?: number;
         }>
       >,
     ]);
@@ -117,6 +126,12 @@ export const inventoryProvider: SearchProvider = {
       };
     });
 
-    return [...productItems, ...spareItems];
+    const productsTotal = products.length > 0 && products[0].total_count !== undefined ? Number(products[0].total_count) : products.length;
+    const sparesTotal = spares.length > 0 && spares[0].total_count !== undefined ? Number(spares[0].total_count) : spares.length;
+
+    return {
+      items: [...productItems, ...spareItems],
+      totalCount: productsTotal + sparesTotal,
+    };
   },
 };
