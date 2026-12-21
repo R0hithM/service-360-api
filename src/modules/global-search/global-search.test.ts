@@ -200,4 +200,66 @@ describe('GlobalSearch Module', () => {
       (dbConfig as unknown as { query: typeof originalQuery }).query = originalQuery;
     }
   });
+
+  it('passes ctx.limit to mastersProvider and omits relevance CASE when sort=recent', async () => {
+    const capturedQueries: Array<{ sql: string; params: unknown[] }> = [];
+    const originalQuery = dbConfig.query.bind(dbConfig);
+
+    (dbConfig as unknown as { query: (sql: string, params?: unknown[]) => Promise<unknown[]> }).query = async (
+      sql: string,
+      params: unknown[] = [],
+    ) => {
+      capturedQueries.push({ sql, params });
+      return [];
+    };
+
+    try {
+      await GlobalSearchService.search(
+        'org-tenant-1',
+        'Water',
+        'masters',
+        { roleCode: 'ADMINISTRATOR', granted: new Set() },
+        { limit: 10, offset: 50, sort: 'recent' },
+      );
+
+      assert.ok(capturedQueries.length > 0);
+      for (const q of capturedQueries) {
+        assert.equal(q.params[4], 60);
+        assert.doesNotMatch(q.sql, /CASE\s+WHEN/);
+        assert.match(q.sql, /ORDER BY COALESCE\(updated_date, created_date, 0\) DESC/);
+      }
+    } finally {
+      (dbConfig as unknown as { query: typeof originalQuery }).query = originalQuery;
+    }
+  });
+
+  it('orders normalized phone exact matches with priority 0 in SQL ORDER BY', async () => {
+    const capturedQueries: Array<{ sql: string; params: unknown[] }> = [];
+    const originalQuery = dbConfig.query.bind(dbConfig);
+
+    (dbConfig as unknown as { query: (sql: string, params?: unknown[]) => Promise<unknown[]> }).query = async (
+      sql: string,
+      params: unknown[] = [],
+    ) => {
+      capturedQueries.push({ sql, params });
+      return [];
+    };
+
+    try {
+      await GlobalSearchService.search(
+        'org-tenant-1',
+        '+91 98765 43210',
+        'customers',
+        { roleCode: 'ADMINISTRATOR', granted: new Set() },
+        { sort: 'relevance' },
+      );
+
+      assert.equal(capturedQueries.length, 1);
+      assert.match(capturedQueries[0].sql, /regexp_replace\(c\.phone, '\[\^0-9\]', '', 'g'\) = \$7/);
+      assert.equal(capturedQueries[0].params[6], '919876543210');
+      assert.equal(capturedQueries[0].params[7], '%919876543210');
+    } finally {
+      (dbConfig as unknown as { query: typeof originalQuery }).query = originalQuery;
+    }
+  });
 });

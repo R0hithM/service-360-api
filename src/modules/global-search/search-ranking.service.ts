@@ -58,6 +58,16 @@ export function sortSearchItems(items: GlobalSearchItem[], sort: 'relevance' | '
   });
 }
 
+export function buildOrderByClause(
+  sort: 'relevance' | 'recent',
+  relevanceExpr: string,
+  recentExpr: string,
+): string {
+  return sort === 'recent'
+    ? `ORDER BY ${recentExpr}`
+    : `ORDER BY ${relevanceExpr}, ${recentExpr}`;
+}
+
 export function formatInr(val: number | string | null | undefined): string {
   const num = Number(val || 0);
   return `₹${Math.round(num).toLocaleString('en-IN')}`;

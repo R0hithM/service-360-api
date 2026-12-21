@@ -4,7 +4,7 @@ import {
   SearchProvider,
   SearchProviderContext,
 } from '../search-provider.types';
-import { scoreFieldMatch } from '../search-ranking.service';
+import { buildOrderByClause, scoreFieldMatch } from '../search-ranking.service';
 
 export const serviceCallsProvider: SearchProvider = {
   category: 'services',
@@ -12,6 +12,17 @@ export const serviceCallsProvider: SearchProvider = {
   requiredPermissions: ['services:view'],
   vertical: 'ro',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
+    const orderBy = buildOrderByClause(
+      ctx.sort,
+      `CASE
+         WHEN LOWER(sr.request_number) = LOWER($4) THEN 0
+         WHEN COALESCE(c.phone,'') = $4 THEN 1
+         WHEN sr.request_number ILIKE $5 OR COALESCE(c.name,'') ILIKE $5 THEN 2
+         ELSE 3
+       END ASC`,
+      `COALESCE(sr.created_date, 0) DESC`,
+    );
+
     const rows = (await dbConfig.query(
       `SELECT sr.service_request_id AS id, sr.request_number AS code, sr.service_category, sr.status,
               sr.scheduled_date, c.name AS customer_name, c.phone AS customer_phone,
@@ -23,14 +34,7 @@ export const serviceCallsProvider: SearchProvider = {
        LEFT JOIN staff_members sm ON sm.staff_member_id = sr.technician_id AND sm.organization_id = sr.organization_id
        WHERE sr.organization_id = $1 AND sr.is_deleted = FALSE
          AND (sr.request_number ILIKE $2 OR sr.service_category ILIKE $2 OR COALESCE(c.name,'') ILIKE $2 OR COALESCE(c.phone,'') ILIKE $2 OR COALESCE(sm.name,'') ILIKE $2)
-       ORDER BY
-         CASE
-           WHEN LOWER(sr.request_number) = LOWER($4) THEN 0
-           WHEN COALESCE(c.phone,'') = $4 THEN 1
-           WHEN sr.request_number ILIKE $5 OR COALESCE(c.name,'') ILIKE $5 THEN 2
-           ELSE 3
-         END ASC,
-         COALESCE(sr.created_date, 0) DESC
+       ${orderBy}
        LIMIT $3`,
       [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{
@@ -84,6 +88,17 @@ export const complaintsProvider: SearchProvider = {
   requiredPermissions: ['complaints:view'],
   vertical: 'ro',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
+    const orderBy = buildOrderByClause(
+      ctx.sort,
+      `CASE
+         WHEN LOWER(complaint_number) = LOWER($4) THEN 0
+         WHEN customer_phone = $4 THEN 1
+         WHEN complaint_number ILIKE $5 OR customer_name ILIKE $5 THEN 2
+         ELSE 3
+       END ASC`,
+      `COALESCE(created_date, 0) DESC`,
+    );
+
     const rows = (await dbConfig.query(
       `SELECT complaint_id AS id, complaint_number AS code, customer_name, customer_phone, subject, status,
               COALESCE(created_date, 0) AS ts,
@@ -91,14 +106,7 @@ export const complaintsProvider: SearchProvider = {
        FROM complaints
        WHERE organization_id = $1 AND is_deleted = FALSE
          AND (complaint_number ILIKE $2 OR customer_name ILIKE $2 OR customer_phone ILIKE $2 OR subject ILIKE $2)
-       ORDER BY
-         CASE
-           WHEN LOWER(complaint_number) = LOWER($4) THEN 0
-           WHEN customer_phone = $4 THEN 1
-           WHEN complaint_number ILIKE $5 OR customer_name ILIKE $5 THEN 2
-           ELSE 3
-         END ASC,
-         COALESCE(created_date, 0) DESC
+       ${orderBy}
        LIMIT $3`,
       [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{
@@ -147,6 +155,17 @@ export const amcContractsProvider: SearchProvider = {
   requiredPermissions: ['amc:view'],
   vertical: 'ro',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
+    const orderBy = buildOrderByClause(
+      ctx.sort,
+      `CASE
+         WHEN LOWER(a.contract_number) = LOWER($4) THEN 0
+         WHEN COALESCE(c.phone,'') = $4 THEN 1
+         WHEN a.contract_number ILIKE $5 OR COALESCE(c.name,'') ILIKE $5 THEN 2
+         ELSE 3
+       END ASC`,
+      `COALESCE(a.created_date, 0) DESC`,
+    );
+
     const rows = (await dbConfig.query(
       `SELECT a.amc_contract_id AS id, a.contract_number AS code, a.status, a.end_date,
               c.name AS customer_name, c.phone AS customer_phone,
@@ -156,14 +175,7 @@ export const amcContractsProvider: SearchProvider = {
        LEFT JOIN customers c ON c.customer_id = a.customer_id AND c.organization_id = a.organization_id
        WHERE a.organization_id = $1 AND a.is_deleted = FALSE
          AND (a.contract_number ILIKE $2 OR COALESCE(c.name,'') ILIKE $2 OR COALESCE(c.phone,'') ILIKE $2)
-       ORDER BY
-         CASE
-           WHEN LOWER(a.contract_number) = LOWER($4) THEN 0
-           WHEN COALESCE(c.phone,'') = $4 THEN 1
-           WHEN a.contract_number ILIKE $5 OR COALESCE(c.name,'') ILIKE $5 THEN 2
-           ELSE 3
-         END ASC,
-         COALESCE(a.created_date, 0) DESC
+       ${orderBy}
        LIMIT $3`,
       [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{

@@ -4,7 +4,7 @@ import {
   SearchProvider,
   SearchProviderContext,
 } from '../search-provider.types';
-import { formatInr, scoreFieldMatch } from '../search-ranking.service';
+import { buildOrderByClause, formatInr, scoreFieldMatch } from '../search-ranking.service';
 
 export const invoicesProvider: SearchProvider = {
   category: 'billing',
@@ -12,6 +12,17 @@ export const invoicesProvider: SearchProvider = {
   requiredPermissions: ['billing:view'],
   vertical: 'shared',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
+    const orderBy = buildOrderByClause(
+      ctx.sort,
+      `CASE
+         WHEN LOWER(invoice_number) = LOWER($4) THEN 0
+         WHEN COALESCE(customer_phone,'') = $4 THEN 1
+         WHEN invoice_number ILIKE $5 OR customer_name ILIKE $5 THEN 2
+         ELSE 3
+       END ASC`,
+      `created_date DESC`,
+    );
+
     const rows = (await dbConfig.query(
       `SELECT invoice_id AS id, invoice_number AS code, customer_name, customer_phone,
               source_type, source_id,
@@ -23,14 +34,7 @@ export const invoicesProvider: SearchProvider = {
        FROM invoices
        WHERE organization_id = $1 AND is_deleted = FALSE
          AND (invoice_number ILIKE $2 OR customer_name ILIKE $2 OR COALESCE(customer_phone,'') ILIKE $2)
-       ORDER BY
-         CASE
-           WHEN LOWER(invoice_number) = LOWER($4) THEN 0
-           WHEN COALESCE(customer_phone,'') = $4 THEN 1
-           WHEN invoice_number ILIKE $5 OR customer_name ILIKE $5 THEN 2
-           ELSE 3
-         END ASC,
-         created_date DESC
+       ${orderBy}
        LIMIT $3`,
       [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{
@@ -105,6 +109,17 @@ export const quotationsProvider: SearchProvider = {
   requiredPermissions: ['quotations:view'],
   vertical: 'shared',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
+    const orderBy = buildOrderByClause(
+      ctx.sort,
+      `CASE
+         WHEN LOWER(q.code) = LOWER($4) THEN 0
+         WHEN q.customer_phone = $4 THEN 1
+         WHEN q.code ILIKE $5 OR q.customer_name ILIKE $5 THEN 2
+         ELSE 3
+       END ASC`,
+      `q.created_date DESC`,
+    );
+
     const rows = (await dbConfig.query(
       `SELECT q.quotation_id AS id, q.code, q.customer_name, q.customer_phone,
               COALESCE(qs.name, 'Open') AS status, q.grand_total::numeric AS grand_total, q.created_date,
@@ -113,14 +128,7 @@ export const quotationsProvider: SearchProvider = {
        LEFT JOIN quotation_statuses qs ON qs.quotation_status_id = q.quotation_status_id AND qs.organization_id = q.organization_id
        WHERE q.organization_id = $1 AND q.is_deleted = FALSE
          AND (q.code ILIKE $2 OR q.customer_name ILIKE $2 OR q.customer_phone ILIKE $2)
-       ORDER BY
-         CASE
-           WHEN LOWER(q.code) = LOWER($4) THEN 0
-           WHEN q.customer_phone = $4 THEN 1
-           WHEN q.code ILIKE $5 OR q.customer_name ILIKE $5 THEN 2
-           ELSE 3
-         END ASC,
-         q.created_date DESC
+       ${orderBy}
        LIMIT $3`,
       [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{
@@ -168,20 +176,24 @@ export const salesOrdersProvider: SearchProvider = {
   requiredPermissions: ['sales:view'],
   vertical: 'shared',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
+    const orderBy = buildOrderByClause(
+      ctx.sort,
+      `CASE
+         WHEN LOWER(code) = LOWER($4) THEN 0
+         WHEN COALESCE(customer_phone,'') = $4 THEN 1
+         WHEN code ILIKE $5 OR customer_name ILIKE $5 THEN 2
+         ELSE 3
+       END ASC`,
+      `order_date DESC`,
+    );
+
     const rows = (await dbConfig.query(
       `SELECT sales_order_id AS id, code, customer_name, customer_phone, status, grand_total::numeric AS grand_total, order_date,
               COUNT(*) OVER()::int AS total_count
        FROM sales_orders
        WHERE organization_id = $1 AND is_deleted = FALSE
          AND (code ILIKE $2 OR customer_name ILIKE $2 OR COALESCE(customer_phone,'') ILIKE $2)
-       ORDER BY
-         CASE
-           WHEN LOWER(code) = LOWER($4) THEN 0
-           WHEN COALESCE(customer_phone,'') = $4 THEN 1
-           WHEN code ILIKE $5 OR customer_name ILIKE $5 THEN 2
-           ELSE 3
-         END ASC,
-         order_date DESC
+       ${orderBy}
        LIMIT $3`,
       [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{
@@ -228,6 +240,17 @@ export const purchaseOrdersProvider: SearchProvider = {
   requiredPermissions: ['purchase:view'],
   vertical: 'shared',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
+    const orderBy = buildOrderByClause(
+      ctx.sort,
+      `CASE
+         WHEN LOWER(code) = LOWER($4) THEN 0
+         WHEN COALESCE(supplier_phone,'') = $4 THEN 1
+         WHEN code ILIKE $5 OR supplier_name ILIKE $5 THEN 2
+         ELSE 3
+       END ASC`,
+      `po_date DESC`,
+    );
+
     const rows = (await dbConfig.query(
       `SELECT purchase_order_id AS id, code, supplier_name, supplier_phone, status, grand_total::numeric AS grand_total,
               GREATEST(0, COALESCE(balance_due, grand_total - COALESCE(amount_paid, 0)))::numeric AS balance_due,
@@ -236,14 +259,7 @@ export const purchaseOrdersProvider: SearchProvider = {
        FROM purchase_orders
        WHERE organization_id = $1 AND is_deleted = FALSE
          AND (code ILIKE $2 OR supplier_name ILIKE $2 OR COALESCE(supplier_phone,'') ILIKE $2)
-       ORDER BY
-         CASE
-           WHEN LOWER(code) = LOWER($4) THEN 0
-           WHEN COALESCE(supplier_phone,'') = $4 THEN 1
-           WHEN code ILIKE $5 OR supplier_name ILIKE $5 THEN 2
-           ELSE 3
-         END ASC,
-         po_date DESC
+       ${orderBy}
        LIMIT $3`,
       [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{
@@ -303,6 +319,17 @@ export const paymentsProvider: SearchProvider = {
   requiredPermissions: ['payments:view'],
   vertical: 'shared',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
+    const orderBy = buildOrderByClause(
+      ctx.sort,
+      `CASE
+         WHEN LOWER(receipt_number) = LOWER($4) OR LOWER(COALESCE(transaction_reference,'')) = LOWER($4) THEN 0
+         WHEN COALESCE(customer_phone,'') = $4 THEN 1
+         WHEN receipt_number ILIKE $5 OR customer_name ILIKE $5 THEN 2
+         ELSE 3
+       END ASC`,
+      `payment_date DESC`,
+    );
+
     const rows = (await dbConfig.query(
       `SELECT payment_transaction_id AS id, receipt_number, customer_name, customer_phone,
               payment_mode, transaction_reference, total_amount::numeric AS total_amount, payment_date,
@@ -310,14 +337,7 @@ export const paymentsProvider: SearchProvider = {
        FROM payment_transactions
        WHERE organization_id = $1 AND is_deleted = FALSE
          AND (receipt_number ILIKE $2 OR customer_name ILIKE $2 OR COALESCE(customer_phone,'') ILIKE $2 OR COALESCE(transaction_reference,'') ILIKE $2)
-       ORDER BY
-         CASE
-           WHEN LOWER(receipt_number) = LOWER($4) OR LOWER(COALESCE(transaction_reference,'')) = LOWER($4) THEN 0
-           WHEN COALESCE(customer_phone,'') = $4 THEN 1
-           WHEN receipt_number ILIKE $5 OR customer_name ILIKE $5 THEN 2
-           ELSE 3
-         END ASC,
-         payment_date DESC
+       ${orderBy}
        LIMIT $3`,
       [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{
@@ -368,20 +388,24 @@ export const creditNotesProvider: SearchProvider = {
   requiredPermissions: ['billing:view'],
   vertical: 'shared',
   async search(ctx: SearchProviderContext): Promise<ProviderSearchOutput> {
+    const orderBy = buildOrderByClause(
+      ctx.sort,
+      `CASE
+         WHEN LOWER(code) = LOWER($4) THEN 0
+         WHEN COALESCE(customer_phone,'') = $4 THEN 1
+         WHEN code ILIKE $5 OR customer_name ILIKE $5 THEN 2
+         ELSE 3
+       END ASC`,
+      `issue_date DESC`,
+    );
+
     const rows = (await dbConfig.query(
       `SELECT credit_note_id AS id, code, customer_name, customer_phone, status, issue_date,
               COUNT(*) OVER()::int AS total_count
        FROM credit_notes
        WHERE organization_id = $1 AND is_deleted = FALSE
          AND (code ILIKE $2 OR customer_name ILIKE $2 OR COALESCE(customer_phone,'') ILIKE $2)
-       ORDER BY
-         CASE
-           WHEN LOWER(code) = LOWER($4) THEN 0
-           WHEN COALESCE(customer_phone,'') = $4 THEN 1
-           WHEN code ILIKE $5 OR customer_name ILIKE $5 THEN 2
-           ELSE 3
-         END ASC,
-         issue_date DESC
+       ${orderBy}
        LIMIT $3`,
       [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{
