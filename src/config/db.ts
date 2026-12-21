@@ -110,6 +110,8 @@ import { SuperAdminAuditLog } from '../models/entities/super-admin-audit-log';
 import { SuperAdminSetting } from '../models/entities/super-admin-setting';
 import { SupportTicket } from '../models/entities/support-ticket';
 import { AdminNotification } from '../models/entities/admin-notification';
+import { PushSubscription } from '../models/entities/push-subscription';
+import { StaffNotification } from '../models/entities/staff-notification';
 import { SuperAdminNotification } from '../models/entities/superadmin-notification';
 import { PublicEnquiry } from '../models/entities/public-enquiry';
 import { CreateStaffSparePartsTables1732274400000 } from '../migrations/1732274400000-CreateStaffSparePartsTables';
@@ -240,6 +242,8 @@ export const dbConfig = new DataSource({
     SecurityRolePermission,
     SupportTicket,
     AdminNotification,
+    PushSubscription,
+    StaffNotification,
     SuperAdminNotification,
     PublicEnquiry,
   ],
@@ -845,6 +849,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'superadmin_notifications.sql',
     'support_tickets.sql',
     'admin_notifications.sql',
+    'push_notifications.sql',
   ]) {
     try {
       const candidates = [

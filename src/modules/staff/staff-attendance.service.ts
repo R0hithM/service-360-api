@@ -10,7 +10,10 @@ import { StaffLeaveRequest } from '../../models/entities/staff-leave-request';
 import { StaffMember } from '../../models/entities/staff-member';
 import { User } from '../../models/entities/user';
 import { unixSeconds } from '../../utils/unix-time';
-import { AdminNotificationService } from '../notifications/notifications.service';
+import {
+  AdminNotificationService,
+  type CreateAdminNotificationInput,
+} from '../notifications/notifications.service';
 import type {
   CreateLeaveRequestInput,
   ShiftActionInput,
@@ -598,8 +601,11 @@ export class StaffAttendanceService {
     const staff = await this.assertStaffExists(organizationId, staffId);
     const now = unixSeconds();
     const workDate = input.workDate || toIsoDateLocal(new Date());
+    // Punch notifications are sent only after the transaction commits, so a rolled-back
+    // punch never alerts anyone.
+    let punchNotification: CreateAdminNotificationInput | null = null;
 
-    return dbConfig.transaction(async (manager) => {
+    const result = await dbConfig.transaction(async (manager) => {
       const logRepo = manager.getRepository(StaffAttendanceLog);
       const breakRepo = manager.getRepository(StaffAttendanceBreak);
 
@@ -642,7 +648,7 @@ export class StaffAttendanceService {
           log.updatedDate = now;
         }
         await logRepo.save(log);
-        void AdminNotificationService.create({
+        punchNotification = {
           organizationId,
           eventType: 'staff_punch_in',
           title: 'Staff Punched In',
@@ -650,7 +656,7 @@ export class StaffAttendanceService {
           actorName: staff.name,
           referenceId: staffId,
           referenceRoute: `/staff-list/${staffId}`,
-        });
+        };
         return { workDate, status: 'on_shift' };
       }
 
@@ -807,7 +813,7 @@ export class StaffAttendanceService {
       log.updatedBy = userId || null;
       log.updatedDate = now;
       await logRepo.save(log);
-      void AdminNotificationService.create({
+      punchNotification = {
         organizationId,
         eventType: 'staff_punch_out',
         title: 'Staff Punched Out',
@@ -815,9 +821,19 @@ export class StaffAttendanceService {
         actorName: staff.name,
         referenceId: staffId,
         referenceRoute: `/staff-list/${staffId}`,
-      });
+      };
       return { workDate, status: 'logged_out' };
     });
+
+    const committed = punchNotification as CreateAdminNotificationInput | null;
+    if (committed) {
+      void AdminNotificationService.createAndPush(committed, {
+        actorUserId: userId ?? null,
+        // Same tag per staff/day/event: a repeated event replaces the earlier one on the device.
+        tag: `${committed.eventType}-${staffId}-${workDate}`,
+      });
+    }
+    return result;
   }
 
   static async updateWeekOffs(

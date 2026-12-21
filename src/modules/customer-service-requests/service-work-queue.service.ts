@@ -1,4 +1,5 @@
 import { In } from 'typeorm';
+import { StaffNotificationService } from '../staff-portal/staff-notifications.service';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import {
@@ -782,6 +783,8 @@ export class ServiceWorkQueueService {
     }
 
     let updatedCount = 0;
+    // Service calls newly given to this technician; notified once, after commit.
+    const newlyAssignedIds: string[] = [];
     await dbConfig.transaction(async (manager) => {
       const repo = manager.getRepository(CustomerServiceRequest);
       const auditRepo = manager.getRepository(ServiceRequestAuditLog);
@@ -796,6 +799,9 @@ export class ServiceWorkQueueService {
       for (const row of rows) {
         if (row.status === 'Completed' || row.status === 'Cancelled') continue;
         const prev = row.technicianName ? `${row.status} (${row.technicianName})` : row.status;
+        if (row.technicianId !== staff.staffMemberId) {
+          newlyAssignedIds.push(row.serviceRequestId);
+        }
         row.technicianId = staff.staffMemberId;
         row.technicianName = staff.name;
         if (row.status === 'Scheduled') {
@@ -821,6 +827,19 @@ export class ServiceWorkQueueService {
         updatedCount += 1;
       }
     });
+
+    if (newlyAssignedIds.length > 0) {
+      void StaffNotificationService.loadSummaries(organizationId, newlyAssignedIds)
+        .then((services) =>
+          StaffNotificationService.notifyAssigned({
+            organizationId,
+            technicianId: staff.staffMemberId,
+            actorUserId: actorUserId ?? null,
+            services,
+          }),
+        )
+        .catch(() => undefined);
+    }
 
     return { updatedCount };
   }

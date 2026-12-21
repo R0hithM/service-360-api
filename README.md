@@ -106,6 +106,33 @@ src/
 | `R2_BUCKET` | *(optional)* | R2 bucket name |
 | `R2_PUBLIC_BASE_URL` | *(optional)* | Public URL of the bucket (custom domain or `https://pub-xxx.r2.dev`), no trailing slash |
 | `MEDIA_MAX_FILE_SIZE_MB` | `10` | Global per-file upload limit |
+| `VAPID_PUBLIC_KEY` | *(optional)* | Web Push VAPID public key |
+| `VAPID_PRIVATE_KEY` | *(optional)* | Web Push VAPID private key (keep secret) |
+| `VAPID_SUBJECT` | *(optional)* | Contact for push services: `mailto:you@example.com` or an `https://` URL |
+
+## Push notifications (Web Push)
+
+Admins get a push when staff punch in or out, and a technician gets one when a service call is
+assigned to them (`PUT /api/customer-service-requests/:id/assign` or the work-queue bulk assign).
+Pushes arrive even when the app is closed. Tables live in `push_notifications.sql`.
+
+Generate keys once per environment and set all three `VAPID_*` variables:
+
+```bash
+npx web-push generate-vapid-keys
+```
+
+Without them the API still boots and push is simply off (`GET /api/push/config` returns
+`enabled: false`). Changing the keys invalidates existing subscriptions; browsers re-subscribe
+on their next visit.
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/push/config` | `{ enabled, publicKey }` |
+| `POST /api/push/subscribe` | Register this browser (`PushSubscription.toJSON()`) for the logged-in user |
+| `POST /api/push/unsubscribe` | `{ endpoint }`: remove this browser (called on logout) |
+| `POST /api/push/test` | Send a test push to the caller's own devices (once per 30 s) |
+| `GET /api/staff-portal/notifications` | Staff portal inbox (`PATCH /:id/read`, `POST /read-all`) |
 
 ## Media storage (Cloudflare R2)
 

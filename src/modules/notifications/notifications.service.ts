@@ -1,5 +1,6 @@
 import { dbConfig } from '../../config/db';
 import { unixSeconds } from '../../utils/unix-time';
+import { PushService } from '../push/push.service';
 
 export type AdminNotificationEventType =
   | 'staff_punch_in'
@@ -46,6 +47,30 @@ export class AdminNotificationService {
     } catch (err) {
       console.warn('[AdminNotificationService.create] non-fatal error:', err);
     }
+  }
+
+  /**
+   * Records the in-app (bell) notification and sends a Web Push to every admin-side recipient,
+   * so they are alerted even when the app is closed. Call only after the triggering
+   * transaction has committed. Never throws.
+   */
+  static async createAndPush(
+    input: CreateAdminNotificationInput,
+    options: { actorUserId?: string | null; url?: string | null; tag?: string | null } = {},
+  ): Promise<void> {
+    await this.create(input);
+    await PushService.notifyAdmins(
+      input.organizationId,
+      {
+        title: input.title,
+        body: input.message,
+        url: options.url ?? input.referenceRoute ?? '/',
+        tag: options.tag ?? null,
+        eventType: input.eventType,
+        referenceId: input.referenceId ?? null,
+      },
+      options.actorUserId ?? null,
+    );
   }
 
   static async listForOrg(
