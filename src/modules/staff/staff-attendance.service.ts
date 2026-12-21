@@ -1062,7 +1062,7 @@ export class StaffAttendanceService {
     const now = unixSeconds();
     const isHalfDay = input.leaveType === 'Half Day Leave';
 
-    return dbConfig.transaction(async (manager) => {
+    const created = await dbConfig.transaction(async (manager) => {
       const seqRepo = manager.getRepository(OrganizationCodeSequence);
       let seq = await seqRepo.findOne({
         where: { organizationId, masterTable: 'staff_leave_requests' },
@@ -1162,6 +1162,18 @@ export class StaffAttendanceService {
         status: saved.status as LeaveRequestDto['status'],
       };
     });
+
+    void AdminNotificationService.create({
+      organizationId,
+      eventType: 'staff_leave_applied',
+      title: 'Leave Request Applied',
+      message: `${staff.name} applied for ${input.leaveType} (${fromDate} to ${toDate}, ${created.days} day${created.days === 1 ? '' : 's'}).`,
+      actorName: staff.name,
+      referenceId: created.id,
+      referenceRoute: `/staff-list/${staffId}`,
+    });
+
+    return created;
   }
 
   static async updateLeave(

@@ -492,9 +492,9 @@ mainRouter.use(
 mainRouter.use(
   '/notifications',
   requireMethodPermissions({
-    GET: ['notifications:view'],
-    PATCH: ['notifications:view'],
-    POST: ['notifications:view'],
+    GET: ['notifications:view', 'staff:view', 'staff:manage'],
+    PATCH: ['notifications:view', 'staff:view', 'staff:manage'],
+    POST: ['notifications:view', 'staff:view', 'staff:manage'],
   }),
   notificationsRouter,
 );

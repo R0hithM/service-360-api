@@ -404,7 +404,12 @@ export class StaffPortalService {
 
   // --- Field Agent Operations ---
 
-  async listAssignedServices(organizationId: string, staffMemberId: string, status?: string) {
+  async listAssignedServices(
+    organizationId: string,
+    staffMemberId: string,
+    status?: string,
+    filters?: { month?: string; date?: string },
+  ) {
     const allRes = await this.serviceRequestService.list(organizationId, {
       technicianId: staffMemberId,
       page: 1,
@@ -419,9 +424,18 @@ export class StaffPortalService {
     const pendingApprovalCount = allItems.filter(
       (s) => s.status === 'Completed' && s.approvalStatus === 'pending',
     ).length;
-    const approvedCompleted = allItems.filter(
+    const allApprovedCompleted = allItems.filter(
       (s) => s.status === 'Completed' && s.approvalStatus !== 'pending',
     );
+
+    const filterDate = filters?.date?.trim() || '';
+    const filterMonth = filters?.month?.trim() || '';
+    const approvedCompleted = allApprovedCompleted.filter((s) => {
+      const refDate = String(s.completedDate || s.scheduledDate || '').slice(0, 10);
+      if (filterDate) return refDate === filterDate;
+      if (filterMonth) return refDate.startsWith(`${filterMonth}-`);
+      return true;
+    });
 
     const completedByType = {
       amc: approvedCompleted.filter((s) => s.serviceType === 'AMC').length,

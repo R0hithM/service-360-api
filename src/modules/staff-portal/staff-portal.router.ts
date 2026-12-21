@@ -156,7 +156,12 @@ staffPortalRouter.get('/services', requireFieldAgent, async (req, res, next) => 
   try {
     const { organizationId, staffMemberId } = ctx(res);
     const status = typeof req.query.status === 'string' ? req.query.status : undefined;
-    const data = await service.listAssignedServices(organizationId, staffMemberId, status);
+    const month = typeof req.query.month === 'string' ? req.query.month : undefined;
+    const date = typeof req.query.date === 'string' ? req.query.date : undefined;
+    const data = await service.listAssignedServices(organizationId, staffMemberId, status, {
+      month,
+      date,
+    });
     res.json({ success: true, data });
   } catch (err) {
     next(wrapError('StaffPortal.services', err));
