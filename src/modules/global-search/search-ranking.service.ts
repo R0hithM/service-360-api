@@ -20,6 +20,7 @@ export function scoreFieldMatch(
     phone?: string | null;
     skuOrBarcode?: string | null;
     barcode?: string | null;
+    hsn?: string | null;
     name?: string | null;
     extra?: string | null;
     relatedCustomer?: string | null;
@@ -30,6 +31,7 @@ export function scoreFieldMatch(
   const phoneDigits = (fields.phone ?? '').replace(/\D/g, '');
   const sku = (fields.skuOrBarcode ?? '').trim().toLowerCase();
   const barcode = (fields.barcode ?? '').trim().toLowerCase();
+  const hsn = (fields.hsn ?? '').trim().toLowerCase();
   const name = (fields.name ?? '').trim().toLowerCase();
   const extra = (fields.extra ?? '').trim().toLowerCase();
   const related = (fields.relatedCustomer ?? '').trim().toLowerCase();
@@ -38,18 +40,19 @@ export function scoreFieldMatch(
   if (normalizedDigits.length >= 6 && phoneDigits && (phoneDigits === normalizedDigits || phoneDigits.endsWith(normalizedDigits))) {
     return { score: 95, matchType: 'exact_phone' };
   }
-  if ((sku && sku === q) || (barcode && barcode === q)) return { score: 90, matchType: 'exact_sku' };
+  if ((sku && sku === q) || (barcode && barcode === q) || (hsn && hsn === q)) return { score: 90, matchType: 'exact_sku' };
   if (name && name === q) return { score: 85, matchType: 'exact_name' };
 
   if (
     (code && code.startsWith(q)) ||
     (sku && sku.startsWith(q)) ||
     (barcode && barcode.startsWith(q)) ||
+    (hsn && hsn.startsWith(q)) ||
     (name && name.startsWith(q))
   ) {
     return { score: 70, matchType: 'prefix' };
   }
-  if (code.includes(q) || sku.includes(q) || barcode.includes(q)) {
+  if (code.includes(q) || sku.includes(q) || barcode.includes(q) || hsn.includes(q)) {
     return { score: 60, matchType: 'partial_code' };
   }
   if (name.includes(q) || extra.includes(q) || (normalizedDigits.length >= 3 && phoneDigits.includes(normalizedDigits))) {

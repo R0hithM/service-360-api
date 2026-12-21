@@ -313,6 +313,18 @@ describe('GlobalSearch Module', () => {
       assert.equal(invRes.groups[0].items[0].score, 90);
 
       capturedQueries.length = 0;
+      const hsnRes = await GlobalSearchService.search(
+        'org-tenant-1',
+        '8421',
+        'inventory',
+        { roleCode: 'ADMINISTRATOR', granted: new Set() },
+      );
+      const prodQuery = capturedQueries.find((q) => q.sql.includes('FROM products'));
+      assert.ok(prodQuery);
+      assert.match(prodQuery.sql, /LOWER\(COALESCE\(p\.hsn,''\)\) = LOWER\(\$4\)/);
+      assert.equal(hsnRes.groups[0].items[0].score, 90);
+
+      capturedQueries.length = 0;
       await GlobalSearchService.search(
         'org-tenant-1',
         '+91 98765 43210',

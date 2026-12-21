@@ -16,9 +16,9 @@ export const inventoryProvider: SearchProvider = {
     const productOrderBy = buildOrderByClause(
       ctx.sort,
       `CASE
-         WHEN LOWER(p.code) = LOWER($4) OR LOWER(p.sku) = LOWER($4) OR LOWER(COALESCE(p.barcode,'')) = LOWER($4) THEN 0
+         WHEN LOWER(p.code) = LOWER($4) OR LOWER(p.sku) = LOWER($4) OR LOWER(COALESCE(p.barcode,'')) = LOWER($4) OR LOWER(COALESCE(p.hsn,'')) = LOWER($4) THEN 0
          WHEN LOWER(p.name) = LOWER($4) THEN 1
-         WHEN p.code ILIKE $5 OR p.sku ILIKE $5 OR p.name ILIKE $5 THEN 2
+         WHEN p.code ILIKE $5 OR p.sku ILIKE $5 OR COALESCE(p.hsn,'') ILIKE $5 OR p.name ILIKE $5 THEN 2
          ELSE 3
        END ASC`,
       `COALESCE(p.updated_date, p.created_date, 0) DESC, p.name ASC`,
@@ -26,9 +26,9 @@ export const inventoryProvider: SearchProvider = {
     const spareOrderBy = buildOrderByClause(
       ctx.sort,
       `CASE
-         WHEN LOWER(s.code) = LOWER($4) OR LOWER(s.sku) = LOWER($4) OR LOWER(COALESCE(s.barcode,'')) = LOWER($4) THEN 0
+         WHEN LOWER(s.code) = LOWER($4) OR LOWER(s.sku) = LOWER($4) OR LOWER(COALESCE(s.barcode,'')) = LOWER($4) OR LOWER(COALESCE(s.hsn,'')) = LOWER($4) THEN 0
          WHEN LOWER(s.name) = LOWER($4) THEN 1
-         WHEN s.code ILIKE $5 OR s.sku ILIKE $5 OR s.name ILIKE $5 THEN 2
+         WHEN s.code ILIKE $5 OR s.sku ILIKE $5 OR COALESCE(s.hsn,'') ILIKE $5 OR s.name ILIKE $5 THEN 2
          ELSE 3
        END ASC`,
       `COALESCE(s.updated_date, s.created_date, 0) DESC, s.name ASC`,
@@ -98,8 +98,9 @@ export const inventoryProvider: SearchProvider = {
         code: p.code,
         skuOrBarcode: p.sku,
         barcode: p.barcode,
+        hsn: p.hsn,
         name: p.name,
-        extra: `${p.brand_name ?? ''} ${p.hsn ?? ''} ${p.category_name ?? ''}`,
+        extra: `${p.brand_name ?? ''} ${p.category_name ?? ''}`,
       });
       return {
         id: `prd-${p.id}`,
@@ -123,8 +124,9 @@ export const inventoryProvider: SearchProvider = {
         code: s.code,
         skuOrBarcode: s.sku,
         barcode: s.barcode,
+        hsn: s.hsn,
         name: s.name,
-        extra: `${s.brand_name ?? ''} ${s.hsn ?? ''}`,
+        extra: `${s.brand_name ?? ''}`,
       });
       return {
         id: `spr-${s.id}`,
