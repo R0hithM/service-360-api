@@ -1,0 +1,64 @@
+import { GlobalSearchItem, SearchMatchType } from './search-provider.types';
+
+export interface MatchScoreResult {
+  score: number;
+  matchType: SearchMatchType;
+}
+
+export function scoreFieldMatch(
+  query: string,
+  normalizedDigits: string,
+  fields: {
+    code?: string | null;
+    phone?: string | null;
+    skuOrBarcode?: string | null;
+    name?: string | null;
+    extra?: string | null;
+    relatedCustomer?: string | null;
+  },
+): MatchScoreResult {
+  const q = query.trim().toLowerCase();
+  const code = (fields.code ?? '').trim().toLowerCase();
+  const phoneDigits = (fields.phone ?? '').replace(/\D/g, '');
+  const sku = (fields.skuOrBarcode ?? '').trim().toLowerCase();
+  const name = (fields.name ?? '').trim().toLowerCase();
+  const extra = (fields.extra ?? '').trim().toLowerCase();
+  const related = (fields.relatedCustomer ?? '').trim().toLowerCase();
+
+  if (code && code === q) return { score: 100, matchType: 'exact_id' };
+  if (normalizedDigits.length >= 6 && phoneDigits && (phoneDigits === normalizedDigits || phoneDigits.endsWith(normalizedDigits))) {
+    return { score: 95, matchType: 'exact_phone' };
+  }
+  if (sku && sku === q) return { score: 90, matchType: 'exact_sku' };
+  if (name && name === q) return { score: 85, matchType: 'exact_name' };
+
+  if ((code && code.startsWith(q)) || (sku && sku.startsWith(q)) || (name && name.startsWith(q))) {
+    return { score: 70, matchType: 'prefix' };
+  }
+  if (code.includes(q) || sku.includes(q)) {
+    return { score: 60, matchType: 'partial_code' };
+  }
+  if (name.includes(q) || extra.includes(q) || (normalizedDigits.length >= 3 && phoneDigits.includes(normalizedDigits))) {
+    return { score: 40, matchType: 'partial_text' };
+  }
+  if (related.includes(q)) {
+    return { score: 25, matchType: 'related' };
+  }
+  return { score: 20, matchType: 'partial_text' };
+}
+
+export function sortSearchItems(items: GlobalSearchItem[], sort: 'relevance' | 'recent'): GlobalSearchItem[] {
+  return [...items].sort((a, b) => {
+    if (sort === 'recent') {
+      const diff = (b.timestamp ?? 0) - (a.timestamp ?? 0);
+      if (diff !== 0) return diff;
+    }
+    if (b.score !== a.score) return b.score - a.score;
+    return (b.timestamp ?? 0) - (a.timestamp ?? 0);
+  });
+}
+
+export function formatInr(val: number | string | null | undefined): string {
+  const num = Number(val || 0);
+  return `₹${Math.round(num).toLocaleString('en-IN')}`;
+}

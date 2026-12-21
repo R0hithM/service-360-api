@@ -12,7 +12,7 @@ export interface MethodPermissionMap {
   optionsPermissions?: string[];
 }
 
-async function resolveUserPermissions(
+export async function resolveUserPermissions(
   res: Response,
   user: JwtPayload,
 ): Promise<{ roleCode: string; granted: Set<string> } | null> {

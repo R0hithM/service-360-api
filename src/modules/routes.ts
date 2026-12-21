@@ -40,6 +40,7 @@ import summaryRouter from './summary/summary.router';
 import dashboardRouter from './dashboard/dashboard.router';
 import notificationsRouter from './notifications/notifications.router';
 import supportTicketsRouter from './support-tickets/support-tickets.router';
+import globalSearchRouter from './global-search/global-search.router';
 
 const mainRouter = express.Router();
 
@@ -498,5 +499,6 @@ mainRouter.use(
   notificationsRouter,
 );
 mainRouter.use('/support-tickets', supportTicketsRouter);
+mainRouter.use('/global-search', globalSearchRouter);
 
 export default mainRouter;

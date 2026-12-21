@@ -1,0 +1,106 @@
+import { dbConfig } from '../../../config/db';
+import { GlobalSearchItem, SearchProvider, SearchProviderContext } from '../search-provider.types';
+import { formatInr, scoreFieldMatch } from '../search-ranking.service';
+
+export const inventoryProvider: SearchProvider = {
+  category: 'inventory',
+  label: 'Products & Spares',
+  requiredPermissions: ['inventory:view'],
+  vertical: 'shared',
+  async search(ctx: SearchProviderContext): Promise<GlobalSearchItem[]> {
+    const [products, spares] = await Promise.all([
+      dbConfig.query(
+        `SELECT p.product_id AS id, p.code, p.name, p.sku, p.hsn, p.stock, p.sell_price::numeric AS sell_price,
+                pc.name AS category_name, b.name AS brand_name
+         FROM products p
+         LEFT JOIN product_categories pc ON pc.product_category_id = p.category_id AND pc.organization_id = p.organization_id
+         LEFT JOIN brands b ON b.brand_id = p.brand_id AND b.organization_id = p.organization_id
+         WHERE p.organization_id = $1 AND p.is_active = TRUE
+           AND (p.name ILIKE $2 OR p.code ILIKE $2 OR p.sku ILIKE $2 OR COALESCE(b.name,'') ILIKE $2 OR COALESCE(p.hsn,'') ILIKE $2 OR COALESCE(p.barcode,'') ILIKE $2)
+         LIMIT $3`,
+        [ctx.organizationId, ctx.pattern, ctx.limit],
+      ) as Promise<
+        Array<{
+          id: string;
+          code: string;
+          name: string;
+          sku: string;
+          hsn: string | null;
+          stock: number;
+          sell_price: number;
+          category_name: string | null;
+          brand_name: string | null;
+        }>
+      >,
+      dbConfig.query(
+        `SELECT s.spare_part_id AS id, s.code, s.name, s.sku, s.hsn, s.stock, s.sell_price::numeric AS sell_price,
+                b.name AS brand_name
+         FROM spare_parts s
+         LEFT JOIN brands b ON b.brand_id = s.brand_id AND b.organization_id = s.organization_id
+         WHERE s.organization_id = $1 AND s.is_active = TRUE
+           AND (s.name ILIKE $2 OR s.code ILIKE $2 OR s.sku ILIKE $2 OR COALESCE(b.name,'') ILIKE $2 OR COALESCE(s.hsn,'') ILIKE $2 OR COALESCE(s.barcode,'') ILIKE $2)
+         LIMIT $3`,
+        [ctx.organizationId, ctx.pattern, ctx.limit],
+      ) as Promise<
+        Array<{
+          id: string;
+          code: string;
+          name: string;
+          sku: string;
+          hsn: string | null;
+          stock: number;
+          sell_price: number;
+          brand_name: string | null;
+        }>
+      >,
+    ]);
+
+    const productItems: GlobalSearchItem[] = products.map((p) => {
+      const { score, matchType } = scoreFieldMatch(ctx.query, ctx.normalizedDigits, {
+        code: p.code,
+        skuOrBarcode: p.sku,
+        name: p.name,
+        extra: `${p.brand_name ?? ''} ${p.hsn ?? ''} ${p.category_name ?? ''}`,
+      });
+      return {
+        id: `prd-${p.id}`,
+        category: 'inventory',
+        title: p.name,
+        code: p.code,
+        subtitle: [p.brand_name, p.category_name, `SKU: ${p.sku}`, p.hsn ? `HSN: ${p.hsn}` : null].filter(Boolean).join(' • '),
+        badge: `Stock: ${p.stock}`,
+        badgeTone: p.stock > 0 ? 'success' : 'destructive',
+        metaRightValue: formatInr(p.sell_price),
+        actionLabel: 'View Product',
+        route: `/inventory?tab=products&search=${encodeURIComponent(p.code)}`,
+        score,
+        matchType,
+      };
+    });
+
+    const spareItems: GlobalSearchItem[] = spares.map((s) => {
+      const { score, matchType } = scoreFieldMatch(ctx.query, ctx.normalizedDigits, {
+        code: s.code,
+        skuOrBarcode: s.sku,
+        name: s.name,
+        extra: `${s.brand_name ?? ''} ${s.hsn ?? ''}`,
+      });
+      return {
+        id: `spr-${s.id}`,
+        category: 'inventory',
+        title: s.name,
+        code: s.code,
+        subtitle: ['Spare Part', s.brand_name, `SKU: ${s.sku}`, s.hsn ? `HSN: ${s.hsn}` : null].filter(Boolean).join(' • '),
+        badge: `Stock: ${s.stock}`,
+        badgeTone: s.stock > 0 ? 'success' : 'destructive',
+        metaRightValue: formatInr(s.sell_price),
+        actionLabel: 'View Spare',
+        route: `/inventory?tab=spares&search=${encodeURIComponent(s.code)}`,
+        score,
+        matchType,
+      };
+    });
+
+    return [...productItems, ...spareItems];
+  },
+};
