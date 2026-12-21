@@ -27,7 +27,7 @@ export class GlobalSearchService {
     const offset = options.offset ?? 0;
     const sort = options.sort ?? 'relevance';
     const normalizedDigits = trimmed.replace(/\D/g, '');
-    const providerFetchLimit = Math.min(Math.max(limit + offset, 12), 50);
+    const providerFetchLimit = Math.min(Math.max(limit + offset, 12), 550);
 
     const providerCtx: SearchProviderContext = {
       organizationId,
@@ -40,8 +40,10 @@ export class GlobalSearchService {
       granted: permCtx.granted,
     };
 
-    const activeProviders = getRegisteredProviders().filter((p) =>
-      hasAccess(permCtx, p.requiredPermissions),
+    const activeProviders = getRegisteredProviders().filter(
+      (p) =>
+        (category === 'all' || p.category === category) &&
+        hasAccess(permCtx, p.requiredPermissions),
     );
 
     const settled = await Promise.all(

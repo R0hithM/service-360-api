@@ -17,8 +17,16 @@ export const inventoryProvider: SearchProvider = {
          LEFT JOIN brands b ON b.brand_id = p.brand_id AND b.organization_id = p.organization_id
          WHERE p.organization_id = $1 AND p.is_active = TRUE
            AND (p.name ILIKE $2 OR p.code ILIKE $2 OR p.sku ILIKE $2 OR COALESCE(b.name,'') ILIKE $2 OR COALESCE(p.hsn,'') ILIKE $2 OR COALESCE(p.barcode,'') ILIKE $2)
+         ORDER BY
+           CASE
+             WHEN LOWER(p.code) = LOWER($4) OR LOWER(p.sku) = LOWER($4) OR LOWER(COALESCE(p.barcode,'')) = LOWER($4) THEN 0
+             WHEN LOWER(p.name) = LOWER($4) THEN 1
+             WHEN p.code ILIKE $5 OR p.sku ILIKE $5 OR p.name ILIKE $5 THEN 2
+             ELSE 3
+           END ASC,
+           p.name ASC
          LIMIT $3`,
-        [ctx.organizationId, ctx.pattern, ctx.limit],
+        [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
       ) as Promise<
         Array<{
           id: string;
@@ -39,8 +47,16 @@ export const inventoryProvider: SearchProvider = {
          LEFT JOIN brands b ON b.brand_id = s.brand_id AND b.organization_id = s.organization_id
          WHERE s.organization_id = $1 AND s.is_active = TRUE
            AND (s.name ILIKE $2 OR s.code ILIKE $2 OR s.sku ILIKE $2 OR COALESCE(b.name,'') ILIKE $2 OR COALESCE(s.hsn,'') ILIKE $2 OR COALESCE(s.barcode,'') ILIKE $2)
+         ORDER BY
+           CASE
+             WHEN LOWER(s.code) = LOWER($4) OR LOWER(s.sku) = LOWER($4) OR LOWER(COALESCE(s.barcode,'')) = LOWER($4) THEN 0
+             WHEN LOWER(s.name) = LOWER($4) THEN 1
+             WHEN s.code ILIKE $5 OR s.sku ILIKE $5 OR s.name ILIKE $5 THEN 2
+             ELSE 3
+           END ASC,
+           s.name ASC
          LIMIT $3`,
-        [ctx.organizationId, ctx.pattern, ctx.limit],
+        [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
       ) as Promise<
         Array<{
           id: string;

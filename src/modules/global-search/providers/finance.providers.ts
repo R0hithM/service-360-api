@@ -18,8 +18,16 @@ export const invoicesProvider: SearchProvider = {
        FROM invoices
        WHERE organization_id = $1 AND is_deleted = FALSE
          AND (invoice_number ILIKE $2 OR customer_name ILIKE $2 OR COALESCE(customer_phone,'') ILIKE $2)
+       ORDER BY
+         CASE
+           WHEN LOWER(invoice_number) = LOWER($4) THEN 0
+           WHEN COALESCE(customer_phone,'') = $4 THEN 1
+           WHEN invoice_number ILIKE $5 OR customer_name ILIKE $5 THEN 2
+           ELSE 3
+         END ASC,
+         created_date DESC
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit],
+      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{
       id: string;
       code: string;
@@ -94,8 +102,16 @@ export const quotationsProvider: SearchProvider = {
        LEFT JOIN quotation_statuses qs ON qs.quotation_status_id = q.quotation_status_id AND qs.organization_id = q.organization_id
        WHERE q.organization_id = $1 AND q.is_deleted = FALSE
          AND (q.code ILIKE $2 OR q.customer_name ILIKE $2 OR q.customer_phone ILIKE $2)
+       ORDER BY
+         CASE
+           WHEN LOWER(q.code) = LOWER($4) THEN 0
+           WHEN q.customer_phone = $4 THEN 1
+           WHEN q.code ILIKE $5 OR q.customer_name ILIKE $5 THEN 2
+           ELSE 3
+         END ASC,
+         q.created_date DESC
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit],
+      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{
       id: string;
       code: string;
@@ -141,8 +157,16 @@ export const salesOrdersProvider: SearchProvider = {
        FROM sales_orders
        WHERE organization_id = $1 AND is_deleted = FALSE
          AND (code ILIKE $2 OR customer_name ILIKE $2 OR COALESCE(customer_phone,'') ILIKE $2)
+       ORDER BY
+         CASE
+           WHEN LOWER(code) = LOWER($4) THEN 0
+           WHEN COALESCE(customer_phone,'') = $4 THEN 1
+           WHEN code ILIKE $5 OR customer_name ILIKE $5 THEN 2
+           ELSE 3
+         END ASC,
+         order_date DESC
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit],
+      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{
       id: string;
       code: string;
@@ -189,8 +213,16 @@ export const purchaseOrdersProvider: SearchProvider = {
        FROM purchase_orders
        WHERE organization_id = $1 AND is_deleted = FALSE
          AND (code ILIKE $2 OR supplier_name ILIKE $2 OR COALESCE(supplier_phone,'') ILIKE $2)
+       ORDER BY
+         CASE
+           WHEN LOWER(code) = LOWER($4) THEN 0
+           WHEN COALESCE(supplier_phone,'') = $4 THEN 1
+           WHEN code ILIKE $5 OR supplier_name ILIKE $5 THEN 2
+           ELSE 3
+         END ASC,
+         po_date DESC
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit],
+      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{
       id: string;
       code: string;
@@ -249,8 +281,16 @@ export const paymentsProvider: SearchProvider = {
        FROM payment_transactions
        WHERE organization_id = $1 AND is_deleted = FALSE
          AND (receipt_number ILIKE $2 OR customer_name ILIKE $2 OR COALESCE(customer_phone,'') ILIKE $2 OR COALESCE(transaction_reference,'') ILIKE $2)
+       ORDER BY
+         CASE
+           WHEN LOWER(receipt_number) = LOWER($4) OR LOWER(COALESCE(transaction_reference,'')) = LOWER($4) THEN 0
+           WHEN COALESCE(customer_phone,'') = $4 THEN 1
+           WHEN receipt_number ILIKE $5 OR customer_name ILIKE $5 THEN 2
+           ELSE 3
+         END ASC,
+         payment_date DESC
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit],
+      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{
       id: string;
       receipt_number: string;
@@ -299,8 +339,16 @@ export const creditNotesProvider: SearchProvider = {
        FROM credit_notes
        WHERE organization_id = $1 AND is_deleted = FALSE
          AND (code ILIKE $2 OR customer_name ILIKE $2 OR COALESCE(customer_phone,'') ILIKE $2)
+       ORDER BY
+         CASE
+           WHEN LOWER(code) = LOWER($4) THEN 0
+           WHEN COALESCE(customer_phone,'') = $4 THEN 1
+           WHEN code ILIKE $5 OR customer_name ILIKE $5 THEN 2
+           ELSE 3
+         END ASC,
+         issue_date DESC
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit],
+      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{
       id: string;
       code: string;

@@ -25,8 +25,16 @@ export const customersProvider: SearchProvider = {
            c.name ILIKE $2 OR c.code ILIKE $2 OR c.phone ILIKE $2 OR COALESCE(c.whatsapp,'') ILIKE $2 OR COALESCE(c.email,'') ILIKE $2 OR COALESCE(c.city,'') ILIKE $2 OR COALESCE(c.gstin,'') ILIKE $2
            OR ($4::text IS NOT NULL AND regexp_replace(c.phone, '[^0-9]', '', 'g') ILIKE $4)
          )
+       ORDER BY
+         CASE
+           WHEN LOWER(c.code) = LOWER($5) OR c.phone = $5 THEN 0
+           WHEN LOWER(c.name) = LOWER($5) THEN 1
+           WHEN c.code ILIKE $6 OR c.phone ILIKE $6 OR c.name ILIKE $6 THEN 2
+           ELSE 3
+         END ASC,
+         COALESCE(c.updated_date, c.created_date, 0) DESC
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit, digitsPattern],
+      [ctx.organizationId, ctx.pattern, ctx.limit, digitsPattern, ctx.query, ctx.prefixPattern],
     )) as Array<{
       id: string;
       code: string;
@@ -88,8 +96,16 @@ export const suppliersProvider: SearchProvider = {
            s.name ILIKE $2 OR s.code ILIKE $2 OR COALESCE(s.phone,'') ILIKE $2 OR COALESCE(s.contact_person,'') ILIKE $2 OR COALESCE(s.gstin,'') ILIKE $2
            OR ($4::text IS NOT NULL AND regexp_replace(COALESCE(s.phone,''), '[^0-9]', '', 'g') ILIKE $4)
          )
+       ORDER BY
+         CASE
+           WHEN LOWER(s.code) = LOWER($5) OR COALESCE(s.phone,'') = $5 THEN 0
+           WHEN LOWER(s.name) = LOWER($5) THEN 1
+           WHEN s.code ILIKE $6 OR s.name ILIKE $6 THEN 2
+           ELSE 3
+         END ASC,
+         s.name ASC
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit, digitsPattern],
+      [ctx.organizationId, ctx.pattern, ctx.limit, digitsPattern, ctx.query, ctx.prefixPattern],
     )) as Array<{
       id: string;
       code: string;
@@ -141,8 +157,16 @@ export const leadsProvider: SearchProvider = {
            customer_name ILIKE $2 OR code ILIKE $2 OR phone ILIKE $2 OR COALESCE(email,'') ILIKE $2
            OR ($4::text IS NOT NULL AND regexp_replace(phone, '[^0-9]', '', 'g') ILIKE $4)
          )
+       ORDER BY
+         CASE
+           WHEN LOWER(code) = LOWER($5) OR phone = $5 THEN 0
+           WHEN LOWER(customer_name) = LOWER($5) THEN 1
+           WHEN code ILIKE $6 OR phone ILIKE $6 OR customer_name ILIKE $6 THEN 2
+           ELSE 3
+         END ASC,
+         COALESCE(updated_date, created_date, 0) DESC
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit, digitsPattern],
+      [ctx.organizationId, ctx.pattern, ctx.limit, digitsPattern, ctx.query, ctx.prefixPattern],
     )) as Array<{ id: string; code: string; name: string; phone: string; email: string | null; ts: number }>;
 
     return rows.map((r) => {
@@ -183,8 +207,16 @@ export const staffProvider: SearchProvider = {
            name ILIKE $2 OR code ILIKE $2 OR phone ILIKE $2 OR COALESCE(email,'') ILIKE $2
            OR ($4::text IS NOT NULL AND regexp_replace(phone, '[^0-9]', '', 'g') ILIKE $4)
          )
+       ORDER BY
+         CASE
+           WHEN LOWER(code) = LOWER($5) OR phone = $5 THEN 0
+           WHEN LOWER(name) = LOWER($5) THEN 1
+           WHEN code ILIKE $6 OR name ILIKE $6 THEN 2
+           ELSE 3
+         END ASC,
+         name ASC
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit, digitsPattern],
+      [ctx.organizationId, ctx.pattern, ctx.limit, digitsPattern, ctx.query, ctx.prefixPattern],
     )) as Array<{ id: string; code: string; name: string; phone: string; email: string | null }>;
 
     return rows.map((r) => {

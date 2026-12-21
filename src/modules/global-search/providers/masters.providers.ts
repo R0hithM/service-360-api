@@ -34,8 +34,15 @@ export const mastersProvider: SearchProvider = {
            FROM ${m.table}
            WHERE organization_id = $1 AND is_active = TRUE
              AND (name ILIKE $2 OR code ILIKE $2${m.hasHsn ? ` OR COALESCE(hsn,'') ILIKE $2` : ''})
-           LIMIT 3`,
-          [ctx.organizationId, ctx.pattern],
+           ORDER BY
+             CASE
+               WHEN LOWER(code) = LOWER($3) OR LOWER(name) = LOWER($3) THEN 0
+               WHEN code ILIKE $4 OR name ILIKE $4 THEN 1
+               ELSE 2
+             END ASC,
+             name ASC
+           LIMIT 5`,
+          [ctx.organizationId, ctx.pattern, ctx.query, ctx.prefixPattern],
         )) as Array<{ id: string; code: string; name: string; hsn?: string | null }>;
 
         return rows.map((r) => {

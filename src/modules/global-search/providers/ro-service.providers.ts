@@ -18,8 +18,16 @@ export const serviceCallsProvider: SearchProvider = {
        LEFT JOIN staff_members sm ON sm.staff_member_id = sr.technician_id AND sm.organization_id = sr.organization_id
        WHERE sr.organization_id = $1 AND sr.is_deleted = FALSE
          AND (sr.request_number ILIKE $2 OR sr.service_category ILIKE $2 OR COALESCE(c.name,'') ILIKE $2 OR COALESCE(c.phone,'') ILIKE $2 OR COALESCE(sm.name,'') ILIKE $2)
+       ORDER BY
+         CASE
+           WHEN LOWER(sr.request_number) = LOWER($4) THEN 0
+           WHEN COALESCE(c.phone,'') = $4 THEN 1
+           WHEN sr.request_number ILIKE $5 OR COALESCE(c.name,'') ILIKE $5 THEN 2
+           ELSE 3
+         END ASC,
+         COALESCE(sr.created_date, 0) DESC
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit],
+      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{
       id: string;
       code: string;
@@ -72,8 +80,16 @@ export const complaintsProvider: SearchProvider = {
        FROM complaints
        WHERE organization_id = $1 AND is_deleted = FALSE
          AND (complaint_number ILIKE $2 OR customer_name ILIKE $2 OR customer_phone ILIKE $2 OR subject ILIKE $2)
+       ORDER BY
+         CASE
+           WHEN LOWER(complaint_number) = LOWER($4) THEN 0
+           WHEN customer_phone = $4 THEN 1
+           WHEN complaint_number ILIKE $5 OR customer_name ILIKE $5 THEN 2
+           ELSE 3
+         END ASC,
+         COALESCE(created_date, 0) DESC
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit],
+      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{
       id: string;
       code: string;
@@ -123,8 +139,16 @@ export const amcContractsProvider: SearchProvider = {
        LEFT JOIN customers c ON c.customer_id = a.customer_id AND c.organization_id = a.organization_id
        WHERE a.organization_id = $1 AND a.is_deleted = FALSE
          AND (a.contract_number ILIKE $2 OR COALESCE(c.name,'') ILIKE $2 OR COALESCE(c.phone,'') ILIKE $2)
+       ORDER BY
+         CASE
+           WHEN LOWER(a.contract_number) = LOWER($4) THEN 0
+           WHEN COALESCE(c.phone,'') = $4 THEN 1
+           WHEN a.contract_number ILIKE $5 OR COALESCE(c.name,'') ILIKE $5 THEN 2
+           ELSE 3
+         END ASC,
+         COALESCE(a.created_date, 0) DESC
        LIMIT $3`,
-      [ctx.organizationId, ctx.pattern, ctx.limit],
+      [ctx.organizationId, ctx.pattern, ctx.limit, ctx.query, ctx.prefixPattern],
     )) as Array<{
       id: string;
       code: string;
