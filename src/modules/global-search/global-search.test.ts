@@ -339,4 +339,33 @@ describe('GlobalSearch Module', () => {
       (dbConfig as unknown as { query: typeof originalQuery }).query = originalQuery;
     }
   });
+
+  it('rejects offset above 1000 and escapes SQL LIKE wildcards in patterns', async () => {
+    assert.throws(() => globalSearchQuerySchema.parse({ q: 'test', offset: '1001' }));
+
+    const capturedQueries: Array<{ sql: string; params: unknown[] }> = [];
+    const originalQuery = dbConfig.query.bind(dbConfig);
+    (dbConfig as unknown as { query: (sql: string, params?: unknown[]) => Promise<unknown[]> }).query = async (
+      sql: string,
+      params: unknown[] = [],
+    ) => {
+      capturedQueries.push({ sql, params });
+      return [];
+    };
+
+    try {
+      await GlobalSearchService.search(
+        'org-tenant-1',
+        '100%_off\\x',
+        'customers',
+        { roleCode: 'ADMINISTRATOR', granted: new Set() },
+      );
+      assert.equal(capturedQueries.length, 1);
+      assert.equal(capturedQueries[0].params[1], '%100\\%\\_off\\\\x%');
+      assert.ok(capturedQueries[0].params.includes('100%_off\\x'));
+      assert.ok(capturedQueries[0].params.includes('100\\%\\_off\\\\x%'));
+    } finally {
+      (dbConfig as unknown as { query: typeof originalQuery }).query = originalQuery;
+    }
+  });
 });
