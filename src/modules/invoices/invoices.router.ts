@@ -2,6 +2,7 @@ import { NextFunction, Request, Response, Router } from 'express';
 import { In } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
+import { OrganizationUsageLimitsService } from '../superadmin/usage/usage-limits.service';
 import { Invoice } from '../../models/entities/invoice';
 import { InvoicePayment } from '../../models/entities/invoice-payment';
 import { DuePayment } from '../../models/entities/due-payment';
@@ -265,6 +266,7 @@ router.post('/', async (req: Request, res: Response) => {
   try {
     const tokenOrg = getOrgId(res, req);
     const userId = getUserId(res);
+    await OrganizationUsageLimitsService.assertWithinLimit(tokenOrg, 'invoices');
     const invoiceRepo = dbConfig.getRepository(Invoice);
     const paymentRepo = dbConfig.getRepository(InvoicePayment);
 

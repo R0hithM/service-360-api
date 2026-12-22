@@ -1,4 +1,5 @@
 import { Service } from 'typedi';
+import type { EntityManager } from 'typeorm';
 import { dbConfig } from '../../../config/db';
 import { unixSeconds } from '../../../utils/unix-time';
 
@@ -74,40 +75,44 @@ export function estimateDataUriBytes(value?: string | null): number {
 export class OrganizationUsageAggregatorService {
   private static inFlightRecalc: Promise<void> | null = null;
 
-  private async queryOrgByteMap(table: string, extraWhere = ''): Promise<Map<string, number>> {
+  private async queryOrgByteMap(
+    manager: EntityManager,
+    existingTables: Set<string>,
+    table: string,
+    extraWhere = '',
+  ): Promise<Map<string, number>> {
     const out = new Map<string, number>();
-    try {
-      const whereClause = extraWhere ? `WHERE ${extraWhere}` : '';
-      const rows = (await dbConfig.query(
-        `SELECT organization_id AS "organizationId", COALESCE(SUM(pg_column_size(t.*)), 0)::bigint AS bytes
-         FROM ${table} t
-         ${whereClause}
-         GROUP BY organization_id`,
-      )) as Array<{ organizationId: string; bytes: string | number }>;
-      for (const r of rows) {
-        if (r.organizationId) out.set(r.organizationId, Number(r.bytes || 0));
-      }
-    } catch {
-      // Table may not exist in minimal/test environments
+    if (!existingTables.has(table)) return out;
+    const whereClause = extraWhere ? `WHERE ${extraWhere}` : '';
+    const rows = (await manager.query(
+      `SELECT organization_id AS "organizationId", COALESCE(SUM(pg_column_size(t.*)), 0)::bigint AS bytes
+       FROM ${table} t
+       ${whereClause}
+       GROUP BY organization_id`,
+    )) as Array<{ organizationId: string; bytes: string | number }>;
+    for (const r of rows) {
+      if (r.organizationId) out.set(r.organizationId, Number(r.bytes || 0));
     }
     return out;
   }
 
-  private async queryOrgCountMap(table: string, extraWhere = ''): Promise<Map<string, number>> {
+  private async queryOrgCountMap(
+    manager: EntityManager,
+    existingTables: Set<string>,
+    table: string,
+    extraWhere = '',
+  ): Promise<Map<string, number>> {
     const out = new Map<string, number>();
-    try {
-      const whereClause = extraWhere ? `WHERE ${extraWhere}` : '';
-      const rows = (await dbConfig.query(
-        `SELECT organization_id AS "organizationId", COUNT(*)::int AS cnt
-         FROM ${table}
-         ${whereClause}
-         GROUP BY organization_id`,
-      )) as Array<{ organizationId: string; cnt: string | number }>;
-      for (const r of rows) {
-        if (r.organizationId) out.set(r.organizationId, Number(r.cnt || 0));
-      }
-    } catch {
-      // Table may not exist in minimal/test environments
+    if (!existingTables.has(table)) return out;
+    const whereClause = extraWhere ? `WHERE ${extraWhere}` : '';
+    const rows = (await manager.query(
+      `SELECT organization_id AS "organizationId", COUNT(*)::int AS cnt
+       FROM ${table}
+       ${whereClause}
+       GROUP BY organization_id`,
+    )) as Array<{ organizationId: string; cnt: string | number }>;
+    for (const r of rows) {
+      if (r.organizationId) out.set(r.organizationId, Number(r.cnt || 0));
     }
     return out;
   }
@@ -156,122 +161,130 @@ export class OrganizationUsageAggregatorService {
   }
 
   private async doRecalculateAll(): Promise<void> {
-    const now = unixSeconds();
-    const orgs = (await dbConfig.query(
-      `SELECT organization_id AS "organizationId" FROM organizations`,
-    )) as Array<{ organizationId: string }>;
-    if (orgs.length === 0) return;
+    await dbConfig.transaction(async (manager) => {
+      await manager.query(`SELECT pg_advisory_xact_lock(hashtext('superadmin_org_usage_recalc'))`);
+      const now = unixSeconds();
 
-    const [
-      userCounts,
-      activeUserCounts,
-      disabledUserCounts,
-      customerCounts,
-      leadCounts,
-      productCounts,
-      spareCounts,
-      invoiceCounts,
-      quotationCounts,
-      serviceCounts,
-      // Logical DB byte sizes
-      customersBytes,
-      leadsBytes,
-      custProductsBytes,
-      custNotesBytes,
-      invoicesBytes,
-      salesBytes,
-      purchasesBytes,
-      quotationsBytes,
-      creditNotesBytes,
-      paymentsBytes,
-      productsBytes,
-      sparesBytes,
-      stockAdjBytes,
-      invTxBytes,
-      servicesBytes,
-      complaintsBytes,
-      amcBytes,
-      usersBytes,
-      staffBytes,
-      suppliersBytes,
-      expensesBytes,
-      sessionsBytes,
-      loginLogsBytes,
-      mediaRows,
-      brandingRows,
-    ] = await Promise.all([
-      this.queryOrgCountMap('users'),
-      this.queryOrgCountMap('users', 'is_active = TRUE'),
-      this.queryOrgCountMap('users', 'is_active = FALSE'),
-      this.queryOrgCountMap('customers', 'is_deleted = FALSE'),
-      this.queryOrgCountMap('leads', 'is_deleted = FALSE'),
-      this.queryOrgCountMap('products'),
-      this.queryOrgCountMap('spare_parts'),
-      this.queryOrgCountMap('invoices', 'is_deleted = FALSE'),
-      this.queryOrgCountMap('quotations', 'is_deleted = FALSE'),
-      this.queryOrgCountMap('customer_service_requests', 'is_deleted = FALSE'),
+      const orgs = (await manager.query(
+        `SELECT organization_id AS "organizationId" FROM organizations`,
+      )) as Array<{ organizationId: string }>;
+      if (orgs.length === 0) return;
 
-      this.queryOrgByteMap('customers', 'is_deleted = FALSE'),
-      this.queryOrgByteMap('leads', 'is_deleted = FALSE'),
-      this.queryOrgByteMap('customer_products', 'is_deleted = FALSE'),
-      this.queryOrgByteMap('customer_notes'),
-      this.queryOrgByteMap('invoices', 'is_deleted = FALSE'),
-      this.queryOrgByteMap('sales_orders', 'is_deleted = FALSE'),
-      this.queryOrgByteMap('purchase_orders', 'is_deleted = FALSE'),
-      this.queryOrgByteMap('quotations', 'is_deleted = FALSE'),
-      this.queryOrgByteMap('credit_notes', 'is_deleted = FALSE'),
-      this.queryOrgByteMap('payment_transactions', 'is_deleted = FALSE'),
-      this.queryOrgByteMap('products'),
-      this.queryOrgByteMap('spare_parts'),
-      this.queryOrgByteMap('stock_adjustments'),
-      this.queryOrgByteMap('inventory_transactions'),
-      this.queryOrgByteMap('customer_service_requests', 'is_deleted = FALSE'),
-      this.queryOrgByteMap('complaints', 'is_deleted = FALSE'),
-      this.queryOrgByteMap('customer_amc_contracts', 'is_deleted = FALSE'),
-      this.queryOrgByteMap('users'),
-      this.queryOrgByteMap('staff_members', 'is_deleted = FALSE'),
-      this.queryOrgByteMap('suppliers'),
-      this.queryOrgByteMap('expenses'),
-      this.queryOrgByteMap('user_sessions'),
-      this.queryOrgByteMap('login_activity_logs'),
+      const tableRows = (await manager.query(
+        `SELECT tablename FROM pg_tables WHERE schemaname = 'public'`,
+      )) as Array<{ tablename: string }>;
+      const existingTables = new Set(tableRows.map((t) => t.tablename));
 
-      dbConfig
-        .query(
-          `SELECT DISTINCT ON (storage_key)
-             organization_id AS "organizationId",
-             entity_type AS "entityType",
-             category,
-             COALESCE(size_bytes, 0)::bigint AS "sizeBytes"
-           FROM media_assets
-           WHERE is_deleted = FALSE`,
-        )
-        .catch(() => []) as Promise<
-        Array<{ organizationId: string; entityType: string; category: string | null; sizeBytes: string | number }>
-      >,
-      dbConfig
-        .query(
-          `SELECT
-             organization_id AS "organizationId",
-             logo_url AS "logoUrl",
-             signature_url AS "signatureUrl",
-             stamp_url AS "stampUrl",
-             custom_upi_qr_url AS "customUpiQrUrl"
-           FROM organization_invoice_settings
-           WHERE logo_url LIKE 'data:%'
-              OR signature_url LIKE 'data:%'
-              OR stamp_url LIKE 'data:%'
-              OR custom_upi_qr_url LIKE 'data:%'`,
-        )
-        .catch(() => []) as Promise<
-        Array<{
-          organizationId: string;
-          logoUrl: string | null;
-          signatureUrl: string | null;
-          stampUrl: string | null;
-          customUpiQrUrl: string | null;
-        }>
-      >,
-    ]);
+      const [
+        userCounts,
+        activeUserCounts,
+        disabledUserCounts,
+        customerCounts,
+        leadCounts,
+        productCounts,
+        spareCounts,
+        invoiceCounts,
+        quotationCounts,
+        serviceCounts,
+        // Logical DB byte sizes
+        customersBytes,
+        leadsBytes,
+        custProductsBytes,
+        custNotesBytes,
+        invoicesBytes,
+        salesBytes,
+        purchasesBytes,
+        quotationsBytes,
+        creditNotesBytes,
+        paymentsBytes,
+        productsBytes,
+        sparesBytes,
+        stockAdjBytes,
+        invTxBytes,
+        servicesBytes,
+        complaintsBytes,
+        amcBytes,
+        usersBytes,
+        staffBytes,
+        suppliersBytes,
+        expensesBytes,
+        sessionsBytes,
+        loginLogsBytes,
+        mediaRows,
+        brandingRows,
+      ] = await Promise.all([
+        this.queryOrgCountMap(manager, existingTables, 'users'),
+        this.queryOrgCountMap(manager, existingTables, 'users', 'is_active = TRUE'),
+        this.queryOrgCountMap(manager, existingTables, 'users', 'is_active = FALSE'),
+        this.queryOrgCountMap(manager, existingTables, 'customers', 'is_deleted = FALSE'),
+        this.queryOrgCountMap(manager, existingTables, 'leads', 'is_deleted = FALSE'),
+        this.queryOrgCountMap(manager, existingTables, 'products'),
+        this.queryOrgCountMap(manager, existingTables, 'spare_parts'),
+        this.queryOrgCountMap(manager, existingTables, 'invoices', 'is_deleted = FALSE'),
+        this.queryOrgCountMap(manager, existingTables, 'quotations', 'is_deleted = FALSE'),
+        this.queryOrgCountMap(manager, existingTables, 'customer_service_requests', 'is_deleted = FALSE'),
+
+        this.queryOrgByteMap(manager, existingTables, 'customers', 'is_deleted = FALSE'),
+        this.queryOrgByteMap(manager, existingTables, 'leads', 'is_deleted = FALSE'),
+        this.queryOrgByteMap(manager, existingTables, 'customer_products', 'is_deleted = FALSE'),
+        this.queryOrgByteMap(manager, existingTables, 'customer_notes'),
+        this.queryOrgByteMap(manager, existingTables, 'invoices', 'is_deleted = FALSE'),
+        this.queryOrgByteMap(manager, existingTables, 'sales_orders', 'is_deleted = FALSE'),
+        this.queryOrgByteMap(manager, existingTables, 'purchase_orders', 'is_deleted = FALSE'),
+        this.queryOrgByteMap(manager, existingTables, 'quotations', 'is_deleted = FALSE'),
+        this.queryOrgByteMap(manager, existingTables, 'credit_notes', 'is_deleted = FALSE'),
+        this.queryOrgByteMap(manager, existingTables, 'payment_transactions', 'is_deleted = FALSE'),
+        this.queryOrgByteMap(manager, existingTables, 'products'),
+        this.queryOrgByteMap(manager, existingTables, 'spare_parts'),
+        this.queryOrgByteMap(manager, existingTables, 'stock_adjustments'),
+        this.queryOrgByteMap(manager, existingTables, 'inventory_transactions'),
+        this.queryOrgByteMap(manager, existingTables, 'customer_service_requests', 'is_deleted = FALSE'),
+        this.queryOrgByteMap(manager, existingTables, 'complaints', 'is_deleted = FALSE'),
+        this.queryOrgByteMap(manager, existingTables, 'customer_amc_contracts', 'is_deleted = FALSE'),
+        this.queryOrgByteMap(manager, existingTables, 'users'),
+        this.queryOrgByteMap(manager, existingTables, 'staff_members', 'is_deleted = FALSE'),
+        this.queryOrgByteMap(manager, existingTables, 'suppliers'),
+        this.queryOrgByteMap(manager, existingTables, 'expenses'),
+        this.queryOrgByteMap(manager, existingTables, 'user_sessions'),
+        this.queryOrgByteMap(manager, existingTables, 'login_activity_logs'),
+
+        existingTables.has('media_assets')
+          ? (manager.query(
+              `SELECT DISTINCT ON (storage_key)
+                 organization_id AS "organizationId",
+                 entity_type AS "entityType",
+                 category,
+                 COALESCE(size_bytes, 0)::bigint AS "sizeBytes"
+               FROM media_assets
+               WHERE is_deleted = FALSE`,
+            ) as Promise<
+              Array<{ organizationId: string; entityType: string; category: string | null; sizeBytes: string | number }>
+            >)
+          : Promise.resolve([]),
+        existingTables.has('organization_invoice_settings')
+          ? (manager.query(
+              `SELECT
+                 organization_id AS "organizationId",
+                 logo_url AS "logoUrl",
+                 signature_url AS "signatureUrl",
+                 stamp_url AS "stampUrl",
+                 custom_upi_qr_url AS "customUpiQrUrl"
+               FROM organization_invoice_settings
+               WHERE logo_url LIKE 'data:%'
+                  OR signature_url LIKE 'data:%'
+                  OR stamp_url LIKE 'data:%'
+                  OR custom_upi_qr_url LIKE 'data:%'`,
+            ) as Promise<
+              Array<{
+                organizationId: string;
+                logoUrl: string | null;
+                signatureUrl: string | null;
+                stampUrl: string | null;
+                customUpiQrUrl: string | null;
+              }>
+            >)
+          : Promise.resolve([]),
+      ]);
 
     const sumMaps = (maps: Array<Map<string, number>>, orgId: string) =>
       maps.reduce((acc, m) => acc + (m.get(orgId) ?? 0), 0);
@@ -322,10 +335,7 @@ export class OrganizationUsageAggregatorService {
       }
     }
 
-    await dbConfig.transaction(async (manager) => {
-      await manager.query(`SELECT pg_advisory_xact_lock(hashtext('superadmin_org_usage_recalc'))`);
-
-      for (const { organizationId } of orgs) {
+    for (const { organizationId } of orgs) {
         const customerDbBytes = sumMaps(
           [customersBytes, leadsBytes, custProductsBytes, custNotesBytes],
           organizationId,

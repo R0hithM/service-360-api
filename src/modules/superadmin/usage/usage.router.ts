@@ -10,15 +10,29 @@ const orgIdParamSchema = z.object({
   id: z.string().uuid(),
 });
 
-const nullablePositiveInt = z.number().int().positive().nullable().optional();
+const nullablePositiveInt32 = z
+  .number()
+  .int()
+  .positive()
+  .max(2_147_483_647)
+  .nullable()
+  .optional();
+
+const nullablePositiveBigInt = z
+  .number()
+  .int()
+  .positive()
+  .max(Number.MAX_SAFE_INTEGER)
+  .nullable()
+  .optional();
 
 export const updateUsageLimitsSchema = z
   .object({
-    maxUsers: nullablePositiveInt,
-    maxCustomers: nullablePositiveInt,
-    maxInvoices: nullablePositiveInt,
-    maxDatabaseBytes: nullablePositiveInt,
-    maxFileStorageBytes: nullablePositiveInt,
+    maxUsers: nullablePositiveInt32,
+    maxCustomers: nullablePositiveInt32,
+    maxInvoices: nullablePositiveInt32,
+    maxDatabaseBytes: nullablePositiveBigInt,
+    maxFileStorageBytes: nullablePositiveBigInt,
     enforceLimits: z.boolean().optional(),
   })
   .strict();

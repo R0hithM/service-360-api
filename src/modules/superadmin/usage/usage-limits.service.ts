@@ -207,4 +207,109 @@ export class OrganizationUsageLimitsService {
 
     return this.getForOrganization(organizationId);
   }
+
+  static async assertWithinLimit(
+    organizationId: string,
+    resource: 'users' | 'customers' | 'invoices' | 'file_storage',
+    incomingBytes = 0,
+  ): Promise<void> {
+    if (!organizationId || !dbConfig.isInitialized) return;
+
+    const limitRows = (await dbConfig.query(
+      `SELECT
+         max_users AS "maxUsers",
+         max_customers AS "maxCustomers",
+         max_invoices AS "maxInvoices",
+         max_database_bytes AS "maxDatabaseBytes",
+         max_file_storage_bytes AS "maxFileStorageBytes",
+         enforce_limits AS "enforceLimits"
+       FROM organization_usage_limits
+       WHERE organization_id = $1`,
+      [organizationId],
+    )) as Array<{
+      maxUsers: number | null;
+      maxCustomers: number | null;
+      maxInvoices: number | null;
+      maxDatabaseBytes: string | number | null;
+      maxFileStorageBytes: string | number | null;
+      enforceLimits: boolean;
+    }>;
+
+    const lim = limitRows[0];
+    if (!lim || !lim.enforceLimits) return;
+
+    if (resource === 'users' && lim.maxUsers && lim.maxUsers > 0) {
+      const cntRows = (await dbConfig.query(
+        `SELECT COUNT(*)::int AS cnt FROM users WHERE organization_id = $1`,
+        [organizationId],
+      )) as Array<{ cnt: number }>;
+      if (Number(cntRows[0]?.cnt ?? 0) >= Number(lim.maxUsers)) {
+        throw new ApiError(
+          'UsageLimit.exceeded',
+          `User limit reached (${lim.maxUsers} max users for this organization).`,
+          403,
+        );
+      }
+    } else if (resource === 'customers' && lim.maxCustomers && lim.maxCustomers > 0) {
+      const cntRows = (await dbConfig.query(
+        `SELECT COUNT(*)::int AS cnt FROM customers WHERE organization_id = $1 AND is_deleted = FALSE`,
+        [organizationId],
+      )) as Array<{ cnt: number }>;
+      if (Number(cntRows[0]?.cnt ?? 0) >= Number(lim.maxCustomers)) {
+        throw new ApiError(
+          'UsageLimit.exceeded',
+          `Customer limit reached (${lim.maxCustomers} max customers for this organization).`,
+          403,
+        );
+      }
+    } else if (resource === 'invoices' && lim.maxInvoices && lim.maxInvoices > 0) {
+      const cntRows = (await dbConfig.query(
+        `SELECT COUNT(*)::int AS cnt FROM invoices WHERE organization_id = $1 AND is_deleted = FALSE`,
+        [organizationId],
+      )) as Array<{ cnt: number }>;
+      if (Number(cntRows[0]?.cnt ?? 0) >= Number(lim.maxInvoices)) {
+        throw new ApiError(
+          'UsageLimit.exceeded',
+          `Invoice limit reached (${lim.maxInvoices} max invoices for this organization).`,
+          403,
+        );
+      }
+    } else if (
+      resource === 'file_storage' &&
+      lim.maxFileStorageBytes &&
+      Number(lim.maxFileStorageBytes) > 0
+    ) {
+      const sizeRows = (await dbConfig.query(
+        `SELECT COALESCE(SUM(size_bytes), 0)::bigint AS bytes
+         FROM media_assets
+         WHERE organization_id = $1 AND is_deleted = FALSE`,
+        [organizationId],
+      )) as Array<{ bytes: string | number }>;
+      const usedBytes = Number(sizeRows[0]?.bytes ?? 0);
+      const maxBytes = Number(lim.maxFileStorageBytes);
+      if (usedBytes + Math.max(0, incomingBytes) > maxBytes) {
+        throw new ApiError(
+          'UsageLimit.exceeded',
+          'File storage limit reached for this organization.',
+          403,
+        );
+      }
+    }
+
+    if (resource !== 'file_storage' && lim.maxDatabaseBytes && Number(lim.maxDatabaseBytes) > 0) {
+      const snapRows = (await dbConfig.query(
+        `SELECT COALESCE(database_size_bytes, 0)::bigint AS bytes
+         FROM organization_usage_snapshots
+         WHERE organization_id = $1`,
+        [organizationId],
+      )) as Array<{ bytes: string | number }>;
+      if (Number(snapRows[0]?.bytes ?? 0) >= Number(lim.maxDatabaseBytes)) {
+        throw new ApiError(
+          'UsageLimit.exceeded',
+          'Database storage limit reached for this organization.',
+          403,
+        );
+      }
+    }
+  }
 }

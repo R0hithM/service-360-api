@@ -12,6 +12,7 @@ import {
   getEntityTypeConfig,
 } from './media.config';
 import { MediaRepository } from './media.repository';
+import { OrganizationUsageLimitsService } from '../superadmin/usage/usage-limits.service';
 import { AttachMediaInput, IncomingFile, MediaAssetDto, MediaRef } from './media.schema';
 import { buildStorageKey, detectImageMime, sanitizeOriginalName } from './media.utils';
 import { R2StorageProvider } from './storage/r2.storage';
@@ -110,6 +111,12 @@ export class MediaService {
 
     // Validate everything before touching storage so a bad file fails fast.
     const mimes = files.map((file) => validateFile(entityType, file));
+    const totalIncomingBytes = files.reduce((sum, f) => sum + Number(f.size || f.buffer?.length || 0), 0);
+    await OrganizationUsageLimitsService.assertWithinLimit(
+      organizationId,
+      'file_storage',
+      totalIncomingBytes,
+    );
 
     let startOrder = 0;
     if (entityId) {

@@ -3,6 +3,7 @@ import { ApiError } from '../../models/api-error';
 import { SecurityRole } from '../../models/entities/security-role';
 import { hashPassword } from '../../utils/password';
 import { UserRepository } from './user.repository';
+import { OrganizationUsageLimitsService } from '../superadmin/usage/usage-limits.service';
 import { CreateUserInput, UpdateUserInput, UserDto } from './users.schema';
 
 @Service()
@@ -56,6 +57,7 @@ export class UserService {
     actorUserId: string,
     input: CreateUserInput,
   ): Promise<UserDto> {
+    await OrganizationUsageLimitsService.assertWithinLimit(organizationId, 'users');
     const securityRole = await this.userRepository.findSecurityRole(
       organizationId,
       input.securityRoleId,
