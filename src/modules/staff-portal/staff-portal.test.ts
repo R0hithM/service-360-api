@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { completePortalServiceSchema } from './staff-portal.schema';
+import { completePortalServiceSchema, startPortalServiceSchema } from './staff-portal.schema';
 import { StaffPortalService } from './staff-portal.service';
 import { StaffCashSubmissionsService } from '../staff/staff-cash-submissions.service';
 import { StaffAttendanceService } from '../staff/staff-attendance.service';
@@ -245,6 +245,149 @@ describe('StaffAttendance & StaffPortal Payroll Fixes', () => {
     } finally {
       (dbConfig as any).getRepository = origGetRepo;
       StaffAttendanceService.getMonthlyAttendance = origMonthlyAtt;
+    }
+  });
+});
+
+describe('StaffPortal Serial Verification & Installation Image Sync Schemas', () => {
+  it('accepts optional scannedSerialCode and barcodeVerificationMethod in startPortalServiceSchema', () => {
+    const parsedScan = startPortalServiceSchema.safeParse({
+      productVerified: true,
+      scannedSerialCode: 'SN-261222-ABCD12',
+      barcodeVerificationMethod: 'barcode_scan',
+    });
+    assert.equal(parsedScan.success, true);
+
+    const parsedManual = startPortalServiceSchema.safeParse({
+      productVerified: true,
+      scannedSerialCode: 'SN-261222-ABCD12',
+      barcodeVerificationMethod: 'manual_entry',
+    });
+    assert.equal(parsedManual.success, true);
+
+    const parsedInvalidMethod = startPortalServiceSchema.safeParse({
+      productVerified: true,
+      scannedSerialCode: 'SN-261222-ABCD12',
+      barcodeVerificationMethod: 'invalid_method',
+    });
+    assert.equal(parsedInvalidMethod.success, false);
+  });
+
+  it('accepts updateProductImage in completePortalServiceSchema', () => {
+    const parsed = completePortalServiceSchema.safeParse({
+      workVerified: true,
+      verifiedBy: 'Field Agent',
+      updateProductImage: true,
+    });
+    assert.equal(parsed.success, true);
+    if (parsed.success) {
+      assert.equal(parsed.data.updateProductImage, true);
+    }
+  });
+
+  it('clears stale barcode fields when startAssignedService is called without a scan', async () => {
+    const origTx = dbConfig.transaction;
+    const portalService = new StaffPortalService();
+    const savedEntities: any[] = [];
+    const srEntity: any = {
+      serviceRequestId: 'sr-1',
+      organizationId: 'org-1',
+      technicianId: 'staff-1',
+      technicianName: 'Agent One',
+      status: 'Assigned',
+      isDeleted: false,
+      verifiedSerialCode: 'OLD-SERIAL',
+      barcodeVerificationMethod: 'barcode_scan',
+      barcodeVerified: true,
+      barcodeVerifiedAt: 1700000000,
+    };
+
+    (dbConfig as any).transaction = async (cb: (manager: any) => Promise<any>) => {
+      const fakeManager = {
+        getRepository: (entity: any) => {
+          const name = entity?.name || '';
+          if (name === 'CustomerServiceRequest') {
+            return {
+              findOne: async () => srEntity,
+              save: async (x: any) => {
+                savedEntities.push({ ...x });
+                return x;
+              },
+            };
+          }
+          if (name === 'ServiceRequestAuditLog') {
+            return {
+              create: (x: any) => x,
+              save: async (x: any) => x,
+            };
+          }
+          return { findOne: async () => null };
+        },
+      };
+      return cb(fakeManager);
+    };
+    const origGetById = (portalService as any).serviceRequestService.getById;
+    (portalService as any).serviceRequestService.getById = async () => srEntity;
+
+    try {
+      await portalService.startAssignedService('org-1', 'staff-1', 'user-1', 'sr-1', {
+        productVerified: true,
+      });
+      assert.equal(savedEntities.length, 1);
+      assert.equal(savedEntities[0].status, 'In Progress');
+      assert.equal(savedEntities[0].verifiedSerialCode, null);
+      assert.equal(savedEntities[0].barcodeVerificationMethod, null);
+      assert.equal(savedEntities[0].barcodeVerified, false);
+      assert.equal(savedEntities[0].barcodeVerifiedAt, null);
+    } finally {
+      (dbConfig as any).transaction = origTx;
+      (portalService as any).serviceRequestService.getById = origGetById;
+    }
+  });
+
+  it('rejects invalid status transitions atomically without saving verification fields', async () => {
+    const origTx = dbConfig.transaction;
+    const portalService = new StaffPortalService();
+    let savedCount = 0;
+
+    (dbConfig as any).transaction = async (cb: (manager: any) => Promise<any>) => {
+      const fakeManager = {
+        getRepository: (entity: any) => {
+          const name = entity?.name || '';
+          if (name === 'CustomerServiceRequest') {
+            return {
+              findOne: async () => ({
+                serviceRequestId: 'sr-2',
+                organizationId: 'org-1',
+                technicianId: 'staff-1',
+                status: 'Completed',
+                isDeleted: false,
+              }),
+              save: async (x: any) => {
+                savedCount += 1;
+                return x;
+              },
+            };
+          }
+          return { findOne: async () => null };
+        },
+      };
+      return cb(fakeManager);
+    };
+
+    try {
+      await assert.rejects(
+        () =>
+          portalService.startAssignedService('org-1', 'staff-1', 'user-1', 'sr-2', {
+            productVerified: true,
+            scannedSerialCode: 'SN-1234',
+            barcodeVerificationMethod: 'barcode_scan',
+          }),
+        /Invalid status transition/,
+      );
+      assert.equal(savedCount, 0);
+    } finally {
+      (dbConfig as any).transaction = origTx;
     }
   });
 });

@@ -206,6 +206,21 @@ export class CustomerServiceRequest {
   @Column({ type: 'uuid', name: 'agent_feedback_by', nullable: true })
   agentFeedbackBy?: string | null;
 
+  @Column({ type: 'boolean', name: 'product_verified', default: false })
+  productVerified!: boolean;
+
+  @Column({ type: 'boolean', name: 'barcode_verified', default: false })
+  barcodeVerified!: boolean;
+
+  @Column({ type: 'varchar', length: 30, name: 'barcode_verification_method', nullable: true })
+  barcodeVerificationMethod?: 'barcode_scan' | 'manual_entry' | null;
+
+  @Column({ type: 'varchar', length: 120, name: 'verified_serial_code', nullable: true })
+  verifiedSerialCode?: string | null;
+
+  @Column({ type: 'bigint', name: 'barcode_verified_at', nullable: true, transformer: unixTimestampTransformer })
+  barcodeVerifiedAt?: number | null;
+
   @Column({ type: 'boolean', name: 'is_deleted', default: false })
   isDeleted!: boolean;
 

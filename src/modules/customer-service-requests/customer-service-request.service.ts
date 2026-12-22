@@ -1710,6 +1710,29 @@ export class CustomerServiceRequestService {
           if (!cp.installationDate && savedItem.completedDate) cp.installationDate = savedItem.completedDate;
           const regDone = (cp.registrationStatus || (cp.serialNumber ? 'Completed' : 'Pending')) === 'Completed';
           cp.status = regDone ? 'Completed' : 'Pending Registration';
+          if (input.updateProductImage) {
+            const completeMedia = await Container.get(MediaService).list(
+              organizationId,
+              'service_request_complete',
+              savedItem.serviceRequestId
+            );
+            let chosenMedia: (typeof completeMedia)[number] | undefined = completeMedia[0];
+            if (input.selectedProductImageMediaId) {
+              chosenMedia = completeMedia.find(
+                (m) => m.mediaId === input.selectedProductImageMediaId
+              );
+              if (!chosenMedia) {
+                throw new ApiError(
+                  'ServiceRequest.completeAndClose',
+                  'Selected product image was not found for this service request',
+                  400
+                );
+              }
+            }
+            if (chosenMedia?.url) {
+              cp.imageUrl = chosenMedia.url;
+            }
+          }
           cp.updatedBy = userId || null;
           cp.updatedDate = now;
           await cpRepo.save(cp);
@@ -1822,6 +1845,11 @@ export class CustomerServiceRequestService {
       agentFeedbackNote: entity.agentFeedbackNote ?? null,
       agentRequestedDate: entity.agentRequestedDate ?? null,
       agentFeedbackAt: entity.agentFeedbackAt !== null && entity.agentFeedbackAt !== undefined ? Number(entity.agentFeedbackAt) : null,
+      productVerified: Boolean(entity.productVerified),
+      barcodeVerified: Boolean(entity.barcodeVerified),
+      barcodeVerificationMethod: entity.barcodeVerificationMethod ?? null,
+      verifiedSerialCode: entity.verifiedSerialCode ?? null,
+      barcodeVerifiedAt: entity.barcodeVerifiedAt !== null && entity.barcodeVerifiedAt !== undefined ? Number(entity.barcodeVerifiedAt) : null,
       createdDate: Number(entity.createdDate),
       updatedDate: Number(entity.updatedDate),
     };

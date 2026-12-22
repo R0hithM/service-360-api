@@ -58,6 +58,11 @@ export const startPortalServiceSchema = z
   .object({
     productVerified: z.boolean().optional().default(true),
     verificationNotes: z.string().trim().max(500).optional().nullable(),
+    scannedSerialCode: z.string().trim().max(120).optional().nullable(),
+    barcodeVerificationMethod: z
+      .enum(['barcode_scan', 'manual_entry'])
+      .optional()
+      .nullable(),
   })
   .strict();
 

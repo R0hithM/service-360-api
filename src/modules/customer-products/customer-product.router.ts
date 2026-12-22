@@ -4,6 +4,8 @@ import { dbConfig } from '../../config/db';
 import { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
+import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
+import { unixSeconds } from '../../utils/unix-time';
 import { CustomerProductController } from './customer-product.controller';
 import {
   customerProductSchemas,
@@ -92,6 +94,78 @@ customerProductsRouter.get(
       next(wrapError('CustomerProducts.list', error));
     }
   }
+);
+
+// GET /api/customer-products/generate-serial — atomically generate a unique serial code for this organization
+customerProductsRouter.get(
+  '/generate-serial',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const rawPrefix = typeof req.query.prefix === 'string' ? req.query.prefix.trim() : '';
+      const cleanPrefix =
+        rawPrefix
+          .toUpperCase()
+          .replace(/[^A-Z0-9]/g, '')
+          .slice(0, 6) || 'SN';
+      const dateTag = new Date().toISOString().slice(2, 10).replace(/-/g, '');
+
+      const generated = await dbConfig.transaction(async (manager) => {
+        const now = unixSeconds();
+        const masterTable = 'customer_product_serials';
+
+        await manager
+          .createQueryBuilder()
+          .insert()
+          .into(OrganizationCodeSequence)
+          .values({
+            organizationId,
+            masterTable,
+            codePrefix: 'SN-',
+            lastNumber: 0,
+            createdDate: now,
+            updatedDate: now,
+          })
+          .orIgnore()
+          .execute();
+
+        const seq = await manager
+          .getRepository(OrganizationCodeSequence)
+          .createQueryBuilder('s')
+          .setLock('pessimistic_write')
+          .where('s.organizationId = :organizationId', { organizationId })
+          .andWhere('s.masterTable = :masterTable', { masterTable })
+          .getOneOrFail();
+
+        let nextNumber = seq.lastNumber;
+        let candidate = '';
+        for (let attempt = 0; attempt < 25; attempt++) {
+          nextNumber += 1;
+          candidate = `${cleanPrefix}-${dateTag}-${String(nextNumber).padStart(4, '0')}`;
+          const existing = await manager.query(
+            `SELECT 1 FROM customer_products WHERE organization_id = $1 AND LOWER(serial_number) = LOWER($2) AND is_deleted = FALSE LIMIT 1`,
+            [organizationId, candidate],
+          );
+          if (!Array.isArray(existing) || existing.length === 0) {
+            break;
+          }
+        }
+
+        seq.lastNumber = nextNumber;
+        seq.updatedDate = now;
+        await manager.save(seq);
+        return candidate;
+      });
+
+      res.json({ serialNumber: generated });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('CustomerProducts.generateSerial', error));
+    }
+  },
 );
 
 // GET /api/customer-products/service-schedule — product-level service tracking & due schedule

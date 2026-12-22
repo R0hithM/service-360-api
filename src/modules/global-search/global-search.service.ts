@@ -8,6 +8,10 @@ export interface SearchPermissionContext {
   granted: Set<string>;
 }
 
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&');
+}
+
 function hasAccess(ctx: SearchPermissionContext, required: string[]): boolean {
   if (ctx.roleCode === 'ADMINISTRATOR') return true;
   if (required.length === 0) return true;
@@ -27,14 +31,15 @@ export class GlobalSearchService {
     const offset = options.offset ?? 0;
     const sort = options.sort ?? 'relevance';
     const normalizedDigits = trimmed.replace(/\D/g, '');
+    const escapedPattern = escapeLikePattern(trimmed);
     const providerFetchLimit = limit + offset;
 
     const providerCtx: SearchProviderContext = {
       organizationId,
       query: trimmed,
       normalizedDigits,
-      pattern: `%${trimmed}%`,
-      prefixPattern: `${trimmed}%`,
+      pattern: `%${escapedPattern}%`,
+      prefixPattern: `${escapedPattern}%`,
       limit: providerFetchLimit,
       sort,
       roleCode: permCtx.roleCode,
