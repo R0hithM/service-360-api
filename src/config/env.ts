@@ -82,6 +82,32 @@ const envSchema = z.object({
     blankToUndefined,
     z.coerce.number().positive().max(100).default(10),
   ),
+
+  // Web Push (VAPID). Optional: push notifications are disabled until all
+  // three are set. Generate keys with `npx web-push generate-vapid-keys`.
+  VAPID_PUBLIC_KEY: optionalString,
+  VAPID_PRIVATE_KEY: optionalString,
+  /** Contact for push services: `mailto:ops@example.com` or an https URL. */
+  VAPID_SUBJECT: z.preprocess(
+    blankToUndefined,
+    z
+      .string()
+      .trim()
+      .refine((v) => v.startsWith('mailto:') || v.startsWith('https://'), {
+        message: 'VAPID_SUBJECT must start with mailto: or https://',
+      })
+      .optional(),
+  ),
+}).superRefine((v, ctx) => {
+  const vapid = [v.VAPID_PUBLIC_KEY, v.VAPID_PRIVATE_KEY, v.VAPID_SUBJECT];
+  const set = vapid.filter(Boolean).length;
+  if (set > 0 && set < vapid.length) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['VAPID_PUBLIC_KEY'],
+      message: 'Set all of VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT, or none of them.',
+    });
+  }
 });
 
 // ---------------------------------------------------------------------------

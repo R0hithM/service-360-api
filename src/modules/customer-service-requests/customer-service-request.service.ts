@@ -1,4 +1,5 @@
 import { Service, Container } from 'typedi';
+import { StaffNotificationService } from '../staff-portal/staff-notifications.service';
 import { EntityManager, In, Repository } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
@@ -647,6 +648,8 @@ export class CustomerServiceRequestService {
     input: AssignTechnicianInput,
     userId?: string | null
   ): Promise<CustomerServiceRequestDto> {
+    // Whether the technician actually changed (decides the push after commit).
+    let technicianChanged = false;
     const savedId = await dbConfig.transaction(async (manager: EntityManager) => {
       const item = await manager.getRepository(CustomerServiceRequest).findOne({
         where: { organizationId, serviceRequestId, isDeleted: false },
@@ -672,6 +675,10 @@ export class CustomerServiceRequestService {
       const techName = input.technicianName || staff.name;
 
       const prevStatus = item.status;
+      technicianChanged =
+        item.technicianId !== input.technicianId &&
+        item.status !== 'Completed' &&
+        item.status !== 'Cancelled';
       item.technicianId = input.technicianId;
       item.technicianName = techName;
       if (item.status === 'Scheduled') {
@@ -697,7 +704,25 @@ export class CustomerServiceRequestService {
       return saved.serviceRequestId;
     });
 
-    return this.getById(organizationId, savedId);
+    const dto = await this.getById(organizationId, savedId);
+    if (technicianChanged) {
+      void StaffNotificationService.notifyAssigned({
+        organizationId,
+        technicianId: input.technicianId,
+        actorUserId: userId ?? null,
+        services: [
+          {
+            serviceRequestId: dto.serviceRequestId,
+            requestNumber: dto.requestNumber,
+            customerName: dto.customerName ?? null,
+            productName: dto.productName ?? null,
+            scheduledDate: dto.scheduledDate ?? null,
+            timeSlot: dto.timeSlot ?? null,
+          },
+        ],
+      });
+    }
+    return dto;
   }
 
   async updateStatus(

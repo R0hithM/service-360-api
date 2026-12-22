@@ -24,6 +24,7 @@ import {
   submitServiceFeedbackSchema,
 } from './staff-portal.schema';
 import { StaffPortalService } from './staff-portal.service';
+import { StaffNotificationService } from './staff-notifications.service';
 
 const service = Container.get(StaffPortalService);
 const staffPortalRouter = Router();
@@ -53,6 +54,49 @@ staffPortalRouter.get('/dashboard', async (_req, res, next) => {
     res.json({ success: true, data });
   } catch (err) {
     next(wrapError('StaffPortal.dashboard', err));
+  }
+});
+
+// --- Notification inbox (server-side; replaces the old per-device localStorage list) ---
+
+const notificationIdParams = z.object({ id: z.string().uuid('Invalid notification id') });
+
+staffPortalRouter.get('/notifications', async (req, res, next) => {
+  try {
+    const { organizationId, staffMemberId } = ctx(res);
+    const limit = Number(req.query.limit || 30);
+    const data = await StaffNotificationService.list(organizationId, staffMemberId, limit);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(wrapError('StaffPortal.notifications', err));
+  }
+});
+
+staffPortalRouter.patch(
+  '/notifications/:id/read',
+  validate({ params: notificationIdParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, staffMemberId } = ctx(res);
+      const data = await StaffNotificationService.markRead(
+        organizationId,
+        staffMemberId,
+        String(req.params.id),
+      );
+      res.json({ success: true, data });
+    } catch (err) {
+      next(wrapError('StaffPortal.notificationRead', err));
+    }
+  },
+);
+
+staffPortalRouter.post('/notifications/read-all', async (_req, res, next) => {
+  try {
+    const { organizationId, staffMemberId } = ctx(res);
+    const data = await StaffNotificationService.markAllRead(organizationId, staffMemberId);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(wrapError('StaffPortal.notificationsReadAll', err));
   }
 });
 

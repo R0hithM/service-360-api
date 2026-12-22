@@ -41,6 +41,7 @@ import dashboardRouter from './dashboard/dashboard.router';
 import notificationsRouter from './notifications/notifications.router';
 import supportTicketsRouter from './support-tickets/support-tickets.router';
 import globalSearchRouter from './global-search/global-search.router';
+import pushRouter from './push/push.router';
 
 const mainRouter = express.Router();
 
@@ -500,5 +501,7 @@ mainRouter.use(
 );
 mainRouter.use('/support-tickets', supportTicketsRouter);
 mainRouter.use('/global-search', globalSearchRouter);
+// Web Push device registration: any authenticated user manages their own devices
+mainRouter.use('/push', pushRouter);
 
 export default mainRouter;
