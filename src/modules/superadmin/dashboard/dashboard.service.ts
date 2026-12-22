@@ -63,6 +63,7 @@ export class SuperAdminDashboardService {
       highStorageOrgsRows,
       recentOrgsRows,
       latestOrgActivitiesRows,
+      orgsLoggedInTodayRows,
     ] = await Promise.all([
       dbConfig.query(
         `SELECT
@@ -85,6 +86,7 @@ export class SuperAdminDashboardService {
         `SELECT
           COUNT(*) FILTER (WHERE event_type = 'login_success' AND event_timestamp >= $1)::int AS logins_today,
           COUNT(DISTINCT user_id) FILTER (WHERE event_type = 'login_success' AND event_timestamp >= $1)::int AS users_logged_in_today,
+          COUNT(DISTINCT organization_id) FILTER (WHERE event_type = 'login_success' AND event_timestamp >= $1 AND organization_id IS NOT NULL)::int AS orgs_logged_in_today,
           COUNT(*) FILTER (WHERE event_type = 'logout' AND event_timestamp >= $1)::int AS logouts_today,
           COUNT(*) FILTER (WHERE event_type = 'login_failed' AND event_timestamp >= $1)::int AS failed_today
         FROM login_activity_logs`,
@@ -204,6 +206,22 @@ export class SuperAdminDashboardService {
          ORDER BY a.created_at DESC
          LIMIT 10`,
       ).catch(() => []),
+      dbConfig.query(
+        `SELECT
+           o.organization_id AS "organizationId",
+           o.name AS "organizationName",
+           o.slug AS "organizationCode",
+           COUNT(*)::int AS "loginCount",
+           COUNT(DISTINCT l.user_id)::int AS "uniqueUsers",
+           MAX(l.event_timestamp) AS "lastLoginAt"
+         FROM login_activity_logs l
+         JOIN organizations o ON o.organization_id = l.organization_id
+         WHERE l.event_type = 'login_success'
+           AND l.event_timestamp >= $1
+         GROUP BY o.organization_id, o.name, o.slug
+         ORDER BY "lastLoginAt" DESC`,
+        [todayStart],
+      ),
     ]);
 
     const orgC = orgCountsRows[0] || {};
@@ -229,6 +247,7 @@ export class SuperAdminDashboardService {
         currentlyOnlineUsers: Number(onlineC.online_users ?? 0),
         disabledUsers: Number(usrC.inactive_users ?? 0),
         usersLoggedInToday: Number(todC.users_logged_in_today ?? 0),
+        organizationsLoggedInToday: Number(todC.orgs_logged_in_today ?? 0),
         totalLoginsToday: Number(todC.logins_today ?? 0),
         totalLogoutsToday: Number(todC.logouts_today ?? 0),
         newOrganizationsToday: Number(orgC.new_orgs_today ?? 0),
@@ -258,6 +277,12 @@ export class SuperAdminDashboardService {
         latestActivities: latestOrgActivitiesRows.map((r: any) => ({
           ...r,
           createdAt: Number(r.createdAt || 0),
+        })),
+        organizationsLoggedInToday: orgsLoggedInTodayRows.map((r: any) => ({
+          ...r,
+          loginCount: Number(r.loginCount || 0),
+          uniqueUsers: Number(r.uniqueUsers || 0),
+          lastLoginAt: r.lastLoginAt ? Number(r.lastLoginAt) : null,
         })),
       },
       userAnalytics: {
@@ -295,5 +320,164 @@ export class SuperAdminDashboardService {
         })),
       },
     };
+  }
+
+  async getKpiDetails(
+    metric: string,
+    preset: DashboardRangePreset = '7d',
+    fromDate?: string,
+    toDate?: string,
+  ) {
+    await this.sessionsService.expireStaleSessions();
+    const { fromTs, toTs } = getRangeBounds(preset, fromDate, toDate);
+    const istOffsetMs = 5.5 * 60 * 60 * 1000;
+    const istNow = new Date(Date.now() + istOffsetMs);
+    const todayStart = Math.floor(
+      (Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) - istOffsetMs) / 1000,
+    );
+
+    if (
+      metric === 'total_organizations' ||
+      metric === 'active_organizations' ||
+      metric === 'inactive_organizations' ||
+      metric === 'suspended_organizations' ||
+      metric === 'new_organizations_today'
+    ) {
+      let where = '1 = 1';
+      const params: unknown[] = [];
+      if (metric === 'active_organizations') {
+        where = `COALESCE(o.status, CASE WHEN o.is_active THEN 'active' ELSE 'inactive' END) = 'active'`;
+      } else if (metric === 'inactive_organizations') {
+        where = `COALESCE(o.status, CASE WHEN o.is_active THEN 'active' ELSE 'inactive' END) = 'inactive'`;
+      } else if (metric === 'suspended_organizations') {
+        where = `o.status = 'suspended'`;
+      } else if (metric === 'new_organizations_today') {
+        params.push(todayStart);
+        where = `o.created_date >= $1`;
+      }
+      const rows = await dbConfig.query(
+        `SELECT
+           o.organization_id AS id,
+           o.organization_id AS "organizationId",
+           o.name AS title,
+           o.slug AS subtitle,
+           COALESCE(o.status, CASE WHEN o.is_active THEN 'active' ELSE 'inactive' END) AS badge,
+           o.created_date AS timestamp
+         FROM organizations o
+         WHERE ${where}
+         ORDER BY o.created_date DESC
+         LIMIT 100`,
+        params,
+      );
+      return {
+        kind: 'organizations',
+        items: rows.map((r: any) => ({ ...r, timestamp: Number(r.timestamp || 0) })),
+      };
+    }
+
+    if (metric === 'total_users') {
+      const rows = await dbConfig.query(
+        `SELECT
+           u.user_id AS id,
+           u.organization_id AS "organizationId",
+           u.full_name AS title,
+           COALESCE(o.name, '—') || ' · ' || u.email AS subtitle,
+           CASE WHEN u.is_active THEN 'Active' ELSE 'Disabled' END AS badge,
+           COALESCE(u.last_login_date, u.created_date) AS timestamp
+         FROM users u
+         LEFT JOIN organizations o ON o.organization_id = u.organization_id
+         ORDER BY u.created_date DESC
+         LIMIT 100`,
+      );
+      return {
+        kind: 'users',
+        items: rows.map((r: any) => ({ ...r, timestamp: Number(r.timestamp || 0) })),
+      };
+    }
+
+    if (metric === 'currently_active_users') {
+      const rows = await dbConfig.query(
+        `SELECT
+           s.session_id AS id,
+           s.organization_id AS "organizationId",
+           COALESCE(u.full_name, u.email, 'User') AS title,
+           COALESCE(o.name, '—') || ' · ' || COALESCE(s.device_type, 'Web') AS subtitle,
+           'Online' AS badge,
+           s.last_seen_at AS timestamp
+         FROM user_sessions s
+         LEFT JOIN users u ON u.user_id = s.user_id
+         LEFT JOIN organizations o ON o.organization_id = s.organization_id
+         WHERE s.session_status = 'active' AND s.login_at >= $1 AND s.login_at <= $2
+         ORDER BY s.last_seen_at DESC
+         LIMIT 100`,
+        [fromTs, toTs],
+      );
+      return {
+        kind: 'sessions',
+        items: rows.map((r: any) => ({ ...r, timestamp: Number(r.timestamp || 0) })),
+      };
+    }
+
+    if (metric === 'orgs_logged_in_today') {
+      const rows = await dbConfig.query(
+        `SELECT
+           o.organization_id AS id,
+           o.organization_id AS "organizationId",
+           o.name AS title,
+           o.slug || ' · ' || COUNT(DISTINCT l.user_id)::int || ' user(s) · ' || COUNT(*)::int || ' login(s)' AS subtitle,
+           'Logged In' AS badge,
+           MAX(l.event_timestamp) AS timestamp
+         FROM login_activity_logs l
+         JOIN organizations o ON o.organization_id = l.organization_id
+         WHERE l.event_type = 'login_success' AND l.event_timestamp >= $1
+         GROUP BY o.organization_id, o.name, o.slug
+         ORDER BY timestamp DESC`,
+        [todayStart],
+      );
+      return {
+        kind: 'organizations',
+        items: rows.map((r: any) => ({ ...r, timestamp: Number(r.timestamp || 0) })),
+      };
+    }
+
+    if (
+      metric === 'total_logins_today' ||
+      metric === 'total_logouts_today' ||
+      metric === 'failed_login_attempts'
+    ) {
+      let where = '';
+      let params: unknown[] = [];
+      if (metric === 'total_logins_today') {
+        where = `l.event_type = 'login_success' AND l.event_timestamp >= $1`;
+        params = [todayStart];
+      } else if (metric === 'total_logouts_today') {
+        where = `l.event_type = 'logout' AND l.event_timestamp >= $1`;
+        params = [todayStart];
+      } else {
+        where = `l.event_type = 'login_failed' AND l.event_timestamp >= $1 AND l.event_timestamp <= $2`;
+        params = [fromTs, toTs];
+      }
+      const rows = await dbConfig.query(
+        `SELECT
+           l.log_id AS id,
+           l.organization_id AS "organizationId",
+           l.username_or_email AS title,
+           COALESCE(o.name, 'Unmatched') || COALESCE(' · ' || l.failure_reason_code, '') AS subtitle,
+           l.event_type AS badge,
+           l.event_timestamp AS timestamp
+         FROM login_activity_logs l
+         LEFT JOIN organizations o ON o.organization_id = l.organization_id
+         WHERE ${where}
+         ORDER BY l.event_timestamp DESC
+         LIMIT 100`,
+        params,
+      );
+      return {
+        kind: 'events',
+        items: rows.map((r: any) => ({ ...r, timestamp: Number(r.timestamp || 0) })),
+      };
+    }
+
+    return { kind: 'unknown', items: [] };
   }
 }
