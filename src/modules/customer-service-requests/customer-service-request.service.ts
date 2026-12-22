@@ -1716,9 +1716,19 @@ export class CustomerServiceRequestService {
               'service_request_complete',
               savedItem.serviceRequestId
             );
-            const chosenMedia = input.selectedProductImageMediaId
-              ? completeMedia.find((m) => m.mediaId === input.selectedProductImageMediaId) || completeMedia[0]
-              : completeMedia[0];
+            let chosenMedia: (typeof completeMedia)[number] | undefined = completeMedia[0];
+            if (input.selectedProductImageMediaId) {
+              chosenMedia = completeMedia.find(
+                (m) => m.mediaId === input.selectedProductImageMediaId
+              );
+              if (!chosenMedia) {
+                throw new ApiError(
+                  'ServiceRequest.completeAndClose',
+                  'Selected product image was not found for this service request',
+                  400
+                );
+              }
+            }
             if (chosenMedia?.url) {
               cp.imageUrl = chosenMedia.url;
             }

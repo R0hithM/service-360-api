@@ -16,7 +16,11 @@ import { StaffSalaryStructure } from '../../models/entities/staff-salary-structu
 import { User } from '../../models/entities/user';
 import { hashPassword, verifyPassword } from '../../utils/password';
 import { unixSeconds } from '../../utils/unix-time';
-import { CustomerServiceRequestService } from '../customer-service-requests/customer-service-request.service';
+import {
+  ALLOWED_STATUS_TRANSITIONS,
+  CustomerServiceRequestService,
+} from '../customer-service-requests/customer-service-request.service';
+import { toIstIsoDateStr } from '../customer-products/customer-product.service';
 import type { CompleteAndCloseServiceRequestInput } from '../customer-service-requests/customer-service-request.schema';
 import { DocumentPdfService } from '../document-pdf/document-pdf.service';
 import { DocumentShareService } from '../document-share/document-share.service';
@@ -642,11 +646,28 @@ export class StaffPortalService {
     serviceRequestId: string,
     input?: StartPortalServiceInput,
   ) {
-    await this.getAssignedServiceById(organizationId, staffMemberId, serviceRequestId);
-    const repo = dbConfig.getRepository(CustomerServiceRequest);
-    const entity = await repo.findOne({ where: { organizationId, serviceRequestId, isDeleted: false } });
-    if (entity) {
+    await dbConfig.transaction(async (manager) => {
+      const repo = manager.getRepository(CustomerServiceRequest);
+      const entity = await repo.findOne({
+        where: { organizationId, serviceRequestId, isDeleted: false },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!entity || entity.technicianId !== staffMemberId) {
+        throw new ApiError('Forbidden', 'Forbidden: service request is not assigned to you', 403);
+      }
+
+      if (entity.status !== 'In Progress') {
+        const allowed = ALLOWED_STATUS_TRANSITIONS[entity.status] || [];
+        if (!allowed.includes('In Progress')) {
+          throw new ApiError(
+            'ServiceRequest.updateStatus',
+            `Invalid status transition from '${entity.status}' to 'In Progress'. Allowed transitions: ${allowed.length > 0 ? allowed.join(', ') : 'none (terminal state)'}`,
+          );
+        }
+      }
+
       const now = unixSeconds();
+      const prevStatus = entity.status;
       entity.productVerified = input?.productVerified ?? true;
       if (input?.verificationNotes) {
         const prefix = entity.internalNotes ? `${entity.internalNotes}\n` : '';
@@ -657,7 +678,7 @@ export class StaffPortalService {
       if (scanned) {
         let expectedSerial: string | null = null;
         if (entity.customerProductId) {
-          const cp = await dbConfig.getRepository(CustomerProduct).findOne({
+          const cp = await manager.getRepository(CustomerProduct).findOne({
             where: { organizationId, customerProductId: entity.customerProductId, isDeleted: false },
           });
           expectedSerial = cp?.serialNumber?.trim() || null;
@@ -670,12 +691,12 @@ export class StaffPortalService {
         entity.barcodeVerified = matched;
         entity.barcodeVerifiedAt = now;
 
-        await dbConfig.getRepository(ServiceRequestAuditLog).save(
-          dbConfig.getRepository(ServiceRequestAuditLog).create({
+        await manager.getRepository(ServiceRequestAuditLog).save(
+          manager.getRepository(ServiceRequestAuditLog).create({
             organizationId,
             serviceRequestId,
             action: 'barcode_verification',
-            fromStatus: entity.status,
+            fromStatus: prevStatus,
             toStatus: 'In Progress',
             notes: `Code "${scanned}" via ${entity.barcodeVerificationMethod} — ${matched ? 'VERIFIED (Matched)' : expectedSerial ? `MISMATCH (Expected ${expectedSerial})` : 'Recorded (No product serial on file)'}`,
             actorUserId: userId,
@@ -683,17 +704,38 @@ export class StaffPortalService {
             createdDate: now,
           }),
         );
+      } else {
+        entity.verifiedSerialCode = null;
+        entity.barcodeVerificationMethod = null;
+        entity.barcodeVerified = false;
+        entity.barcodeVerifiedAt = null;
       }
+
+      entity.status = 'In Progress';
+      entity.startedDate = toIstIsoDateStr(new Date());
+      entity.startedAt = now;
       entity.updatedBy = userId;
       entity.updatedDate = now;
       await repo.save(entity);
-    }
-    return this.serviceRequestService.updateStatus(
-      organizationId,
-      serviceRequestId,
-      { status: 'In Progress' },
-      userId,
-    );
+
+      if (prevStatus !== 'In Progress') {
+        await manager.getRepository(ServiceRequestAuditLog).save(
+          manager.getRepository(ServiceRequestAuditLog).create({
+            organizationId,
+            serviceRequestId,
+            action: 'status_change',
+            fromStatus: prevStatus,
+            toStatus: 'In Progress',
+            notes: 'Started work via Field Agent Portal',
+            actorUserId: userId,
+            actorName: entity.technicianName ?? null,
+            createdDate: now,
+          }),
+        );
+      }
+    });
+
+    return this.serviceRequestService.getById(organizationId, serviceRequestId);
   }
 
   async completeAssignedService(
