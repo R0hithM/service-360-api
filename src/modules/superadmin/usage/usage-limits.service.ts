@@ -148,57 +148,62 @@ export class OrganizationUsageLimitsService {
     }
 
     const now = unixSeconds();
-    const repo = dbConfig.getRepository(OrganizationUsageLimit);
-    let row = await repo.findOne({ where: { organizationId } });
-    if (!row) {
-      row = repo.create({
-        organizationId,
-        maxUsers: null,
-        maxCustomers: null,
-        maxInvoices: null,
-        maxDatabaseBytes: null,
-        maxFileStorageBytes: null,
-        enforceLimits: false,
-        updatedBy: superAdminId,
-        updatedAt: now,
+
+    await dbConfig.transaction(async (manager) => {
+      const repo = manager.getRepository(OrganizationUsageLimit);
+      const auditRepo = manager.getRepository(SuperAdminAuditLog);
+
+      await manager.query(
+        `INSERT INTO organization_usage_limits (organization_id, enforce_limits, updated_by, updated_at)
+         VALUES ($1, FALSE, $2, $3)
+         ON CONFLICT (organization_id) DO NOTHING`,
+        [organizationId, superAdminId, now],
+      );
+
+      const row = await repo.findOne({
+        where: { organizationId },
+        lock: { mode: 'pessimistic_write' },
       });
-    }
+      if (!row) {
+        throw new ApiError('SuperAdmin.usageLimits', 'Usage limit record not found', 404);
+      }
 
-    const cleanPos = (v: number | null | undefined) =>
-      v === null ? null : v !== undefined && Number(v) > 0 ? Math.floor(Number(v)) : null;
+      const cleanPos = (v: number | null | undefined) =>
+        v === null ? null : v !== undefined && Number(v) > 0 ? Math.floor(Number(v)) : null;
 
-    if (input.maxUsers !== undefined) row.maxUsers = cleanPos(input.maxUsers);
-    if (input.maxCustomers !== undefined) row.maxCustomers = cleanPos(input.maxCustomers);
-    if (input.maxInvoices !== undefined) row.maxInvoices = cleanPos(input.maxInvoices);
-    if (input.maxDatabaseBytes !== undefined) row.maxDatabaseBytes = cleanPos(input.maxDatabaseBytes);
-    if (input.maxFileStorageBytes !== undefined) {
-      row.maxFileStorageBytes = cleanPos(input.maxFileStorageBytes);
-    }
-    if (input.enforceLimits !== undefined) row.enforceLimits = Boolean(input.enforceLimits);
-    row.updatedBy = superAdminId;
-    row.updatedAt = now;
+      if (input.maxUsers !== undefined) row.maxUsers = cleanPos(input.maxUsers);
+      if (input.maxCustomers !== undefined) row.maxCustomers = cleanPos(input.maxCustomers);
+      if (input.maxInvoices !== undefined) row.maxInvoices = cleanPos(input.maxInvoices);
+      if (input.maxDatabaseBytes !== undefined) row.maxDatabaseBytes = cleanPos(input.maxDatabaseBytes);
+      if (input.maxFileStorageBytes !== undefined) {
+        row.maxFileStorageBytes = cleanPos(input.maxFileStorageBytes);
+      }
+      if (typeof input.enforceLimits === 'boolean') row.enforceLimits = input.enforceLimits;
+      row.updatedBy = superAdminId;
+      row.updatedAt = now;
 
-    await repo.save(row);
+      await repo.save(row);
 
-    await dbConfig.getRepository(SuperAdminAuditLog).save(
-      dbConfig.getRepository(SuperAdminAuditLog).create({
-        superAdminId,
-        action: 'organization.usage_limits.updated',
-        targetType: 'organization',
-        targetId: organizationId,
-        result: 'success',
-        metadata: {
-          maxUsers: row.maxUsers,
-          maxCustomers: row.maxCustomers,
-          maxInvoices: row.maxInvoices,
-          maxDatabaseBytes: row.maxDatabaseBytes,
-          maxFileStorageBytes: row.maxFileStorageBytes,
-          enforceLimits: row.enforceLimits,
-        },
-        ipAddress: ipAddress ?? null,
-        createdAt: now,
-      }),
-    );
+      await auditRepo.save(
+        auditRepo.create({
+          superAdminId,
+          action: 'organization.usage_limits.updated',
+          targetType: 'organization',
+          targetId: organizationId,
+          result: 'success',
+          metadata: {
+            maxUsers: row.maxUsers,
+            maxCustomers: row.maxCustomers,
+            maxInvoices: row.maxInvoices,
+            maxDatabaseBytes: row.maxDatabaseBytes,
+            maxFileStorageBytes: row.maxFileStorageBytes,
+            enforceLimits: row.enforceLimits,
+          },
+          ipAddress: ipAddress ?? null,
+          createdAt: now,
+        }),
+      );
+    });
 
     return this.getForOrganization(organizationId);
   }

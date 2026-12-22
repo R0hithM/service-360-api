@@ -5,6 +5,8 @@ import { authMiddleware } from '../../middlewares/auth';
 import { signToken } from '../../utils/jwt';
 import { requireSuperAdmin, signSuperAdminToken } from './superadmin.middleware';
 import { parseUserAgent } from './sessions/sessions.service';
+import { updateUsageLimitsSchema } from './usage/usage.router';
+import { estimateDataUriBytes } from './usage/usage-aggregator.service';
 
 describe('Super Admin Security Isolation & Telemetry', () => {
   it('blocks Super Admin tokens from ERP authMiddleware', () => {
@@ -217,5 +219,25 @@ describe('Super Admin Security Isolation & Telemetry', () => {
       }
       (dbConfig as any).query = origQuery;
     }
+  });
+
+  it('rejects string "false" for enforceLimits in updateUsageLimitsSchema', () => {
+    const invalid = updateUsageLimitsSchema.safeParse({ enforceLimits: 'false' });
+    assert.equal(invalid.success, false);
+
+    const valid = updateUsageLimitsSchema.safeParse({
+      maxUsers: 25,
+      maxDatabaseBytes: null,
+      enforceLimits: false,
+    });
+    assert.equal(valid.success, true);
+  });
+
+  it('computes decoded bytes only for inline data URIs and 0 for external URLs', () => {
+    const sample = Buffer.from('hello-service360').toString('base64');
+    assert.equal(estimateDataUriBytes(`data:image/png;base64,${sample}`), 16);
+    assert.equal(estimateDataUriBytes('https://cdn.example.com/uploads/logo.png'), 0);
+    assert.equal(estimateDataUriBytes('/uploads/logo.png'), 0);
+    assert.equal(estimateDataUriBytes(null), 0);
   });
 });

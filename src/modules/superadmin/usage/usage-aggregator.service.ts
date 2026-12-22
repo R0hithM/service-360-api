@@ -50,6 +50,26 @@ function mapMediaCategory(entityType?: string | null, category?: string | null):
   return 'other_document';
 }
 
+export function estimateDataUriBytes(value?: string | null): number {
+  if (!value || typeof value !== 'string') return 0;
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('data:')) return 0;
+  const commaIdx = trimmed.indexOf(',');
+  if (commaIdx < 0) return 0;
+  const header = trimmed.slice(0, commaIdx).toLowerCase();
+  const payload = trimmed.slice(commaIdx + 1);
+  if (header.includes(';base64')) {
+    const clean = payload.replace(/\s+/g, '');
+    const padding = clean.endsWith('==') ? 2 : clean.endsWith('=') ? 1 : 0;
+    return Math.max(0, Math.floor((clean.length * 3) / 4) - padding);
+  }
+  try {
+    return Buffer.byteLength(decodeURIComponent(payload), 'utf8');
+  } catch {
+    return Buffer.byteLength(payload, 'utf8');
+  }
+}
+
 @Service()
 export class OrganizationUsageAggregatorService {
   private static inFlightRecalc: Promise<void> | null = null;
@@ -232,12 +252,24 @@ export class OrganizationUsageAggregatorService {
         .query(
           `SELECT
              organization_id AS "organizationId",
-             COALESCE(OCTET_LENGTH(logo_url), 0)::bigint AS "logoBytes",
-             (COALESCE(OCTET_LENGTH(signature_url), 0) + COALESCE(OCTET_LENGTH(stamp_url), 0) + COALESCE(OCTET_LENGTH(custom_upi_qr_url), 0))::bigint AS "docBytes"
-           FROM organization_invoice_settings`,
+             logo_url AS "logoUrl",
+             signature_url AS "signatureUrl",
+             stamp_url AS "stampUrl",
+             custom_upi_qr_url AS "customUpiQrUrl"
+           FROM organization_invoice_settings
+           WHERE logo_url LIKE 'data:%'
+              OR signature_url LIKE 'data:%'
+              OR stamp_url LIKE 'data:%'
+              OR custom_upi_qr_url LIKE 'data:%'`,
         )
         .catch(() => []) as Promise<
-        Array<{ organizationId: string; logoBytes: string | number; docBytes: string | number }>
+        Array<{
+          organizationId: string;
+          logoUrl: string | null;
+          signatureUrl: string | null;
+          stampUrl: string | null;
+          customUpiQrUrl: string | null;
+        }>
       >,
     ]);
 
@@ -268,124 +300,143 @@ export class OrganizationUsageAggregatorService {
     for (const b of brandingRows) {
       if (!b.organizationId) continue;
       const orgM = ensureOrgFileMap(b.organizationId);
-      const logoBytes = Number(b.logoBytes || 0);
+      const logoBytes = estimateDataUriBytes(b.logoUrl);
       if (logoBytes > 0) {
         const cur = orgM.get('organization_logo') ?? { count: 0, bytes: 0 };
         cur.count += 1;
         cur.bytes += logoBytes;
         orgM.set('organization_logo', cur);
       }
-      const docBytes = Number(b.docBytes || 0);
+      const docBytes =
+        estimateDataUriBytes(b.signatureUrl) +
+        estimateDataUriBytes(b.stampUrl) +
+        estimateDataUriBytes(b.customUpiQrUrl);
       if (docBytes > 0) {
+        const docCount = [b.signatureUrl, b.stampUrl, b.customUpiQrUrl].filter(
+          (u) => estimateDataUriBytes(u) > 0,
+        ).length;
         const cur = orgM.get('other_document') ?? { count: 0, bytes: 0 };
-        cur.count += 1;
+        cur.count += docCount;
         cur.bytes += docBytes;
         orgM.set('other_document', cur);
       }
     }
 
-    for (const { organizationId } of orgs) {
-      const customerDbBytes = sumMaps([customersBytes, leadsBytes, custProductsBytes, custNotesBytes], organizationId);
-      const invoiceDbBytes = sumMaps(
-        [invoicesBytes, salesBytes, purchasesBytes, quotationsBytes, creditNotesBytes, paymentsBytes],
-        organizationId,
-      );
-      const productDbBytes = sumMaps([productsBytes, sparesBytes, stockAdjBytes, invTxBytes], organizationId);
-      const serviceDbBytes = sumMaps([servicesBytes, complaintsBytes, amcBytes], organizationId);
-      const otherDbBytes = sumMaps(
-        [usersBytes, staffBytes, suppliersBytes, expensesBytes, sessionsBytes, loginLogsBytes],
-        organizationId,
-      );
-      const databaseSizeBytes =
-        customerDbBytes + invoiceDbBytes + productDbBytes + serviceDbBytes + otherDbBytes;
+    await dbConfig.transaction(async (manager) => {
+      await manager.query(`SELECT pg_advisory_xact_lock(hashtext('superadmin_org_usage_recalc'))`);
 
-      const orgFiles = fileMap.get(organizationId);
-      let fileStorageBytes = 0;
-      let fileCount = 0;
-      if (orgFiles) {
-        for (const [, v] of orgFiles) {
-          fileStorageBytes += v.bytes;
-          fileCount += v.count;
-        }
-      }
-
-      const prodCnt = productCounts.get(organizationId) ?? 0;
-      const spareCnt = spareCounts.get(organizationId) ?? 0;
-
-      await dbConfig.query(
-        `INSERT INTO organization_usage_snapshots (
-           organization_id, total_users, active_users, disabled_users,
-           total_customers, total_leads, total_products, total_inventory_records,
-           total_invoices, total_quotations, total_service_requests,
-           database_size_bytes, customer_db_bytes, invoice_db_bytes,
-           product_db_bytes, service_db_bytes, other_db_bytes,
-           file_storage_bytes, file_count, calculated_at
-         ) VALUES (
-           $1, $2, $3, $4,
-           $5, $6, $7, $8,
-           $9, $10, $11,
-           $12, $13, $14,
-           $15, $16, $17,
-           $18, $19, $20
-         )
-         ON CONFLICT (organization_id) DO UPDATE SET
-           total_users = EXCLUDED.total_users,
-           active_users = EXCLUDED.active_users,
-           disabled_users = EXCLUDED.disabled_users,
-           total_customers = EXCLUDED.total_customers,
-           total_leads = EXCLUDED.total_leads,
-           total_products = EXCLUDED.total_products,
-           total_inventory_records = EXCLUDED.total_inventory_records,
-           total_invoices = EXCLUDED.total_invoices,
-           total_quotations = EXCLUDED.total_quotations,
-           total_service_requests = EXCLUDED.total_service_requests,
-           database_size_bytes = EXCLUDED.database_size_bytes,
-           customer_db_bytes = EXCLUDED.customer_db_bytes,
-           invoice_db_bytes = EXCLUDED.invoice_db_bytes,
-           product_db_bytes = EXCLUDED.product_db_bytes,
-           service_db_bytes = EXCLUDED.service_db_bytes,
-           other_db_bytes = EXCLUDED.other_db_bytes,
-           file_storage_bytes = EXCLUDED.file_storage_bytes,
-           file_count = EXCLUDED.file_count,
-           calculated_at = EXCLUDED.calculated_at`,
-        [
+      for (const { organizationId } of orgs) {
+        const customerDbBytes = sumMaps(
+          [customersBytes, leadsBytes, custProductsBytes, custNotesBytes],
           organizationId,
-          userCounts.get(organizationId) ?? 0,
-          activeUserCounts.get(organizationId) ?? 0,
-          disabledUserCounts.get(organizationId) ?? 0,
-          customerCounts.get(organizationId) ?? 0,
-          leadCounts.get(organizationId) ?? 0,
-          prodCnt,
-          prodCnt + spareCnt,
-          invoiceCounts.get(organizationId) ?? 0,
-          quotationCounts.get(organizationId) ?? 0,
-          serviceCounts.get(organizationId) ?? 0,
-          databaseSizeBytes,
-          customerDbBytes,
-          invoiceDbBytes,
-          productDbBytes,
-          serviceDbBytes,
-          otherDbBytes,
-          fileStorageBytes,
-          fileCount,
-          now,
-        ],
-      );
+        );
+        const invoiceDbBytes = sumMaps(
+          [invoicesBytes, salesBytes, purchasesBytes, quotationsBytes, creditNotesBytes, paymentsBytes],
+          organizationId,
+        );
+        const productDbBytes = sumMaps([productsBytes, sparesBytes, stockAdjBytes, invTxBytes], organizationId);
+        const serviceDbBytes = sumMaps([servicesBytes, complaintsBytes, amcBytes], organizationId);
+        const otherDbBytes = sumMaps(
+          [usersBytes, staffBytes, suppliersBytes, expensesBytes, sessionsBytes, loginLogsBytes],
+          organizationId,
+        );
+        const databaseSizeBytes =
+          customerDbBytes + invoiceDbBytes + productDbBytes + serviceDbBytes + otherDbBytes;
 
-      await dbConfig.query(`DELETE FROM organization_storage_breakdown WHERE organization_id = $1`, [
-        organizationId,
-      ]);
-      if (orgFiles) {
-        for (const [cat, stats] of orgFiles) {
-          await dbConfig.query(
-            `INSERT INTO organization_storage_breakdown (
-               organization_id, storage_category, file_count, storage_size_bytes, calculated_at
-             ) VALUES ($1, $2, $3, $4, $5)`,
-            [organizationId, cat, stats.count, stats.bytes, now],
-          );
+        const orgFiles = fileMap.get(organizationId);
+        let fileStorageBytes = 0;
+        let fileCount = 0;
+        if (orgFiles) {
+          for (const [, v] of orgFiles) {
+            fileStorageBytes += v.bytes;
+            fileCount += v.count;
+          }
         }
+
+        const prodCnt = productCounts.get(organizationId) ?? 0;
+        const spareCnt = spareCounts.get(organizationId) ?? 0;
+
+        await manager.query(
+          `INSERT INTO organization_usage_snapshots (
+             organization_id, total_users, active_users, disabled_users,
+             total_customers, total_leads, total_products, total_inventory_records,
+             total_invoices, total_quotations, total_service_requests,
+             database_size_bytes, customer_db_bytes, invoice_db_bytes,
+             product_db_bytes, service_db_bytes, other_db_bytes,
+             file_storage_bytes, file_count, calculated_at
+           ) VALUES (
+             $1, $2, $3, $4,
+             $5, $6, $7, $8,
+             $9, $10, $11,
+             $12, $13, $14,
+             $15, $16, $17,
+             $18, $19, $20
+           )
+           ON CONFLICT (organization_id) DO UPDATE SET
+             total_users = EXCLUDED.total_users,
+             active_users = EXCLUDED.active_users,
+             disabled_users = EXCLUDED.disabled_users,
+             total_customers = EXCLUDED.total_customers,
+             total_leads = EXCLUDED.total_leads,
+             total_products = EXCLUDED.total_products,
+             total_inventory_records = EXCLUDED.total_inventory_records,
+             total_invoices = EXCLUDED.total_invoices,
+             total_quotations = EXCLUDED.total_quotations,
+             total_service_requests = EXCLUDED.total_service_requests,
+             database_size_bytes = EXCLUDED.database_size_bytes,
+             customer_db_bytes = EXCLUDED.customer_db_bytes,
+             invoice_db_bytes = EXCLUDED.invoice_db_bytes,
+             product_db_bytes = EXCLUDED.product_db_bytes,
+             service_db_bytes = EXCLUDED.service_db_bytes,
+             other_db_bytes = EXCLUDED.other_db_bytes,
+             file_storage_bytes = EXCLUDED.file_storage_bytes,
+             file_count = EXCLUDED.file_count,
+             calculated_at = EXCLUDED.calculated_at`,
+          [
+            organizationId,
+            userCounts.get(organizationId) ?? 0,
+            activeUserCounts.get(organizationId) ?? 0,
+            disabledUserCounts.get(organizationId) ?? 0,
+            customerCounts.get(organizationId) ?? 0,
+            leadCounts.get(organizationId) ?? 0,
+            prodCnt,
+            prodCnt + spareCnt,
+            invoiceCounts.get(organizationId) ?? 0,
+            quotationCounts.get(organizationId) ?? 0,
+            serviceCounts.get(organizationId) ?? 0,
+            databaseSizeBytes,
+            customerDbBytes,
+            invoiceDbBytes,
+            productDbBytes,
+            serviceDbBytes,
+            otherDbBytes,
+            fileStorageBytes,
+            fileCount,
+            now,
+          ],
+        );
+
+        if (orgFiles) {
+          for (const [cat, stats] of orgFiles) {
+            await manager.query(
+              `INSERT INTO organization_storage_breakdown (
+                 organization_id, storage_category, file_count, storage_size_bytes, calculated_at
+               ) VALUES ($1, $2, $3, $4, $5)
+               ON CONFLICT (organization_id, storage_category) DO UPDATE SET
+                 file_count = EXCLUDED.file_count,
+                 storage_size_bytes = EXCLUDED.storage_size_bytes,
+                 calculated_at = EXCLUDED.calculated_at`,
+              [organizationId, cat, stats.count, stats.bytes, now],
+            );
+          }
+        }
+        await manager.query(
+          `DELETE FROM organization_storage_breakdown
+           WHERE organization_id = $1 AND calculated_at < $2`,
+          [organizationId, now],
+        );
       }
-    }
+    });
   }
 
   public async getStorageOverview() {
