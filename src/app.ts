@@ -31,6 +31,10 @@ app.get('/health', (_req: Request, res: Response) => {
 });
 
 // --- API routes ------------------------------------------------------------
+app.use('/api', (_req: Request, res: Response, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  next();
+});
 app.use('/api/auth', authRouter);
 app.use('/api/superadmin', superAdminRouter);
 app.use('/api/public', publicDocumentsRouter);
