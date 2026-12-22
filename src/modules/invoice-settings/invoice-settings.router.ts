@@ -26,6 +26,7 @@ invoiceSettingsRouter.get('/invoice-branding', async (_req: Request, res: Respon
   try {
     const user = currentUser(res);
     const result = await controller.getInvoiceBranding(user.organizationId);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json(result);
   } catch (error) {
     forward('InvoiceSettings.getBranding', error, next);
