@@ -1710,6 +1710,19 @@ export class CustomerServiceRequestService {
           if (!cp.installationDate && savedItem.completedDate) cp.installationDate = savedItem.completedDate;
           const regDone = (cp.registrationStatus || (cp.serialNumber ? 'Completed' : 'Pending')) === 'Completed';
           cp.status = regDone ? 'Completed' : 'Pending Registration';
+          if (input.updateProductImage) {
+            const completeMedia = await Container.get(MediaService).list(
+              organizationId,
+              'service_request_complete',
+              savedItem.serviceRequestId
+            );
+            const chosenMedia = input.selectedProductImageMediaId
+              ? completeMedia.find((m) => m.mediaId === input.selectedProductImageMediaId) || completeMedia[0]
+              : completeMedia[0];
+            if (chosenMedia?.url) {
+              cp.imageUrl = chosenMedia.url;
+            }
+          }
           cp.updatedBy = userId || null;
           cp.updatedDate = now;
           await cpRepo.save(cp);
@@ -1822,6 +1835,11 @@ export class CustomerServiceRequestService {
       agentFeedbackNote: entity.agentFeedbackNote ?? null,
       agentRequestedDate: entity.agentRequestedDate ?? null,
       agentFeedbackAt: entity.agentFeedbackAt !== null && entity.agentFeedbackAt !== undefined ? Number(entity.agentFeedbackAt) : null,
+      productVerified: Boolean(entity.productVerified),
+      barcodeVerified: Boolean(entity.barcodeVerified),
+      barcodeVerificationMethod: entity.barcodeVerificationMethod ?? null,
+      verifiedSerialCode: entity.verifiedSerialCode ?? null,
+      barcodeVerifiedAt: entity.barcodeVerifiedAt !== null && entity.barcodeVerifiedAt !== undefined ? Number(entity.barcodeVerifiedAt) : null,
       createdDate: Number(entity.createdDate),
       updatedDate: Number(entity.updatedDate),
     };

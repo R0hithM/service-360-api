@@ -91,6 +91,11 @@ ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_feedback_no
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_requested_date VARCHAR(30);
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_feedback_at BIGINT;
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_feedback_by UUID;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS product_verified BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS barcode_verified BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS barcode_verification_method VARCHAR(30);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS verified_serial_code VARCHAR(120);
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS barcode_verified_at BIGINT;
 
 -- Performance & Multi-Tenant Query Indexes
 CREATE INDEX IF NOT EXISTS idx_csr_org ON customer_service_requests (organization_id);

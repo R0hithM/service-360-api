@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { completePortalServiceSchema } from './staff-portal.schema';
+import { completePortalServiceSchema, startPortalServiceSchema } from './staff-portal.schema';
 import { StaffPortalService } from './staff-portal.service';
 import { StaffCashSubmissionsService } from '../staff/staff-cash-submissions.service';
 import { StaffAttendanceService } from '../staff/staff-attendance.service';
@@ -245,6 +245,43 @@ describe('StaffAttendance & StaffPortal Payroll Fixes', () => {
     } finally {
       (dbConfig as any).getRepository = origGetRepo;
       StaffAttendanceService.getMonthlyAttendance = origMonthlyAtt;
+    }
+  });
+});
+
+describe('StaffPortal Serial Verification & Installation Image Sync Schemas', () => {
+  it('accepts optional scannedSerialCode and barcodeVerificationMethod in startPortalServiceSchema', () => {
+    const parsedScan = startPortalServiceSchema.safeParse({
+      productVerified: true,
+      scannedSerialCode: 'SN-261222-ABCD12',
+      barcodeVerificationMethod: 'barcode_scan',
+    });
+    assert.equal(parsedScan.success, true);
+
+    const parsedManual = startPortalServiceSchema.safeParse({
+      productVerified: true,
+      scannedSerialCode: 'SN-261222-ABCD12',
+      barcodeVerificationMethod: 'manual_entry',
+    });
+    assert.equal(parsedManual.success, true);
+
+    const parsedInvalidMethod = startPortalServiceSchema.safeParse({
+      productVerified: true,
+      scannedSerialCode: 'SN-261222-ABCD12',
+      barcodeVerificationMethod: 'invalid_method',
+    });
+    assert.equal(parsedInvalidMethod.success, false);
+  });
+
+  it('accepts updateProductImage in completePortalServiceSchema', () => {
+    const parsed = completePortalServiceSchema.safeParse({
+      workVerified: true,
+      verifiedBy: 'Field Agent',
+      updateProductImage: true,
+    });
+    assert.equal(parsed.success, true);
+    if (parsed.success) {
+      assert.equal(parsed.data.updateProductImage, true);
     }
   });
 });

@@ -60,6 +60,11 @@ export interface CustomerServiceRequestDto {
   agentFeedbackNote?: string | null;
   agentRequestedDate?: string | null;
   agentFeedbackAt?: number | null;
+  productVerified?: boolean;
+  barcodeVerified?: boolean;
+  barcodeVerificationMethod?: 'barcode_scan' | 'manual_entry' | null;
+  verifiedSerialCode?: string | null;
+  barcodeVerifiedAt?: number | null;
   startImages?: Array<{ mediaId: string; url: string; originalName?: string | null }>;
   completeImages?: Array<{ mediaId: string; url: string; originalName?: string | null }>;
   createdDate: number;
@@ -223,6 +228,8 @@ export const completeAndCloseServiceRequestSchema = z.object({
 
   verifiedBy: z.string().min(1, 'Verified by staff name is required'),
   officeNotes: z.string().optional().nullable(),
+  updateProductImage: z.boolean().optional().default(false),
+  selectedProductImageMediaId: z.string().uuid().optional().nullable(),
 });
 
 export interface CompleteAndCloseUsedPartInput {
@@ -265,6 +272,8 @@ export interface CompleteAndCloseServiceRequestInput {
   settlementRemarks?: string | null;
   verifiedBy: string;
   officeNotes?: string | null;
+  updateProductImage?: boolean;
+  selectedProductImageMediaId?: string | null;
 }
 
 export const customerServiceRequestSchemas = {

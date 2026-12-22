@@ -94,6 +94,51 @@ customerProductsRouter.get(
   }
 );
 
+// GET /api/customer-products/generate-serial — generate a unique serial code for this organization
+customerProductsRouter.get(
+  '/generate-serial',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const rawPrefix = typeof req.query.prefix === 'string' ? req.query.prefix.trim() : '';
+      const cleanPrefix =
+        rawPrefix
+          .toUpperCase()
+          .replace(/[^A-Z0-9]/g, '')
+          .slice(0, 6) || 'SN';
+      const dateTag = new Date().toISOString().slice(2, 10).replace(/-/g, '');
+      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+      let generated = '';
+      for (let attempt = 0; attempt < 10; attempt++) {
+        let rand = '';
+        for (let i = 0; i < 6; i++) {
+          rand += alphabet[Math.floor(Math.random() * alphabet.length)];
+        }
+        const candidate = `${cleanPrefix}-${dateTag}-${rand}`;
+        const existing = await dbConfig.query(
+          `SELECT 1 FROM customer_products WHERE organization_id = $1 AND LOWER(serial_number) = LOWER($2) AND is_deleted = FALSE LIMIT 1`,
+          [organizationId, candidate],
+        );
+        if (!Array.isArray(existing) || existing.length === 0) {
+          generated = candidate;
+          break;
+        }
+      }
+      if (!generated) {
+        generated = `${cleanPrefix}-${dateTag}-${Date.now().toString(36).toUpperCase().slice(-6)}`;
+      }
+      res.json({ serialNumber: generated });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('CustomerProducts.generateSerial', error));
+    }
+  },
+);
+
 // GET /api/customer-products/service-schedule — product-level service tracking & due schedule
 customerProductsRouter.get(
   '/service-schedule',

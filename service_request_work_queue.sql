@@ -11,7 +11,12 @@ ALTER TABLE customer_service_requests
     ADD COLUMN IF NOT EXISTS received_by_id UUID,
     ADD COLUMN IF NOT EXISTS cancelled_by VARCHAR(150),
     ADD COLUMN IF NOT EXISTS cancelled_by_id UUID,
-    ADD COLUMN IF NOT EXISTS started_at BIGINT;
+    ADD COLUMN IF NOT EXISTS started_at BIGINT,
+    ADD COLUMN IF NOT EXISTS product_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS barcode_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS barcode_verification_method VARCHAR(30),
+    ADD COLUMN IF NOT EXISTS verified_serial_code VARCHAR(120),
+    ADD COLUMN IF NOT EXISTS barcode_verified_at BIGINT;
 
 CREATE INDEX IF NOT EXISTS idx_csr_org_payment_status
     ON customer_service_requests (organization_id, payment_status)

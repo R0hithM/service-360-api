@@ -643,14 +643,50 @@ export class StaffPortalService {
     input?: StartPortalServiceInput,
   ) {
     await this.getAssignedServiceById(organizationId, staffMemberId, serviceRequestId);
-    if (input?.verificationNotes) {
-      const repo = dbConfig.getRepository(CustomerServiceRequest);
-      const entity = await repo.findOne({ where: { organizationId, serviceRequestId } });
-      if (entity) {
+    const repo = dbConfig.getRepository(CustomerServiceRequest);
+    const entity = await repo.findOne({ where: { organizationId, serviceRequestId, isDeleted: false } });
+    if (entity) {
+      const now = unixSeconds();
+      entity.productVerified = input?.productVerified ?? true;
+      if (input?.verificationNotes) {
         const prefix = entity.internalNotes ? `${entity.internalNotes}\n` : '';
         entity.internalNotes = `${prefix}[Agent Start Verification]: ${input.verificationNotes}`;
-        await repo.save(entity);
       }
+
+      const scanned = input?.scannedSerialCode?.trim() || '';
+      if (scanned) {
+        let expectedSerial: string | null = null;
+        if (entity.customerProductId) {
+          const cp = await dbConfig.getRepository(CustomerProduct).findOne({
+            where: { organizationId, customerProductId: entity.customerProductId, isDeleted: false },
+          });
+          expectedSerial = cp?.serialNumber?.trim() || null;
+        }
+        const matched = Boolean(
+          expectedSerial && scanned.toLowerCase() === expectedSerial.toLowerCase(),
+        );
+        entity.verifiedSerialCode = scanned;
+        entity.barcodeVerificationMethod = input?.barcodeVerificationMethod ?? 'manual_entry';
+        entity.barcodeVerified = matched;
+        entity.barcodeVerifiedAt = now;
+
+        await dbConfig.getRepository(ServiceRequestAuditLog).save(
+          dbConfig.getRepository(ServiceRequestAuditLog).create({
+            organizationId,
+            serviceRequestId,
+            action: 'barcode_verification',
+            fromStatus: entity.status,
+            toStatus: 'In Progress',
+            notes: `Code "${scanned}" via ${entity.barcodeVerificationMethod} — ${matched ? 'VERIFIED (Matched)' : expectedSerial ? `MISMATCH (Expected ${expectedSerial})` : 'Recorded (No product serial on file)'}`,
+            actorUserId: userId,
+            actorName: entity.technicianName ?? null,
+            createdDate: now,
+          }),
+        );
+      }
+      entity.updatedBy = userId;
+      entity.updatedDate = now;
+      await repo.save(entity);
     }
     return this.serviceRequestService.updateStatus(
       organizationId,
