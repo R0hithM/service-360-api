@@ -10,6 +10,7 @@ import reportsRouter from './reports/reports.router';
 import settingsRouter from './settings/settings.router';
 import superAdminSupportRouter from './support/support.router';
 import superAdminNotificationsRouter from './notifications/superadmin-notifications.router';
+import usageRouter from './usage/usage.router';
 
 const superAdminRouter = Router();
 
@@ -24,5 +25,6 @@ superAdminRouter.use('/reports', reportsRouter);
 superAdminRouter.use('/settings', settingsRouter);
 superAdminRouter.use('/support', superAdminSupportRouter);
 superAdminRouter.use('/notifications', superAdminNotificationsRouter);
+superAdminRouter.use('/usage', usageRouter);
 
 export default superAdminRouter;

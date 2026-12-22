@@ -5,6 +5,9 @@ import { authMiddleware } from '../../middlewares/auth';
 import { signToken } from '../../utils/jwt';
 import { requireSuperAdmin, signSuperAdminToken } from './superadmin.middleware';
 import { parseUserAgent } from './sessions/sessions.service';
+import { updateUsageLimitsSchema } from './usage/usage.router';
+import { OrganizationUsageLimitsService } from './usage/usage-limits.service';
+import { estimateDataUriBytes } from './usage/usage-aggregator.service';
 
 describe('Super Admin Security Isolation & Telemetry', () => {
   it('blocks Super Admin tokens from ERP authMiddleware', () => {
@@ -217,5 +220,63 @@ describe('Super Admin Security Isolation & Telemetry', () => {
       }
       (dbConfig as any).query = origQuery;
     }
+  });
+
+  it('rejects string "false" and out-of-range integers in updateUsageLimitsSchema', () => {
+    const invalid = updateUsageLimitsSchema.safeParse({ enforceLimits: 'false' });
+    assert.equal(invalid.success, false);
+
+    const overflow = updateUsageLimitsSchema.safeParse({ maxUsers: 2_147_483_648 });
+    assert.equal(overflow.success, false);
+
+    const valid = updateUsageLimitsSchema.safeParse({
+      maxUsers: 25,
+      maxDatabaseBytes: null,
+      enforceLimits: false,
+    });
+    assert.equal(valid.success, true);
+  });
+
+  it('assertWithinLimit enforces limits only when enforce_limits is true', async () => {
+    const origIsInitialized = Object.getOwnPropertyDescriptor(dbConfig, 'isInitialized');
+    const origQuery = dbConfig.query.bind(dbConfig);
+    try {
+      Object.defineProperty(dbConfig, 'isInitialized', { value: true, configurable: true });
+
+      // 1. enforceLimits = false -> allows even if count >= maxUsers
+      (dbConfig as any).query = async () => [
+        { maxUsers: 5, maxCustomers: null, maxInvoices: null, maxDatabaseBytes: null, maxFileStorageBytes: null, enforceLimits: false },
+      ];
+      await OrganizationUsageLimitsService.assertWithinLimit('org-1', 'users');
+
+      // 2. enforceLimits = true and count >= maxUsers -> throws 403 UsageLimit.exceeded
+      let call = 0;
+      (dbConfig as any).query = async () => {
+        call++;
+        if (call === 1) {
+          return [
+            { maxUsers: 5, maxCustomers: null, maxInvoices: null, maxDatabaseBytes: null, maxFileStorageBytes: null, enforceLimits: true },
+          ];
+        }
+        return [{ cnt: 5 }];
+      };
+      await assert.rejects(
+        () => OrganizationUsageLimitsService.assertWithinLimit('org-1', 'users'),
+        (err: any) => err?.statusCode === 403 && err?.type === 'UsageLimit.exceeded',
+      );
+    } finally {
+      if (origIsInitialized) {
+        Object.defineProperty(dbConfig, 'isInitialized', origIsInitialized);
+      }
+      (dbConfig as any).query = origQuery;
+    }
+  });
+
+  it('computes decoded bytes only for inline data URIs and 0 for external URLs', () => {
+    const sample = Buffer.from('hello-service360').toString('base64');
+    assert.equal(estimateDataUriBytes(`data:image/png;base64,${sample}`), 16);
+    assert.equal(estimateDataUriBytes('https://cdn.example.com/uploads/logo.png'), 0);
+    assert.equal(estimateDataUriBytes('/uploads/logo.png'), 0);
+    assert.equal(estimateDataUriBytes(null), 0);
   });
 });

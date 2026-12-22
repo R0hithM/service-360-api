@@ -5,6 +5,7 @@ import { Location } from '../../models/entities/location';
 import { CustomerCategory, CustomerTag, CustomerType } from '../../models/entities/simple-masters';
 import { unixSeconds } from '../../utils/unix-time';
 import { CustomerProfileService } from './customer-profile.service';
+import { OrganizationUsageLimitsService } from '../superadmin/usage/usage-limits.service';
 import { CreateCustomerRow, CustomerRepository } from './customer.repository';
 import {
   CreateCustomerInput,
@@ -117,6 +118,7 @@ export class CustomerService {
     userId: string,
   ): Promise<CustomerDetailDto> {
     const scope = 'Customers.create';
+    await OrganizationUsageLimitsService.assertWithinLimit(organizationId, 'customers');
 
     await this.requireType(scope, organizationId, input.customerTypeId);
     await this.requireCategory(scope, organizationId, input.customerCategoryId);
