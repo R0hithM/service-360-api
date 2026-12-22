@@ -4,6 +4,7 @@ import { ApiError } from '../../models/api-error';
 import { Organization } from '../../models/entities/organization';
 import { OrganizationInvoiceSettings } from '../../models/entities/organization-invoice-settings';
 import { unixSeconds } from '../../utils/unix-time';
+import { OrganizationActivityService } from '../superadmin/activity-logs/org-activity.service';
 import {
   InvoiceBrandingDto,
   InvoiceBrandingUpdateInput,
@@ -185,6 +186,12 @@ export class InvoiceSettingsService {
 
       settings.updatedDate = now;
       const savedSettings = await settingsRepo.save(settings);
+      void OrganizationActivityService.log({
+        organizationId,
+        activityType: 'organization.settings_updated',
+        description: `Updated company profile / branding settings for ${org.name}`,
+        referenceId: organizationId,
+      });
       return this.buildDto(org, savedSettings);
     });
   }

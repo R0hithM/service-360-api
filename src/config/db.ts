@@ -114,6 +114,10 @@ import { PushSubscription } from '../models/entities/push-subscription';
 import { StaffNotification } from '../models/entities/staff-notification';
 import { SuperAdminNotification } from '../models/entities/superadmin-notification';
 import { PublicEnquiry } from '../models/entities/public-enquiry';
+import { OrganizationUsageSnapshot } from '../models/entities/organization-usage-snapshot';
+import { OrganizationStorageBreakdown } from '../models/entities/organization-storage-breakdown';
+import { OrganizationActivityLog } from '../models/entities/organization-activity-log';
+import { OrganizationUsageLimit } from '../models/entities/organization-usage-limit';
 import { CreateStaffSparePartsTables1732274400000 } from '../migrations/1732274400000-CreateStaffSparePartsTables';
 import { AddEnterpriseReferralModule1733220000000 } from '../migrations/1733220000000-AddEnterpriseReferralModule';
 import { SeedWarrantyTypesAndStockAdjustmentReasons1734700000000 } from '../migrations/1734700000000-SeedWarrantyTypesAndStockAdjustmentReasons';
@@ -246,6 +250,10 @@ export const dbConfig = new DataSource({
     StaffNotification,
     SuperAdminNotification,
     PublicEnquiry,
+    OrganizationUsageSnapshot,
+    OrganizationStorageBreakdown,
+    OrganizationActivityLog,
+    OrganizationUsageLimit,
   ],
   migrations: [
     CreateStaffSparePartsTables1732274400000,
@@ -850,6 +858,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'support_tickets.sql',
     'admin_notifications.sql',
     'push_notifications.sql',
+    'organization_usage_monitoring.sql',
   ]) {
     try {
       const candidates = [

@@ -7,6 +7,7 @@ import { signToken } from '../../utils/jwt';
 import { hashPassword, verifyPassword } from '../../utils/password';
 import { unixSeconds } from '../../utils/unix-time';
 import { ClientRequestMeta, SessionTrackingService } from '../superadmin/sessions/sessions.service';
+import { OrganizationActivityService } from '../superadmin/activity-logs/org-activity.service';
 import { AuthCredentialsError, AuthRepository } from './auth.repository';
 import { AuthResponse, AuthUser, LoginInput, RegisterInput } from './auth.schema';
 
@@ -172,6 +173,14 @@ export class AuthService {
       usernameOrEmail: user.email,
       roleName: ctx.securityRole?.name ?? null,
       meta,
+    });
+    void OrganizationActivityService.log({
+      organizationId: user.organizationId,
+      userId: user.userId,
+      actorName: user.fullName,
+      activityType: 'user.login',
+      description: `${user.fullName} signed in`,
+      referenceId: session?.sessionId ?? null,
     });
     const publicUser: AuthUser = {
       userId: user.userId,

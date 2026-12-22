@@ -2,6 +2,7 @@ import { Service } from 'typedi';
 import { dbConfig } from '../../../config/db';
 import { unixSeconds } from '../../../utils/unix-time';
 import { SessionTrackingService } from '../sessions/sessions.service';
+import { OrganizationUsageAggregatorService } from '../usage/usage-aggregator.service';
 
 export type DashboardRangePreset = 'today' | 'yesterday' | '7d' | '30d' | 'custom';
 
@@ -29,16 +30,23 @@ function getRangeBounds(preset: DashboardRangePreset, fromDate?: string, toDate?
 
 @Service()
 export class SuperAdminDashboardService {
-  constructor(private readonly sessionsService: SessionTrackingService) {}
+  constructor(
+    private readonly sessionsService: SessionTrackingService,
+    private readonly usageAggregator: OrganizationUsageAggregatorService,
+  ) {}
 
   async getOverview(preset: DashboardRangePreset = '7d', fromDate?: string, toDate?: string) {
-    await this.sessionsService.expireStaleSessions();
+    await Promise.all([
+      this.sessionsService.expireStaleSessions(),
+      this.usageAggregator.ensureFreshSnapshots(),
+    ]);
     const { fromTs, toTs } = getRangeBounds(preset, fromDate, toDate);
     const istOffsetMs = 5.5 * 60 * 60 * 1000;
     const istNow = new Date(Date.now() + istOffsetMs);
     const todayStart = Math.floor(
       (Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate()) - istOffsetMs) / 1000,
     );
+    const onlineCutoff = unixSeconds() - 300;
 
     const [
       orgCountsRows,
@@ -49,6 +57,12 @@ export class SuperAdminDashboardService {
       orgRegTrendRows,
       orgDistributionRows,
       recentUsersRows,
+      onlineUsersRows,
+      resourceSnapshotRows,
+      physicalDbBytes,
+      highStorageOrgsRows,
+      recentOrgsRows,
+      latestOrgActivitiesRows,
     ] = await Promise.all([
       dbConfig.query(
         `SELECT
@@ -70,6 +84,7 @@ export class SuperAdminDashboardService {
       dbConfig.query(
         `SELECT
           COUNT(*) FILTER (WHERE event_type = 'login_success' AND event_timestamp >= $1)::int AS logins_today,
+          COUNT(DISTINCT user_id) FILTER (WHERE event_type = 'login_success' AND event_timestamp >= $1)::int AS users_logged_in_today,
           COUNT(*) FILTER (WHERE event_type = 'logout' AND event_timestamp >= $1)::int AS logouts_today,
           COUNT(*) FILTER (WHERE event_type = 'login_failed' AND event_timestamp >= $1)::int AS failed_today
         FROM login_activity_logs`,
@@ -133,6 +148,62 @@ export class SuperAdminDashboardService {
         ORDER BY u.created_date DESC
         LIMIT 8`,
       ),
+      dbConfig.query(
+        `SELECT
+           COUNT(DISTINCT user_id)::int AS online_users,
+           COUNT(DISTINCT organization_id)::int AS online_orgs
+         FROM user_sessions
+         WHERE session_status = 'active' AND last_seen_at >= $1`,
+        [onlineCutoff],
+      ),
+      dbConfig.query(
+        `SELECT
+           COALESCE(SUM(database_size_bytes), 0)::bigint AS logical_db_bytes,
+           COALESCE(SUM(file_storage_bytes), 0)::bigint AS file_storage_bytes,
+           COALESCE(SUM(file_count), 0)::int AS total_files,
+           COALESCE(SUM(total_customers), 0)::int AS total_customers,
+           COALESCE(SUM(total_invoices), 0)::int AS total_invoices,
+           COALESCE(SUM(total_products), 0)::int AS total_products
+         FROM organization_usage_snapshots`,
+      ),
+      this.usageAggregator.getPhysicalDatabaseBytes(),
+      dbConfig.query(
+        `SELECT
+           o.organization_id AS "organizationId",
+           o.name AS "organizationName",
+           o.slug AS "organizationCode",
+           COALESCE(s.database_size_bytes, 0)::bigint AS "databaseSizeBytes",
+           COALESCE(s.file_storage_bytes, 0)::bigint AS "fileStorageBytes"
+         FROM organizations o
+         LEFT JOIN organization_usage_snapshots s ON s.organization_id = o.organization_id
+         ORDER BY COALESCE(s.database_size_bytes, 0) + COALESCE(s.file_storage_bytes, 0) DESC
+         LIMIT 5`,
+      ),
+      dbConfig.query(
+        `SELECT
+           organization_id AS "organizationId",
+           name AS "organizationName",
+           slug AS "organizationCode",
+           created_date AS "createdDate",
+           COALESCE(status, CASE WHEN is_active THEN 'active' ELSE 'inactive' END) AS status
+         FROM organizations
+         ORDER BY created_date DESC
+         LIMIT 5`,
+      ),
+      dbConfig.query(
+        `SELECT
+           a.activity_id AS "activityId",
+           a.organization_id AS "organizationId",
+           o.name AS "organizationName",
+           COALESCE(a.actor_name, 'System') AS "actorName",
+           a.activity_type AS "activityType",
+           a.description,
+           a.created_at AS "createdAt"
+         FROM organization_activity_logs a
+         LEFT JOIN organizations o ON o.organization_id = a.organization_id
+         ORDER BY a.created_at DESC
+         LIMIT 10`,
+      ).catch(() => []),
     ]);
 
     const orgC = orgCountsRows[0] || {};
@@ -140,6 +211,10 @@ export class SuperAdminDashboardService {
     const todC = todayEventsRows[0] || {};
     const sesC = rangeSessionRows[0] || {};
     const failC = failedRangeRows[0] || {};
+    const onlineC = onlineUsersRows[0] || {};
+    const resC = resourceSnapshotRows[0] || {};
+    const logicalDbBytes = Number(resC.logical_db_bytes ?? 0);
+    const fileStorageBytes = Number(resC.file_storage_bytes ?? 0);
 
     return {
       range: { preset, fromTs, toTs },
@@ -148,12 +223,42 @@ export class SuperAdminDashboardService {
         activeOrganizations: Number(orgC.active_orgs ?? 0),
         inactiveOrganizations: Number(orgC.inactive_orgs ?? 0),
         suspendedOrganizations: Number(orgC.suspended_orgs ?? 0),
+        currentlyActiveOrganizations: Number(onlineC.online_orgs ?? 0),
         totalRegisteredUsers: Number(usrC.total_users ?? 0),
         currentlyActiveUsers: Number(sesC.active_sessions ?? 0),
+        currentlyOnlineUsers: Number(onlineC.online_users ?? 0),
+        disabledUsers: Number(usrC.inactive_users ?? 0),
+        usersLoggedInToday: Number(todC.users_logged_in_today ?? 0),
         totalLoginsToday: Number(todC.logins_today ?? 0),
         totalLogoutsToday: Number(todC.logouts_today ?? 0),
         newOrganizationsToday: Number(orgC.new_orgs_today ?? 0),
         failedLoginAttempts: Number(failC.failed_attempts ?? 0),
+      },
+      resourceConsumption: {
+        logicalDatabaseBytes: logicalDbBytes,
+        physicalDatabaseBytes: Number(physicalDbBytes || 0),
+        fileStorageBytes,
+        totalStorageBytes: logicalDbBytes + fileStorageBytes,
+        totalFiles: Number(resC.total_files ?? 0),
+        totalCustomers: Number(resC.total_customers ?? 0),
+        totalInvoices: Number(resC.total_invoices ?? 0),
+        totalProducts: Number(resC.total_products ?? 0),
+      },
+      activityOverview: {
+        highStorageOrganizations: highStorageOrgsRows.map((r: any) => ({
+          ...r,
+          databaseSizeBytes: Number(r.databaseSizeBytes || 0),
+          fileStorageBytes: Number(r.fileStorageBytes || 0),
+          totalStorageBytes: Number(r.databaseSizeBytes || 0) + Number(r.fileStorageBytes || 0),
+        })),
+        recentOrganizations: recentOrgsRows.map((r: any) => ({
+          ...r,
+          createdDate: Number(r.createdDate || 0),
+        })),
+        latestActivities: latestOrgActivitiesRows.map((r: any) => ({
+          ...r,
+          createdAt: Number(r.createdAt || 0),
+        })),
       },
       userAnalytics: {
         totalUsers: Number(usrC.total_users ?? 0),
