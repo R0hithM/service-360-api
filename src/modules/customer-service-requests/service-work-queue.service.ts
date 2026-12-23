@@ -913,10 +913,13 @@ export class ServiceWorkQueueService {
           serviceRequestId: In(input.serviceRequestIds),
           isDeleted: false,
         },
+        order: { serviceRequestId: 'ASC' },
+        lock: { mode: 'pessimistic_write' },
       });
 
       for (const row of rows) {
         if (row.status !== 'Completed') continue;
+        if (row.approvalStatus === 'approved') continue;
         if (Number(row.customerBalanceDue ?? 0) > 0) {
           throw new ApiError(
             'WorkQueue.markPaymentReceived',
@@ -1226,6 +1229,9 @@ export class ServiceWorkQueueService {
       }
       if (row.status !== 'Completed') {
         throw new ApiError(scope, 'Only completed requests in Pending Approval can be sent back');
+      }
+      if (row.approvalStatus === 'approved') {
+        throw new ApiError(scope, 'Approved service requests cannot be rejected back to Assigned', 409);
       }
 
       row.status = 'Assigned';

@@ -106,7 +106,31 @@ export class AmcContractRepository {
       .andWhere('c.is_deleted = false');
 
     if (opts.status && opts.status !== 'all') {
-      qb.andWhere('c.status = :status', { status: opts.status });
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const expiringCutoff = new Date(`${todayIso}T00:00:00.000Z`);
+      expiringCutoff.setUTCDate(expiringCutoff.getUTCDate() + 30);
+      const expiringCutoffIso = expiringCutoff.toISOString().slice(0, 10);
+
+      if (opts.status === 'Cancelled') {
+        qb.andWhere("c.status = 'Cancelled'");
+      } else if (opts.status === 'Scheduled') {
+        qb.andWhere("c.status <> 'Cancelled'").andWhere('c.start_date > :todayIso', { todayIso });
+      } else if (opts.status === 'Expired') {
+        qb.andWhere("c.status <> 'Cancelled'")
+          .andWhere('c.start_date <= :todayIso', { todayIso })
+          .andWhere('c.end_date < :todayIso', { todayIso });
+      } else if (opts.status === 'Expiring') {
+        qb.andWhere("c.status <> 'Cancelled'")
+          .andWhere('c.start_date <= :todayIso', { todayIso })
+          .andWhere('c.end_date >= :todayIso', { todayIso })
+          .andWhere('c.end_date <= :expiringCutoffIso', { expiringCutoffIso });
+      } else if (opts.status === 'Active') {
+        qb.andWhere("c.status <> 'Cancelled'")
+          .andWhere('c.start_date <= :todayIso', { todayIso })
+          .andWhere('c.end_date > :expiringCutoffIso', { expiringCutoffIso });
+      } else {
+        qb.andWhere('c.status = :status', { status: opts.status });
+      }
     }
 
     if (opts.search && opts.search.trim()) {

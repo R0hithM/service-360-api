@@ -1778,7 +1778,7 @@ export class CustomerServiceRequestService {
                 customerProductId: savedItem.customerProductId,
               })
               .andWhere('c.is_deleted = FALSE')
-              .andWhere("COALESCE(c.status, '') IN ('Active', 'Expiring')")
+              .andWhere("COALESCE(c.status, '') IN ('Active', 'Expiring', 'Scheduled')")
               .andWhere('(c.start_date IS NULL OR LEFT(c.start_date, 10) <= :effectiveServiceDate)', {
                 effectiveServiceDate,
               })

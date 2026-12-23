@@ -806,8 +806,9 @@ export class CustomerProductService {
          LEFT JOIN amc_plans ap ON ap.amc_plan_id = amc.amc_plan_id
          WHERE amc.organization_id = $1
            AND amc.is_deleted = FALSE
-           AND COALESCE(amc.status, '') IN ('Active', 'Expiring')
-           AND (amc.end_date IS NULL OR amc.end_date >= $2)
+           AND COALESCE(amc.status, '') IN ('Active', 'Expiring', 'Scheduled')
+           AND (amc.start_date IS NULL OR LEFT(amc.start_date, 10) <= $2)
+           AND (amc.end_date IS NULL OR LEFT(amc.end_date, 10) >= $2)
          ORDER BY amc.customer_product_id,
            CASE WHEN amc.status = 'Active' THEN 0 ELSE 1 END,
            amc.end_date DESC NULLS LAST,
