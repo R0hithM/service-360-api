@@ -984,12 +984,16 @@ export class ServiceWorkQueueService {
           serviceRequestId: input.serviceRequestId,
           isDeleted: false,
         },
+        lock: { mode: 'pessimistic_write' },
       });
       if (!row) {
         throw new ApiError(scope, 'Service request not found');
       }
       if (row.status !== 'Completed') {
         throw new ApiError(scope, 'Only completed service requests can be verified & approved');
+      }
+      if (row.approvalStatus === 'approved') {
+        throw new ApiError(scope, 'Service request is already approved', 409);
       }
 
       const prevState = `${row.approvalStatus ?? 'pending'}:${row.paymentStatus ?? 'awaiting_approval'}`;
@@ -1215,6 +1219,7 @@ export class ServiceWorkQueueService {
           serviceRequestId: input.serviceRequestId,
           isDeleted: false,
         },
+        lock: { mode: 'pessimistic_write' },
       });
       if (!row) {
         throw new ApiError(scope, 'Service request not found');

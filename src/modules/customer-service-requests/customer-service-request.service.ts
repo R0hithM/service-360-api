@@ -1769,27 +1769,41 @@ export class CustomerServiceRequestService {
             lock: { mode: 'pessimistic_write' },
           });
           if (!targetAmcVisit) {
-            const activeContract = await manager.getRepository(CustomerAmcContract).findOne({
-              where: {
-                organizationId,
+            const effectiveServiceDate = (savedItem.completedDate || todayStr).slice(0, 10);
+            const activeContract = await manager
+              .getRepository(CustomerAmcContract)
+              .createQueryBuilder('c')
+              .where('c.organization_id = :organizationId', { organizationId })
+              .andWhere('c.customer_product_id = :customerProductId', {
                 customerProductId: savedItem.customerProductId,
-                status: 'Active',
-                isDeleted: false,
-              },
-              order: { endDate: 'DESC' },
-            });
-            targetAmcVisit = await amcVisitRepo.findOne({
-              where: {
-                organizationId,
-                customerProductId: savedItem.customerProductId,
-                ...(activeContract ? { amcContractId: activeContract.amcContractId } : {}),
-                serviceRequestId: IsNull(),
-                status: In(['Upcoming', 'Assigned', 'In Progress']),
-                isDeleted: false,
-              },
-              order: { sequenceNumber: 'ASC', scheduledDate: 'ASC' },
-              lock: { mode: 'pessimistic_write' },
-            });
+              })
+              .andWhere('c.is_deleted = FALSE')
+              .andWhere("COALESCE(c.status, '') IN ('Active', 'Expiring')")
+              .andWhere('(c.start_date IS NULL OR LEFT(c.start_date, 10) <= :effectiveServiceDate)', {
+                effectiveServiceDate,
+              })
+              .andWhere('(c.end_date IS NULL OR LEFT(c.end_date, 10) >= :effectiveServiceDate)', {
+                effectiveServiceDate,
+              })
+              .orderBy("CASE WHEN c.status = 'Active' THEN 0 ELSE 1 END", 'ASC')
+              .addOrderBy('c.end_date', 'DESC', 'NULLS LAST')
+              .addOrderBy('c.created_date', 'DESC')
+              .getOne();
+
+            if (activeContract) {
+              targetAmcVisit = await amcVisitRepo.findOne({
+                where: {
+                  organizationId,
+                  customerProductId: savedItem.customerProductId,
+                  amcContractId: activeContract.amcContractId,
+                  serviceRequestId: IsNull(),
+                  status: In(['Upcoming', 'Assigned', 'In Progress']),
+                  isDeleted: false,
+                },
+                order: { sequenceNumber: 'ASC', scheduledDate: 'ASC' },
+                lock: { mode: 'pessimistic_write' },
+              });
+            }
           }
           if (targetAmcVisit && targetAmcVisit.status !== 'Completed') {
             targetAmcVisit.status = 'Completed';

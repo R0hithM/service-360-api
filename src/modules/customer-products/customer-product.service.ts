@@ -851,16 +851,15 @@ export class CustomerProductService {
        ),
        amc_visit_counts AS (
          SELECT
-           csr.customer_product_id,
+           aa.customer_product_id,
            COUNT(*)::int AS completed_count
-         FROM customer_service_requests csr
-         INNER JOIN active_amc aa ON aa.customer_product_id = csr.customer_product_id
-         WHERE csr.organization_id = $1
-           AND csr.is_deleted = FALSE
-           AND csr.status = 'Completed'
-           AND COALESCE(csr.approval_status, 'approved') = 'approved'
-           AND (aa.start_date IS NULL OR LEFT(COALESCE(csr.completed_date, csr.scheduled_date, ''), 10) >= LEFT(aa.start_date, 10))
-         GROUP BY csr.customer_product_id
+         FROM active_amc aa
+         INNER JOIN amc_service_visits v
+           ON v.amc_contract_id = aa.amc_contract_id
+          AND v.organization_id = $1
+          AND v.is_deleted = FALSE
+          AND v.status = 'Completed'
+         GROUP BY aa.customer_product_id
        ),
        warranty_visit_counts AS (
          SELECT
