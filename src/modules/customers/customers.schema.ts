@@ -139,7 +139,7 @@ export interface CreateCustomerInput {
 export interface UpdateCustomerInput {
   name?: string;
   phone?: string;
-  customerSegment?: 'B2C' | 'B2B' | string | null;
+  customerSegment?: 'B2C' | 'B2B';
   tradeName?: string | null;
   contactPerson?: string | null;
   designation?: string | null;
@@ -399,7 +399,7 @@ export const updateCustomerSchema: z.ZodType<UpdateCustomerInput> = z
   .object({
     name: z.string().min(1).max(255).optional(),
     phone: requiredTenDigitPhoneSchema('Phone').optional(),
-    customerSegment: z.enum(['B2C', 'B2B']).nullable().optional(),
+    customerSegment: z.enum(['B2C', 'B2B']).optional(),
     tradeName: optionalNullableText(255),
     contactPerson: optionalNullableText(255),
     designation: optionalNullableText(255),

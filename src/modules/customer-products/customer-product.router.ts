@@ -423,6 +423,7 @@ customerProductsRouter.get(
                FROM amc_service_visits v
                WHERE v.amc_contract_id = c.amc_contract_id
                  AND v.status = 'Completed'
+                 AND v.is_deleted = FALSE
              ) AS completed_visits
            FROM customer_amc_contracts c
            LEFT JOIN amc_plans ap ON ap.amc_plan_id = c.amc_plan_id

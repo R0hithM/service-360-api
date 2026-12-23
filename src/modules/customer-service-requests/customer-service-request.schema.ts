@@ -228,8 +228,6 @@ export const completeAndCloseServiceRequestSchema = z.object({
 
   verifiedBy: z.string().min(1, 'Verified by staff name is required'),
   officeNotes: z.string().optional().nullable(),
-  updateProductImage: z.boolean().optional().default(false),
-  selectedProductImageMediaId: z.string().uuid().optional().nullable(),
 });
 
 export interface CompleteAndCloseUsedPartInput {
@@ -272,8 +270,6 @@ export interface CompleteAndCloseServiceRequestInput {
   settlementRemarks?: string | null;
   verifiedBy: string;
   officeNotes?: string | null;
-  updateProductImage?: boolean;
-  selectedProductImageMediaId?: string | null;
 }
 
 export const customerServiceRequestSchemas = {

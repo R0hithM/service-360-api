@@ -1,6 +1,6 @@
 import { Service, Container } from 'typedi';
 import { StaffNotificationService } from '../staff-portal/staff-notifications.service';
-import { EntityManager, In, Repository } from 'typeorm';
+import { EntityManager, In, IsNull, Repository } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { MediaService } from '../media/media.service';
@@ -1719,56 +1719,91 @@ export class CustomerServiceRequestService {
       }
 
       // 8b. Auto-complete next sequence-wise Warranty or AMC visit and attach invoice
-      if (savedItem.serviceCategory !== 'Installation' && savedItem.customerProductId) {
+      const isInstallationCat = savedItem.serviceCategory?.trim().toLowerCase() === 'installation';
+      if (!isInstallationCat && savedItem.customerProductId) {
         if (savedItem.serviceType === 'Warranty') {
           const cwsRepo = manager.getRepository(CustomerWarrantyService);
-          const nextWarrantyVisit = await cwsRepo.findOne({
+          let targetWarrantyVisit = await cwsRepo.findOne({
             where: {
               organizationId,
-              customerProductId: savedItem.customerProductId,
-              status: In(['Upcoming', 'Unassigned', 'Assigned', 'In Progress']),
+              serviceRequestId: savedItem.serviceRequestId,
               isDeleted: false,
             },
-            order: { sequenceNumber: 'ASC', scheduledDate: 'ASC' },
+            lock: { mode: 'pessimistic_write' },
           });
-          if (nextWarrantyVisit) {
-            nextWarrantyVisit.status = 'Completed';
-            nextWarrantyVisit.completedDate = savedItem.completedDate || todayStr;
-            nextWarrantyVisit.completedBy = savedItem.completedBy || input.verifiedBy || null;
-            nextWarrantyVisit.completionNotes =
+          if (!targetWarrantyVisit) {
+            targetWarrantyVisit = await cwsRepo.findOne({
+              where: {
+                organizationId,
+                customerProductId: savedItem.customerProductId,
+                serviceRequestId: IsNull(),
+                status: In(['Upcoming', 'Unassigned', 'Assigned', 'In Progress']),
+                isDeleted: false,
+              },
+              order: { sequenceNumber: 'ASC', scheduledDate: 'ASC' },
+              lock: { mode: 'pessimistic_write' },
+            });
+          }
+          if (targetWarrantyVisit && targetWarrantyVisit.status !== 'Completed') {
+            targetWarrantyVisit.status = 'Completed';
+            targetWarrantyVisit.completedDate = savedItem.completedDate || todayStr;
+            targetWarrantyVisit.completedBy = savedItem.completedBy || input.verifiedBy || null;
+            targetWarrantyVisit.completionNotes =
               savedItem.completionNotes ||
               `Completed via Service ${savedItem.requestNumber} (Invoice: ${effectiveBillNo})`;
-            nextWarrantyVisit.serviceRequestId = savedItem.serviceRequestId;
-            nextWarrantyVisit.invoiceId = savedItem.invoiceId ?? null;
-            nextWarrantyVisit.invoiceNumber = effectiveBillNo;
-            nextWarrantyVisit.updatedBy = userId || null;
-            nextWarrantyVisit.updatedDate = now;
-            await cwsRepo.save(nextWarrantyVisit);
+            targetWarrantyVisit.serviceRequestId = savedItem.serviceRequestId;
+            targetWarrantyVisit.invoiceId = savedItem.invoiceId ?? null;
+            targetWarrantyVisit.invoiceNumber = effectiveBillNo;
+            targetWarrantyVisit.updatedBy = userId || null;
+            targetWarrantyVisit.updatedDate = now;
+            await cwsRepo.save(targetWarrantyVisit);
           }
         } else if (savedItem.serviceType === 'AMC') {
           const amcVisitRepo = manager.getRepository(AmcServiceVisit);
-          const nextAmcVisit = await amcVisitRepo.findOne({
+          let targetAmcVisit = await amcVisitRepo.findOne({
             where: {
               organizationId,
-              customerProductId: savedItem.customerProductId,
-              status: In(['Upcoming', 'Assigned', 'In Progress']),
+              serviceRequestId: savedItem.serviceRequestId,
               isDeleted: false,
             },
-            order: { sequenceNumber: 'ASC', scheduledDate: 'ASC' },
+            lock: { mode: 'pessimistic_write' },
           });
-          if (nextAmcVisit) {
-            nextAmcVisit.status = 'Completed';
-            nextAmcVisit.completedDate = savedItem.completedDate || todayStr;
-            nextAmcVisit.completedBy = savedItem.completedBy || input.verifiedBy || null;
-            nextAmcVisit.completionNotes =
+          if (!targetAmcVisit) {
+            const activeContract = await manager.getRepository(CustomerAmcContract).findOne({
+              where: {
+                organizationId,
+                customerProductId: savedItem.customerProductId,
+                status: 'Active',
+                isDeleted: false,
+              },
+              order: { endDate: 'DESC' },
+            });
+            targetAmcVisit = await amcVisitRepo.findOne({
+              where: {
+                organizationId,
+                customerProductId: savedItem.customerProductId,
+                ...(activeContract ? { amcContractId: activeContract.amcContractId } : {}),
+                serviceRequestId: IsNull(),
+                status: In(['Upcoming', 'Assigned', 'In Progress']),
+                isDeleted: false,
+              },
+              order: { sequenceNumber: 'ASC', scheduledDate: 'ASC' },
+              lock: { mode: 'pessimistic_write' },
+            });
+          }
+          if (targetAmcVisit && targetAmcVisit.status !== 'Completed') {
+            targetAmcVisit.status = 'Completed';
+            targetAmcVisit.completedDate = savedItem.completedDate || todayStr;
+            targetAmcVisit.completedBy = savedItem.completedBy || input.verifiedBy || null;
+            targetAmcVisit.completionNotes =
               savedItem.completionNotes ||
               `Completed via Service ${savedItem.requestNumber} (Invoice: ${effectiveBillNo})`;
-            nextAmcVisit.serviceRequestId = savedItem.serviceRequestId;
-            nextAmcVisit.invoiceId = savedItem.invoiceId ?? null;
-            nextAmcVisit.invoiceNumber = effectiveBillNo;
-            nextAmcVisit.updatedBy = userId || null;
-            nextAmcVisit.updatedDate = now;
-            await amcVisitRepo.save(nextAmcVisit);
+            targetAmcVisit.serviceRequestId = savedItem.serviceRequestId;
+            targetAmcVisit.invoiceId = savedItem.invoiceId ?? null;
+            targetAmcVisit.invoiceNumber = effectiveBillNo;
+            targetAmcVisit.updatedBy = userId || null;
+            targetAmcVisit.updatedDate = now;
+            await amcVisitRepo.save(targetAmcVisit);
           }
         }
       }
