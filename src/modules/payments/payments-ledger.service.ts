@@ -692,10 +692,10 @@ export function projectOrgTransactions(
     });
   }
 
-  // 2b. Zero-billing (Warranty / Full AMC coverage) settled service invoices without InvoicePayment rows
+  // 2b. Service invoices without InvoicePayment rows (Warranty/AMC ₹0 or Approved Customer Due ₹0-received)
   for (const inv of dataset.invoices) {
     if (inv.isDeleted || inv.status === 'Cancelled' || inv.status === 'Void' || inv.status === 'Draft') continue;
-    if (invoiceIdsWithPayments.has(inv.invoiceId)) continue;
+    if (invoiceIdsWithPayments.has(inv.invoiceId) || toPaise(Number(inv.amountPaid || 0)) > 0) continue;
 
     const invCat = (inv.invoiceCategory || '').trim().toLowerCase();
     const invSrc = (inv.sourceType || '').trim().toLowerCase();
@@ -708,7 +708,11 @@ export function projectOrgTransactions(
     const zeroSr = inv.sourceId ? serviceRequestMap.get(inv.sourceId) : undefined;
     if (zeroSr && zeroSr.approvalStatus === 'pending') continue;
 
-    if (toPaise(Number(inv.grandTotal || 0)) !== 0 || toPaise(Number(inv.balanceDue || 0)) !== 0) {
+    const grandPaise = toPaise(Number(inv.grandTotal || 0));
+    const balPaise = toPaise(Number(inv.balanceDue || 0));
+    const isZeroCovered = grandPaise === 0 && balPaise === 0;
+    const isApprovedUnpaidDue = balPaise > 0 && zeroSr?.approvalStatus === 'approved';
+    if (!isZeroCovered && !isApprovedUnpaidDue) {
       continue;
     }
 
@@ -740,26 +744,35 @@ export function projectOrgTransactions(
       documentId: inv.invoiceId,
       documentNumber: invNumber,
       receiptNumber: null,
-      paymentMode: 'Warranty / Covered',
+      paymentMode: isApprovedUnpaidDue ? 'Customer Due' : 'Warranty / Covered',
       channel: 'Other',
       referenceNo: null,
       amount: 0,
       transactionDate: txDate,
       dateKey: epochToDateKey(txDate, tzOffsetMinutes),
-      status: 'Completed',
-      isRealized: true,
+      status: isApprovedUnpaidDue ? 'Pending' : 'Completed',
+      isRealized: isZeroCovered,
       isDueCleared: false,
       clearedInvoicesCount: 0,
       allocatedInvoiceNumbers: [invNumber],
-      remarks: inv.notes || 'Under Warranty / Zero-billing service',
+      remarks:
+        inv.notes ||
+        (isApprovedUnpaidDue
+          ? `Approved service invoice with ₹${Number(inv.balanceDue || 0).toLocaleString('en-IN')} customer due`
+          : 'Under Warranty / Zero-billing service'),
       attachmentUrl: null,
-      documentTotal: 0,
-      remainingDue: 0,
-      documentStatus: 'Paid',
-      serviceRequestId: inv.sourceId || null,
-      serviceScheduledDate: inv.sourceId ? (serviceRequestMap.get(inv.sourceId)?.scheduledDate ?? null) : null,
-      serviceCompletedDate: inv.sourceId ? (serviceRequestMap.get(inv.sourceId)?.completedDate ?? null) : null,
-      agentHandover: buildAgentHandover(inv.sourceId || null, 'Warranty / Covered'),
+      documentTotal: Number(inv.grandTotal || 0),
+      remainingDue: isApprovedUnpaidDue ? Number(inv.balanceDue || 0) : 0,
+      documentStatus: isApprovedUnpaidDue
+        ? inv.status === 'Partially Paid'
+          ? 'Partially Paid'
+          : 'Pending'
+        : 'Paid',
+      serviceRequestId: zeroSr?.serviceRequestId ?? (inv.sourceId || null),
+      serviceScheduledDate: zeroSr?.scheduledDate ?? null,
+      serviceCompletedDate: zeroSr?.completedDate ?? null,
+      agentHandover: buildAgentHandover(inv.sourceId || null, isApprovedUnpaidDue ? 'Customer Due' : 'Warranty / Covered'),
+      channelSplit: null,
     });
   }
 
@@ -1922,6 +1935,7 @@ export class PaymentsLedgerService {
     invoices: Invoice[],
     purchaseOrders: PurchaseOrder[],
     nowEpoch = Math.floor(Date.now() / 1000),
+    pendingApprovalInvoiceIds: Set<string> = new Set(),
   ): OrgPendingDueItemDto[] {
     const todayMidnightEpoch = nowEpoch - (nowEpoch % 86400);
     const items: OrgPendingDueItemDto[] = [];
@@ -1930,6 +1944,7 @@ export class PaymentsLedgerService {
 
     for (const dp of duePayments) {
       seenInvoiceIds.add(dp.invoiceId);
+      if (pendingApprovalInvoiceIds.has(dp.invoiceId)) continue;
       const inv = invMap.get(dp.invoiceId);
       const originalAmount = Number(dp.originalAmount || inv?.grandTotal || 0);
       const paidAmount = Number(dp.paidAmount || inv?.amountPaid || 0);
@@ -1973,6 +1988,7 @@ export class PaymentsLedgerService {
     // Fallback: include any open invoice lacking a due_payments row
     for (const inv of invoices) {
       if (seenInvoiceIds.has(inv.invoiceId)) continue;
+      if (pendingApprovalInvoiceIds.has(inv.invoiceId)) continue;
       if (inv.status === 'Cancelled' || inv.status === 'Draft') continue;
       const outPaise = toPaise(Number(inv.balanceDue || 0));
       if (outPaise <= 0) continue;
@@ -2055,7 +2071,18 @@ export class PaymentsLedgerService {
 
     const tzOffset = opts?.tzOffsetMinutes ?? 330;
     const { transactions } = projectOrgTransactions(dataset, tzOffset);
-    const dueItems = this.buildDueExposureItems(duePayments, dataset.invoices, dataset.purchaseOrders);
+    const pendingApprovalInvoiceIds = new Set(
+      (dataset.serviceRequests ?? [])
+        .filter((sr) => sr.approvalStatus === 'pending' && sr.invoiceId)
+        .map((sr) => sr.invoiceId as string),
+    );
+    const dueItems = this.buildDueExposureItems(
+      duePayments,
+      dataset.invoices,
+      dataset.purchaseOrders,
+      Math.floor(Date.now() / 1000),
+      pendingApprovalInvoiceIds,
+    );
 
     return computeOrgPaymentsSummary(
       transactions,
@@ -2158,13 +2185,28 @@ export class PaymentsLedgerService {
     organizationId: string,
     query: OrgDuesQuery,
   ): Promise<OrgPendingDueItemDto[]> {
-    const [duePayments, invoices, purchaseOrders] = await Promise.all([
+    const [duePayments, invoices, purchaseOrders, pendingSrs] = await Promise.all([
       dbConfig.getRepository(DuePayment).find({ where: { organizationId, isDeleted: false } }),
       dbConfig.getRepository(Invoice).find({ where: { organizationId, isDeleted: false } }),
       dbConfig.getRepository(PurchaseOrder).find({ where: { organizationId, isDeleted: false } }),
+      dbConfig.getRepository(CustomerServiceRequest).find({
+        where: { organizationId, isDeleted: false, approvalStatus: 'pending' },
+        select: ['invoiceId'],
+      }),
     ]);
 
-    const items = this.buildDueExposureItems(duePayments, invoices, purchaseOrders);
+    const pendingApprovalInvoiceIds = new Set(
+      pendingSrs
+        .map((sr) => sr.invoiceId)
+        .filter((id): id is string => typeof id === 'string' && id.length > 0),
+    );
+    const items = this.buildDueExposureItems(
+      duePayments,
+      invoices,
+      purchaseOrders,
+      Math.floor(Date.now() / 1000),
+      pendingApprovalInvoiceIds,
+    );
     const searchLower = (query.search || '').trim().toLowerCase();
     const catFilter = (query.category || 'all').trim().toLowerCase();
 

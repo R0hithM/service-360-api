@@ -207,6 +207,7 @@ export function deriveEffectivePaymentStatus(
 
 export function isPendingApprovalItem(item: Pick<WorkQueueItemDto, 'workStatus' | 'approvalStatus' | 'paymentStatus'>): boolean {
   if (item.workStatus !== 'work_completed') return false;
+  if (item.approvalStatus === 'approved') return false;
   return (
     item.approvalStatus === 'pending' ||
     item.paymentStatus === 'awaiting_approval' ||
@@ -549,15 +550,13 @@ export class ServiceWorkQueueService {
       } else if (item.workStatus === 'work_completed') {
         if (isPendingApprovalItem(item)) {
           pendingPayment += 1;
-          if (item.paymentStatus === 'with_technician') {
-            const techHeld = Math.max(
-              0,
-              item.amountCollected -
-                item.directOfficeAmount -
-                Math.max(item.officeVerifiedCash, item.cashHandedOver),
-            );
-            moneyWithTechnicians += techHeld;
-          }
+          const techHeld = Math.max(
+            0,
+            item.amountCollected -
+              item.directOfficeAmount -
+              Math.max(item.officeVerifiedCash, item.cashHandedOver),
+          );
+          moneyWithTechnicians += techHeld;
         } else {
           workComplete += 1;
         }
@@ -901,62 +900,195 @@ export class ServiceWorkQueueService {
     actorUserId?: string,
     actorName?: string,
   ): Promise<{ settledCount: number }> {
+    const scope = 'WorkQueue.markPaymentReceived';
     const now = unixSeconds();
     let settledCount = 0;
 
     await dbConfig.transaction(async (manager) => {
       const repo = manager.getRepository(CustomerServiceRequest);
       const auditRepo = manager.getRepository(ServiceRequestAuditLog);
+      const invRepo = manager.getRepository(Invoice);
+      const payRepo = manager.getRepository(InvoicePayment);
+      const dueRepo = manager.getRepository(DuePayment);
+      const cpRepo = manager.getRepository(CustomerProduct);
+
       const rows = await repo.find({
         where: {
           organizationId,
           serviceRequestId: In(input.serviceRequestIds),
           isDeleted: false,
         },
-        order: { serviceRequestId: 'ASC' },
+        order: { createdDate: 'ASC', serviceRequestId: 'ASC' },
         lock: { mode: 'pessimistic_write' },
       });
 
-      for (const row of rows) {
-        if (row.status !== 'Completed') continue;
-        if (row.approvalStatus === 'approved') continue;
-        if (Number(row.customerBalanceDue ?? 0) > 0) {
-          throw new ApiError(
-            'WorkQueue.markPaymentReceived',
-            `Service request ${row.requestNumber} has ₹${Number(row.customerBalanceDue).toLocaleString('en-IN')} unpaid customer balance. Use Office Approval & Settlement to collect customer due.`,
-          );
-        }
+      const eligibleRows = rows.filter(
+        (r) => r.status === 'Completed' && r.approvalStatus !== 'approved',
+      );
+
+      const totalBatchTechCollected = eligibleRows.reduce(
+        (sum, r) =>
+          sum + Math.max(0, Number(r.customerPaidAmount ?? 0) - Number(r.directOfficeAmount ?? 0)),
+        0,
+      );
+      let remainingVerifiedToAllocate =
+        input.officeVerifiedCash !== undefined
+          ? Math.min(Math.max(0, Number(input.officeVerifiedCash)), totalBatchTechCollected)
+          : null;
+
+      for (const row of eligibleRows) {
         const prevPaymentStatus = row.paymentStatus ?? 'with_technician';
         const techCollected = Math.max(
           0,
           Number(row.customerPaidAmount ?? 0) - Number(row.directOfficeAmount ?? 0),
         );
-        row.cashHandedOver = techCollected;
-        row.officeVerifiedCash = techCollected;
-        row.cashShortfall = 0;
+        const alreadyVerified = Math.max(
+          Number(row.officeVerifiedCash ?? 0),
+          Number(row.cashHandedOver ?? 0),
+        );
+
+        let verifiedForRow: number;
+        if (remainingVerifiedToAllocate !== null) {
+          verifiedForRow = Math.min(techCollected, remainingVerifiedToAllocate);
+          remainingVerifiedToAllocate = Math.max(0, remainingVerifiedToAllocate - verifiedForRow);
+        } else {
+          verifiedForRow = Math.max(techCollected, alreadyVerified);
+        }
+        const shortfallForRow = Math.max(0, techCollected - verifiedForRow);
+        const custDueForRow = Math.max(0, Number(row.customerBalanceDue ?? 0));
+
+        row.cashHandedOver = verifiedForRow;
+        row.officeVerifiedCash = verifiedForRow;
+        row.cashShortfall = shortfallForRow;
+        row.shortfallReason =
+          shortfallForRow > 0 ? input.shortfallReason?.trim() || 'Technician Retention' : null;
+        row.shortfallSettlementNotes = shortfallForRow > 0 ? input.notes?.trim() || null : null;
         row.paymentStatus =
-          Number(row.customerPaidAmount ?? 0) > 0 ? 'settled' : 'not_applicable';
+          shortfallForRow > 0
+            ? 'with_technician'
+            : custDueForRow > 0
+              ? 'customer_unpaid'
+              : Number(row.customerPaidAmount ?? 0) > 0
+                ? 'settled'
+                : 'not_applicable';
         row.approvalStatus = 'approved';
-        row.settledAt = now;
         row.approvedAt = now;
         row.approvedBy = actorName ?? 'Accounts';
         row.approvedById = actorUserId ?? null;
-        row.receivedBy = actorName ?? 'Accounts';
-        row.receivedById = actorUserId ?? null;
+        if (shortfallForRow === 0 && custDueForRow === 0) {
+          row.settledAt = now;
+          row.receivedBy = actorName ?? 'Accounts';
+          row.receivedById = actorUserId ?? null;
+        }
         row.updatedBy = actorUserId ?? null;
         row.updatedDate = now;
         await repo.save(row);
+
+        if (row.invoiceId) {
+          const inv = await invRepo.findOne({
+            where: { organizationId, invoiceId: row.invoiceId, isDeleted: false },
+          });
+          if (inv) {
+            const paidAmt = Number(row.customerPaidAmount ?? inv.amountPaid ?? 0);
+            inv.amountPaid = paidAmt;
+            inv.balanceDue = custDueForRow;
+            inv.status =
+              custDueForRow === 0 ? 'Paid' : paidAmt > 0 ? 'Partially Paid' : inv.status;
+            inv.updatedDate = now;
+            inv.updatedBy = actorUserId ?? null;
+            await invRepo.save(inv);
+
+            if (paidAmt > 0) {
+              const existingPayment = await payRepo.findOne({
+                where: { organizationId, invoiceId: inv.invoiceId, isReversed: false },
+              });
+              if (!existingPayment) {
+                await payRepo.save(
+                  payRepo.create({
+                    organizationId,
+                    invoiceId: inv.invoiceId,
+                    customerId: row.customerId,
+                    paymentMode: row.paymentMode || 'Cash',
+                    amount: paidAmt,
+                    paymentDate: row.collectedAt || now,
+                    referenceNo: row.paymentReference || null,
+                    paymentSource: 'service_closure',
+                    isReversed: false,
+                    notes: `Office bulk settlement for ${row.requestNumber}`,
+                    createdBy: actorUserId ?? null,
+                    createdDate: now,
+                  }),
+                );
+              }
+            }
+
+            const dueRow = await dueRepo.findOne({
+              where: { organizationId, invoiceId: inv.invoiceId },
+            });
+            if (dueRow) {
+              dueRow.paidAmount = paidAmt;
+              dueRow.outstandingAmount = custDueForRow;
+              dueRow.status =
+                custDueForRow === 0 ? 'Settled' : paidAmt > 0 ? 'Partially Paid' : 'Pending';
+              dueRow.updatedDate = now;
+              await dueRepo.save(dueRow);
+            } else if (custDueForRow > 0 && row.customerId) {
+              const dueDateEpoch =
+                typeof inv.dueDate === 'number' && Number.isFinite(inv.dueDate)
+                  ? inv.dueDate
+                  : now + 7 * 86400;
+              await dueRepo.save(
+                dueRepo.create({
+                  organizationId,
+                  invoiceId: inv.invoiceId,
+                  customerId: row.customerId,
+                  customerName: inv.customerName || 'Customer',
+                  customerPhone: inv.customerPhone || null,
+                  invoiceCategory: 'Service Booking',
+                  originalAmount: Number(inv.grandTotal ?? row.totalCharges ?? 0),
+                  paidAmount: paidAmt,
+                  outstandingAmount: custDueForRow,
+                  dueDate: dueDateEpoch,
+                  status: paidAmt > 0 ? 'Partially Paid' : 'Pending',
+                  notes: input.notes || inv.notes || null,
+                  isDeleted: false,
+                  createdDate: now,
+                  updatedDate: now,
+                  createdBy: actorUserId ?? null,
+                  updatedBy: actorUserId ?? null,
+                }),
+              );
+            }
+          }
+        }
+
+        const isInstallation = row.serviceCategory?.trim().toLowerCase() === 'installation';
+        if (isInstallation && row.customerProductId) {
+          const cp = await cpRepo.findOne({
+            where: { organizationId, customerProductId: row.customerProductId, isDeleted: false },
+          });
+          if (cp) {
+            cp.installationStatus = 'Completed';
+            const regDone =
+              (cp.registrationStatus || (cp.serialNumber ? 'Completed' : 'Pending')) ===
+              'Completed';
+            cp.status = regDone ? 'Completed' : 'Pending Registration';
+            cp.updatedBy = actorUserId ?? null;
+            cp.updatedDate = now;
+            await cpRepo.save(cp);
+          }
+        }
 
         await auditRepo.save(
           auditRepo.create({
             organizationId,
             serviceRequestId: row.serviceRequestId,
-            action: 'PAYMENT_SETTLED',
+            action: shortfallForRow > 0 ? 'PARTIAL_HANDOVER_VERIFIED' : 'PAYMENT_SETTLED',
             fromStatus: prevPaymentStatus,
             toStatus: row.paymentStatus,
             notes:
               input.notes ??
-              `Technician handover ₹${techCollected} marked received by ${row.receivedBy}`,
+              `Technician handover ₹${verifiedForRow} of ₹${techCollected} verified by ${actorName ?? 'Accounts'}${shortfallForRow > 0 ? ` (Pending staff submission: ₹${shortfallForRow})` : ''}`,
             actorUserId: actorUserId ?? null,
             actorName: actorName ?? null,
             createdDate: now,
@@ -1065,21 +1197,19 @@ export class ServiceWorkQueueService {
           if (input.directOfficeRef) row.paymentReference = input.directOfficeRef;
         }
 
+        nextApproval = 'approved';
+        row.approvalStatus = 'approved';
+        row.approvedAt = now;
+        row.approvedBy = actorName ?? 'Office Staff';
+        row.approvedById = actorUserId ?? null;
+
         if (newBalanceDue > 0) {
-          // Option A: stay in Pending Approval while customer due > 0
-          nextApproval = 'pending';
           nextPayment = 'customer_unpaid';
-          row.approvalStatus = 'pending';
           row.paymentStatus = 'customer_unpaid';
         } else {
-          nextApproval = 'approved';
           nextPayment = 'settled';
-          row.approvalStatus = 'approved';
           row.paymentStatus = 'settled';
           row.settledAt = now;
-          row.approvedAt = now;
-          row.approvedBy = actorName ?? 'Office Staff';
-          row.approvedById = actorUserId ?? null;
           row.receivedBy = actorName ?? 'Office Staff';
           row.receivedById = actorUserId ?? null;
         }
@@ -1126,6 +1256,32 @@ export class ServiceWorkQueueService {
               dueRow.status = newBalanceDue === 0 ? 'Settled' : newPaidTotal > 0 ? 'Partially Paid' : 'Pending';
               dueRow.updatedDate = now;
               await dueRepo.save(dueRow);
+            } else if (newBalanceDue > 0 && row.customerId) {
+              const dueDateEpoch =
+                typeof inv.dueDate === 'number' && Number.isFinite(inv.dueDate)
+                  ? inv.dueDate
+                  : now + 7 * 86400;
+              await dueRepo.save(
+                dueRepo.create({
+                  organizationId,
+                  invoiceId: inv.invoiceId,
+                  customerId: row.customerId,
+                  customerName: inv.customerName || 'Customer',
+                  customerPhone: inv.customerPhone || null,
+                  invoiceCategory: 'Service Booking',
+                  originalAmount: Number(inv.grandTotal ?? totalBill),
+                  paidAmount: newPaidTotal,
+                  outstandingAmount: newBalanceDue,
+                  dueDate: dueDateEpoch,
+                  status: newPaidTotal > 0 ? 'Partially Paid' : 'Pending',
+                  notes: input.notes || inv.notes || null,
+                  isDeleted: false,
+                  createdDate: now,
+                  updatedDate: now,
+                  createdBy: actorUserId ?? null,
+                  updatedBy: actorUserId ?? null,
+                }),
+              );
             }
           }
         }

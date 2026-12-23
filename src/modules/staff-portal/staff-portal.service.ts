@@ -856,19 +856,44 @@ export class StaffPortalService {
         completedDate: s.completedDate ?? null,
       }));
 
+    const invoiceIds = Array.from(
+      new Set(
+        completedList
+          .map((s) => s.invoiceId)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0),
+      ),
+    );
+    const linkedInvoices =
+      invoiceIds.length > 0
+        ? await dbConfig.getRepository(Invoice).find({
+            where: { organizationId, invoiceId: In(invoiceIds), isDeleted: false },
+            select: ['invoiceId', 'amountPaid', 'balanceDue'],
+          })
+        : [];
+    const invoiceMap = new Map(linkedInvoices.map((inv) => [inv.invoiceId, inv]));
+
     const customerPendingDues = completedList
-      .filter((s) => Number(s.customerBalanceDue ?? 0) > 0)
-      .map((s) => ({
-        serviceRequestId: s.serviceRequestId,
-        requestNumber: s.requestNumber,
-        customerName: s.customerName || 'Customer',
-        customerPhone: s.customerPhone ?? null,
-        totalCharges: Number(s.totalCharges ?? 0),
-        customerPaidAmount: Number(s.customerPaidAmount ?? 0),
-        customerBalanceDue: Number(s.customerBalanceDue ?? 0),
-        completedDate: s.completedDate ?? null,
-        approvalStatus: s.approvalStatus ?? 'approved',
-      }));
+      .map((s) => {
+        const linkedInv = s.invoiceId ? invoiceMap.get(s.invoiceId) : undefined;
+        const liveBalanceDue = linkedInv
+          ? Math.max(0, Number(linkedInv.balanceDue ?? 0))
+          : Math.max(0, Number(s.customerBalanceDue ?? 0));
+        const livePaidAmount = linkedInv
+          ? Math.max(0, Number(linkedInv.amountPaid ?? 0))
+          : Math.max(0, Number(s.customerPaidAmount ?? 0));
+        return {
+          serviceRequestId: s.serviceRequestId,
+          requestNumber: s.requestNumber,
+          customerName: s.customerName || 'Customer',
+          customerPhone: s.customerPhone ?? null,
+          totalCharges: Number(s.totalCharges ?? 0),
+          customerPaidAmount: livePaidAmount,
+          customerBalanceDue: liveBalanceDue,
+          completedDate: s.completedDate ?? null,
+          approvalStatus: s.approvalStatus ?? 'approved',
+        };
+      })
+      .filter((d) => d.customerBalanceDue > 0);
 
     const pendingApprovalTotal = pendingApprovalInvoices.reduce(
       (sum, inv) => sum + inv.totalCharges,
