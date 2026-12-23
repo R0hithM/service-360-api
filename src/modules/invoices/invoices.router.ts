@@ -102,7 +102,14 @@ router.get('/due-payments/overview', async (req: Request, res: Response, next: N
        WHERE organization_id = $1
          AND is_deleted = FALSE
          AND balance_due > 0
-         AND COALESCE(status, '') NOT IN ('Cancelled', 'Void')`,
+         AND COALESCE(status, '') NOT IN ('Cancelled', 'Void')
+         AND NOT EXISTS (
+           SELECT 1 FROM customer_service_requests csr
+           WHERE csr.organization_id = invoices.organization_id
+             AND csr.invoice_id = invoices.invoice_id
+             AND csr.is_deleted = FALSE
+             AND csr.approval_status = 'pending'
+         )`,
       [orgId],
     )) as Array<{
       totalDueCustomersCount: number;
@@ -135,6 +142,15 @@ router.get('/due-payments', async (req: Request, res: Response) => {
     const dueInvoices = await repo.createQueryBuilder('inv')
       .where('inv.organizationId = :orgId AND inv.isDeleted = false', { orgId })
       .andWhere('inv.balanceDue > 0')
+      .andWhere(
+        `NOT EXISTS (
+          SELECT 1 FROM customer_service_requests csr
+          WHERE csr.organization_id = inv.organization_id
+            AND csr.invoice_id = inv.invoice_id
+            AND csr.is_deleted = FALSE
+            AND csr.approval_status = 'pending'
+        )`,
+      )
       .orderBy('inv.dueDate', 'ASC')
       .getMany();
 

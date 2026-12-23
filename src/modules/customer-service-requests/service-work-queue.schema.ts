@@ -68,6 +68,8 @@ export interface BulkRescheduleInput {
 
 export interface MarkPaymentReceivedInput {
   serviceRequestIds: string[];
+  officeVerifiedCash?: number;
+  shortfallReason?: string;
   notes?: string;
 }
 
@@ -189,6 +191,8 @@ export const workQueueSchemas = {
 
   markReceived: z.object({
     serviceRequestIds: z.array(z.string().uuid()).min(1).max(200),
+    officeVerifiedCash: z.coerce.number().min(0).optional(),
+    shortfallReason: z.string().trim().max(100).optional(),
     notes: z.string().trim().max(500).optional(),
   }) as z.ZodType<MarkPaymentReceivedInput>,
 
