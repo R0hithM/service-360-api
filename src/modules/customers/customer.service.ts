@@ -230,7 +230,20 @@ export class CustomerService {
 
     if (input.name !== undefined) patch.name = input.name;
     if (input.phone !== undefined) patch.phone = input.phone;
-    if (input.customerSegment !== undefined) patch.customerSegment = input.customerSegment ?? 'B2C';
+    if (input.customerSegment !== undefined) {
+      if (input.customerSegment === null) {
+        throw new ApiError(scope, 'Customer segment cannot be cleared or changed once created', 400);
+      }
+      const existingSegment = (customer.customerSegment ?? 'B2C').toUpperCase();
+      const requestedSegment = input.customerSegment.toUpperCase();
+      if (requestedSegment !== existingSegment) {
+        throw new ApiError(
+          scope,
+          `Customer segment cannot be changed once created (${existingSegment} cannot be converted to ${requestedSegment})`,
+          400,
+        );
+      }
+    }
     if (input.tradeName !== undefined) patch.tradeName = input.tradeName ?? null;
     if (input.contactPerson !== undefined) patch.contactPerson = input.contactPerson ?? null;
     if (input.designation !== undefined) patch.designation = input.designation ?? null;

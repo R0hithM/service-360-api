@@ -72,6 +72,15 @@ export class AmcServiceVisit {
   @Column({ type: 'text', name: 'cancellation_reason', nullable: true })
   cancellationReason!: string | null;
 
+  @Column({ type: 'uuid', name: 'service_request_id', nullable: true })
+  serviceRequestId!: string | null;
+
+  @Column({ type: 'uuid', name: 'invoice_id', nullable: true })
+  invoiceId!: string | null;
+
+  @Column({ type: 'varchar', length: 100, name: 'invoice_number', nullable: true })
+  invoiceNumber!: string | null;
+
   @Column({ type: 'boolean', name: 'is_deleted', default: false })
   isDeleted!: boolean;
 

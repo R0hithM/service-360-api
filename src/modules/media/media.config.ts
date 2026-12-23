@@ -31,6 +31,7 @@ export const MEDIA_ENTITY_TYPES = {
   service_bill_scan: { maxFiles: 5, maxSizeMb: 10, mimeTypes: DOCUMENT_MIME_TYPES },
   service_request_start: { maxFiles: 5, maxSizeMb: 10, mimeTypes: IMAGE_MIME_TYPES },
   service_request_complete: { maxFiles: 5, maxSizeMb: 10, mimeTypes: IMAGE_MIME_TYPES },
+  support_ticket: { maxFiles: 3, maxSizeMb: 10, mimeTypes: IMAGE_MIME_TYPES },
 } as const satisfies Record<string, MediaEntityTypeConfig>;
 
 export type MediaEntityType = keyof typeof MEDIA_ENTITY_TYPES;

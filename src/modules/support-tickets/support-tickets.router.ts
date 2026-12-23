@@ -27,6 +27,7 @@ const createTicketSchema = z
     subject: z.string().trim().min(3, 'Subject must be at least 3 characters').max(255),
     description: z.string().trim().min(5, 'Please describe the issue or feedback').max(4000),
     phone: optionalTenDigitPhoneSchema('Contact phone'),
+    imageUrl: z.string().trim().max(2000).optional().nullable(),
   })
   .strict();
 
@@ -62,6 +63,7 @@ supportTicketsRouter.get('/mine', async (req: Request, res: Response, next: Next
         priority,
         subject,
         description,
+        image_url AS "imageUrl",
         status,
         superadmin_notes AS "superadminNotes",
         submitted_by_name AS "submittedByName",
@@ -134,9 +136,9 @@ supportTicketsRouter.post(
           ticket_number, organization_id, organization_name,
           submitted_by_user_id, submitted_by_name, submitted_by_email, submitted_by_phone,
           portal_source, category, module_name, priority,
-          subject, description, status, created_date, updated_date
+          subject, description, image_url, status, created_date, updated_date
         ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'Open', $14, $14
+          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'Open', $15, $15
         )
         RETURNING
           ticket_id AS id,
@@ -147,6 +149,7 @@ supportTicketsRouter.post(
           priority,
           subject,
           description,
+          image_url AS "imageUrl",
           status,
           created_date AS "createdAt"
         `,
@@ -164,6 +167,7 @@ supportTicketsRouter.post(
           body.priority,
           body.subject,
           body.description,
+          body.imageUrl ?? null,
           now,
         ],
       )) as Array<Record<string, unknown>>;

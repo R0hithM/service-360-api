@@ -139,6 +139,9 @@ export class CustomerProduct {
   @Column({ type: 'text', name: 'image_url', nullable: true })
   imageUrl!: string | null;
 
+  @Column({ type: 'text', name: 'installed_image_url', nullable: true })
+  installedImageUrl!: string | null;
+
   @Column({ type: 'boolean', name: 'is_deleted', default: false })
   isDeleted!: boolean;
 

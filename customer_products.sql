@@ -88,3 +88,4 @@ ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS first_service_date VARCHA
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS source_type VARCHAR(20);
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS lead_source_id UUID;
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS referral_id UUID;
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS installed_image_url TEXT;

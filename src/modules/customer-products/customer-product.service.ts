@@ -127,6 +127,7 @@ export class CustomerProductService {
       status: entity.status,
       notes: entity.notes,
       imageUrl: entity.imageUrl,
+      installedImageUrl: entity.installedImageUrl ?? null,
       createdDate: entity.createdDate,
       updatedDate: entity.updatedDate,
     };
@@ -243,6 +244,7 @@ export class CustomerProductService {
       status,
       notes: input.notes ?? null,
       imageUrl: input.imageUrl ?? null,
+      installedImageUrl: input.installedImageUrl ?? null,
       isDeleted: false,
       createdBy: userId ?? null,
       updatedBy: userId ?? null,
@@ -694,6 +696,7 @@ export class CustomerProductService {
     if (input.status !== undefined) patch.status = input.status;
     if (input.notes !== undefined) patch.notes = input.notes;
     if (input.imageUrl !== undefined) patch.imageUrl = input.imageUrl;
+    if (input.installedImageUrl !== undefined) patch.installedImageUrl = input.installedImageUrl;
 
     // If registrationStatus is not explicitly passed, but serialNumber is being set to a non-empty string, mark registration completed
     if (input.registrationStatus === undefined && input.serialNumber && input.serialNumber.trim()) {
@@ -803,8 +806,9 @@ export class CustomerProductService {
          LEFT JOIN amc_plans ap ON ap.amc_plan_id = amc.amc_plan_id
          WHERE amc.organization_id = $1
            AND amc.is_deleted = FALSE
-           AND COALESCE(amc.status, '') IN ('Active', 'Expiring')
-           AND (amc.end_date IS NULL OR amc.end_date >= $2)
+           AND COALESCE(amc.status, '') IN ('Active', 'Expiring', 'Scheduled')
+           AND (amc.start_date IS NULL OR LEFT(amc.start_date, 10) <= $2)
+           AND (amc.end_date IS NULL OR LEFT(amc.end_date, 10) >= $2)
          ORDER BY amc.customer_product_id,
            CASE WHEN amc.status = 'Active' THEN 0 ELSE 1 END,
            amc.end_date DESC NULLS LAST,
@@ -848,16 +852,15 @@ export class CustomerProductService {
        ),
        amc_visit_counts AS (
          SELECT
-           csr.customer_product_id,
+           aa.customer_product_id,
            COUNT(*)::int AS completed_count
-         FROM customer_service_requests csr
-         INNER JOIN active_amc aa ON aa.customer_product_id = csr.customer_product_id
-         WHERE csr.organization_id = $1
-           AND csr.is_deleted = FALSE
-           AND csr.status = 'Completed'
-           AND COALESCE(csr.approval_status, 'approved') = 'approved'
-           AND (aa.start_date IS NULL OR LEFT(COALESCE(csr.completed_date, csr.scheduled_date, ''), 10) >= LEFT(aa.start_date, 10))
-         GROUP BY csr.customer_product_id
+         FROM active_amc aa
+         INNER JOIN amc_service_visits v
+           ON v.amc_contract_id = aa.amc_contract_id
+          AND v.organization_id = $1
+          AND v.is_deleted = FALSE
+          AND v.status = 'Completed'
+         GROUP BY aa.customer_product_id
        ),
        warranty_visit_counts AS (
          SELECT
@@ -1391,6 +1394,23 @@ export function computeProductServiceSchedule(
             ? 'Due Soon'
             : 'Upcoming';
 
+  const completedVisitsCount =
+    coverageTag === 'AMC'
+      ? Number(row.amcCompletedVisits ?? 0)
+      : coverageTag === 'Warranty'
+        ? Number(row.warrantyCompletedVisits ?? 0)
+        : undefined;
+  const totalVisitsCount =
+    coverageTag === 'AMC'
+      ? amcVisitsTotal
+      : coverageTag === 'Warranty'
+        ? warrantyVisitsTotal
+        : undefined;
+  const remainingVisitsCount =
+    totalVisitsCount !== undefined && completedVisitsCount !== undefined
+      ? Math.max(0, totalVisitsCount - completedVisitsCount)
+      : undefined;
+
   return {
     customerProductId: row.customerProductId,
     customerId: row.customerId,
@@ -1419,6 +1439,9 @@ export function computeProductServiceSchedule(
     warrantyEndDate: warrantyEndIso,
     intervalMonths,
     serviceLimitLabel,
+    completedVisitsCount,
+    totalVisitsCount,
+    remainingVisitsCount,
     lastServiceDate: lastServiceIso,
     lastServiceNumber: row.lastServiceNumber,
     pastServiceStatus,

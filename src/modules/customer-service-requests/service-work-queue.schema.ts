@@ -97,6 +97,9 @@ export interface ApproveAndSettleInput {
   customerDueCollected?: number;
   shortfallReason?: string;
   notes?: string;
+  saveInstalledImage?: boolean;
+  selectedInstalledImageMediaId?: string | null;
+  overrideInstalledImageUrl?: string | null;
 }
 
 export interface RejectApprovalInput {
@@ -209,6 +212,9 @@ export const workQueueSchemas = {
     customerDueCollected: z.coerce.number().min(0).optional().default(0),
     shortfallReason: z.string().trim().max(100).optional(),
     notes: z.string().trim().max(500).optional(),
+    saveInstalledImage: z.boolean().optional(),
+    selectedInstalledImageMediaId: z.string().uuid().optional().nullable(),
+    overrideInstalledImageUrl: z.string().trim().max(2000).optional().nullable(),
   }) as z.ZodType<ApproveAndSettleInput>,
 
   reject: z.object({

@@ -19,6 +19,9 @@ export interface CustomerWarrantyServiceDto {
   completedBy: string | null;
   completionNotes: string | null;
   cancellationReason: string | null;
+  serviceRequestId?: string | null;
+  invoiceId?: string | null;
+  invoiceNumber?: string | null;
   createdDate: number;
   updatedDate: number;
 }

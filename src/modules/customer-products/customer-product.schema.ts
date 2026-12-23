@@ -44,6 +44,7 @@ export interface CustomerProductDto {
   status: string;
   notes: string | null;
   imageUrl: string | null;
+  installedImageUrl?: string | null;
   createdDate: number;
   updatedDate: number;
 }
@@ -86,6 +87,7 @@ export interface CreateCustomerProductInput {
   status?: string;
   notes?: string | null;
   imageUrl?: string | null;
+  installedImageUrl?: string | null;
 }
 
 export interface UpdateCustomerProductInput {
@@ -125,6 +127,7 @@ export interface UpdateCustomerProductInput {
   status?: string;
   notes?: string | null;
   imageUrl?: string | null;
+  installedImageUrl?: string | null;
 }
 
 export interface CustomerProductListResult {
@@ -183,6 +186,7 @@ export const customerProductSchemas = {
     status: z.string().optional().default('Active'),
     notes: z.string().nullable().optional(),
     imageUrl: z.string().nullable().optional(),
+    installedImageUrl: z.string().nullable().optional(),
   }),
 
   update: z.object({
@@ -222,6 +226,7 @@ export const customerProductSchemas = {
     status: z.string().optional(),
     notes: z.string().nullable().optional(),
     imageUrl: z.string().nullable().optional(),
+    installedImageUrl: z.string().nullable().optional(),
   }),
 
   list: z.object({
@@ -319,6 +324,9 @@ export interface ServiceScheduleItemDto {
   warrantyEndDate: string | null;
   intervalMonths: number | null;
   serviceLimitLabel: string;
+  completedVisitsCount?: number;
+  totalVisitsCount?: number;
+  remainingVisitsCount?: number;
   lastServiceDate: string | null;
   lastServiceNumber: string | null;
   pastServiceStatus: PastServiceStatus;

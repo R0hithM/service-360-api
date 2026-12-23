@@ -58,6 +58,34 @@ function distributeVisitDates(startDateStr: string, endDateStr: string, totalVis
   return dates;
 }
 
+function toVisitDto(v: AmcServiceVisit): AmcServiceVisitDto {
+  return {
+    amcServiceVisitId: v.amcServiceVisitId,
+    organizationId: v.organizationId,
+    amcContractId: v.amcContractId,
+    customerId: v.customerId,
+    customerProductId: v.customerProductId,
+    visitNumber: v.visitNumber,
+    sequenceNumber: v.sequenceNumber,
+    serviceType: v.serviceType,
+    coverage: v.coverage,
+    scheduledDate: v.scheduledDate,
+    technicianId: v.technicianId,
+    technicianName: v.technicianName,
+    status: v.status,
+    startedDate: v.startedDate,
+    completedDate: v.completedDate,
+    completedBy: v.completedBy,
+    completionNotes: v.completionNotes,
+    cancellationReason: v.cancellationReason,
+    serviceRequestId: v.serviceRequestId ?? null,
+    invoiceId: v.invoiceId ?? null,
+    invoiceNumber: v.invoiceNumber ?? null,
+    createdDate: Number(v.createdDate),
+    updatedDate: Number(v.updatedDate),
+  };
+}
+
 export function computeAmcMissedSummary(
   visits: AmcServiceVisitDto[],
   contractStatus: string,
@@ -348,6 +376,9 @@ export class AmcContractService {
         completedBy: v.completedBy,
         completionNotes: v.completionNotes,
         cancellationReason: v.cancellationReason,
+        serviceRequestId: v.serviceRequestId ?? null,
+        invoiceId: v.invoiceId ?? null,
+        invoiceNumber: v.invoiceNumber ?? null,
         createdDate: Number(v.createdDate),
         updatedDate: Number(v.updatedDate),
       }));
@@ -459,6 +490,9 @@ export class AmcContractService {
         completedBy: v.completedBy,
         completionNotes: v.completionNotes,
         cancellationReason: v.cancellationReason,
+        serviceRequestId: v.serviceRequestId ?? null,
+        invoiceId: v.invoiceId ?? null,
+        invoiceNumber: v.invoiceNumber ?? null,
         createdDate: Number(v.createdDate),
         updatedDate: Number(v.updatedDate),
       }));
@@ -547,28 +581,7 @@ export class AmcContractService {
     const days = computeDaysRemaining(contract.endDate);
     const effStatus = contract.status === 'Cancelled' ? 'Cancelled' : computeContractStatus(contract.startDate, contract.endDate);
 
-    const visitsDto: AmcServiceVisitDto[] = visits.map((v) => ({
-      amcServiceVisitId: v.amcServiceVisitId,
-      organizationId: v.organizationId,
-      amcContractId: v.amcContractId,
-      customerId: v.customerId,
-      customerProductId: v.customerProductId,
-      visitNumber: v.visitNumber,
-      sequenceNumber: v.sequenceNumber,
-      serviceType: v.serviceType,
-      coverage: v.coverage,
-      scheduledDate: v.scheduledDate,
-      technicianId: v.technicianId,
-      technicianName: v.technicianName,
-      status: v.status,
-      startedDate: v.startedDate,
-      completedDate: v.completedDate,
-      completedBy: v.completedBy,
-      completionNotes: v.completionNotes,
-      cancellationReason: v.cancellationReason,
-      createdDate: Number(v.createdDate),
-      updatedDate: Number(v.updatedDate),
-    }));
+    const visitsDto: AmcServiceVisitDto[] = visits.map(toVisitDto);
 
     const todayIso = new Date().toISOString().slice(0, 10);
     const missedSummary = computeAmcMissedSummary(visitsDto, effStatus, contract.totalVisits, todayIso);
@@ -684,28 +697,7 @@ export class AmcContractService {
           paymentMethod: c.paymentMethod,
           dueDate: c.dueDate,
           notes: c.notes,
-          visits: cVisits.map((v) => ({
-            amcServiceVisitId: v.amcServiceVisitId,
-            organizationId: v.organizationId,
-            amcContractId: v.amcContractId,
-            customerId: v.customerId,
-            customerProductId: v.customerProductId,
-            visitNumber: v.visitNumber,
-            sequenceNumber: v.sequenceNumber,
-            serviceType: v.serviceType,
-            coverage: v.coverage,
-            scheduledDate: v.scheduledDate,
-            technicianId: v.technicianId,
-            technicianName: v.technicianName,
-            status: v.status,
-            startedDate: v.startedDate,
-            completedDate: v.completedDate,
-            completedBy: v.completedBy,
-            completionNotes: v.completionNotes,
-            cancellationReason: v.cancellationReason,
-            createdDate: Number(v.createdDate),
-            updatedDate: Number(v.updatedDate),
-          })),
+          visits: cVisits.map(toVisitDto),
           createdDate: Number(c.createdDate),
           updatedDate: Number(c.updatedDate),
         };
@@ -740,28 +732,7 @@ export class AmcContractService {
 
     const saved = await this.amcRepo.visitRepo.save(visit);
 
-    return {
-      amcServiceVisitId: saved.amcServiceVisitId,
-      organizationId: saved.organizationId,
-      amcContractId: saved.amcContractId,
-      customerId: saved.customerId,
-      customerProductId: saved.customerProductId,
-      visitNumber: saved.visitNumber,
-      sequenceNumber: saved.sequenceNumber,
-      serviceType: saved.serviceType,
-      coverage: saved.coverage,
-      scheduledDate: saved.scheduledDate,
-      technicianId: saved.technicianId,
-      technicianName: saved.technicianName,
-      status: saved.status,
-      startedDate: saved.startedDate,
-      completedDate: saved.completedDate,
-      completedBy: saved.completedBy,
-      completionNotes: saved.completionNotes,
-      cancellationReason: saved.cancellationReason,
-      createdDate: Number(saved.createdDate),
-      updatedDate: Number(saved.updatedDate),
-    };
+    return toVisitDto(saved);
   }
 
   async completeVisit(
@@ -769,53 +740,55 @@ export class AmcContractService {
     visitId: string,
     input: CompleteVisitInput
   ): Promise<AmcServiceVisitDto> {
-    const visit = await this.amcRepo.visitRepo.findOne({
-      where: { organizationId, amcServiceVisitId: visitId, isDeleted: false },
+    const saved = await dbConfig.transaction(async (manager) => {
+      const visitRepo = manager.getRepository(AmcServiceVisit);
+      const contractRepo = manager.getRepository(CustomerAmcContract);
+
+      const visit = await visitRepo.findOne({
+        where: { organizationId, amcServiceVisitId: visitId, isDeleted: false },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!visit) {
+        throw new ApiError('AMC.completeVisit', 'AMC visit record not found', 404);
+      }
+      if (visit.status === 'Completed') {
+        throw new ApiError('AMC.completeVisit', 'AMC visit is already completed', 409);
+      }
+      if (visit.status === 'Cancelled') {
+        throw new ApiError('AMC.completeVisit', 'Cancelled AMC visits cannot be completed', 400);
+      }
+
+      const now = unixSeconds();
+      const nowStr = new Date().toISOString().slice(0, 10);
+      visit.status = 'Completed';
+      visit.completedDate = input.completedDate || nowStr;
+      visit.completedBy = input.completedBy || visit.technicianName || 'Technician';
+      visit.completionNotes = input.completionNotes || null;
+      visit.updatedDate = now;
+
+      const savedVisit = await visitRepo.save(visit);
+
+      const contract = await contractRepo.findOne({
+        where: { organizationId, amcContractId: visit.amcContractId, isDeleted: false },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (contract) {
+        const completedCount = await visitRepo.count({
+          where: {
+            organizationId,
+            amcContractId: visit.amcContractId,
+            status: 'Completed',
+            isDeleted: false,
+          },
+        });
+        contract.completedVisits = completedCount;
+        contract.updatedDate = now;
+        await contractRepo.save(contract);
+      }
+
+      return savedVisit;
     });
-    if (!visit) {
-      throw new ApiError('AMC.completeVisit', 'AMC visit record not found');
-    }
 
-    const nowStr = new Date().toISOString().slice(0, 10);
-    visit.status = 'Completed';
-    visit.completedDate = input.completedDate || nowStr;
-    visit.completedBy = input.completedBy || visit.technicianName || 'Technician';
-    visit.completionNotes = input.completionNotes || null;
-    visit.updatedDate = unixSeconds();
-
-    const saved = await this.amcRepo.visitRepo.save(visit);
-
-    // Increment completed visits count on contract
-    const contract = await this.amcRepo.contractRepo.findOne({
-      where: { organizationId, amcContractId: visit.amcContractId },
-    });
-    if (contract) {
-      contract.completedVisits = (contract.completedVisits || 0) + 1;
-      contract.updatedDate = unixSeconds();
-      await this.amcRepo.contractRepo.save(contract);
-    }
-
-    return {
-      amcServiceVisitId: saved.amcServiceVisitId,
-      organizationId: saved.organizationId,
-      amcContractId: saved.amcContractId,
-      customerId: saved.customerId,
-      customerProductId: saved.customerProductId,
-      visitNumber: saved.visitNumber,
-      sequenceNumber: saved.sequenceNumber,
-      serviceType: saved.serviceType,
-      coverage: saved.coverage,
-      scheduledDate: saved.scheduledDate,
-      technicianId: saved.technicianId,
-      technicianName: saved.technicianName,
-      status: saved.status,
-      startedDate: saved.startedDate,
-      completedDate: saved.completedDate,
-      completedBy: saved.completedBy,
-      completionNotes: saved.completionNotes,
-      cancellationReason: saved.cancellationReason,
-      createdDate: Number(saved.createdDate),
-      updatedDate: Number(saved.updatedDate),
-    };
+    return toVisitDto(saved);
   }
 }

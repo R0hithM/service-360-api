@@ -18,6 +18,19 @@ ALTER TABLE customer_service_requests
     ADD COLUMN IF NOT EXISTS verified_serial_code VARCHAR(120),
     ADD COLUMN IF NOT EXISTS barcode_verified_at BIGINT;
 
+ALTER TABLE customer_warranty_services
+    ADD COLUMN IF NOT EXISTS service_request_id UUID,
+    ADD COLUMN IF NOT EXISTS invoice_id UUID,
+    ADD COLUMN IF NOT EXISTS invoice_number VARCHAR(100);
+
+ALTER TABLE amc_service_visits
+    ADD COLUMN IF NOT EXISTS service_request_id UUID,
+    ADD COLUMN IF NOT EXISTS invoice_id UUID,
+    ADD COLUMN IF NOT EXISTS invoice_number VARCHAR(100);
+
+ALTER TABLE customer_products
+    ADD COLUMN IF NOT EXISTS installed_image_url TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_csr_org_payment_status
     ON customer_service_requests (organization_id, payment_status)
     WHERE is_deleted = FALSE;

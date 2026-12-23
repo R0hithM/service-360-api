@@ -273,16 +273,13 @@ describe('StaffPortal Serial Verification & Installation Image Sync Schemas', ()
     assert.equal(parsedInvalidMethod.success, false);
   });
 
-  it('accepts updateProductImage in completePortalServiceSchema', () => {
+  it('rejects deprecated updateProductImage in strict completePortalServiceSchema', () => {
     const parsed = completePortalServiceSchema.safeParse({
       workVerified: true,
       verifiedBy: 'Field Agent',
       updateProductImage: true,
     });
-    assert.equal(parsed.success, true);
-    if (parsed.success) {
-      assert.equal(parsed.data.updateProductImage, true);
-    }
+    assert.equal(parsed.success, false);
   });
 
   it('clears stale barcode fields when startAssignedService is called without a scan', async () => {

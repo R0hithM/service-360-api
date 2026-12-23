@@ -192,6 +192,7 @@ superAdminSupportRouter.get('/tickets', async (req: Request, res: Response, next
         priority,
         subject,
         description,
+        image_url AS "imageUrl",
         status,
         superadmin_notes AS "superadminNotes",
         resolved_at AS "resolvedAt",
@@ -237,14 +238,14 @@ superAdminSupportRouter.patch(
       await dbConfig.query(
         `
         UPDATE support_tickets
-        SET status = $1,
-            superadmin_notes = COALESCE($2, superadmin_notes),
+        SET status = $1::varchar,
+            superadmin_notes = COALESCE($2::text, superadmin_notes),
             resolved_at = CASE
-              WHEN $1 IN ('Resolved', 'Closed') THEN COALESCE(resolved_at, $3)
+              WHEN $1::text IN ('Resolved', 'Closed') THEN COALESCE(resolved_at, $3::bigint)
               ELSE NULL
             END,
-            updated_date = $4
-        WHERE ticket_id = $5
+            updated_date = $4::bigint
+        WHERE ticket_id = $5::uuid
         `,
         [status, superadminNotes ?? null, resolvedAt, now, ticketId],
       );

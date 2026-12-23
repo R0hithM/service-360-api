@@ -1,4 +1,6 @@
 import { In } from 'typeorm';
+import { Container } from 'typedi';
+import { MediaService } from '../media/media.service';
 import { StaffNotificationService } from '../staff-portal/staff-notifications.service';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
@@ -911,10 +913,13 @@ export class ServiceWorkQueueService {
           serviceRequestId: In(input.serviceRequestIds),
           isDeleted: false,
         },
+        order: { serviceRequestId: 'ASC' },
+        lock: { mode: 'pessimistic_write' },
       });
 
       for (const row of rows) {
         if (row.status !== 'Completed') continue;
+        if (row.approvalStatus === 'approved') continue;
         if (Number(row.customerBalanceDue ?? 0) > 0) {
           throw new ApiError(
             'WorkQueue.markPaymentReceived',
@@ -982,12 +987,16 @@ export class ServiceWorkQueueService {
           serviceRequestId: input.serviceRequestId,
           isDeleted: false,
         },
+        lock: { mode: 'pessimistic_write' },
       });
       if (!row) {
         throw new ApiError(scope, 'Service request not found');
       }
       if (row.status !== 'Completed') {
         throw new ApiError(scope, 'Only completed service requests can be verified & approved');
+      }
+      if (row.approvalStatus === 'approved') {
+        throw new ApiError(scope, 'Service request is already approved', 409);
       }
 
       const prevState = `${row.approvalStatus ?? 'pending'}:${row.paymentStatus ?? 'awaiting_approval'}`;
@@ -1130,7 +1139,8 @@ export class ServiceWorkQueueService {
       row.updatedDate = now;
       await repo.save(row);
 
-      if (nextApproval === 'approved' && row.serviceCategory === 'Installation' && row.customerProductId) {
+      const isInstallation = row.serviceCategory?.trim().toLowerCase() === 'installation';
+      if (nextApproval === 'approved' && isInstallation && row.customerProductId) {
         const cpRepo = manager.getRepository(CustomerProduct);
         const cp = await cpRepo.findOne({
           where: { organizationId, customerProductId: row.customerProductId, isDeleted: false },
@@ -1139,6 +1149,33 @@ export class ServiceWorkQueueService {
           cp.installationStatus = 'Completed';
           const regDone = (cp.registrationStatus || (cp.serialNumber ? 'Completed' : 'Pending')) === 'Completed';
           cp.status = regDone ? 'Completed' : 'Pending Registration';
+          if (input.saveInstalledImage) {
+            if (input.overrideInstalledImageUrl) {
+              cp.installedImageUrl = input.overrideInstalledImageUrl;
+            } else {
+              const completeMedia = await Container.get(MediaService).list(
+                organizationId,
+                'service_request_complete',
+                row.serviceRequestId,
+              );
+              let chosenMedia: (typeof completeMedia)[number] | undefined = completeMedia[0];
+              if (input.selectedInstalledImageMediaId) {
+                chosenMedia = completeMedia.find(
+                  (m) => m.mediaId === input.selectedInstalledImageMediaId,
+                );
+                if (!chosenMedia) {
+                  throw new ApiError(
+                    scope,
+                    'Selected installed product image was not found for this service request',
+                    400,
+                  );
+                }
+              }
+              if (chosenMedia?.url) {
+                cp.installedImageUrl = chosenMedia.url;
+              }
+            }
+          }
           cp.updatedBy = actorUserId ?? null;
           cp.updatedDate = now;
           await cpRepo.save(cp);
@@ -1185,12 +1222,16 @@ export class ServiceWorkQueueService {
           serviceRequestId: input.serviceRequestId,
           isDeleted: false,
         },
+        lock: { mode: 'pessimistic_write' },
       });
       if (!row) {
         throw new ApiError(scope, 'Service request not found');
       }
       if (row.status !== 'Completed') {
         throw new ApiError(scope, 'Only completed requests in Pending Approval can be sent back');
+      }
+      if (row.approvalStatus === 'approved') {
+        throw new ApiError(scope, 'Approved service requests cannot be rejected back to Assigned', 409);
       }
 
       row.status = 'Assigned';
