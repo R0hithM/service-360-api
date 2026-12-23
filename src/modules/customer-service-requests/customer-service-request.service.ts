@@ -9,6 +9,8 @@ import { ServiceRequestAuditLog } from '../../models/entities/service-request-au
 import { toIstIsoDateStr } from '../customer-products/customer-product.service';
 import { Customer } from '../../models/entities/customer';
 import { CustomerAmcContract } from '../../models/entities/customer-amc-contract';
+import { AmcServiceVisit } from '../../models/entities/amc-service-visit';
+import { CustomerWarrantyService } from '../../models/entities/customer-warranty-service';
 import { CustomerProduct } from '../../models/entities/customer-product';
 import { StaffMember } from '../../models/entities/staff-member';
 import { StaffSparePart } from '../../models/entities/staff-spare-part';
@@ -1710,32 +1712,64 @@ export class CustomerServiceRequestService {
           if (!cp.installationDate && savedItem.completedDate) cp.installationDate = savedItem.completedDate;
           const regDone = (cp.registrationStatus || (cp.serialNumber ? 'Completed' : 'Pending')) === 'Completed';
           cp.status = regDone ? 'Completed' : 'Pending Registration';
-          if (input.updateProductImage) {
-            const completeMedia = await Container.get(MediaService).list(
-              organizationId,
-              'service_request_complete',
-              savedItem.serviceRequestId
-            );
-            let chosenMedia: (typeof completeMedia)[number] | undefined = completeMedia[0];
-            if (input.selectedProductImageMediaId) {
-              chosenMedia = completeMedia.find(
-                (m) => m.mediaId === input.selectedProductImageMediaId
-              );
-              if (!chosenMedia) {
-                throw new ApiError(
-                  'ServiceRequest.completeAndClose',
-                  'Selected product image was not found for this service request',
-                  400
-                );
-              }
-            }
-            if (chosenMedia?.url) {
-              cp.imageUrl = chosenMedia.url;
-            }
-          }
           cp.updatedBy = userId || null;
           cp.updatedDate = now;
           await cpRepo.save(cp);
+        }
+      }
+
+      // 8b. Auto-complete next sequence-wise Warranty or AMC visit and attach invoice
+      if (savedItem.serviceCategory !== 'Installation' && savedItem.customerProductId) {
+        if (savedItem.serviceType === 'Warranty') {
+          const cwsRepo = manager.getRepository(CustomerWarrantyService);
+          const nextWarrantyVisit = await cwsRepo.findOne({
+            where: {
+              organizationId,
+              customerProductId: savedItem.customerProductId,
+              status: In(['Upcoming', 'Unassigned', 'Assigned', 'In Progress']),
+              isDeleted: false,
+            },
+            order: { sequenceNumber: 'ASC', scheduledDate: 'ASC' },
+          });
+          if (nextWarrantyVisit) {
+            nextWarrantyVisit.status = 'Completed';
+            nextWarrantyVisit.completedDate = savedItem.completedDate || todayStr;
+            nextWarrantyVisit.completedBy = savedItem.completedBy || input.verifiedBy || null;
+            nextWarrantyVisit.completionNotes =
+              savedItem.completionNotes ||
+              `Completed via Service ${savedItem.requestNumber} (Invoice: ${effectiveBillNo})`;
+            nextWarrantyVisit.serviceRequestId = savedItem.serviceRequestId;
+            nextWarrantyVisit.invoiceId = savedItem.invoiceId ?? null;
+            nextWarrantyVisit.invoiceNumber = effectiveBillNo;
+            nextWarrantyVisit.updatedBy = userId || null;
+            nextWarrantyVisit.updatedDate = now;
+            await cwsRepo.save(nextWarrantyVisit);
+          }
+        } else if (savedItem.serviceType === 'AMC') {
+          const amcVisitRepo = manager.getRepository(AmcServiceVisit);
+          const nextAmcVisit = await amcVisitRepo.findOne({
+            where: {
+              organizationId,
+              customerProductId: savedItem.customerProductId,
+              status: In(['Upcoming', 'Assigned', 'In Progress']),
+              isDeleted: false,
+            },
+            order: { sequenceNumber: 'ASC', scheduledDate: 'ASC' },
+          });
+          if (nextAmcVisit) {
+            nextAmcVisit.status = 'Completed';
+            nextAmcVisit.completedDate = savedItem.completedDate || todayStr;
+            nextAmcVisit.completedBy = savedItem.completedBy || input.verifiedBy || null;
+            nextAmcVisit.completionNotes =
+              savedItem.completionNotes ||
+              `Completed via Service ${savedItem.requestNumber} (Invoice: ${effectiveBillNo})`;
+            nextAmcVisit.serviceRequestId = savedItem.serviceRequestId;
+            nextAmcVisit.invoiceId = savedItem.invoiceId ?? null;
+            nextAmcVisit.invoiceNumber = effectiveBillNo;
+            nextAmcVisit.updatedBy = userId || null;
+            nextAmcVisit.updatedDate = now;
+            await amcVisitRepo.save(nextAmcVisit);
+          }
         }
       }
 

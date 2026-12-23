@@ -103,3 +103,7 @@ CREATE INDEX IF NOT EXISTS idx_amc_visits_scheduled ON amc_service_visits (organ
 CREATE INDEX IF NOT EXISTS idx_amc_visits_status ON amc_service_visits (organization_id, status);
 CREATE INDEX IF NOT EXISTS idx_amc_visits_tech ON amc_service_visits (technician_id);
 CREATE INDEX IF NOT EXISTS idx_amc_visits_created ON amc_service_visits (created_date DESC);
+
+ALTER TABLE amc_service_visits ADD COLUMN IF NOT EXISTS service_request_id UUID;
+ALTER TABLE amc_service_visits ADD COLUMN IF NOT EXISTS invoice_id UUID;
+ALTER TABLE amc_service_visits ADD COLUMN IF NOT EXISTS invoice_number VARCHAR(100);

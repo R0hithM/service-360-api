@@ -3651,6 +3651,16 @@ CREATE INDEX IF NOT EXISTS idx_amc_visits_status ON amc_service_visits (organiza
 CREATE INDEX IF NOT EXISTS idx_amc_visits_tech ON amc_service_visits (technician_id);
 CREATE INDEX IF NOT EXISTS idx_amc_visits_created ON amc_service_visits (created_date DESC);
 
+ALTER TABLE customer_warranty_services ADD COLUMN IF NOT EXISTS service_request_id UUID;
+ALTER TABLE customer_warranty_services ADD COLUMN IF NOT EXISTS invoice_id UUID;
+ALTER TABLE customer_warranty_services ADD COLUMN IF NOT EXISTS invoice_number VARCHAR(100);
+
+ALTER TABLE amc_service_visits ADD COLUMN IF NOT EXISTS service_request_id UUID;
+ALTER TABLE amc_service_visits ADD COLUMN IF NOT EXISTS invoice_id UUID;
+ALTER TABLE amc_service_visits ADD COLUMN IF NOT EXISTS invoice_number VARCHAR(100);
+
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS installed_image_url TEXT;
+
 -- ---------------------------------------------------------------------------
 -- customer_service_requests (Support tickets, breakdown repairs & scheduled maintenance)
 -- ---------------------------------------------------------------------------
@@ -5482,6 +5492,8 @@ CREATE INDEX IF NOT EXISTS idx_support_tickets_org_created
 
 CREATE INDEX IF NOT EXISTS idx_support_tickets_status_created
     ON support_tickets (status, created_date DESC);
+
+ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS image_url TEXT;
 
 -- ---------------------------------------------------------------------------
 -- Admin Notifications (Staff Punch In/Out, Service Completion, Support Updates)

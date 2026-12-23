@@ -13,12 +13,15 @@ CREATE TABLE IF NOT EXISTS support_tickets (
     priority               VARCHAR(20)  NOT NULL DEFAULT 'Medium',
     subject                VARCHAR(255) NOT NULL,
     description            TEXT         NOT NULL,
+    image_url              TEXT,
     status                 VARCHAR(30)  NOT NULL DEFAULT 'Open',
     superadmin_notes       TEXT,
     resolved_at            BIGINT,
     created_date           BIGINT       NOT NULL,
     updated_date           BIGINT       NOT NULL
 );
+
+ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS image_url TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_support_tickets_org_created
     ON support_tickets (organization_id, created_date DESC);

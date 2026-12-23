@@ -1,4 +1,6 @@
 import { In } from 'typeorm';
+import { Container } from 'typedi';
+import { MediaService } from '../media/media.service';
 import { StaffNotificationService } from '../staff-portal/staff-notifications.service';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
@@ -1130,7 +1132,8 @@ export class ServiceWorkQueueService {
       row.updatedDate = now;
       await repo.save(row);
 
-      if (nextApproval === 'approved' && row.serviceCategory === 'Installation' && row.customerProductId) {
+      const isInstallation = row.serviceCategory?.trim().toLowerCase() === 'installation';
+      if (nextApproval === 'approved' && isInstallation && row.customerProductId) {
         const cpRepo = manager.getRepository(CustomerProduct);
         const cp = await cpRepo.findOne({
           where: { organizationId, customerProductId: row.customerProductId, isDeleted: false },
@@ -1139,6 +1142,33 @@ export class ServiceWorkQueueService {
           cp.installationStatus = 'Completed';
           const regDone = (cp.registrationStatus || (cp.serialNumber ? 'Completed' : 'Pending')) === 'Completed';
           cp.status = regDone ? 'Completed' : 'Pending Registration';
+          if (input.saveInstalledImage) {
+            if (input.overrideInstalledImageUrl) {
+              cp.installedImageUrl = input.overrideInstalledImageUrl;
+            } else {
+              const completeMedia = await Container.get(MediaService).list(
+                organizationId,
+                'service_request_complete',
+                row.serviceRequestId,
+              );
+              let chosenMedia: (typeof completeMedia)[number] | undefined = completeMedia[0];
+              if (input.selectedInstalledImageMediaId) {
+                chosenMedia = completeMedia.find(
+                  (m) => m.mediaId === input.selectedInstalledImageMediaId,
+                );
+                if (!chosenMedia) {
+                  throw new ApiError(
+                    scope,
+                    'Selected installed product image was not found for this service request',
+                    400,
+                  );
+                }
+              }
+              if (chosenMedia?.url) {
+                cp.installedImageUrl = chosenMedia.url;
+              }
+            }
+          }
           cp.updatedBy = actorUserId ?? null;
           cp.updatedDate = now;
           await cpRepo.save(cp);

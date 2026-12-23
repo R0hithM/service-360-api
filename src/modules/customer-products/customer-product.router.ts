@@ -227,9 +227,16 @@ customerProductsRouter.get(
            cp.invoice_number AS "invoiceNumber",
            cp.purchase_date AS "purchaseDate",
            cp.purchase_year AS "purchaseYear",
-           cp.image_url AS "imageUrl",
+           COALESCE(prod_media.url, NULLIF(cp.image_url, '')) AS "imageUrl",
+           cp.installed_image_url AS "installedImageUrl",
            COALESCE(cp.installation_required, FALSE) AS "installationRequired",
            cp.installation_status AS "installationStatus",
+           cp.installation_date AS "installationDate",
+           cp.installation_time_slot AS "installationTimeSlot",
+           cp.installation_technician_name AS "installationTechnicianName",
+           cp.installation_note AS "installationNote",
+           inst_srv.closure_timestamp AS "installationCompletedAt",
+           inst_srv.approval_status AS "installationApprovalStatus",
            cp.registration_status AS "registrationStatus",
            cp.warranty_code AS "warrantyCode",
            cp.warranty_timeline AS "warrantyTimeline",
@@ -245,6 +252,16 @@ customerProductsRouter.get(
            amc.contract_number AS "amcContractNumber"
          FROM customer_products cp
          ${LATEST_AMC_LATERAL_JOIN}
+         LEFT JOIN LATERAL (
+           SELECT ma.url
+           FROM media_assets ma
+           WHERE ma.organization_id = cp.organization_id
+             AND ma.entity_type = 'product'
+             AND ma.entity_id = cp.product_id
+             AND ma.is_deleted = FALSE
+           ORDER BY ma.is_primary DESC, ma.sort_order ASC, ma.created_date ASC
+           LIMIT 1
+         ) prod_media ON cp.product_id IS NOT NULL
          LEFT JOIN LATERAL (
            SELECT LEFT(COALESCE(csr.completed_date, csr.scheduled_date), 10) AS last_service_date
            FROM customer_service_requests csr
@@ -267,6 +284,16 @@ customerProductsRouter.get(
            ORDER BY LEFT(csr.scheduled_date, 10) ASC
            LIMIT 1
          ) open_srv ON TRUE
+         LEFT JOIN LATERAL (
+           SELECT csr.closure_timestamp, csr.approval_status
+           FROM customer_service_requests csr
+           WHERE csr.organization_id = cp.organization_id
+             AND csr.customer_product_id = cp.customer_product_id
+             AND LOWER(TRIM(csr.service_category)) = 'installation'
+             AND csr.is_deleted = FALSE
+           ORDER BY csr.created_date DESC
+           LIMIT 1
+         ) inst_srv ON TRUE
          WHERE cp.organization_id = $1
            AND cp.customer_id = $2
            AND cp.is_deleted = FALSE

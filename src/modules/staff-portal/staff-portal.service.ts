@@ -490,6 +490,8 @@ export class StaffPortalService {
     let warrantyStatus: string | null = null;
     let warrantyEndDate: string | null = null;
     let catalogProductId: string | null = null;
+    let installedImageUrl: string | null = null;
+    let cpImageUrl: string | null = null;
 
     if (sr.customerProductId) {
       const cp = await dbConfig.getRepository(CustomerProduct).findOne({
@@ -497,6 +499,8 @@ export class StaffPortalService {
       });
       if (cp) {
         catalogProductId = cp.productId ?? null;
+        installedImageUrl = cp.installedImageUrl ?? null;
+        cpImageUrl = cp.imageUrl ?? null;
         warrantyEndDate = cp.warrantyEndDate ?? null;
         if (cp.warrantyEndDate) {
           warrantyStatus = cp.warrantyEndDate >= new Date().toISOString().slice(0, 10)
@@ -552,13 +556,33 @@ export class StaffPortalService {
         ? configuredPrice
         : 350;
 
+    const resolvedProductImages = (() => {
+      if (sr.serviceCategory === 'Installation' && !installedImageUrl) {
+        if (catImages.length > 0) return [...cpImages, ...catImages];
+        if (cpImageUrl) {
+          return [
+            ...cpImages,
+            { mediaId: 'catalog-photo', url: cpImageUrl, originalName: 'Product Photo' },
+          ];
+        }
+        return cpImages;
+      }
+      if (installedImageUrl) {
+        return [
+          { mediaId: 'installed-photo', url: installedImageUrl, originalName: 'Installed Product Photo' },
+          ...cpImages,
+        ];
+      }
+      return [...cpImages, ...catImages];
+    })();
+
     return {
       ...sr,
       defaultLabourFee,
       productColor,
       warrantyStatus,
       warrantyEndDate,
-      productImages: [...cpImages, ...catImages],
+      productImages: resolvedProductImages,
       startImages,
       completeImages,
       trunkStock: trunkStock.filter((item) => Number(item.quantity ?? 0) > 0),

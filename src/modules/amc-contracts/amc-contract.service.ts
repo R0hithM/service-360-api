@@ -348,6 +348,9 @@ export class AmcContractService {
         completedBy: v.completedBy,
         completionNotes: v.completionNotes,
         cancellationReason: v.cancellationReason,
+        serviceRequestId: v.serviceRequestId ?? null,
+        invoiceId: v.invoiceId ?? null,
+        invoiceNumber: v.invoiceNumber ?? null,
         createdDate: Number(v.createdDate),
         updatedDate: Number(v.updatedDate),
       }));
@@ -459,6 +462,9 @@ export class AmcContractService {
         completedBy: v.completedBy,
         completionNotes: v.completionNotes,
         cancellationReason: v.cancellationReason,
+        serviceRequestId: v.serviceRequestId ?? null,
+        invoiceId: v.invoiceId ?? null,
+        invoiceNumber: v.invoiceNumber ?? null,
         createdDate: Number(v.createdDate),
         updatedDate: Number(v.updatedDate),
       }));

@@ -127,6 +127,7 @@ export class CustomerProductService {
       status: entity.status,
       notes: entity.notes,
       imageUrl: entity.imageUrl,
+      installedImageUrl: entity.installedImageUrl ?? null,
       createdDate: entity.createdDate,
       updatedDate: entity.updatedDate,
     };
@@ -243,6 +244,7 @@ export class CustomerProductService {
       status,
       notes: input.notes ?? null,
       imageUrl: input.imageUrl ?? null,
+      installedImageUrl: input.installedImageUrl ?? null,
       isDeleted: false,
       createdBy: userId ?? null,
       updatedBy: userId ?? null,
@@ -694,6 +696,7 @@ export class CustomerProductService {
     if (input.status !== undefined) patch.status = input.status;
     if (input.notes !== undefined) patch.notes = input.notes;
     if (input.imageUrl !== undefined) patch.imageUrl = input.imageUrl;
+    if (input.installedImageUrl !== undefined) patch.installedImageUrl = input.installedImageUrl;
 
     // If registrationStatus is not explicitly passed, but serialNumber is being set to a non-empty string, mark registration completed
     if (input.registrationStatus === undefined && input.serialNumber && input.serialNumber.trim()) {
@@ -1391,6 +1394,23 @@ export function computeProductServiceSchedule(
             ? 'Due Soon'
             : 'Upcoming';
 
+  const completedVisitsCount =
+    coverageTag === 'AMC'
+      ? Number(row.amcCompletedVisits ?? 0)
+      : coverageTag === 'Warranty'
+        ? Number(row.warrantyCompletedVisits ?? 0)
+        : undefined;
+  const totalVisitsCount =
+    coverageTag === 'AMC'
+      ? amcVisitsTotal
+      : coverageTag === 'Warranty'
+        ? warrantyVisitsTotal
+        : undefined;
+  const remainingVisitsCount =
+    totalVisitsCount !== undefined && completedVisitsCount !== undefined
+      ? Math.max(0, totalVisitsCount - completedVisitsCount)
+      : undefined;
+
   return {
     customerProductId: row.customerProductId,
     customerId: row.customerId,
@@ -1419,6 +1439,9 @@ export function computeProductServiceSchedule(
     warrantyEndDate: warrantyEndIso,
     intervalMonths,
     serviceLimitLabel,
+    completedVisitsCount,
+    totalVisitsCount,
+    remainingVisitsCount,
     lastServiceDate: lastServiceIso,
     lastServiceNumber: row.lastServiceNumber,
     pastServiceStatus,
