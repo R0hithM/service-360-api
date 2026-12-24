@@ -1676,6 +1676,16 @@ export class CustomerServiceRequestService {
       item.shortfallSettlementNotes = isCashMode && totalCashShortfall > 0 ? input.settlementRemarks || null : null;
       item.closedBy = input.verifiedBy;
       item.closureTimestamp = now;
+      if (input.barcodeVerified !== undefined) {
+        item.barcodeVerified = Boolean(input.barcodeVerified);
+        if (input.barcodeVerified) {
+          item.barcodeVerifiedAt = now;
+          item.barcodeVerificationMethod = 'manual_entry';
+        }
+      }
+      if (input.verifiedSerialCode !== undefined) {
+        item.verifiedSerialCode = input.verifiedSerialCode?.trim() || null;
+      }
       const finalPaid = Number(item.customerPaidAmount || 0);
       const finalDue = Number(item.customerBalanceDue || 0);
       const verifiedHandover = isCashMode ? officeVerifiedCash : finalPaid;

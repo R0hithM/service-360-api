@@ -243,6 +243,8 @@ export interface CompleteAndCloseUsedPartInput {
 export interface CompleteAndCloseServiceRequestInput {
   workVerified?: boolean;
   verificationRemarks?: string | null;
+  barcodeVerified?: boolean;
+  verifiedSerialCode?: string | null;
   customerProductId?: string | null;
   guestEquipmentName?: string | null;
   usedParts?: CompleteAndCloseUsedPartInput[];
