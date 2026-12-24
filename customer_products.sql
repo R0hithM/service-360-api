@@ -28,6 +28,10 @@ CREATE TABLE IF NOT EXISTS customer_products (
     warranty_start_date          VARCHAR(30),
     warranty_end_date            VARCHAR(30),
     first_service_date           VARCHAR(30),
+    next_service_date            VARCHAR(30),
+    last_completed_service_date  VARCHAR(30),
+    next_service_date_updated_at BIGINT,
+    next_service_date_updated_by VARCHAR(150),
     installation_required        BOOLEAN NOT NULL DEFAULT FALSE,
     installation_date            VARCHAR(30),
     installation_time_slot       VARCHAR(50),
@@ -85,7 +89,15 @@ ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS warranty_timeline VARCHAR
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS warranty_start_date VARCHAR(30);
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS warranty_end_date VARCHAR(30);
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS first_service_date VARCHAR(30);
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS next_service_date VARCHAR(30);
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS last_completed_service_date VARCHAR(30);
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS next_service_date_updated_at BIGINT;
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS next_service_date_updated_by VARCHAR(150);
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS source_type VARCHAR(20);
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS lead_source_id UUID;
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS referral_id UUID;
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS installed_image_url TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_cust_prod_next_service_date
+  ON customer_products (organization_id, next_service_date)
+  WHERE is_deleted = FALSE;

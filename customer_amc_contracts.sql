@@ -26,8 +26,9 @@ CREATE TABLE IF NOT EXISTS customer_amc_contracts (
     total_visits        INT NOT NULL DEFAULT 4,
     completed_visits    INT NOT NULL DEFAULT 0,
     status              VARCHAR(30) NOT NULL DEFAULT 'Active', -- 'Active', 'Scheduled', 'Expiring', 'Expired', 'Cancelled'
-    payment_method      VARCHAR(50),
+    payment_method      VARCHAR(255),
     due_date            VARCHAR(30), -- YYYY-MM-DD
+    next_service_date   VARCHAR(30), -- YYYY-MM-DD
     notes               TEXT,
     is_deleted          BOOLEAN NOT NULL DEFAULT FALSE,
     created_by          UUID,
@@ -103,6 +104,9 @@ CREATE INDEX IF NOT EXISTS idx_amc_visits_scheduled ON amc_service_visits (organ
 CREATE INDEX IF NOT EXISTS idx_amc_visits_status ON amc_service_visits (organization_id, status);
 CREATE INDEX IF NOT EXISTS idx_amc_visits_tech ON amc_service_visits (technician_id);
 CREATE INDEX IF NOT EXISTS idx_amc_visits_created ON amc_service_visits (created_date DESC);
+
+ALTER TABLE customer_amc_contracts ADD COLUMN IF NOT EXISTS next_service_date VARCHAR(30);
+ALTER TABLE customer_amc_contracts ALTER COLUMN payment_method TYPE VARCHAR(255);
 
 ALTER TABLE amc_service_visits ADD COLUMN IF NOT EXISTS service_request_id UUID;
 ALTER TABLE amc_service_visits ADD COLUMN IF NOT EXISTS invoice_id UUID;

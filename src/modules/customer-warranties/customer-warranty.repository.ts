@@ -53,39 +53,33 @@ export class CustomerWarrantyRepository {
     organizationId: string,
     customerId: string,
     userId?: string | null
-  ): Promise<{ products: CustomerProduct[]; servicesMap: Map<string, CustomerWarrantyService[]> }> {
+  ): Promise<{
+    products: CustomerProduct[];
+    servicesMap: Map<string, CustomerWarrantyService[]>;
+    entitlementMap: Map<string, number>;
+    completedCountMap: Map<string, number>;
+  }> {
     const allProducts = await this.cpRepo.find({
       where: { organizationId, customerId, isDeleted: false },
       order: { createdDate: 'DESC' },
     });
 
     if (allProducts.length === 0) {
-      return { products: [], servicesMap: new Map() };
+      return {
+        products: [],
+        servicesMap: new Map(),
+        entitlementMap: new Map(),
+        completedCountMap: new Map(),
+      };
     }
 
     const productIds = allProducts.map((p) => p.customerProductId);
 
     // Fetch existing services for all customer products
-    let existingServices = await this.repo.find({
+    const existingServices = await this.repo.find({
       where: { organizationId, customerProductId: In(productIds), isDeleted: false },
       order: { sequenceNumber: 'ASC' },
     });
-
-    // Check which products need schedule generation
-    const productsWithServices = new Set(existingServices.map((s) => s.customerProductId));
-
-    for (const cp of allProducts) {
-      if (!productsWithServices.has(cp.customerProductId)) {
-        const cpNone = (cp.warrantyTimeline || '').trim().toLowerCase();
-        if (cpNone !== 'none' && cpNone !== 'no warranty' && cpNone !== '0' && cpNone !== '0 months' && (cp.productType === 'catalog' || cp.warrantyTimeline || cp.warrantyStartDate)) {
-          const generated = await this.generateScheduleForProduct(organizationId, cp, userId);
-          if (generated.length > 0) {
-            existingServices.push(...generated);
-            productsWithServices.add(cp.customerProductId);
-          }
-        }
-      }
-    }
 
     const servicesMap = new Map<string, CustomerWarrantyService[]>();
     for (const s of existingServices) {
@@ -107,7 +101,93 @@ export class CustomerWarrantyRepository {
       return true;
     });
 
-    return { products: warrantyProducts, servicesMap };
+    // Resolve declared included visits from master Warranty plans without generating scheduler cards
+    const entitlementMap = new Map<string, number>();
+    if (warrantyProducts.length > 0) {
+      const wRepo = dbConfig.getRepository(Warranty);
+      const allWarranties = await wRepo.find({
+        where: { organizationId, isActive: true },
+      });
+
+      const masterProdIds = Array.from(
+        new Set(warrantyProducts.map((p) => p.productId).filter((id): id is string => Boolean(id)))
+      );
+      const masterProds =
+        masterProdIds.length > 0
+          ? await dbConfig.getRepository(Product).find({
+              where: { organizationId, productId: In(masterProdIds) },
+            })
+          : [];
+      const masterProdMap = new Map(masterProds.map((mp) => [mp.productId, mp]));
+
+      for (const cp of warrantyProducts) {
+        let selectedWarranty: Warranty | null = null;
+        if (cp.warrantyCode) {
+          selectedWarranty =
+            allWarranties.find(
+              (w) => w.code === cp.warrantyCode || w.warrantyId === cp.warrantyCode
+            ) || null;
+        }
+        if (!selectedWarranty && cp.warrantyTimeline) {
+          const tl = cp.warrantyTimeline.trim().toLowerCase();
+          selectedWarranty =
+            allWarranties.find((w) => w.name && w.name.trim().toLowerCase() === tl) || null;
+          if (!selectedWarranty) {
+            selectedWarranty =
+              allWarranties.find((w) => w.duration && w.duration.trim().toLowerCase() === tl) ||
+              null;
+          }
+          if (!selectedWarranty) {
+            selectedWarranty =
+              allWarranties.find(
+                (w) =>
+                  w.name &&
+                  (w.name.trim().toLowerCase().includes(tl) ||
+                    tl.includes(w.name.trim().toLowerCase()))
+              ) || null;
+          }
+        }
+        if (!selectedWarranty && cp.productId) {
+          const masterProd = masterProdMap.get(cp.productId);
+          if (masterProd?.warrantyId) {
+            selectedWarranty =
+              allWarranties.find((w) => w.warrantyId === masterProd.warrantyId) || null;
+          }
+        }
+        const visits = selectedWarranty ? Number(selectedWarranty.visits ?? 0) : 0;
+        entitlementMap.set(cp.customerProductId, Number.isFinite(visits) && visits > 0 ? visits : 0);
+      }
+    }
+
+    // Count completed/approved Warranty & Installation service requests per product
+    const completedCountMap = new Map<string, number>();
+    if (warrantyProducts.length > 0) {
+      const wpIds = warrantyProducts.map((p) => p.customerProductId);
+      const countRows = (await dbConfig.query(
+        `
+        SELECT customer_product_id AS "customerProductId", COUNT(*)::int AS "completedCount"
+        FROM customer_service_requests
+        WHERE organization_id = $1
+          AND customer_id = $2
+          AND customer_product_id = ANY($3::uuid[])
+          AND is_deleted = FALSE
+          AND status = 'Completed'
+          AND COALESCE(approval_status, 'approved') = 'approved'
+          AND (
+            service_type = 'Warranty'
+            OR LOWER(COALESCE(service_category, '')) LIKE '%warranty%'
+            OR LOWER(COALESCE(service_category, '')) LIKE '%install%'
+          )
+        GROUP BY customer_product_id
+        `,
+        [organizationId, customerId, wpIds],
+      )) as Array<{ customerProductId: string; completedCount: number }>;
+      for (const r of countRows) {
+        completedCountMap.set(r.customerProductId, Number(r.completedCount) || 0);
+      }
+    }
+
+    return { products: warrantyProducts, servicesMap, entitlementMap, completedCountMap };
   }
 
   /**
@@ -188,7 +268,12 @@ export class CustomerWarrantyRepository {
       const cust = customerMap.get(cp.customerId);
       const customerName = cust?.name || 'Unknown Customer';
       const customerPhone = cust?.phone || cust?.whatsapp || '—';
-      const addressParts = [cust?.address, cust?.addressArea, cust?.city].filter(Boolean);
+      const baseAddr = (cust?.address || '').trim();
+      const baseAddrLower = baseAddr.toLowerCase();
+      const extraParts = [cust?.addressArea, cust?.city]
+        .map((p) => (p || '').trim())
+        .filter((p) => p && !baseAddrLower.includes(p.toLowerCase()));
+      const addressParts = [baseAddr, ...extraParts].filter(Boolean);
       const customerAddress = addressParts.length > 0 ? addressParts.join(', ') : '—';
 
       const startDate = cp.warrantyStartDate || cp.purchaseDate || todayStr;
@@ -418,10 +503,19 @@ export class CustomerWarrantyRepository {
   }
 
   /**
-   * Idempotently generates service schedule cards for a customer product
-   * based on warranty duration and visits configuration.
+   * Automatic warranty scheduler card generation is disabled.
+   * Next Service Date is set manually during installation/service approval.
    */
   async generateScheduleForProduct(
+    _organizationId: string,
+    _cp: CustomerProduct,
+    _userId?: string | null
+  ): Promise<CustomerWarrantyService[]> {
+    return [];
+  }
+
+  /** @deprecated Legacy helper retained only for reference; no longer called. */
+  private async _legacyGenerateScheduleForProduct(
     organizationId: string,
     cp: CustomerProduct,
     userId?: string | null

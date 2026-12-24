@@ -90,6 +90,23 @@ export class CustomerProduct {
   @Column({ type: 'varchar', length: 30, name: 'first_service_date', nullable: true })
   firstServiceDate!: string | null;
 
+  @Column({ type: 'varchar', length: 30, name: 'next_service_date', nullable: true })
+  nextServiceDate!: string | null;
+
+  @Column({ type: 'varchar', length: 30, name: 'last_completed_service_date', nullable: true })
+  lastCompletedServiceDate!: string | null;
+
+  @Column({
+    type: 'bigint',
+    name: 'next_service_date_updated_at',
+    nullable: true,
+    transformer: unixTimestampTransformer,
+  })
+  nextServiceDateUpdatedAt!: number | null;
+
+  @Column({ type: 'varchar', length: 150, name: 'next_service_date_updated_by', nullable: true })
+  nextServiceDateUpdatedBy!: string | null;
+
   @Column({ type: 'int', name: 'service_interval_months', nullable: true })
   serviceIntervalMonths!: number | null;
 

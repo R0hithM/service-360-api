@@ -30,6 +30,7 @@ export interface MasterListFilter {
   isActive?: boolean;
   orderByDisplayOrder?: boolean;
   searchSku?: boolean;
+  searchSupplierFields?: boolean;
 }
 
 /** Filter for the lightweight dropdown `/options` query. */
@@ -79,6 +80,13 @@ export class MasterRepository {
         qb.andWhere('(e.name ILIKE :search OR e.code ILIKE :search OR e.sku ILIKE :search)', {
           search: `%${filter.search}%`,
         });
+      } else if (filter.searchSupplierFields) {
+        qb.andWhere(
+          '(e.name ILIKE :search OR e.code ILIKE :search OR e.contactPerson ILIKE :search OR e.phone ILIKE :search)',
+          {
+            search: `%${filter.search}%`,
+          },
+        );
       } else {
         qb.andWhere('(e.name ILIKE :search OR e.code ILIKE :search)', {
           search: `%${filter.search}%`,
@@ -123,6 +131,13 @@ export class MasterRepository {
         qb.andWhere('(e.name ILIKE :search OR e.code ILIKE :search OR e.sku ILIKE :search)', {
           search: `%${filter.search}%`,
         });
+      } else if (config.searchSupplierFields) {
+        qb.andWhere(
+          '(e.name ILIKE :search OR e.code ILIKE :search OR e.contactPerson ILIKE :search OR e.phone ILIKE :search)',
+          {
+            search: `%${filter.search}%`,
+          },
+        );
       } else {
         qb.andWhere('(e.name ILIKE :search OR e.code ILIKE :search)', {
           search: `%${filter.search}%`,
