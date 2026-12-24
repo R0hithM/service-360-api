@@ -114,11 +114,14 @@ export class CustomerAmcContract {
   @Column({ type: 'varchar', length: 30, default: 'Active' })
   status!: AmcContractStatus;
 
-  @Column({ type: 'varchar', length: 50, name: 'payment_method', nullable: true })
+  @Column({ type: 'varchar', length: 255, name: 'payment_method', nullable: true })
   paymentMethod!: string | null;
 
   @Column({ type: 'varchar', length: 30, name: 'due_date', nullable: true })
   dueDate!: string | null;
+
+  @Column({ type: 'varchar', length: 30, name: 'next_service_date', nullable: true })
+  nextServiceDate!: string | null;
 
   @Column({ type: 'text', nullable: true })
   notes!: string | null;

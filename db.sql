@@ -3036,6 +3036,10 @@ CREATE TABLE IF NOT EXISTS customer_products (
     warranty_start_date          VARCHAR(30),
     warranty_end_date            VARCHAR(30),
     first_service_date           VARCHAR(30),
+    next_service_date            VARCHAR(30),
+    last_completed_service_date  VARCHAR(30),
+    next_service_date_updated_at BIGINT,
+    next_service_date_updated_by VARCHAR(150),
     service_interval_months      INTEGER,
     installation_required        BOOLEAN NOT NULL DEFAULT FALSE,
     installation_date            VARCHAR(30),
@@ -3551,6 +3555,10 @@ ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS warranty_timeline VARCHAR
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS warranty_start_date VARCHAR(30);
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS warranty_end_date VARCHAR(30);
 ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS first_service_date VARCHAR(30);
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS next_service_date VARCHAR(30);
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS last_completed_service_date VARCHAR(30);
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS next_service_date_updated_at BIGINT;
+ALTER TABLE customer_products ADD COLUMN IF NOT EXISTS next_service_date_updated_by VARCHAR(150);
 
 
 
@@ -3576,8 +3584,9 @@ CREATE TABLE IF NOT EXISTS customer_amc_contracts (
     total_visits        INT NOT NULL DEFAULT 4,
     completed_visits    INT NOT NULL DEFAULT 0,
     status              VARCHAR(30) NOT NULL DEFAULT 'Active',
-    payment_method      VARCHAR(50),
+    payment_method      VARCHAR(255),
     due_date            VARCHAR(30),
+    next_service_date   VARCHAR(30),
     notes               TEXT,
     is_deleted          BOOLEAN NOT NULL DEFAULT FALSE,
     created_by          UUID,
@@ -3757,6 +3766,34 @@ ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS direct_office_amo
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS approved_at BIGINT;
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS approved_by VARCHAR(150);
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS approved_by_id UUID;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS next_service_date VARCHAR(30);
+ALTER TABLE customer_amc_contracts ADD COLUMN IF NOT EXISTS next_service_date VARCHAR(30);
+ALTER TABLE customer_amc_contracts ALTER COLUMN payment_method TYPE VARCHAR(255);
+
+CREATE INDEX IF NOT EXISTS idx_cust_prod_next_service_date
+  ON customer_products (organization_id, next_service_date)
+  WHERE is_deleted = FALSE;
+
+CREATE TABLE IF NOT EXISTS next_service_date_history (
+    history_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id     UUID NOT NULL,
+    customer_id         UUID NOT NULL,
+    customer_product_id UUID NOT NULL,
+    service_request_id  UUID,
+    amc_contract_id     UUID,
+    service_category    VARCHAR(30) NOT NULL,
+    previous_date       VARCHAR(30),
+    new_date            VARCHAR(30) NOT NULL,
+    change_source       VARCHAR(40) NOT NULL,
+    reason              TEXT,
+    changed_by          VARCHAR(150),
+    changed_by_id       UUID,
+    changed_at          BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_nsd_history_org_product ON next_service_date_history (organization_id, customer_product_id);
+CREATE INDEX IF NOT EXISTS idx_nsd_history_org_customer ON next_service_date_history (organization_id, customer_id);
+CREATE INDEX IF NOT EXISTS idx_nsd_history_new_date ON next_service_date_history (organization_id, new_date);
+CREATE INDEX IF NOT EXISTS idx_nsd_history_category ON next_service_date_history (organization_id, service_category);
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_feedback_type VARCHAR(30);
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_feedback_note TEXT;
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS agent_requested_date VARCHAR(30);

@@ -64,6 +64,7 @@ export interface AmcContractDto {
   status: AmcContractStatus;
   paymentMethod: string | null;
   dueDate: string | null;
+  nextServiceDate?: string | null;
   notes: string | null;
   visits?: AmcServiceVisitDto[];
   createdDate: number;
@@ -100,7 +101,11 @@ export interface CreateAmcContractInput {
   amountPaid: number;
   balanceDue: number;
   paymentMethod?: string | null;
+  payments?: Array<{ paymentMode: string; amount: number }>;
   dueDate?: string | null;
+  dueNote?: string | null;
+  nextServiceDate: string;
+  invoiceCategory?: string;
   notes?: string | null;
   generateInvoice?: boolean;
 }
@@ -131,7 +136,18 @@ export const amcContractSchemas = {
     amountPaid: z.number().min(0),
     balanceDue: z.number().min(0),
     paymentMethod: z.string().optional().nullable(),
+    payments: z
+      .array(
+        z.object({
+          paymentMode: z.string().trim().min(1).max(50),
+          amount: z.number().positive(),
+        }),
+      )
+      .optional(),
     dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Due date must be in YYYY-MM-DD format').optional().nullable(),
+    dueNote: z.string().optional().nullable(),
+    nextServiceDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Next service date must be in YYYY-MM-DD format'),
+    invoiceCategory: z.string().max(50).optional(),
     notes: z.string().optional().nullable(),
     generateInvoice: z.boolean().optional().default(true),
   }),

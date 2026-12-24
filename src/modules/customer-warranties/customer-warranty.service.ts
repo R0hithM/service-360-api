@@ -32,11 +32,12 @@ export class CustomerWarrantyServiceClass {
     customerId: string,
     userId?: string | null
   ): Promise<ProductWarrantyDto[]> {
-    const { products, servicesMap } = await this.warrantyRepo.findWarrantiesByCustomer(
-      organizationId,
-      customerId,
-      userId
-    );
+    const { products, servicesMap, entitlementMap, completedCountMap } =
+      await this.warrantyRepo.findWarrantiesByCustomer(
+        organizationId,
+        customerId,
+        userId
+      );
 
     const todayStr = new Date().toISOString().slice(0, 10);
 
@@ -44,8 +45,11 @@ export class CustomerWarrantyServiceClass {
 
     for (const cp of products) {
       const services = servicesMap.get(cp.customerProductId) || [];
-      const totalServices = services.length;
-      const completedServices = services.filter((s) => s.status === 'Completed').length;
+      const declaredVisits = entitlementMap.get(cp.customerProductId) ?? 0;
+      const totalServices = Math.max(services.length, declaredVisits);
+      const legacyCompleted = services.filter((s) => s.status === 'Completed').length;
+      const requestCompleted = completedCountMap.get(cp.customerProductId) ?? 0;
+      const completedServices = Math.max(legacyCompleted, requestCompleted);
       const servicesRatio = `${completedServices}/${totalServices}`;
 
       const tlNorm = (cp.warrantyTimeline || '').trim().toLowerCase();

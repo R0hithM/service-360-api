@@ -10,6 +10,11 @@ import {
   type PaymentStatus,
 } from '../../models/entities/customer-service-request';
 import { CustomerProduct } from '../../models/entities/customer-product';
+import { CustomerAmcContract } from '../../models/entities/customer-amc-contract';
+import {
+  NextServiceDateHistory,
+  type NextServiceDateChangeSource,
+} from '../../models/entities/next-service-date-history';
 import { DuePayment } from '../../models/entities/due-payment';
 import { Invoice } from '../../models/entities/invoice';
 import { InvoicePayment } from '../../models/entities/invoice-payment';
@@ -926,6 +931,22 @@ export class ServiceWorkQueueService {
         (r) => r.status === 'Completed' && r.approvalStatus !== 'approved',
       );
 
+      const nextDateMap = new Map<string, string>();
+      for (const entry of input.nextServiceDates ?? []) {
+        if (entry?.serviceRequestId && /^\d{4}-\d{2}-\d{2}$/.test(String(entry.nextServiceDate || '').trim())) {
+          nextDateMap.set(entry.serviceRequestId, String(entry.nextServiceDate).trim());
+        }
+      }
+      for (const er of eligibleRows) {
+        if (er.customerProductId && !nextDateMap.has(er.serviceRequestId)) {
+          throw new ApiError(
+            scope,
+            `Next Service Date is required for ${er.requestNumber || er.serviceRequestId}`,
+            400,
+          );
+        }
+      }
+
       const totalBatchTechCollected = eligibleRows.reduce(
         (sum, r) =>
           sum + Math.max(0, Number(r.customerPaidAmount ?? 0) - Number(r.directOfficeAmount ?? 0)),
@@ -982,6 +1003,10 @@ export class ServiceWorkQueueService {
         }
         row.updatedBy = actorUserId ?? null;
         row.updatedDate = now;
+        const rowNextDate = nextDateMap.get(row.serviceRequestId) ?? null;
+        if (rowNextDate) {
+          row.nextServiceDate = rowNextDate;
+        }
         await repo.save(row);
 
         if (row.invoiceId) {
@@ -1063,16 +1088,72 @@ export class ServiceWorkQueueService {
         }
 
         const isInstallation = row.serviceCategory?.trim().toLowerCase() === 'installation';
-        if (isInstallation && row.customerProductId) {
+        if (row.customerProductId) {
           const cp = await cpRepo.findOne({
             where: { organizationId, customerProductId: row.customerProductId, isDeleted: false },
           });
           if (cp) {
-            cp.installationStatus = 'Completed';
-            const regDone =
-              (cp.registrationStatus || (cp.serialNumber ? 'Completed' : 'Pending')) ===
-              'Completed';
-            cp.status = regDone ? 'Completed' : 'Pending Registration';
+            if (isInstallation) {
+              cp.installationStatus = 'Completed';
+              const regDone =
+                (cp.registrationStatus || (cp.serialNumber ? 'Completed' : 'Pending')) ===
+                'Completed';
+              cp.status = regDone ? 'Completed' : 'Pending Registration';
+            } else {
+              const completedIso = (row.completedDate || row.scheduledDate || '').slice(0, 10);
+              if (/^\d{4}-\d{2}-\d{2}$/.test(completedIso)) {
+                cp.lastCompletedServiceDate = completedIso;
+              }
+            }
+            if (rowNextDate) {
+              const prevNext = cp.nextServiceDate ?? null;
+              cp.nextServiceDate = rowNextDate;
+              cp.nextServiceDateUpdatedAt = now;
+              cp.nextServiceDateUpdatedBy = actorName ?? 'Accounts';
+
+              const catLower = (row.serviceCategory || '').trim().toLowerCase();
+              const isAmcService = catLower.includes('amc') || row.serviceType === 'AMC';
+              if (isAmcService) {
+                await manager
+                  .getRepository(CustomerAmcContract)
+                  .createQueryBuilder()
+                  .update(CustomerAmcContract)
+                  .set({
+                    nextServiceDate: rowNextDate,
+                    completedVisits: () => 'COALESCE(completed_visits, 0) + 1',
+                    updatedDate: now,
+                  })
+                  .where('organization_id = :organizationId', { organizationId })
+                  .andWhere('customer_product_id = :cpId', { cpId: cp.customerProductId })
+                  .andWhere('is_deleted = FALSE')
+                  .andWhere("status IN ('Active', 'Expiring', 'Scheduled')")
+                  .execute();
+              }
+
+              await manager.getRepository(NextServiceDateHistory).save(
+                manager.getRepository(NextServiceDateHistory).create({
+                  organizationId,
+                  customerId: row.customerId,
+                  customerProductId: cp.customerProductId,
+                  serviceRequestId: row.serviceRequestId,
+                  amcContractId: null,
+                  serviceCategory: isInstallation
+                    ? 'Warranty'
+                    : catLower.includes('amc')
+                      ? 'AMC'
+                      : catLower.includes('warranty')
+                        ? 'Warranty'
+                        : 'Paid',
+                  previousDate: prevNext,
+                  newDate: rowNextDate,
+                  changeSource: isInstallation ? 'INSTALLATION_APPROVAL' : 'BULK_APPROVAL',
+                  reason: `Set during bulk technician handover & approval (${row.requestNumber})`,
+                  changedBy: actorName ?? 'Accounts',
+                  changedById: actorUserId ?? null,
+                  changedAt: now,
+                }),
+              );
+            }
             cp.updatedBy = actorUserId ?? null;
             cp.updatedDate = now;
             await cpRepo.save(cp);
@@ -1292,49 +1373,105 @@ export class ServiceWorkQueueService {
       }
 
       row.updatedBy = actorUserId ?? null;
+      if (nextApproval === 'approved') {
+        row.nextServiceDate = input.nextServiceDate;
+      }
+      row.updatedBy = actorUserId ?? null;
       row.updatedDate = now;
       await repo.save(row);
 
       const isInstallation = row.serviceCategory?.trim().toLowerCase() === 'installation';
-      if (nextApproval === 'approved' && isInstallation && row.customerProductId) {
+      if (nextApproval === 'approved' && row.customerProductId) {
         const cpRepo = manager.getRepository(CustomerProduct);
         const cp = await cpRepo.findOne({
           where: { organizationId, customerProductId: row.customerProductId, isDeleted: false },
         });
         if (cp) {
-          cp.installationStatus = 'Completed';
-          const regDone = (cp.registrationStatus || (cp.serialNumber ? 'Completed' : 'Pending')) === 'Completed';
-          cp.status = regDone ? 'Completed' : 'Pending Registration';
-          if (input.saveInstalledImage) {
-            if (input.overrideInstalledImageUrl) {
-              cp.installedImageUrl = input.overrideInstalledImageUrl;
-            } else {
-              const completeMedia = await Container.get(MediaService).list(
-                organizationId,
-                'service_request_complete',
-                row.serviceRequestId,
-              );
-              let chosenMedia: (typeof completeMedia)[number] | undefined = completeMedia[0];
-              if (input.selectedInstalledImageMediaId) {
-                chosenMedia = completeMedia.find(
-                  (m) => m.mediaId === input.selectedInstalledImageMediaId,
+          if (isInstallation) {
+            cp.installationStatus = 'Completed';
+            const regDone = (cp.registrationStatus || (cp.serialNumber ? 'Completed' : 'Pending')) === 'Completed';
+            cp.status = regDone ? 'Completed' : 'Pending Registration';
+            if (input.saveInstalledImage) {
+              if (input.overrideInstalledImageUrl) {
+                cp.installedImageUrl = input.overrideInstalledImageUrl;
+              } else {
+                const completeMedia = await Container.get(MediaService).list(
+                  organizationId,
+                  'service_request_complete',
+                  row.serviceRequestId,
                 );
-                if (!chosenMedia) {
-                  throw new ApiError(
-                    scope,
-                    'Selected installed product image was not found for this service request',
-                    400,
+                let chosenMedia: (typeof completeMedia)[number] | undefined = completeMedia[0];
+                if (input.selectedInstalledImageMediaId) {
+                  chosenMedia = completeMedia.find(
+                    (m) => m.mediaId === input.selectedInstalledImageMediaId,
                   );
+                  if (!chosenMedia) {
+                    throw new ApiError(
+                      scope,
+                      'Selected installed product image was not found for this service request',
+                      400,
+                    );
+                  }
+                }
+                if (chosenMedia?.url) {
+                  cp.installedImageUrl = chosenMedia.url;
                 }
               }
-              if (chosenMedia?.url) {
-                cp.installedImageUrl = chosenMedia.url;
-              }
+            }
+          } else {
+            const completedIso = (row.completedDate || row.scheduledDate || '').slice(0, 10);
+            if (/^\d{4}-\d{2}-\d{2}$/.test(completedIso)) {
+              cp.lastCompletedServiceDate = completedIso;
             }
           }
+
+          const prevNextDate = cp.nextServiceDate ?? null;
+          cp.nextServiceDate = input.nextServiceDate;
+          cp.nextServiceDateUpdatedAt = now;
+          cp.nextServiceDateUpdatedBy = actorName ?? 'Office Staff';
           cp.updatedBy = actorUserId ?? null;
           cp.updatedDate = now;
           await cpRepo.save(cp);
+
+          const catLower = (row.serviceCategory || '').trim().toLowerCase();
+          if (catLower.includes('amc')) {
+            await manager
+              .getRepository(CustomerAmcContract)
+              .createQueryBuilder()
+              .update(CustomerAmcContract)
+              .set({ nextServiceDate: input.nextServiceDate, updatedDate: now })
+              .where('organization_id = :organizationId', { organizationId })
+              .andWhere('customer_product_id = :cpId', { cpId: cp.customerProductId })
+              .andWhere('is_deleted = FALSE')
+              .andWhere("status IN ('Active', 'Expiring', 'Scheduled')")
+              .execute();
+          }
+
+          await manager.getRepository(NextServiceDateHistory).save(
+            manager.getRepository(NextServiceDateHistory).create({
+              organizationId,
+              customerId: row.customerId,
+              customerProductId: cp.customerProductId,
+              serviceRequestId: row.serviceRequestId,
+              amcContractId: null,
+              serviceCategory: isInstallation
+                ? 'Warranty'
+                : catLower.includes('amc')
+                  ? 'AMC'
+                  : catLower.includes('warranty')
+                    ? 'Warranty'
+                    : 'Paid',
+              previousDate: prevNextDate,
+              newDate: input.nextServiceDate,
+              changeSource: (isInstallation
+                ? 'INSTALLATION_APPROVAL'
+                : 'SERVICE_APPROVAL') as NextServiceDateChangeSource,
+              reason: `Set during service approval (${row.requestNumber})`,
+              changedBy: actorName ?? 'Office Staff',
+              changedById: actorUserId ?? null,
+              changedAt: now,
+            }),
+          );
         }
       }
 

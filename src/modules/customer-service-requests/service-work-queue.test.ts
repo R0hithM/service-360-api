@@ -127,8 +127,17 @@ describe('Service Calls Work-Queue Module', () => {
       directOfficeAmount: 1000,
       directOfficeMode: 'UPI',
       directOfficeRef: 'UTR123',
+      nextServiceDate: '2026-06-01',
     });
     assert.equal(parsedApprove.directOfficeAmount, 1000);
+    assert.equal(parsedApprove.nextServiceDate, '2026-06-01');
+
+    assert.throws(() =>
+      workQueueSchemas.approve.parse({
+        serviceRequestId: '00000000-0000-4000-8000-000000000001',
+        collectionChannel: 'direct_office',
+      }),
+    );
 
     const parsedReject = workQueueSchemas.reject.parse({
       serviceRequestId: '00000000-0000-4000-8000-000000000001',

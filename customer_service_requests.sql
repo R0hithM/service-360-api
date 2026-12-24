@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS customer_service_requests (
     agent_requested_date VARCHAR(30),
     agent_feedback_at    BIGINT,
     agent_feedback_by    UUID,
+    next_service_date    VARCHAR(30),
     is_deleted           BOOLEAN NOT NULL DEFAULT FALSE,
     created_by           UUID,
     updated_by           UUID,
@@ -96,6 +97,7 @@ ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS barcode_verified 
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS barcode_verification_method VARCHAR(30);
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS verified_serial_code VARCHAR(120);
 ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS barcode_verified_at BIGINT;
+ALTER TABLE customer_service_requests ADD COLUMN IF NOT EXISTS next_service_date VARCHAR(30);
 
 -- Performance & Multi-Tenant Query Indexes
 CREATE INDEX IF NOT EXISTS idx_csr_org ON customer_service_requests (organization_id);

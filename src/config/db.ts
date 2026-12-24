@@ -56,6 +56,7 @@ import { Expense } from '../models/entities/expense';
 import { OrderRequest } from '../models/entities/order-request';
 import { ExchangeTransaction } from '../models/entities/exchange-transaction';
 import { CustomerAmcContract } from '../models/entities/customer-amc-contract';
+import { NextServiceDateHistory } from '../models/entities/next-service-date-history';
 import { AmcServiceVisit } from '../models/entities/amc-service-visit';
 import { CustomerServiceRequest } from '../models/entities/customer-service-request';
 import { ServiceRequestAuditLog } from '../models/entities/service-request-audit-log';
@@ -232,6 +233,7 @@ export const dbConfig = new DataSource({
     ExchangeTransaction,
     CustomerAmcContract,
     AmcServiceVisit,
+    NextServiceDateHistory,
     CustomerServiceRequest,
     ServiceRequestAuditLog,
     Complaint,
@@ -859,6 +861,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'admin_notifications.sql',
     'push_notifications.sql',
     'organization_usage_monitoring.sql',
+    'migrate_manual_next_service_date.sql',
   ]) {
     try {
       const candidates = [

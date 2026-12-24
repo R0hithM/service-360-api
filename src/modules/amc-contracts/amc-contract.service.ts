@@ -4,6 +4,8 @@ import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { CustomerAmcContract } from '../../models/entities/customer-amc-contract';
 import { AmcServiceVisit } from '../../models/entities/amc-service-visit';
+import { CustomerProduct } from '../../models/entities/customer-product';
+import { NextServiceDateHistory } from '../../models/entities/next-service-date-history';
 import { Invoice } from '../../models/entities/invoice';
 import { InvoicePayment } from '../../models/entities/invoice-payment';
 import { DuePayment } from '../../models/entities/due-payment';
@@ -203,6 +205,25 @@ export class AmcContractService {
     const totalVisits = Number(plan.visits) > 0 ? Number(plan.visits) : 4;
     const initialStatus = computeContractStatus(input.startDate, input.endDate);
 
+    const normalizedPayments = Array.isArray(input.payments)
+      ? input.payments.filter((p) => Number(p.amount) > 0 && String(p.paymentMode || '').trim().length > 0)
+      : [];
+    const paidPaise = toPaise(Number(input.amountPaid || 0));
+    if (normalizedPayments.length > 0) {
+      const splitSumPaise = normalizedPayments.reduce((sum, p) => sum + toPaise(Number(p.amount)), 0);
+      if (Math.abs(splitSumPaise - paidPaise) > 1) {
+        throw new ApiError(
+          'AMC.createContract',
+          'Sum of split payment amounts must match amountPaid',
+        );
+      }
+    }
+
+    const effectivePaymentMethod =
+      normalizedPayments.length > 0
+        ? normalizedPayments.map((p) => p.paymentMode.trim()).join(' + ').slice(0, 255)
+        : input.paymentMethod || null;
+
     let createdInvoiceId: string | null = null;
     let createdInvoiceNumber: string | null = null;
 
@@ -222,7 +243,7 @@ export class AmcContractService {
           customerPhone: customer.phone || null,
           customerEmail: customer.email || null,
           customerAddress: customer.address || null,
-          invoiceCategory: 'AMC',
+          invoiceCategory: input.invoiceCategory?.trim() || 'AMC',
           sourceType: 'amc_contract',
           sourceId: contractNumber,
           invoiceDate: now,
@@ -244,14 +265,35 @@ export class AmcContractService {
         createdInvoiceId = savedInvoice.invoiceId;
         createdInvoiceNumber = savedInvoice.invoiceNumber;
 
-        const paidPaise = toPaise(Number(input.amountPaid || 0));
-        if (paidPaise > 0) {
-          const paymentRepo = tx.getRepository(InvoicePayment);
+        const paymentRepo = tx.getRepository(InvoicePayment);
+        if (normalizedPayments.length > 0) {
+          for (const p of normalizedPayments) {
+            const invPayment = paymentRepo.create({
+              organizationId,
+              invoiceId: savedInvoice.invoiceId,
+              customerId: customer.customerId,
+              paymentMode: p.paymentMode.trim().slice(0, 50),
+              amount: fromPaise(toPaise(Number(p.amount))),
+              paymentDate: now,
+              referenceNo: contractNumber,
+              paymentTransactionId: null,
+              receiptNumber: null,
+              paymentSource: 'amc_activation',
+              isReversed: false,
+              notes: `Initial AMC settlement (${contractNumber})`,
+              createdDate: now,
+              updatedDate: now,
+              createdBy: userId || null,
+              updatedBy: userId || null,
+            });
+            await paymentRepo.save(invPayment);
+          }
+        } else if (paidPaise > 0) {
           const invPayment = paymentRepo.create({
             organizationId,
             invoiceId: savedInvoice.invoiceId,
             customerId: customer.customerId,
-            paymentMode: input.paymentMethod || 'Cash',
+            paymentMode: (input.paymentMethod || 'Cash').slice(0, 50),
             amount: fromPaise(paidPaise),
             paymentDate: now,
             referenceNo: contractNumber,
@@ -282,13 +324,13 @@ export class AmcContractService {
             customerId: customer.customerId,
             customerName: customer.name,
             customerPhone: customer.phone || null,
-            invoiceCategory: 'AMC',
+            invoiceCategory: input.invoiceCategory?.trim() || 'AMC',
             originalAmount: input.grandTotal,
             paidAmount: input.amountPaid,
             outstandingAmount: input.balanceDue,
             dueDate: dueTimestamp,
             status: paidPaise > 0 ? 'Partially Paid' : 'Pending',
-            notes: input.notes || `${plan.name} Contract for ${product.productName}`,
+            notes: input.dueNote?.trim() || input.notes || `${plan.name} Contract for ${product.productName}`,
             isDeleted: false,
             createdDate: now,
             updatedDate: now,
@@ -318,8 +360,9 @@ export class AmcContractService {
         totalVisits,
         completedVisits: 0,
         status: initialStatus,
-        paymentMethod: input.paymentMethod || null,
+        paymentMethod: effectivePaymentMethod,
         dueDate: input.dueDate || null,
+        nextServiceDate: input.nextServiceDate,
         notes: input.notes || null,
         isDeleted: false,
         createdBy: userId || null,
@@ -329,59 +372,36 @@ export class AmcContractService {
 
       const savedContract = await contractRepo.save(contract);
 
-      // Step C: Auto-generate scheduled AMC service visits
-      const visitRepo = tx.getRepository(AmcServiceVisit);
-      const scheduledDates = distributeVisitDates(input.startDate, input.endDate, totalVisits);
-      const visitEntities: AmcServiceVisit[] = [];
+      // Step C: Update Customer Product tracking date & record NextServiceDateHistory (no auto-generated visits)
+      const previousNextDate = product.nextServiceDate ?? null;
+      const cpRepo = tx.getRepository(CustomerProduct);
+      product.nextServiceDate = input.nextServiceDate;
+      product.nextServiceDateUpdatedAt = now;
+      product.nextServiceDateUpdatedBy = userId || null;
+      product.updatedBy = userId || null;
+      product.updatedDate = now;
+      await cpRepo.save(product);
 
-      for (let i = 0; i < scheduledDates.length; i++) {
-        const seq = i + 1;
-        const v = visitRepo.create({
+      const historyRepo = tx.getRepository(NextServiceDateHistory);
+      await historyRepo.save(
+        historyRepo.create({
           organizationId,
-          amcContractId: savedContract.amcContractId,
           customerId: customer.customerId,
           customerProductId: product.customerProductId,
-          visitNumber: `AMC-V${String(seq).padStart(2, '0')}`,
-          sequenceNumber: seq,
-          serviceType: 'AMC Routine Service',
-          coverage: 'Under AMC',
-          scheduledDate: scheduledDates[i],
-          status: 'Upcoming',
-          isDeleted: false,
-          createdBy: userId || null,
-          createdDate: now,
-          updatedDate: now,
-        });
-        visitEntities.push(v);
-      }
+          serviceRequestId: null,
+          amcContractId: savedContract.amcContractId,
+          serviceCategory: 'AMC',
+          previousDate: previousNextDate,
+          newDate: input.nextServiceDate,
+          changeSource: 'AMC_ACTIVATION',
+          reason: `Initial next service date set on AMC activation (${contractNumber})`,
+          changedBy: null,
+          changedById: userId || null,
+          changedAt: now,
+        }),
+      );
 
-      const savedVisits = await visitRepo.save(visitEntities);
-
-      const visitsDto: AmcServiceVisitDto[] = savedVisits.map((v) => ({
-        amcServiceVisitId: v.amcServiceVisitId,
-        organizationId: v.organizationId,
-        amcContractId: v.amcContractId,
-        customerId: v.customerId,
-        customerProductId: v.customerProductId,
-        visitNumber: v.visitNumber,
-        sequenceNumber: v.sequenceNumber,
-        serviceType: v.serviceType,
-        coverage: v.coverage,
-        scheduledDate: v.scheduledDate,
-        technicianId: v.technicianId,
-        technicianName: v.technicianName,
-        status: v.status,
-        startedDate: v.startedDate,
-        completedDate: v.completedDate,
-        completedBy: v.completedBy,
-        completionNotes: v.completionNotes,
-        cancellationReason: v.cancellationReason,
-        serviceRequestId: v.serviceRequestId ?? null,
-        invoiceId: v.invoiceId ?? null,
-        invoiceNumber: v.invoiceNumber ?? null,
-        createdDate: Number(v.createdDate),
-        updatedDate: Number(v.updatedDate),
-      }));
+      const visitsDto: AmcServiceVisitDto[] = [];
 
       return {
         amcContractId: savedContract.amcContractId,
@@ -415,6 +435,7 @@ export class AmcContractService {
         status: savedContract.status,
         paymentMethod: savedContract.paymentMethod,
         dueDate: savedContract.dueDate,
+        nextServiceDate: savedContract.nextServiceDate ?? null,
         notes: savedContract.notes,
         visits: visitsDto,
         createdDate: Number(savedContract.createdDate),
@@ -536,6 +557,7 @@ export class AmcContractService {
         status: effStatus,
         paymentMethod: c.paymentMethod,
         dueDate: c.dueDate,
+        nextServiceDate: c.nextServiceDate ?? null,
         notes: c.notes,
         visits: visitsDto,
         createdDate: Number(c.createdDate),

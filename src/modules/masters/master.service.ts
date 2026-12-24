@@ -176,6 +176,7 @@ export class MasterService {
       isActive: query.isActive,
       orderByDisplayOrder: config.hasDisplayOrder,
       searchSku: config.searchSku,
+      searchSupplierFields: config.searchSupplierFields,
     });
     const totalPages = totalElements === 0 ? 0 : Math.ceil(totalElements / query.limit);
     return {
@@ -208,6 +209,7 @@ export class MasterService {
       isActive: query.isActive,
       orderByDisplayOrder: config.hasDisplayOrder,
       searchSku: config.searchSku,
+      searchSupplierFields: config.searchSupplierFields,
     });
     const spareParts = data as SparePart[];
     const refs = await this.masterRepository.findSparePartRelations(organizationId, spareParts);
@@ -265,6 +267,7 @@ export class MasterService {
       isActive: query.isActive,
       orderByDisplayOrder: config.hasDisplayOrder,
       searchSku: config.searchSku,
+      searchSupplierFields: config.searchSupplierFields,
     });
     const products = data as Product[];
     const [refs, images] = await Promise.all([

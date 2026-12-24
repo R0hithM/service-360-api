@@ -7,6 +7,8 @@ import { ApiError } from '../../models/api-error';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { unixSeconds } from '../../utils/unix-time';
 import { CustomerProductController } from './customer-product.controller';
+import { CustomerProductService } from './customer-product.service';
+import { z } from 'zod';
 import {
   customerProductSchemas,
   ListCustomerProductsQuery,
@@ -30,6 +32,15 @@ const LATEST_AMC_LATERAL_JOIN = `
       c.contract_number,
       p.name AS plan_name,
       p.coverage AS plan_coverage,
+      COALESCE(p.validity_months, 12)::int AS validity_months,
+      COALESCE(c.total_visits, p.visits, 0)::int AS total_visits,
+      (
+        SELECT COUNT(*)::int
+        FROM amc_service_visits v
+        WHERE v.amc_contract_id = c.amc_contract_id
+          AND v.status = 'Completed'
+          AND v.is_deleted = FALSE
+      ) AS completed_visits,
       c.status,
       c.start_date,
       c.end_date
@@ -39,7 +50,7 @@ const LATEST_AMC_LATERAL_JOIN = `
       AND c.customer_product_id = cp.customer_product_id
       AND c.is_deleted = FALSE
     ORDER BY
-      CASE WHEN c.status = 'Active' THEN 0 ELSE 1 END,
+      CASE WHEN c.status IN ('Active', 'Expiring', 'Scheduled') THEN 0 ELSE 1 END,
       c.end_date DESC NULLS LAST
     LIMIT 1
   ) amc ON TRUE
@@ -243,13 +254,20 @@ customerProductsRouter.get(
            cp.warranty_start_date AS "warrantyStartDate",
            cp.warranty_end_date AS "warrantyEndDate",
            cp.first_service_date AS "firstServiceDate",
+           cp.next_service_date AS "nextServiceDate",
+           cp.last_completed_service_date AS "lastCompletedServiceDate",
            cp.service_interval_months AS "serviceIntervalMonths",
            last_srv.last_service_date AS "lastServiceDate",
            open_srv.open_service_date AS "openServiceDate",
            amc.status AS "amcStatus",
            amc.plan_name AS "amcPlanName",
            amc.plan_coverage AS "amcPlanCoverage",
-           amc.contract_number AS "amcContractNumber"
+           amc.contract_number AS "amcContractNumber",
+           amc.start_date AS "amcStartDate",
+           amc.end_date AS "amcEndDate",
+           COALESCE(amc.total_visits, 0)::int AS "amcTotalVisits",
+           COALESCE(amc.completed_visits, 0)::int AS "amcCompletedVisits",
+           amc.validity_months AS "amcValidityMonths"
          FROM customer_products cp
          ${LATEST_AMC_LATERAL_JOIN}
          LEFT JOIN LATERAL (
@@ -323,6 +341,8 @@ customerProductsRouter.get(
         warrantyStartDate: string | null;
         warrantyEndDate: string | null;
         firstServiceDate: string | null;
+        nextServiceDate: string | null;
+        lastCompletedServiceDate: string | null;
         serviceIntervalMonths: number | null;
         lastServiceDate: string | null;
         openServiceDate: string | null;
@@ -330,6 +350,11 @@ customerProductsRouter.get(
         amcPlanName: string | null;
         amcPlanCoverage: string | null;
         amcContractNumber: string | null;
+        amcStartDate: string | null;
+        amcEndDate: string | null;
+        amcTotalVisits: number;
+        amcCompletedVisits: number;
+        amcValidityMonths: number | null;
       }>;
 
       res.json({
@@ -490,6 +515,61 @@ customerProductsRouter.get(
       next(wrapError('CustomerProducts.listByCustomer', error));
     }
   }
+);
+
+// PATCH /api/customer-products/:id/next-service-date — manual reschedule without creating service record
+customerProductsRouter.patch(
+  '/:id/next-service-date',
+  validate({
+    params: customerProductSchemas.idParams,
+    body: z.object({
+      nextServiceDate: z
+        .string()
+        .trim()
+        .regex(/^\d{4}-\d{2}-\d{2}$/, 'Next service date must be in YYYY-MM-DD format'),
+      reason: z.string().trim().max(500).optional().nullable(),
+    }),
+  }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId, userId, email } = currentUser(res);
+      const service = Container.get(CustomerProductService);
+      const result = await service.updateNextServiceDate(
+        organizationId,
+        req.params.id,
+        req.body,
+        userId,
+        email ?? null,
+      );
+      res.json({ success: true, data: result });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('CustomerProducts.updateNextServiceDate', error));
+    }
+  },
+);
+
+// GET /api/customer-products/:id/next-service-date-history — date change audit history
+customerProductsRouter.get(
+  '/:id/next-service-date-history',
+  validate({ params: customerProductSchemas.idParams }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const service = Container.get(CustomerProductService);
+      const data = await service.getNextServiceDateHistory(organizationId, req.params.id);
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('CustomerProducts.nextServiceDateHistory', error));
+    }
+  },
 );
 
 // GET /api/customer-products/:id — get single

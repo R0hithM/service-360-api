@@ -999,7 +999,12 @@ export class StaffPortalService {
           sourceId: invRow.sourceId,
           invoiceDate: invRow.invoiceDate,
           dueDate: invRow.dueDate,
-          subtotal: invRow.subtotal,
+          subtotal:
+            Number(invRow.grandTotal) > 0 &&
+            Number(invRow.taxAmount) > 0 &&
+            Math.abs(Number(invRow.subtotal) - Number(invRow.grandTotal)) < 0.05
+              ? Math.round((Number(invRow.grandTotal) - Number(invRow.taxAmount)) * 100) / 100
+              : invRow.subtotal,
           taxAmount: invRow.taxAmount,
           discountAmount: invRow.discountAmount,
           exchangeAmount: invRow.exchangeAmount,

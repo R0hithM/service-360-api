@@ -108,6 +108,7 @@ export interface MasterResourceConfig {
   hasColor: boolean;
   hasIsDefault: boolean;
   searchSku: boolean;
+  searchSupplierFields?: boolean;
 }
 
 function standard(
@@ -127,6 +128,7 @@ function standard(
     hasColor: true,
     hasIsDefault: true,
     searchSku: false,
+    searchSupplierFields: false,
   };
 }
 
@@ -196,7 +198,10 @@ export const MASTER_CONFIGS: Record<MasterResourceKey, MasterResourceConfig> = {
   },
   'amc-plans': standard('amc_plans', 'amcPlanId', AmcPlan, 'AMC', 'amc-plan'),
   warranties: standard('warranties', 'warrantyId', Warranty, 'WRT', 'warranty'),
-  suppliers: standard('suppliers', 'supplierId', Supplier, 'SPL', 'supplier'),
+  suppliers: {
+    ...standard('suppliers', 'supplierId', Supplier, 'SPL', 'supplier'),
+    searchSupplierFields: true,
+  },
   'payment-modes': standard('payment_modes', 'paymentModeId', PaymentMode, 'PMD', 'payment-mode'),
 };
 

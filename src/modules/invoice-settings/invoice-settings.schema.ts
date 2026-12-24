@@ -123,7 +123,12 @@ export const invoiceSettingsSchemas = {
     logoHeight: z.coerce.number().int().min(20).max(120).optional(),
     companyName: z.string().trim().min(1).max(255).optional(),
     companyTagline: z.string().trim().max(255).nullable().optional(),
-    companyEmail: z.string().trim().max(255).optional(),
+    companyEmail: z
+      .string()
+      .trim()
+      .max(255)
+      .refine((v) => v === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), 'Invalid company email address')
+      .optional(),
     companyPhone: z.string().trim().max(30).optional(),
     addressLine1: z.string().trim().max(255).optional(),
     addressLine2: z.string().trim().max(255).optional(),

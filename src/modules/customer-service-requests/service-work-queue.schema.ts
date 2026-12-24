@@ -71,6 +71,7 @@ export interface MarkPaymentReceivedInput {
   officeVerifiedCash?: number;
   shortfallReason?: string;
   notes?: string;
+  nextServiceDates?: Array<{ serviceRequestId: string; nextServiceDate: string }>;
 }
 
 export interface ReopenServiceRequestInput {
@@ -102,6 +103,7 @@ export interface ApproveAndSettleInput {
   saveInstalledImage?: boolean;
   selectedInstalledImageMediaId?: string | null;
   overrideInstalledImageUrl?: string | null;
+  nextServiceDate: string;
 }
 
 export interface RejectApprovalInput {
@@ -194,6 +196,17 @@ export const workQueueSchemas = {
     officeVerifiedCash: z.coerce.number().min(0).optional(),
     shortfallReason: z.string().trim().max(100).optional(),
     notes: z.string().trim().max(500).optional(),
+    nextServiceDates: z
+      .array(
+        z.object({
+          serviceRequestId: z.string().uuid(),
+          nextServiceDate: z
+            .string()
+            .trim()
+            .regex(/^\d{4}-\d{2}-\d{2}$/, 'Next service date must be in YYYY-MM-DD format'),
+        }),
+      )
+      .optional(),
   }) as z.ZodType<MarkPaymentReceivedInput>,
 
   reopen: z.object({
@@ -219,6 +232,10 @@ export const workQueueSchemas = {
     saveInstalledImage: z.boolean().optional(),
     selectedInstalledImageMediaId: z.string().uuid().optional().nullable(),
     overrideInstalledImageUrl: z.string().trim().max(2000).optional().nullable(),
+    nextServiceDate: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Next service date must be in YYYY-MM-DD format'),
   }) as z.ZodType<ApproveAndSettleInput>,
 
   reject: z.object({

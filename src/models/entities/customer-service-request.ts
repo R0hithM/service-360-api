@@ -170,6 +170,9 @@ export class CustomerServiceRequest {
   @Column({ type: 'uuid', name: 'approved_by_id', nullable: true })
   approvedById?: string | null;
 
+  @Column({ type: 'varchar', length: 30, name: 'next_service_date', nullable: true })
+  nextServiceDate?: string | null;
+
   @Column({ type: 'bigint', name: 'collected_at', nullable: true, transformer: unixTimestampTransformer })
   collectedAt?: number | null;
 

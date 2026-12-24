@@ -229,7 +229,22 @@ export class CustomerServiceRequestService {
             );
           }
         } else if (input.serviceType === 'Warranty') {
-          const wEnd = product.warrantyEndDate ? product.warrantyEndDate.slice(0, 10) : null;
+          let wEnd = product.warrantyEndDate ? product.warrantyEndDate.slice(0, 10) : null;
+          if (!wEnd && product.warrantyStartDate && product.warrantyTimeline) {
+            const tl = String(product.warrantyTimeline).toLowerCase().trim();
+            if (tl !== 'none' && tl !== 'no warranty' && tl !== '0') {
+              const yrMatch = tl.match(/(\d+)\s*(?:year|yr)/i);
+              const moMatch = tl.match(/(\d+)\s*(?:month|mo)/i);
+              const months = yrMatch ? Number(yrMatch[1]) * 12 : moMatch ? Number(moMatch[1]) : 0;
+              if (months > 0) {
+                const d = new Date(product.warrantyStartDate);
+                if (!isNaN(d.getTime())) {
+                  d.setMonth(d.getMonth() + months);
+                  wEnd = d.toISOString().slice(0, 10);
+                }
+              }
+            }
+          }
           if (!wEnd || wEnd < todayIso) {
             throw new ApiError(
               'ServiceRequest.create',

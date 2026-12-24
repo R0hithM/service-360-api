@@ -12,6 +12,8 @@ import { StaffMember } from '../../models/entities/staff-member';
 import { unixSeconds } from '../../utils/unix-time';
 import { CustomerServiceRequestService } from '../customer-service-requests/customer-service-request.service';
 import { CustomerWarrantyRepository } from '../customer-warranties/customer-warranty.repository';
+import { CustomerAmcContract } from '../../models/entities/customer-amc-contract';
+import { NextServiceDateHistory } from '../../models/entities/next-service-date-history';
 import { CustomerProductRepository } from './customer-product.repository';
 import {
   CoverageTag,
@@ -86,6 +88,23 @@ export class CustomerProductService {
   constructor(private readonly customerProductRepo: CustomerProductRepository) {}
 
   toDto(entity: CustomerProduct): CustomerProductDto {
+    let resolvedWarrantyEndDate = entity.warrantyEndDate;
+    if (!resolvedWarrantyEndDate && entity.warrantyStartDate && entity.warrantyTimeline) {
+      const tl = String(entity.warrantyTimeline).toLowerCase().trim();
+      if (tl !== 'none' && tl !== 'no warranty' && tl !== '0') {
+        const yrMatch = tl.match(/(\d+)\s*(?:year|yr)/i);
+        const moMatch = tl.match(/(\d+)\s*(?:month|mo)/i);
+        const months = yrMatch ? Number(yrMatch[1]) * 12 : moMatch ? Number(moMatch[1]) : 0;
+        if (months > 0) {
+          const d = new Date(entity.warrantyStartDate);
+          if (!isNaN(d.getTime())) {
+            d.setMonth(d.getMonth() + months);
+            resolvedWarrantyEndDate = d.toISOString().slice(0, 10);
+          }
+        }
+      }
+    }
+
     return {
       id: entity.customerProductId,
       customerId: entity.customerId,
@@ -110,7 +129,7 @@ export class CustomerProductService {
       warrantyCode: entity.warrantyCode,
       warrantyTimeline: entity.warrantyTimeline,
       warrantyStartDate: entity.warrantyStartDate,
-      warrantyEndDate: entity.warrantyEndDate,
+      warrantyEndDate: resolvedWarrantyEndDate,
       firstServiceDate: entity.firstServiceDate,
       serviceIntervalMonths: entity.serviceIntervalMonths ?? null,
       installationRequired: entity.installationRequired,
@@ -743,6 +762,136 @@ export class CustomerProductService {
     return this.toDto(updated);
   }
 
+  async updateNextServiceDate(
+    organizationId: string,
+    customerProductId: string,
+    input: { nextServiceDate: string; reason?: string | null },
+    userId?: string | null,
+    userName?: string | null,
+  ): Promise<{
+    customerProductId: string;
+    previousDate: string | null;
+    nextServiceDate: string;
+  }> {
+    const scope = 'CustomerProduct.updateNextServiceDate';
+    const existing = await this.customerProductRepo.findById(organizationId, customerProductId);
+    if (!existing) {
+      throw new ApiError(scope, 'Customer product not found', 404);
+    }
+
+    const normalizedDate = String(input.nextServiceDate || '').trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(normalizedDate)) {
+      throw new ApiError(scope, 'Next service date must be in YYYY-MM-DD format', 400);
+    }
+
+    const now = unixSeconds();
+    const previousDate = existing.nextServiceDate ?? null;
+
+    await dbConfig.transaction(async (manager) => {
+      await manager
+        .getRepository(CustomerProduct)
+        .createQueryBuilder()
+        .update(CustomerProduct)
+        .set({
+          nextServiceDate: normalizedDate,
+          nextServiceDateUpdatedAt: now,
+          nextServiceDateUpdatedBy: userName ?? null,
+          updatedBy: userId ?? null,
+          updatedDate: now,
+        })
+        .where('organization_id = :organizationId AND customer_product_id = :customerProductId', {
+          organizationId,
+          customerProductId,
+        })
+        .execute();
+
+      const activeAmcs = await manager
+        .getRepository(CustomerAmcContract)
+        .createQueryBuilder('c')
+        .where('c.organization_id = :organizationId', { organizationId })
+        .andWhere('c.customer_product_id = :customerProductId', { customerProductId })
+        .andWhere('c.is_deleted = FALSE')
+        .andWhere("c.status IN ('Active', 'Expiring', 'Scheduled')")
+        .getMany();
+
+      if (activeAmcs.length > 0) {
+        await manager
+          .getRepository(CustomerAmcContract)
+          .createQueryBuilder()
+          .update(CustomerAmcContract)
+          .set({ nextServiceDate: normalizedDate, updatedDate: now })
+          .where('organization_id = :organizationId', { organizationId })
+          .andWhere('customer_product_id = :customerProductId', { customerProductId })
+          .andWhere('is_deleted = FALSE')
+          .andWhere("status IN ('Active', 'Expiring', 'Scheduled')")
+          .execute();
+      }
+
+      const todayIst = toIstIsoDateStr();
+      const hasWarranty =
+        Boolean(existing.warrantyEndDate) && String(existing.warrantyEndDate).slice(0, 10) >= todayIst;
+      const serviceCategory = activeAmcs.length > 0 ? 'AMC' : hasWarranty ? 'Warranty' : 'Paid';
+
+      await manager.getRepository(NextServiceDateHistory).save(
+        manager.getRepository(NextServiceDateHistory).create({
+          organizationId,
+          customerId: existing.customerId,
+          customerProductId,
+          serviceRequestId: null,
+          amcContractId: activeAmcs[0]?.amcContractId ?? null,
+          serviceCategory,
+          previousDate,
+          newDate: normalizedDate,
+          changeSource: 'MANUAL_EDIT',
+          reason: input.reason?.trim() || null,
+          changedBy: userName ?? null,
+          changedById: userId ?? null,
+          changedAt: now,
+        }),
+      );
+    });
+
+    return {
+      customerProductId,
+      previousDate,
+      nextServiceDate: normalizedDate,
+    };
+  }
+
+  async getNextServiceDateHistory(
+    organizationId: string,
+    customerProductId: string,
+  ): Promise<
+    Array<{
+      historyId: string;
+      serviceCategory: string;
+      previousDate: string | null;
+      newDate: string;
+      changeSource: string;
+      reason: string | null;
+      changedBy: string | null;
+      changedAt: number;
+      serviceRequestId: string | null;
+    }>
+  > {
+    const rows = await dbConfig.getRepository(NextServiceDateHistory).find({
+      where: { organizationId, customerProductId },
+      order: { changedAt: 'DESC' },
+      take: 50,
+    });
+    return rows.map((r) => ({
+      historyId: r.historyId,
+      serviceCategory: r.serviceCategory,
+      previousDate: r.previousDate,
+      newDate: r.newDate,
+      changeSource: r.changeSource,
+      reason: r.reason,
+      changedBy: r.changedBy,
+      changedAt: Number(r.changedAt),
+      serviceRequestId: r.serviceRequestId,
+    }));
+  }
+
   async softDelete(id: string, organizationId: string, userId?: string): Promise<{ success: boolean }> {
     const existing = await this.customerProductRepo.findById(organizationId, id);
     const success = await this.customerProductRepo.softDelete(organizationId, id, userId);
@@ -936,6 +1085,8 @@ export class CustomerProductService {
          cp.purchase_date AS "purchaseDate",
          cp.installation_date AS "installationDate",
          cp.first_service_date AS "firstServiceDate",
+         cp.next_service_date AS "cpNextServiceDate",
+         cp.last_completed_service_date AS "cpLastCompletedServiceDate",
          cp.warranty_start_date AS "warrantyStartDate",
          cp.warranty_end_date AS "warrantyEndDate",
          cp.warranty_timeline AS "warrantyTimeline",
@@ -1119,6 +1270,8 @@ export interface RawServiceScheduleRow {
   purchaseDate: string | null;
   installationDate: string | null;
   firstServiceDate: string | null;
+  cpNextServiceDate?: string | null;
+  cpLastCompletedServiceDate?: string | null;
   warrantyStartDate?: string | null;
   warrantyEndDate: string | null;
   warrantyTimeline?: string | null;
@@ -1250,7 +1403,20 @@ export function computeProductServiceSchedule(
   todayIso: string,
 ): ServiceScheduleItemDto {
   const warrantyStartIso = extractIsoDateOnly(row.warrantyStartDate);
-  const warrantyEndIso = extractIsoDateOnly(row.warrantyEndDate);
+  let warrantyEndIso = extractIsoDateOnly(row.warrantyEndDate);
+  if (!warrantyEndIso && warrantyStartIso && row.warrantyTimeline) {
+    const tl = String(row.warrantyTimeline).trim().toLowerCase();
+    if (tl && tl !== 'none' && tl !== 'no warranty' && tl !== '0' && tl !== '0 months') {
+      const derivedMonths = parseDurationMonths(row.warrantyTimeline, warrantyStartIso, null, 0);
+      if (derivedMonths > 0) {
+        const d = new Date(`${warrantyStartIso}T00:00:00Z`);
+        if (!isNaN(d.getTime())) {
+          d.setUTCMonth(d.getUTCMonth() + derivedMonths);
+          warrantyEndIso = d.toISOString().slice(0, 10);
+        }
+      }
+    }
+  }
   const amcStartIso = extractIsoDateOnly(row.amcStartDate);
   const amcEndIso = extractIsoDateOnly(row.amcEndDate);
   const hasActiveAmc = Boolean(row.amcContractId);
@@ -1282,85 +1448,35 @@ export function computeProductServiceSchedule(
         ? Number(row.prodServiceIntervalMonths)
         : null;
 
-  let intervalMonths: number | null = explicitInterval;
-  let serviceLimitLabel = explicitInterval ? `Every ${explicitInterval} Mo` : 'Not Configured';
+  const intervalMonths: number | null = null;
+  let serviceLimitLabel = 'Manual Next Date';
 
   if (coverageTag === 'AMC') {
-    if (amcVisitsTotal > 0) {
-      intervalMonths = Math.max(1, Math.round(amcValidityMonths / amcVisitsTotal));
-      serviceLimitLabel = `Every ${intervalMonths} Mo`;
-    } else if (explicitInterval) {
-      intervalMonths = explicitInterval;
-      serviceLimitLabel = `AMC (${amcValidityMonths} Mo) · Every ${intervalMonths} Mo`;
-    } else {
-      intervalMonths = null;
-      serviceLimitLabel = `AMC · ${amcValidityMonths} Mo`;
-    }
+    serviceLimitLabel =
+      amcVisitsTotal > 0 ? `${amcVisitsTotal} Services · ${amcValidityMonths} Mo` : `AMC · ${amcValidityMonths} Mo`;
   } else if (coverageTag === 'Warranty') {
-    if (warrantyVisitsTotal > 0) {
-      intervalMonths = Math.max(1, Math.round(warrantyDurationMonths / warrantyVisitsTotal));
-      serviceLimitLabel = `Every ${intervalMonths} Mo`;
-    } else if (explicitInterval) {
-      intervalMonths = explicitInterval;
-      serviceLimitLabel = `Warranty (${warrantyDurationMonths} Mo) · Every ${intervalMonths} Mo`;
-    } else {
-      intervalMonths = null;
-      serviceLimitLabel = `Warranty · ${warrantyDurationMonths} Mo`;
-    }
+    serviceLimitLabel =
+      warrantyVisitsTotal > 0
+        ? `${warrantyVisitsTotal} Services · ${warrantyDurationMonths} Mo`
+        : `Warranty · ${warrantyDurationMonths} Mo`;
+  } else if (explicitInterval) {
+    serviceLimitLabel = 'Manual Next Date';
   }
 
-  const lastServiceIso = extractIsoDateOnly(row.lastServiceDate);
+  const lastServiceIso =
+    extractIsoDateOnly(row.cpLastCompletedServiceDate) ?? extractIsoDateOnly(row.lastServiceDate);
   const openServiceIso = extractIsoDateOnly(row.openServiceDate);
-  const firstServiceIso = extractIsoDateOnly(row.firstServiceDate);
-  const anchorIso =
-    extractIsoDateOnly(row.installationDate) ??
-    extractIsoDateOnly(row.purchaseDate) ??
-    extractIsoDateOnly(row.createdDate) ??
-    todayIso;
-
-  let nextServiceDate: string | null = null;
-  let missedCyclesCount = 0;
-  const missedCycleDates: string[] = [];
+  const manualNextIso = extractIsoDateOnly(row.cpNextServiceDate);
 
   const isValidUpcomingOpenService =
     Boolean(openServiceIso) &&
-    (!lastServiceIso || openServiceIso! >= lastServiceIso) &&
-    (openServiceIso! >= todayIso || diffIsoDays(todayIso, openServiceIso!) <= 31);
+    (!lastServiceIso || openServiceIso! >= lastServiceIso);
 
-  if (isValidUpcomingOpenService && openServiceIso) {
-    nextServiceDate = openServiceIso;
-  } else if (intervalMonths !== null && intervalMonths > 0) {
-    const baseCycleDate =
-      firstServiceIso && (!lastServiceIso || firstServiceIso > lastServiceIso)
-        ? firstServiceIso
-        : lastServiceIso
-          ? addMonthsToIso(lastServiceIso, intervalMonths)
-          : addMonthsToIso(anchorIso, intervalMonths);
-
-    nextServiceDate = baseCycleDate;
-    if (baseCycleDate < todayIso) {
-      let cursor = baseCycleDate;
-      let latestMissedDate = baseCycleDate;
-      let guard = 0;
-      while (cursor < todayIso && guard < 120) {
-        latestMissedDate = cursor;
-        missedCyclesCount += 1;
-        missedCycleDates.push(cursor);
-        cursor = addMonthsToIso(cursor, intervalMonths);
-        guard += 1;
-      }
-      const daysSinceLatestMissed = diffIsoDays(todayIso, latestMissedDate);
-      // Show the recently-crossed due date only if it crossed within the last 1 month (<= 31 days);
-      // otherwise show the next upcoming service date while flagging the product in Pending / Missed.
-      nextServiceDate = daysSinceLatestMissed <= 31 ? latestMissedDate : cursor;
-    }
-  } else if (firstServiceIso && (!lastServiceIso || firstServiceIso > lastServiceIso)) {
-    nextServiceDate = firstServiceIso;
-    if (firstServiceIso < todayIso) {
-      missedCyclesCount = 1;
-      missedCycleDates.push(firstServiceIso);
-    }
-  }
+  const nextServiceDate: string | null =
+    manualNextIso ?? (isValidUpcomingOpenService && openServiceIso ? openServiceIso : null);
+  const missedCyclesCount = nextServiceDate && nextServiceDate < todayIso ? 1 : 0;
+  const missedCycleDates: string[] =
+    nextServiceDate && nextServiceDate < todayIso ? [nextServiceDate] : [];
 
   let expiredEntitlementNote: string | null = null;
   if (!hasActiveAmc && !hasActiveWarranty && warrantyEndIso && warrantyEndIso < todayIso) {
