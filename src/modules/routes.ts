@@ -42,13 +42,23 @@ import notificationsRouter from './notifications/notifications.router';
 import supportTicketsRouter from './support-tickets/support-tickets.router';
 import globalSearchRouter from './global-search/global-search.router';
 import pushRouter from './push/push.router';
+import auditRouter from './audit/audit.router';
+import { auditTrailMiddleware } from './audit/audit.middleware';
 
 const mainRouter = express.Router();
+mainRouter.use(auditTrailMiddleware);
 
 // Admin & Security (granular per-route requirePermission inside each router)
 mainRouter.use('/users', userRouter);
 mainRouter.use('/security-roles', securityRolesRouter);
 mainRouter.use('/staff-portal', staffPortalRouter);
+mainRouter.use(
+  '/audit-logs',
+  requireMethodPermissions({
+    GET: ['audit:view'],
+  }),
+  auditRouter,
+);
 
 // Overview
 mainRouter.use('/dashboard', requireMethodPermissions({ GET: ['dashboard:view'] }), dashboardRouter);
