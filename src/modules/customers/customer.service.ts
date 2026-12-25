@@ -1,8 +1,10 @@
 import { Service } from 'typedi';
+import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { Customer } from '../../models/entities/customer';
+import { Lead } from '../../models/entities/lead';
 import { Location } from '../../models/entities/location';
-import { CustomerCategory, CustomerTag, CustomerType } from '../../models/entities/simple-masters';
+import { CustomerCategory, CustomerTag, CustomerType, LeadStatus } from '../../models/entities/simple-masters';
 import { unixSeconds } from '../../utils/unix-time';
 import { CustomerProfileService } from './customer-profile.service';
 import { OrganizationUsageLimitsService } from '../superadmin/usage/usage-limits.service';
@@ -210,6 +212,33 @@ export class CustomerService {
       referenceId: saved.code,
       performedBy: userId,
     });
+    if (saved.sourceLeadId) {
+      try {
+        const leadRepo = dbConfig.getRepository(Lead);
+        const lead = await leadRepo.findOne({
+          where: { organizationId, leadId: saved.sourceLeadId, isDeleted: false },
+        });
+        if (lead && !lead.convertedCustomerId) {
+          const now = unixSeconds();
+          const statuses = await dbConfig.getRepository(LeadStatus).find({
+            where: { organizationId, isActive: true },
+          });
+          const convertedStatus = statuses.find((s) =>
+            /^(converted|won)$/i.test((s.name || '').trim()),
+          );
+          lead.convertedCustomerId = saved.customerId;
+          lead.convertedAt = now;
+          if (convertedStatus) {
+            lead.leadStatusId = convertedStatus.leadStatusId;
+          }
+          lead.updatedDate = now;
+          lead.updatedBy = userId;
+          await leadRepo.save(lead);
+        }
+      } catch (err) {
+        console.warn('[CustomerService] Failed to sync converted Lead:', err);
+      }
+    }
     const leadCodeMap = saved.sourceLeadId
       ? await this.customerRepository.findSourceLeadCodes(organizationId, [saved.sourceLeadId])
       : undefined;
