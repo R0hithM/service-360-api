@@ -188,7 +188,44 @@ export class AuditService {
       collect(l.oldValue);
       collect(l.newValue);
     });
-    if (ids.size === 0) return logs;
+    // Resolve raw UUID entityIds on Services to request_number (e.g. SR-10009)
+    const srIds = new Set<string>();
+    for (const l of logs) {
+      if (
+        l.module === 'Services' &&
+        l.entityId &&
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(l.entityId)
+      ) {
+        srIds.add(l.entityId);
+      }
+    }
+    let srMap = new Map<string, string>();
+    if (srIds.size > 0) {
+      try {
+        const srRows = (await dbConfig.query(
+          `SELECT service_request_id AS id, request_number AS code FROM customer_service_requests WHERE organization_id = $1 AND service_request_id = ANY($2::uuid[])`,
+          [organizationId, Array.from(srIds)],
+        )) as Array<{ id: string; code: string }>;
+        srMap = new Map(srRows.map((r) => [r.id, r.code]));
+      } catch {
+        // non-blocking
+      }
+    }
+
+    const withSrCodes =
+      srMap.size > 0
+        ? logs.map((l) => {
+            const code = l.entityId ? srMap.get(l.entityId) : undefined;
+            if (!code) return l;
+            return {
+              ...l,
+              entityLabel: code,
+              description: l.description.replace(l.entityId!, code),
+            };
+          })
+        : logs;
+
+    if (ids.size === 0) return withSrCodes;
 
     try {
       const rows = (await dbConfig.query(
@@ -212,13 +249,13 @@ export class AuditService {
         };
       };
 
-      return logs.map((l) => ({
+      return withSrCodes.map((l) => ({
         ...l,
         oldValue: apply(l.oldValue),
         newValue: apply(l.newValue),
       }));
     } catch {
-      return logs;
+      return withSrCodes;
     }
   }
 

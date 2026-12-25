@@ -11,6 +11,7 @@ import {
 import { inventoryProvider } from './providers/inventory.providers';
 import { amcContractsProvider, complaintsProvider, serviceCallsProvider } from './providers/ro-service.providers';
 import { mastersProvider } from './providers/masters.providers';
+import { expensesProvider } from './providers/expenses.provider';
 
 const providers: SearchProvider[] = [
   invoicesProvider,
@@ -28,6 +29,7 @@ const providers: SearchProvider[] = [
   staffProvider,
   creditNotesProvider,
   mastersProvider,
+  expensesProvider,
 ];
 
 export function registerSearchProvider(provider: SearchProvider): void {
