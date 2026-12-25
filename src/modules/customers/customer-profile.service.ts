@@ -202,6 +202,7 @@ export class CustomerProfileService {
          WHERE organization_id = $1
            AND customer_id = $2
            AND is_deleted = FALSE
+           AND source_sales_order_id IS NOT NULL
            AND LOWER(COALESCE(status, '')) NOT IN ('cancelled', 'void')`,
         [organizationId, customerId],
       ) as Promise<Array<{ creditNotesTotal: string | number }>>,

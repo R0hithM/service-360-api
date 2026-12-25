@@ -206,8 +206,8 @@ export function computeCreditNoteTotals(
     }
   }
 
-  const taxableAmount = Math.round(totalTaxable);
-  const taxAmount = Math.round(totalGst);
+  const taxableAmount = Math.round(totalTaxable * 100) / 100;
+  const taxAmount = Math.round(totalGst * 100) / 100;
   const grandTotal =
     gstOption === 'Included' ? Math.round(netProductValue) : Math.round(taxableAmount + taxAmount);
 
