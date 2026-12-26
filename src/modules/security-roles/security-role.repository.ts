@@ -133,19 +133,130 @@ export class SecurityRoleRepository {
     await dbConfig.query(
       `
       INSERT INTO permissions (code, name, description, module, created_date)
-      VALUES (
-        'notifications:view',
-        'View & Receive Notifications',
-        'Receive staff punch-in/out, service completion & support alerts',
-        'overview',
-        EXTRACT(EPOCH FROM NOW())::BIGINT
-      )
+      VALUES
+        -- Overview
+        ('dashboard:view', 'View Dashboard', 'Access main ERP dashboard KPIs and quick metrics', 'overview', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('summary:view', 'View Summary', 'Access executive summary and operational overview', 'overview', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('notifications:view', 'View & Receive Notifications', 'Receive staff punch-in/out, service completion & support alerts', 'overview', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        -- Sales & CRM
+        ('leads:view', 'View Leads & Funnel', 'Read CRM leads list, funnel, and lead details', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('leads:create', 'Create Leads & Bulk Upload', 'Add new leads and import leads via bulk upload', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('leads:edit', 'Edit Leads & Follow-ups', 'Update lead status, details, notes, and log follow-ups', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('leads:convert', 'Convert Leads to Customers', 'Convert qualified leads into customer accounts', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('customers:view', 'View Customers & Profiles', 'View customer directory, profiles, and guest lookups', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('customers:create', 'Create Customers', 'Create new B2C/B2B customer profiles and add customer products', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('customers:edit', 'Edit Customers', 'Edit existing customer profiles and customer products', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('quotations:view', 'View Quotations', 'View sales quotations and line-item proposals', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('quotations:create', 'Create Quotations', 'Draft and share new customer quotations', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('quotations:edit', 'Edit Quotations', 'Modify existing quotations and prices', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('quotations:approve_discount', 'Approve Quotation Discounts', 'Authorize custom discounts above baseline limits', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('sales:view', 'View Sales Orders', 'View sales order list and order statuses', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('sales:create', 'Create Sales Orders', 'Create new customer sales orders', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('sales:edit', 'Edit Sales Orders', 'Modify existing sales orders', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('referrals:view', 'View Referrals & Commissions', 'View referral partners and commission summaries', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('referrals:create', 'Create Referrals', 'Create referral partner records', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('referrals:edit', 'Edit Referrals', 'Modify referral partner records and record payouts', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        -- Operations
+        ('inventory:view', 'View Inventory & Stock', 'Check product and spare part stock levels', 'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('inventory:create', 'Create Inventory Items', 'Add new products and spare parts to inventory', 'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('inventory:edit', 'Edit Inventory Items', 'Edit existing products, spares, and adjust stock levels', 'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('inventory:view_cost', 'View Cost Price & Margins', 'View and edit product/spare cost prices, margins, and inventory value at cost', 'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('services:view', 'View Service Calls & Parts Tracker', 'Read service requests, work queue, service list, and parts tracker', 'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('services:create', 'Create Service Requests', 'Book new installation, maintenance, or repair calls', 'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('services:edit', 'Edit Service Calls', 'Edit existing service requests and closures', 'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('services:approve', 'Approve Completed Services', 'Verify & approve or reject pending service closures and settlements', 'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('services:assign', 'Dispatch Techs, Calendar & Routes', 'Assign technicians, manage calendar and route plans', 'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('services:close', 'Execute & Close Service Calls', 'Complete assigned calls, checklists, and closures', 'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        -- Contracts
+        ('amc:view', 'View AMC Contracts', 'View active and expired AMC contracts', 'contracts', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('amc:create', 'Create AMC Contracts', 'Enroll new AMC agreements', 'contracts', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('amc:edit', 'Edit AMC Contracts', 'Modify and renew existing AMC agreements', 'contracts', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('warranty:view', 'View Warranties', 'Check product and spare part warranty coverage', 'contracts', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('complaints:view', 'View Complaints', 'View customer complaints and SLA status', 'contracts', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('complaints:create', 'Create Complaints', 'Raise new customer complaint tickets', 'contracts', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('complaints:edit', 'Edit Complaints', 'Update and resolve existing complaint tickets', 'contracts', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        -- Finance
+        ('billing:view', 'View Invoices & Credit Notes', 'View tax invoices and credit notes', 'finance', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('billing:create', 'Create Invoices & Credit Notes', 'Generate new GST invoices and credit notes', 'finance', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('billing:edit', 'Edit Invoices & Sales Returns', 'Modify existing invoices and process sales returns', 'finance', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('payments:view', 'View Payments, Dues & EMI', 'Read-only access to payments ledger, due payments, and EMI schedules', 'finance', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('payments:collect', 'Collect Payments & Settlements', 'Record customer payments and staff cash handovers', 'finance', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('payments:refund', 'Issue Refunds', 'Process cancellation refunds and settlements', 'finance', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('expenses:view', 'View Expenses', 'View staff and business expense claims', 'finance', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('expenses:create', 'Create Expenses', 'Submit new expense claims', 'finance', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('expenses:edit', 'Edit Expenses', 'Modify existing expense claims', 'finance', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('expenses:approve', 'Approve Staff Expense Claims', 'Approve or reject submitted expense claims', 'finance', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('purchase:view', 'View Purchases & Suppliers', 'View purchase orders, suppliers, and request orders', 'finance', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('purchase:create', 'Create Purchase Orders', 'Create new supplier purchase orders and drafts', 'finance', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('purchase:edit', 'Edit Purchase Orders', 'Modify purchase orders and manage suppliers', 'finance', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        -- Admin
+        ('staff:view', 'View Staff List & Performance', 'View staff directory, attendance, and performance', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('staff:create', 'Create Staff Members', 'Onboard new staff profiles', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('staff:edit', 'Edit Staff Members', 'Update staff profiles, salaries, targets, and leaves', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('staff:change_password', 'Change Staff Portal Password', 'Change or reset Staff Portal login passwords', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('masters:view', 'View System Masters', 'View master tables and lookup values', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('masters:create', 'Create Master Records', 'Add new master entries (zones, categories, taxes, etc.)', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('masters:edit', 'Edit Master Records', 'Modify existing master entries', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('reports:view', 'View GST & Financial Reports', 'Access GST filings and business reports', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('audit:view', 'View Audit Trails & Invoice Audits', 'Access the global Audit Trail and per-invoice Audit History popups (requires at least one Edit permission)', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('settings:manage', 'Modify ERP & Invoice Settings', 'Configure organization, tax, and invoice settings', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        -- Users & Roles
+        ('users:view', 'View Users & Roles', 'View registered system users and role assignments', 'users', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('users:create', 'Create Users', 'Create new ERP login accounts', 'users', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('users:edit', 'Edit Users', 'Modify user accounts, role assignments, status & reset passwords', 'users', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('roles:manage', 'Manage Security Roles & Permissions', 'Create custom security roles and edit permissions', 'roles', EXTRACT(EPOCH FROM NOW())::BIGINT)
       ON CONFLICT (code) DO UPDATE SET
         name = EXCLUDED.name,
         description = EXCLUDED.description,
         module = EXCLUDED.module
       `,
     );
+
+    // Migrate legacy combined *:manage / inventory:adjust role grants to granular :create / :edit keys
+    await dbConfig.query(
+      `
+      INSERT INTO security_role_permissions (security_role_id, permission_id)
+      SELECT DISTINCT srp.security_role_id, target.permission_id
+      FROM security_role_permissions srp
+      JOIN permissions legacy ON legacy.permission_id = srp.permission_id
+      JOIN (VALUES
+        ('customers:manage',  'customers:create'),
+        ('customers:manage',  'customers:edit'),
+        ('referrals:manage',  'referrals:create'),
+        ('referrals:manage',  'referrals:edit'),
+        ('inventory:adjust',  'inventory:edit'),
+        ('amc:manage',        'amc:create'),
+        ('amc:manage',        'amc:edit'),
+        ('complaints:manage', 'complaints:create'),
+        ('complaints:manage', 'complaints:edit'),
+        ('purchase:manage',   'purchase:create'),
+        ('purchase:manage',   'purchase:edit'),
+        ('staff:manage',      'staff:create'),
+        ('staff:manage',      'staff:edit'),
+        ('masters:manage',    'masters:create'),
+        ('masters:manage',    'masters:edit'),
+        ('users:manage',      'users:create'),
+        ('users:manage',      'users:edit')
+      ) AS map(old_code, new_code) ON map.old_code = legacy.code
+      JOIN permissions target ON target.code = map.new_code
+      ON CONFLICT DO NOTHING
+      `,
+    );
+
+    // Remove redundant combined and orphaned legacy permission rows
+    await dbConfig.query(
+      `
+      DELETE FROM permissions
+      WHERE code IN (
+        'customers:manage', 'referrals:manage', 'inventory:adjust',
+        'amc:manage', 'complaints:manage', 'purchase:manage',
+        'staff:manage', 'masters:manage', 'users:manage',
+        'users:read', 'users:update', 'users:delete',
+        'roles:create', 'roles:read', 'roles:update', 'roles:delete'
+      )
+      `,
+    );
+
     const perms = await this.permRepo.find({
       order: { module: 'ASC', code: 'ASC' },
     });

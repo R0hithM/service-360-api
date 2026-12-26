@@ -1,10 +1,43 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { Container } from 'typedi';
+import { resolveUserPermissions } from '../../middlewares/permission';
 import { ApiError } from '../../models/api-error';
 import type { AuditListFilter } from './audit.schema';
 import { AuditService } from './audit.service';
 
 const router = Router();
+
+// Enforce: only Administrators, or roles holding audit:view AND at least one *:edit permission
+router.use(async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const user = res.locals.user;
+    if (!user) {
+      res.status(401).json({ success: false, message: 'Unauthorized' });
+      return;
+    }
+    const resolved = await resolveUserPermissions(res, user);
+    if (!resolved) {
+      res.status(403).json({ success: false, message: 'Forbidden: no active security role' });
+      return;
+    }
+    if (resolved.roleCode === 'ADMINISTRATOR') {
+      next();
+      return;
+    }
+    const hasAudit = resolved.granted.has('audit:view');
+    const hasAnyEdit = Array.from(resolved.granted).some((p) => p.endsWith(':edit'));
+    if (!hasAudit || !hasAnyEdit) {
+      res.status(403).json({
+        success: false,
+        message: 'Forbidden: Audit access requires audit:view and at least one Edit permission',
+      });
+      return;
+    }
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 const isUuid = (val?: string | null): boolean =>
   Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));

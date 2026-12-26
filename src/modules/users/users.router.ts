@@ -16,7 +16,7 @@ function currentUser(res: Response): JwtPayload {
 
 userRouter.post(
   '/',
-  requirePermission('users:manage'),
+  requirePermission('users:create'),
   validate({ body: usersSchemas.create }),
   async (req, res, next) => {
     try {
@@ -33,7 +33,7 @@ userRouter.post(
   },
 );
 
-userRouter.get('/', requirePermission('users:view', 'users:manage'), async (_req, res, next) => {
+userRouter.get('/', requirePermission('users:view'), async (_req, res, next) => {
   try {
     const { organizationId } = currentUser(res);
     const users = await userController.getUsers(organizationId);
@@ -47,7 +47,7 @@ userRouter.get('/', requirePermission('users:view', 'users:manage'), async (_req
   }
 });
 
-userRouter.get('/:id', requirePermission('users:view', 'users:manage'), async (req, res, next) => {
+userRouter.get('/:id', requirePermission('users:view'), async (req, res, next) => {
   try {
     const { organizationId } = currentUser(res);
     const user = await userController.getUserById(req.params.id, organizationId);
@@ -63,7 +63,7 @@ userRouter.get('/:id', requirePermission('users:view', 'users:manage'), async (r
 
 userRouter.put(
   '/:id/password',
-  requirePermission('users:manage'),
+  requirePermission('users:edit'),
   validate({ body: usersSchemas.resetPassword }),
   async (req, res, next) => {
     try {
@@ -90,7 +90,7 @@ userRouter.put(
 
 userRouter.put(
   '/:id',
-  requirePermission('users:manage'),
+  requirePermission('users:edit'),
   validate({ body: usersSchemas.update }),
   async (req, res, next) => {
     try {
@@ -107,7 +107,7 @@ userRouter.put(
   },
 );
 
-userRouter.delete('/:id', requirePermission('users:manage'), async (req, res, next) => {
+userRouter.delete('/:id', requirePermission('users:edit'), async (req, res, next) => {
   try {
     const { organizationId } = currentUser(res);
     const success = await userController.deleteUser(req.params.id, organizationId);

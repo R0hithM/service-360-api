@@ -3,6 +3,7 @@ import { Container } from 'typedi';
 import { dbConfig } from '../../config/db';
 import { JwtPayload } from '../../middlewares/auth';
 import { adminMiddleware } from '../../middlewares/admin';
+import { requirePermission, resolveUserPermissions } from '../../middlewares/permission';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { ItemSearchController } from './item-search.controller';
@@ -251,8 +252,46 @@ function mountResource(resource: MasterResourceKey): Router {
     }
   });
 
+  const isInventoryResource =
+    resource === 'products' || resource === 'spare-parts' || resource === 'service-types';
+  const isSupplierResource = resource === 'suppliers';
+  const createPerm = isInventoryResource
+    ? 'inventory:create'
+    : isSupplierResource
+      ? 'purchase:create'
+      : 'masters:create';
+  const editPerm = isInventoryResource
+    ? 'inventory:edit'
+    : isSupplierResource
+      ? 'purchase:edit'
+      : 'masters:edit';
+
   resourceRouter.get(
     '/:id/audit',
+    async (_req, res, next) => {
+      try {
+        const user = currentUser(res);
+        const resolved = await resolveUserPermissions(res, user);
+        if (!resolved) {
+          res.status(403).json({ success: false, message: 'Forbidden: no active security role assigned' });
+          return;
+        }
+        const hasAnyEdit = Array.from(resolved.granted).some((code) => code.endsWith(':edit'));
+        const allowed =
+          resolved.roleCode === 'ADMINISTRATOR' ||
+          (resolved.granted.has('audit:view') && hasAnyEdit);
+        if (!allowed) {
+          res.status(403).json({
+            success: false,
+            message: 'Forbidden: Audit access requires audit:view and at least one Edit permission',
+          });
+          return;
+        }
+        next();
+      } catch (err) {
+        next(err);
+      }
+    },
     validate({ params: mastersSchemas.idParams }),
     async (req, res, next) => {
       try {
@@ -312,6 +351,7 @@ function mountResource(resource: MasterResourceKey): Router {
   resourceRouter.post(
     '/',
     adminMiddleware,
+    requirePermission(createPerm),
     validate({ body: bodySchemas.create }),
     async (req, res, next) => {
       try {
@@ -343,6 +383,7 @@ function mountResource(resource: MasterResourceKey): Router {
   resourceRouter.put(
     '/:id',
     adminMiddleware,
+    requirePermission(editPerm),
     validate({ params: mastersSchemas.idParams, body: bodySchemas.update }),
     async (req, res, next) => {
       try {
@@ -376,6 +417,7 @@ function mountResource(resource: MasterResourceKey): Router {
   resourceRouter.delete(
     '/:id',
     adminMiddleware,
+    requirePermission(editPerm),
     validate({ params: mastersSchemas.idParams }),
     async (req, res, next) => {
       try {

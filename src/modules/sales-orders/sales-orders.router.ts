@@ -1,4 +1,5 @@
 import { Router, Response } from 'express';
+import { requirePermission } from '../../middlewares/permission';
 import { Container } from 'typedi';
 import { dbConfig } from '../../config/db';
 import { JwtPayload } from '../../middlewares/auth';
@@ -304,9 +305,10 @@ salesOrdersRouter.get(
   },
 );
 
-// POST /api/sales-orders/:id/returns — create a return against this sales order.
+// POST /api/sales-orders/:id/returns — create a return against this sales order (requires edit permission).
 salesOrdersRouter.post(
   '/:id/returns',
+  requirePermission('billing:edit', 'sales:edit'),
   validate({ params: salesOrdersSchemas.idParams, body: salesOrdersSchemas.createReturn }),
   async (req, res, next) => {
     try {

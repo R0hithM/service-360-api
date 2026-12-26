@@ -3,6 +3,7 @@ import path from 'node:path';
 import { DataSource } from 'typeorm';
 import { env } from './env';
 import { AmcPlan } from '../models/entities/amc-plan';
+import { AuditLog } from '../models/entities/audit-log';
 import { Customer } from '../models/entities/customer';
 import { CustomerProduct } from '../models/entities/customer-product';
 import { CustomerSparePart } from '../models/entities/customer-spare-part';
@@ -256,6 +257,7 @@ export const dbConfig = new DataSource({
     OrganizationStorageBreakdown,
     OrganizationActivityLog,
     OrganizationUsageLimit,
+    AuditLog,
   ],
   migrations: [
     CreateStaffSparePartsTables1732274400000,
@@ -861,6 +863,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'admin_notifications.sql',
     'push_notifications.sql',
     'organization_usage_monitoring.sql',
+    'audit_logs.sql',
     'migrate_manual_next_service_date.sql',
   ]) {
     try {

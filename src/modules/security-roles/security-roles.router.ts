@@ -20,7 +20,7 @@ function wrapError(scope: string, error: unknown): ApiError {
 
 securityRolesRouter.get(
   '/options',
-  requirePermission('users:view', 'users:manage', 'roles:manage'),
+  requirePermission('users:view', 'users:create', 'users:edit', 'roles:manage'),
   async (_req, res, next) => {
     try {
       const { organizationId } = currentUser(res);

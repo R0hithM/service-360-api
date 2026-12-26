@@ -2,6 +2,7 @@ import { NextFunction, Request, Response, Router } from 'express';
 import { Container } from 'typedi';
 import { dbConfig } from '../../config/db';
 import { JwtPayload } from '../../middlewares/auth';
+import { requirePermission } from '../../middlewares/permission';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { CustomerServiceRequestController } from './customer-service-request.controller';
@@ -33,6 +34,7 @@ function wrapError(scope: string, error: unknown): ApiError {
 // POST /api/customer-service-requests - Create service request
 customerServiceRequestsRouter.post(
   '/',
+  requirePermission('services:create'),
   validate({ body: customerServiceRequestSchemas.create }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -129,6 +131,7 @@ customerServiceRequestsRouter.get(
 // POST /api/customer-service-requests/work-queue/bulk-assign
 customerServiceRequestsRouter.post(
   '/work-queue/bulk-assign',
+  requirePermission('services:assign', 'services:edit'),
   validate({ body: workQueueSchemas.bulkAssign }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -151,6 +154,7 @@ customerServiceRequestsRouter.post(
 // POST /api/customer-service-requests/work-queue/bulk-reschedule
 customerServiceRequestsRouter.post(
   '/work-queue/bulk-reschedule',
+  requirePermission('services:assign', 'services:edit'),
   validate({ body: workQueueSchemas.bulkReschedule }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -173,20 +177,16 @@ customerServiceRequestsRouter.post(
 // POST /api/customer-service-requests/work-queue/approve
 customerServiceRequestsRouter.post(
   '/work-queue/approve',
+  requirePermission('services:approve'),
   validate({ body: workQueueSchemas.approve }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { organizationId, userId, email } = currentUser(res);
-      const { actorName, isAccountsOrAdmin } = await ServiceWorkQueueService.resolveActor(
+      const { actorName } = await ServiceWorkQueueService.resolveActor(
         organizationId,
         userId,
         email,
       );
-      if (!isAccountsOrAdmin) {
-        return next(
-          new ApiError('WorkQueue.approve', 'Only Accounts or Admin roles can verify and approve service calls'),
-        );
-      }
       const data = await ServiceWorkQueueService.approveAndSettle(
         organizationId,
         req.body as ApproveAndSettleInput,
@@ -204,20 +204,16 @@ customerServiceRequestsRouter.post(
 // POST /api/customer-service-requests/work-queue/reject
 customerServiceRequestsRouter.post(
   '/work-queue/reject',
+  requirePermission('services:approve'),
   validate({ body: workQueueSchemas.reject }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { organizationId, userId, email } = currentUser(res);
-      const { actorName, isAccountsOrAdmin } = await ServiceWorkQueueService.resolveActor(
+      const { actorName } = await ServiceWorkQueueService.resolveActor(
         organizationId,
         userId,
         email,
       );
-      if (!isAccountsOrAdmin) {
-        return next(
-          new ApiError('WorkQueue.reject', 'Only Accounts or Admin roles can send back service calls'),
-        );
-      }
       const data = await ServiceWorkQueueService.rejectToAssigned(
         organizationId,
         req.body as RejectApprovalInput,
