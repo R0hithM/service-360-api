@@ -5,6 +5,8 @@ import { unixTimestampTransformer } from '../../utils/unix-time';
 @Index('idx_audit_logs_org_created', ['organizationId', 'createdDate'])
 @Index('idx_audit_logs_org_module_action', ['organizationId', 'module', 'action'])
 @Index('idx_audit_logs_org_actor', ['organizationId', 'actorUserId'])
+@Index('idx_audit_logs_org_entity', ['organizationId', 'entityType', 'entityId', 'createdDate'])
+@Index('idx_audit_logs_org_staff', ['organizationId', 'staffId', 'createdDate'])
 export class AuditLog {
   @PrimaryGeneratedColumn('uuid', { name: 'audit_log_id' })
   auditLogId!: string;

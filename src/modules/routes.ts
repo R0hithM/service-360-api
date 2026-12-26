@@ -357,13 +357,13 @@ mainRouter.use(
 mainRouter.use(
   '/staff',
   requireMethodPermissions({
-    GET: ['staff:view', 'staff:create', 'staff:edit', 'staff:change_password'],
+    GET: ['staff:view', 'staff:create', 'staff:edit', 'staff:change_password', 'staff_spares:manage'],
     POST: ['staff:create', 'staff:edit', 'staff:change_password'],
     PUT: ['staff:edit'],
     PATCH: ['staff:edit'],
     DELETE: ['staff:edit'],
     optionsPermissions: [
-      'staff:view', 'staff:create', 'staff:edit',
+      'staff:view', 'staff:create', 'staff:edit', 'staff_spares:manage',
       'users:view', 'users:create', 'users:edit',
       'leads:create', 'leads:edit',
       'services:assign',
@@ -375,11 +375,11 @@ mainRouter.use(
 mainRouter.use(
   '/staff-spares',
   requireMethodPermissions({
-    GET: ['staff:view', 'services:view', 'inventory:view'],
-    POST: ['staff:create', 'staff:edit', 'inventory:edit'],
-    PUT: ['staff:edit', 'inventory:edit'],
-    PATCH: ['staff:edit', 'inventory:edit'],
-    DELETE: ['staff:edit'],
+    GET: ['staff_spares:manage', 'staff:view', 'services:view', 'inventory:view'],
+    POST: ['staff_spares:manage', 'staff:create', 'staff:edit', 'inventory:edit'],
+    PUT: ['staff_spares:manage', 'staff:edit', 'inventory:edit'],
+    PATCH: ['staff_spares:manage', 'staff:edit', 'inventory:edit'],
+    DELETE: ['staff_spares:manage', 'staff:edit'],
   }),
   staffSparesRouter,
 );
@@ -396,7 +396,7 @@ mainRouter.use(
       'leads:view', 'leads:create',
       'quotations:view', 'quotations:create',
       'sales:view', 'sales:create',
-      'inventory:view', 'inventory:create', 'inventory:edit',
+      'inventory:view', 'inventory:create', 'inventory:edit', 'staff_spares:manage',
       'services:view', 'services:create', 'services:close',
       'amc:view', 'warranty:view',
       'billing:view', 'billing:create',

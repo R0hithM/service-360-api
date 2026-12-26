@@ -2,10 +2,15 @@ import { Body, Get, Hidden, Path, Post, Query, Route, Security, Tags } from 'tso
 import { Service } from 'typedi';
 import { StaffSparesService } from './staff-spares.service';
 import {
+  AssignBulkStaffSparesInput,
   AssignStaffSpareInput,
+  ConsumeStaffSpareInput,
+  DailyMovementResponseDto,
+  FieldStaffSpareDashboardDto,
   ReturnStaffSpareInput,
-  StaffTrunkItemDto,
   StaffSpareTransferDto,
+  StaffTrunkItemDto,
+  TransferHistoryFilter,
 } from './staff-spares.schema';
 
 @Route('api/staff-spares')
@@ -15,10 +20,22 @@ import {
 export class StaffSparesController {
   constructor(private readonly staffSparesService: StaffSparesService) {}
 
-  /**
-   * Retrieves all spare parts currently held in a staff member's handheld trunk.
-   * Parameter order: (staffMemberId, organizationId).
-   */
+  @Get('/dashboard')
+  public async getDashboard(
+    @Query() search?: string,
+    @Query() status?: 'all' | 'active' | 'inactive',
+    @Query() stockFilter?: 'all' | 'with_stock' | 'zero_stock',
+    @Query() date?: string,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<FieldStaffSpareDashboardDto> {
+    return this.staffSparesService.getDashboard(organizationId, {
+      search,
+      status,
+      stockFilter,
+      date,
+    });
+  }
+
   @Get('/staff/{staffMemberId}')
   public async getStaffTrunk(
     @Path() staffMemberId: string,
@@ -27,10 +44,6 @@ export class StaffSparesController {
     return this.staffSparesService.getStaffTrunk(staffMemberId, organizationId);
   }
 
-  /**
-   * Issues/assigns spare parts from main store to technician's handheld trunk.
-   * Parameter order: (body, organizationId, userId).
-   */
   @Post('/assign')
   public async assignSparePart(
     @Body() body: AssignStaffSpareInput,
@@ -40,10 +53,15 @@ export class StaffSparesController {
     return this.staffSparesService.assignSparePart(body, organizationId, userId);
   }
 
-  /**
-   * Returns unused spare parts from technician's trunk back to main store inventory.
-   * Parameter order: (body, organizationId, userId).
-   */
+  @Post('/assign-bulk')
+  public async assignBulkSpareParts(
+    @Body() body: AssignBulkStaffSparesInput,
+    @Hidden() @Query() organizationId = '',
+    @Hidden() @Query() userId = '',
+  ): Promise<StaffTrunkItemDto[]> {
+    return this.staffSparesService.assignBulkSpareParts(body, organizationId, userId);
+  }
+
   @Post('/return')
   public async returnSparePart(
     @Body() body: ReturnStaffSpareInput,
@@ -53,16 +71,31 @@ export class StaffSparesController {
     return this.staffSparesService.returnSparePart(body, organizationId, userId);
   }
 
-  /**
-   * Retrieves transfer history (issues, returns, consumption) for a staff member.
-   * Parameter order: (staffMemberId, limit, organizationId).
-   */
+  @Post('/consume')
+  public async consumeSparePart(
+    @Body() body: ConsumeStaffSpareInput,
+    @Hidden() @Query() organizationId = '',
+    @Hidden() @Query() userId = '',
+  ): Promise<StaffTrunkItemDto[]> {
+    return this.staffSparesService.consumeSparePart(body, organizationId, userId);
+  }
+
+  @Get('/daily-movement/{staffMemberId}')
+  public async getDailyMovement(
+    @Path() staffMemberId: string,
+    @Query() date?: string,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<DailyMovementResponseDto> {
+    return this.staffSparesService.getDailyMovement(staffMemberId, organizationId, date);
+  }
+
   @Get('/transfers/{staffMemberId}')
   public async getTransfers(
     @Path() staffMemberId: string,
     @Query() limit?: number,
     @Hidden() @Query() organizationId = '',
+    @Hidden() @Query() filters?: TransferHistoryFilter,
   ): Promise<StaffSpareTransferDto[]> {
-    return this.staffSparesService.getTransfers(staffMemberId, limit, organizationId);
+    return this.staffSparesService.getTransfers(staffMemberId, limit, organizationId, filters);
   }
 }

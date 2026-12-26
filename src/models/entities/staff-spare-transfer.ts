@@ -49,6 +49,14 @@ export class StaffSpareTransfer {
   @Column({ type: 'uuid', name: 'reference_id', nullable: true })
   referenceId!: string | null;
 
+  /** Return condition for RETURN transfers: 'Good' | 'Damaged' | 'Defective' | 'Scrap' */
+  @Column({ type: 'varchar', length: 20, nullable: true, default: 'Good' })
+  condition!: 'Good' | 'Damaged' | 'Defective' | 'Scrap' | null;
+
+  /** Optional client-supplied key to prevent duplicate ledger transactions */
+  @Column({ type: 'varchar', length: 120, name: 'idempotency_key', nullable: true })
+  idempotencyKey!: string | null;
+
   @Column({ type: 'text', nullable: true })
   notes!: string | null;
 
