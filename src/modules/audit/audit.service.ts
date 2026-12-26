@@ -67,8 +67,13 @@ function buildWhereClause(organizationId: string, filter: AuditListFilter) {
     conditions.push(`LOWER(status) = LOWER($${params.length})`);
   }
   if (filter.entityType) {
-    params.push(filter.entityType);
-    conditions.push(`LOWER(entity_type) = LOWER($${params.length})`);
+    const et = filter.entityType.toLowerCase();
+    if (et === 'invoice' || et === 'sales_order') {
+      conditions.push(`LOWER(entity_type) IN ('invoice', 'sales_order')`);
+    } else {
+      params.push(filter.entityType);
+      conditions.push(`LOWER(entity_type) = LOWER($${params.length})`);
+    }
   }
   if (filter.entityId) {
     params.push(filter.entityId);
@@ -125,6 +130,52 @@ export class AuditService {
       CREATE INDEX IF NOT EXISTS idx_audit_logs_org_created ON audit_logs (organization_id, created_date DESC);
       CREATE INDEX IF NOT EXISTS idx_audit_logs_org_module_action ON audit_logs (organization_id, module, action);
       CREATE INDEX IF NOT EXISTS idx_audit_logs_org_actor ON audit_logs (organization_id, actor_user_id);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_org_entity ON audit_logs (organization_id, entity_type, entity_id, created_date DESC);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_org_staff ON audit_logs (organization_id, staff_id, created_date DESC);
+
+      UPDATE audit_logs
+      SET module = 'Services',
+          entity_type = 'service_invoice',
+          description = 'Updated Services (' || COALESCE(entity_label, entity_id) || ')'
+      WHERE LOWER(module) = 'attendance'
+        AND (entity_label ~* '^(SR|MB)-' OR entity_id ~* '^(SR|MB)-');
+
+      UPDATE audit_logs
+      SET action = 'Punched In',
+          entity_label = 'Shift',
+          description = 'Punched In Attendance (Shift)'
+      WHERE LOWER(module) = 'attendance'
+        AND LOWER(COALESCE(entity_label, entity_id, '')) = 'shift'
+        AND action = 'Created';
+
+      UPDATE audit_logs
+      SET action = 'Updated Break',
+          entity_label = 'Break',
+          description = 'Updated Break Attendance (Break)'
+      WHERE LOWER(module) = 'attendance'
+        AND LOWER(COALESCE(entity_label, entity_id, '')) = 'break'
+        AND action = 'Created';
+
+      UPDATE audit_logs
+      SET module = 'Payments',
+          entity_type = 'payment',
+          description = action || ' Payments (' || COALESCE(entity_label, entity_id) || ')'
+      WHERE LOWER(module) = 'attendance'
+        AND (entity_label ~* '^(PAY|RCPT)-' OR entity_id ~* '^(PAY|RCPT)-');
+
+      UPDATE audit_logs
+      SET module = 'Support',
+          entity_type = 'support_ticket',
+          description = action || ' Support (' || COALESCE(entity_label, entity_id) || ')'
+      WHERE LOWER(module) = 'attendance'
+        AND (entity_label ~* '^TKT-' OR entity_id ~* '^TKT-');
+
+      UPDATE audit_logs
+      SET module = 'Leave',
+          entity_type = 'leave_request',
+          description = action || ' Leave (' || COALESCE(entity_label, entity_id) || ')'
+      WHERE LOWER(module) = 'attendance'
+        AND (entity_label ~* '^(LV|LR)-' OR entity_id ~* '^(LV|LR)-');
     `);
     this.tableReady = true;
   }
@@ -225,38 +276,220 @@ export class AuditService {
           })
         : logs;
 
-    if (ids.size === 0) return withSrCodes;
-
-    try {
-      const rows = (await dbConfig.query(
-        `SELECT product_id AS id, name FROM products WHERE organization_id = $1 AND product_id = ANY($2::uuid[])`,
-        [organizationId, Array.from(ids)],
-      )) as Array<{ id: string; name: string }>;
-      const nameMap = new Map(rows.map((r) => [r.id, r.name]));
-
-      const apply = (obj: Record<string, unknown> | null) => {
-        if (!obj || !Array.isArray(obj.products)) return obj;
-        return {
-          ...obj,
-          products: obj.products.map((item) => {
-            if (!item || typeof item !== 'object') return item;
-            const rec = item as Record<string, unknown>;
-            const pid = typeof rec.productId === 'string' ? rec.productId : null;
-            return pid && nameMap.has(pid) && !rec.productName
-              ? { ...rec, productName: nameMap.get(pid) }
-              : item;
-          }),
-        };
-      };
-
-      return withSrCodes.map((l) => ({
-        ...l,
-        oldValue: apply(l.oldValue),
-        newValue: apply(l.newValue),
-      }));
-    } catch {
-      return withSrCodes;
+    // Enrich missing amountPaid / balanceDue on invoice audit rows from invoices table
+    const invCodes = new Set<string>();
+    for (const l of withSrCodes) {
+      if (
+        (l.entityType === 'invoice' || l.module === 'Billing') &&
+        l.entityId &&
+        l.newValue &&
+        (l.newValue.amountPaid === undefined || l.newValue.balanceDue === undefined)
+      ) {
+        invCodes.add(l.entityId);
+      }
     }
+    let enrichedLogs = withSrCodes;
+    if (invCodes.size > 0) {
+      try {
+        const invRows = (await dbConfig.query(
+          `SELECT invoice_number AS code, amount_paid::numeric AS "amountPaid", balance_due::numeric AS "balanceDue"
+           FROM invoices
+           WHERE organization_id = $1 AND invoice_number = ANY($2::text[])`,
+          [organizationId, Array.from(invCodes)],
+        )) as Array<{ code: string; amountPaid: number; balanceDue: number }>;
+        const invMap = new Map(invRows.map((r) => [r.code, r]));
+        enrichedLogs = withSrCodes.map((l) => {
+          const match = l.entityId ? invMap.get(l.entityId) : undefined;
+          if (!match || !l.newValue) return l;
+          return {
+            ...l,
+            newValue: {
+              ...l.newValue,
+              ...(l.newValue.amountPaid === undefined
+                ? { amountPaid: Number(match.amountPaid ?? 0) }
+                : {}),
+              ...(l.newValue.balanceDue === undefined
+                ? { balanceDue: Number(match.balanceDue ?? 0) }
+                : {}),
+            },
+          };
+        });
+      } catch {
+        // non-blocking
+      }
+    }
+
+    // Resolve top-level UUID reference fields into human-readable names (sparePartId, staffMemberId, etc.)
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const refSpecs: Array<{
+      idKeys: string[];
+      targetKey: string;
+      table: string;
+      pk: string;
+      nameCol: string;
+    }> = [
+      { idKeys: ['productId', 'product_id'], targetKey: 'productName', table: 'products', pk: 'product_id', nameCol: 'name' },
+      { idKeys: ['sparePartId', 'spare_part_id'], targetKey: 'sparePartName', table: 'spare_parts', pk: 'spare_part_id', nameCol: 'name' },
+      { idKeys: ['staffMemberId', 'staff_member_id'], targetKey: 'staffName', table: 'staff_members', pk: 'staff_member_id', nameCol: 'name' },
+      { idKeys: ['technicianId', 'technician_id'], targetKey: 'technicianName', table: 'staff_members', pk: 'staff_member_id', nameCol: 'name' },
+      { idKeys: ['assignedAgentId', 'assigned_agent_id'], targetKey: 'assignedAgent', table: 'staff_members', pk: 'staff_member_id', nameCol: 'name' },
+      { idKeys: ['customerId', 'customer_id'], targetKey: 'customerName', table: 'customers', pk: 'customer_id', nameCol: 'name' },
+      { idKeys: ['supplierId', 'supplier_id'], targetKey: 'supplierName', table: 'suppliers', pk: 'supplier_id', nameCol: 'name' },
+      { idKeys: ['securityRoleId', 'security_role_id'], targetKey: 'roleName', table: 'security_roles', pk: 'security_role_id', nameCol: 'name' },
+      { idKeys: ['paymentModeId', 'payment_mode_id'], targetKey: 'paymentMode', table: 'payment_modes', pk: 'payment_mode_id', nameCol: 'name' },
+      { idKeys: ['taxId', 'tax_id'], targetKey: 'taxName', table: 'taxes', pk: 'tax_id', nameCol: 'name' },
+      { idKeys: ['brandId', 'brand_id'], targetKey: 'brandName', table: 'brands', pk: 'brand_id', nameCol: 'name' },
+      { idKeys: ['categoryId', 'category_id'], targetKey: 'categoryName', table: 'product_categories', pk: 'product_category_id', nameCol: 'name' },
+      { idKeys: ['unitId', 'unit_id'], targetKey: 'unitName', table: 'units', pk: 'unit_id', nameCol: 'name' },
+      { idKeys: ['locationId', 'location_id'], targetKey: 'locationName', table: 'locations', pk: 'location_id', nameCol: 'name' },
+      { idKeys: ['referralId', 'referral_id'], targetKey: 'referralName', table: 'referrals', pk: 'referral_id', nameCol: 'name' },
+      { idKeys: ['serviceTypeId', 'service_type_id'], targetKey: 'serviceType', table: 'service_types', pk: 'service_type_id', nameCol: 'name' },
+    ];
+
+    const arrayRefSpecs: Array<{
+      idKeys: string[];
+      targetKey: string;
+      table: string;
+      pk: string;
+      nameCol: string;
+    }> = [
+      { idKeys: ['serviceRequestIds', 'service_request_ids'], targetKey: 'serviceRequests', table: 'customer_service_requests', pk: 'service_request_id', nameCol: 'request_number' },
+      { idKeys: ['invoiceIds', 'invoice_ids'], targetKey: 'invoices', table: 'invoices', pk: 'invoice_id', nameCol: 'invoice_number' },
+      { idKeys: ['salesOrderIds', 'sales_order_ids'], targetKey: 'salesOrders', table: 'sales_orders', pk: 'sales_order_id', nameCol: 'code' },
+      { idKeys: ['productIds', 'product_ids'], targetKey: 'productNames', table: 'products', pk: 'product_id', nameCol: 'name' },
+      { idKeys: ['sparePartIds', 'spare_part_ids'], targetKey: 'sparePartNames', table: 'spare_parts', pk: 'spare_part_id', nameCol: 'name' },
+      { idKeys: ['staffIds', 'staff_ids', 'staffMemberIds', 'staff_member_ids', 'technicianIds', 'technician_ids'], targetKey: 'staffNames', table: 'staff_members', pk: 'staff_member_id', nameCol: 'name' },
+      { idKeys: ['leadIds', 'lead_ids'], targetKey: 'leads', table: 'leads', pk: 'lead_id', nameCol: 'code' },
+      { idKeys: ['customerIds', 'customer_ids'], targetKey: 'customers', table: 'customers', pk: 'customer_id', nameCol: 'name' },
+    ];
+
+    const idsByTable = new Map<string, { pk: string; nameCol: string; ids: Set<string> }>();
+    const addRefId = (table: string, pk: string, nameCol: string, val: unknown) => {
+      if (typeof val !== 'string' || !uuidRe.test(val.trim())) return;
+      const entry = idsByTable.get(table) ?? { pk, nameCol, ids: new Set<string>() };
+      entry.ids.add(val.trim());
+      idsByTable.set(table, entry);
+    };
+
+    for (const l of enrichedLogs) {
+      for (const obj of [l.oldValue, l.newValue]) {
+        if (!obj || typeof obj !== 'object') continue;
+        for (const spec of refSpecs) {
+          for (const k of spec.idKeys) {
+            if (obj[k] !== undefined) addRefId(spec.table, spec.pk, spec.nameCol, obj[k]);
+          }
+        }
+        for (const spec of arrayRefSpecs) {
+          for (const k of spec.idKeys) {
+            const arr = obj[k];
+            if (Array.isArray(arr)) {
+              for (const item of arr) addRefId(spec.table, spec.pk, spec.nameCol, item);
+            }
+          }
+        }
+      }
+    }
+    if (ids.size > 0) {
+      for (const pid of ids) addRefId('products', 'product_id', 'name', pid);
+    }
+
+    const nameMapsByTable = new Map<string, Map<string, string>>();
+    await Promise.all(
+      Array.from(idsByTable.entries()).map(async ([table, cfg]) => {
+        try {
+          const rows = (await dbConfig.query(
+            `SELECT ${cfg.pk} AS id, ${cfg.nameCol} AS name FROM ${table} WHERE organization_id = $1 AND ${cfg.pk} = ANY($2::uuid[])`,
+            [organizationId, Array.from(cfg.ids)],
+          )) as Array<{ id: string; name: string }>;
+          nameMapsByTable.set(table, new Map(rows.map((r) => [r.id, r.name])));
+        } catch {
+          // non-blocking per table
+        }
+      }),
+    );
+
+    const productMap = nameMapsByTable.get('products') ?? new Map<string, string>();
+    const apply = (obj: Record<string, unknown> | null) => {
+      if (!obj || typeof obj !== 'object') return obj;
+      let next: Record<string, unknown> | null = null;
+
+      for (const spec of refSpecs) {
+        const tblMap = nameMapsByTable.get(spec.table);
+        if (!tblMap || tblMap.size === 0) continue;
+        for (const k of spec.idKeys) {
+          const rawId = obj[k];
+          if (typeof rawId === 'string' && tblMap.has(rawId.trim()) && !obj[spec.targetKey]) {
+            if (!next) next = { ...obj };
+            next[spec.targetKey] = tblMap.get(rawId.trim());
+          }
+        }
+      }
+
+      for (const spec of arrayRefSpecs) {
+        const tblMap = nameMapsByTable.get(spec.table);
+        if (!tblMap || tblMap.size === 0) continue;
+        for (const k of spec.idKeys) {
+          const arr = obj[k];
+          if (Array.isArray(arr) && !obj[spec.targetKey]) {
+            const resolved = arr
+              .filter((v): v is string => typeof v === 'string' && tblMap.has(v.trim()))
+              .map((v) => tblMap.get(v.trim())!);
+            if (resolved.length > 0) {
+              if (!next) next = { ...obj };
+              next[spec.targetKey] = resolved;
+            }
+          }
+        }
+      }
+
+      if (Array.isArray(obj.products) && productMap.size > 0) {
+        if (!next) next = { ...obj };
+        next.products = obj.products.map((item) => {
+          if (!item || typeof item !== 'object') return item;
+          const rec = item as Record<string, unknown>;
+          const pid = typeof rec.productId === 'string' ? rec.productId : null;
+          return pid && productMap.has(pid) && !rec.productName
+            ? { ...rec, productName: productMap.get(pid) }
+            : item;
+        });
+      }
+
+      return next ?? obj;
+    };
+
+    if (nameMapsByTable.size === 0) return enrichedLogs;
+
+    return enrichedLogs.map((l) => {
+      const nextOld = apply(l.oldValue);
+      const nextNew = apply(l.newValue);
+      const isVerbLabel =
+        l.entityLabel &&
+        ['bulk-reschedule', 'bulk-assign', 'bulk-update', 'assign', 'return', 'consume'].includes(
+          l.entityLabel.toLowerCase(),
+        );
+      let nextLabel = l.entityLabel;
+      let nextDesc = l.description;
+      if (isVerbLabel && nextNew) {
+        const srArr = nextNew.serviceRequests;
+        const invArr = nextNew.invoices;
+        const resolvedCodes = Array.isArray(srArr) && srArr.length > 0
+          ? srArr.join(', ')
+          : Array.isArray(invArr) && invArr.length > 0
+            ? invArr.join(', ')
+            : null;
+        if (resolvedCodes) {
+          nextLabel = resolvedCodes;
+          nextDesc = l.description.replace(l.entityLabel!, resolvedCodes);
+        }
+      }
+      return {
+        ...l,
+        entityLabel: nextLabel,
+        description: nextDesc,
+        oldValue: nextOld,
+        newValue: nextNew,
+      };
+    });
   }
 
   async listAuditLogs(

@@ -18,6 +18,8 @@ import { fromPaise, toPaise } from '../../utils/currency';
 import { assertWithinEditWindow } from '../../utils/edit-window';
 import { computeProductCommissionPaise } from '../referrals/referrals.service';
 import { requireOrgId, resolveTenantCustomer } from '../../utils/tenant-context';
+import { resolveUserPermissions } from '../../middlewares/permission';
+import type { JwtPayload } from '../../middlewares/auth';
 
 class InvoiceValidationError extends Error {
   constructor(message: string) {
@@ -77,6 +79,10 @@ router.get('/', async (req: Request, res: Response) => {
     const invoices = await qb.getMany();
     res.json({ success: true, data: invoices.map((i) => ({ ...i, id: i.invoiceId })), total: invoices.length });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode || 403).json({ success: false, message: err.message });
+      return;
+    }
     if (err instanceof InvoiceValidationError) {
       res.status(400).json({ success: false, message: err.message });
       return;
@@ -156,6 +162,10 @@ router.get('/due-payments', async (req: Request, res: Response) => {
 
     res.json({ success: true, data: dueInvoices.map((i) => ({ ...i, id: i.invoiceId })), total: dueInvoices.length });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode || 403).json({ success: false, message: err.message });
+      return;
+    }
     if (err instanceof InvoiceValidationError) {
       res.status(400).json({ success: false, message: err.message });
       return;
@@ -204,6 +214,10 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
       }))
     );
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode || 403).json({ success: false, message: err.message });
+      return;
+    }
     if (err instanceof InvoiceValidationError) {
       res.status(400).json({ success: false, message: err.message });
       return;
@@ -265,6 +279,10 @@ router.get('/:id', async (req: Request, res: Response) => {
       },
     });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode || 403).json({ success: false, message: err.message });
+      return;
+    }
     if (err instanceof InvoiceValidationError) {
       res.status(400).json({ success: false, message: err.message });
       return;
@@ -394,6 +412,15 @@ router.post('/', async (req: Request, res: Response) => {
               req.body.syncExisting === true ||
               (isUuid(sourceId) && existingInv.sourceId === sourceId)
             ) {
+              const userPayload = res.locals.user as JwtPayload | undefined;
+              const resolved = userPayload ? await resolveUserPermissions(res, userPayload) : null;
+              const canEditInvoice =
+                resolved?.roleCode === 'ADMINISTRATOR' ||
+                resolved?.granted.has('billing:edit') === true ||
+                resolved?.granted.has('sales:edit') === true;
+              if (!canEditInvoice) {
+                throw new ApiError('Invoices.upsertForbidden', 'Forbidden: requires permission (billing:edit or sales:edit) to modify an existing invoice', 403);
+              }
               const parsedDueDate = dueDate
                 ? typeof dueDate === 'number'
                   ? dueDate
@@ -836,6 +863,10 @@ router.post('/', async (req: Request, res: Response) => {
       },
     });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode || 403).json({ success: false, message: err.message });
+      return;
+    }
     if (err instanceof InvoiceValidationError) {
       res.status(400).json({ success: false, message: err.message });
       return;
@@ -980,6 +1011,10 @@ router.post('/:id/payments', async (req: Request, res: Response) => {
       },
     });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode || 403).json({ success: false, message: err.message });
+      return;
+    }
     if (err instanceof InvoiceValidationError) {
       res.status(400).json({ success: false, message: err.message });
       return;
@@ -1083,6 +1118,10 @@ router.patch('/:id/due-date', async (req: Request, res: Response) => {
       },
     });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode || 403).json({ success: false, message: err.message });
+      return;
+    }
     if (err instanceof InvoiceValidationError) {
       res.status(400).json({ success: false, message: err.message });
       return;
@@ -1155,6 +1194,10 @@ router.patch('/:id/cancel', async (req: Request, res: Response) => {
       data: { ...result, id: result.invoiceId },
     });
   } catch (err: unknown) {
+    if (err instanceof ApiError) {
+      res.status(err.statusCode || 403).json({ success: false, message: err.message });
+      return;
+    }
     if (err instanceof InvoiceValidationError) {
       res.status(400).json({ success: false, message: err.message });
       return;

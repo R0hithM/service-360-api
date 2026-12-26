@@ -17,10 +17,18 @@ const TABLE_LOOKUP: Record<string, { table: string; pk: string }> = {
   quotations: { table: 'quotations', pk: 'quotation_id' },
   customers: { table: 'customers', pk: 'customer_id' },
   users: { table: 'users', pk: 'user_id' },
-  staff: { table: 'staff', pk: 'staff_id' },
+  staff: { table: 'staff_members', pk: 'staff_member_id' },
   'follow-ups': { table: 'follow_ups', pk: 'follow_up_id' },
   referrals: { table: 'referrals', pk: 'referral_id' },
   complaints: { table: 'complaints', pk: 'complaint_id' },
+  'amc-contracts': { table: 'customer_amc_contracts', pk: 'amc_contract_id' },
+  'order-requests': { table: 'order_requests', pk: 'order_request_id' },
+  'security-roles': { table: 'security_roles', pk: 'security_role_id' },
+  'masters/products': { table: 'products', pk: 'product_id' },
+  'masters/spare-parts': { table: 'spare_parts', pk: 'spare_part_id' },
+  'masters/service-types': { table: 'service_types', pk: 'service_type_id' },
+  'masters/suppliers': { table: 'suppliers', pk: 'supplier_id' },
+  'inventory/stock-adjustments': { table: 'stock_adjustments', pk: 'stock_adjustment_id' },
 };
 
 function toCamel(key: string): string {
@@ -33,7 +41,8 @@ async function fetchPreviousSnapshot(
 ): Promise<Record<string, unknown> | null> {
   const parts = fullPath.replace(/^\/api\/?/, '').split('?')[0].split('/').filter(Boolean);
   const seg = parts[0];
-  const cfg = seg ? TABLE_LOOKUP[seg] : undefined;
+  const twoSeg = parts.length >= 2 ? `${parts[0]}/${parts[1]}` : '';
+  const cfg = (twoSeg && TABLE_LOOKUP[twoSeg]) || (seg ? TABLE_LOOKUP[seg] : undefined);
   if (!cfg) return null;
 
   const targetId = parts.find((p) => UUID_RE.test(p));
@@ -58,7 +67,20 @@ async function fetchPreviousSnapshot(
 }
 
 function inferModule(path: string): { module: string; entityType: string } {
-  const seg = path.replace(/^\/api\/?/, '').split('?')[0].split('/')[0] || 'system';
+  const parts = path.replace(/^\/api\/?/, '').split('?')[0].split('/').filter(Boolean);
+  const seg = parts[0] || 'system';
+  if (seg === 'staff-portal') {
+    const sub = (parts[1] || '').toLowerCase();
+    if (sub.includes('service') || sub.includes('bill') || sub.includes('closure')) {
+      return { module: 'Services', entityType: 'service_invoice' };
+    }
+    if (sub === 'payments') return { module: 'Payments', entityType: 'payment' };
+    if (sub === 'spares') return { module: 'Inventory', entityType: 'inventory' };
+    if (sub === 'leaves') return { module: 'Leave', entityType: 'leave_request' };
+    if (sub === 'support') return { module: 'Support', entityType: 'support_ticket' };
+    if (sub === 'attendance') return { module: 'Attendance', entityType: 'attendance' };
+    return { module: 'Staff Portal', entityType: sub || 'staff_portal' };
+  }
   const map: Record<string, { module: string; entityType: string }> = {
     auth: { module: 'Auth', entityType: 'auth' },
     invoices: { module: 'Billing', entityType: 'invoice' },
@@ -80,7 +102,13 @@ function inferModule(path: string): { module: string; entityType: string } {
     'follow-ups': { module: 'Follow-ups', entityType: 'follow_up' },
     referrals: { module: 'Referrals', entityType: 'referral' },
     staff: { module: 'Staff', entityType: 'staff' },
-    'staff-portal': { module: 'Attendance', entityType: 'attendance' },
+    'staff-spares': { module: 'Inventory', entityType: 'staff_spare' },
+    'customer-spares': { module: 'Customers', entityType: 'customer_spare' },
+    'exchange-transactions': { module: 'Billing', entityType: 'exchange_transaction' },
+    calendar: { module: 'Calendar', entityType: 'calendar_event' },
+    'gst-filing': { module: 'GST Filing', entityType: 'gst_filing_bundle' },
+    settings: { module: 'Settings', entityType: 'settings' },
+    'support-tickets': { module: 'Support', entityType: 'support_ticket' },
     users: { module: 'Users', entityType: 'user' },
     'security-roles': { module: 'Roles', entityType: 'security_role' },
     masters: { module: 'Masters', entityType: 'master' },
@@ -93,10 +121,23 @@ function inferAction(method: string, path: string): string {
   const lower = path.toLowerCase();
   if (lower.includes('/login')) return 'Logged In';
   if (lower.includes('/logout')) return 'Logged Out';
+  if (lower.includes('/bulk-assign')) return 'Bulk Assigned';
+  if (lower.includes('/bulk-reschedule')) return 'Bulk Rescheduled';
   if (lower.includes('/approve')) return 'Approved';
+  if (lower.includes('/reject')) return 'Rejected';
+  if (lower.includes('/cancel')) return 'Cancelled';
+  if (lower.includes('/assign')) return 'Assigned';
+  if (lower.includes('/consume')) return 'Consumed';
+  if (lower.includes('/return')) return 'Returned';
+  if (lower.includes('/reverse')) return 'Reversed';
   if (lower.includes('/closure') || lower.includes('/close')) return 'Closed';
   if (lower.includes('/punch-in') || lower.includes('/clock-in')) return 'Punched In';
   if (lower.includes('/punch-out') || lower.includes('/clock-out')) return 'Punched Out';
+  if (lower.includes('/attendance/shift')) {
+    return method === 'POST' ? 'Punched In' : 'Punched Out';
+  }
+  if (lower.includes('/attendance/break')) return 'Updated Break';
+  if (lower.includes('/start')) return 'Started';
   if (lower.includes('/collect')) return 'Collected';
   if (lower.includes('/convert')) return 'Converted';
   if (lower.includes('/refund')) return 'Refunded';
@@ -152,10 +193,22 @@ export function auditTrailMiddleware(req: Request, res: Response, next: NextFunc
       if (!orgId || typeof orgId !== 'string') return;
 
       const previousSnapshot = await oldValuePromise;
-      const newPayload =
+      const rawBody =
         req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0 && !fullPath.includes('/auth/')
-          ? (req.body as Record<string, unknown>)
+          ? ({ ...(req.body as Record<string, unknown>) })
           : null;
+      const dataObj = (responseBody?.data as Record<string, unknown> | undefined) ?? responseBody ?? {};
+      const newPayload: Record<string, unknown> | null = rawBody
+        ? {
+            ...rawBody,
+            ...(rawBody.amountPaid === undefined && dataObj.amountPaid !== undefined
+              ? { amountPaid: dataObj.amountPaid }
+              : {}),
+            ...(rawBody.balanceDue === undefined && dataObj.balanceDue !== undefined
+              ? { balanceDue: dataObj.balanceDue }
+              : {}),
+          }
+        : null;
 
       let filteredOld: Record<string, unknown> | null = null;
       if (previousSnapshot && newPayload) {
@@ -173,16 +226,38 @@ export function auditTrailMiddleware(req: Request, res: Response, next: NextFunc
       const { module, entityType } = inferModule(fullPath);
       const action = inferAction(req.method, fullPath);
       const isSuccess = res.statusCode < 400;
-      const dataObj = (responseBody?.data as Record<string, unknown> | undefined) ?? responseBody ?? {};
 
+      // Skip duplicate "Created" rows on POST /api/invoices upsert or sales_order double-log
+      if (
+        isSuccess &&
+        req.method === 'POST' &&
+        fullPath.includes('/invoices') &&
+        (responseBody?.isDuplicate === true ||
+          dataObj?.isDuplicate === true ||
+          dataObj?.sourceType === 'sales_order' ||
+          (req.body as Record<string, unknown> | undefined)?.sourceType === 'sales_order')
+      ) {
+        return;
+      }
+
+      const lastSeg = fullPath.split('?')[0].split('/').filter(Boolean).pop() ?? null;
+      const isActionVerb =
+        lastSeg &&
+        ['assign', 'return', 'consume', 'transfer', 'approve', 'reject', 'cancel', 'reverse', 'shift', 'break', 'bulk-assign', 'bulk-reschedule', 'bulk-update'].includes(
+          lastSeg.toLowerCase(),
+        );
       const entityId =
+        (typeof dataObj.requestNumber === 'string' && dataObj.requestNumber) ||
         (typeof dataObj.code === 'string' && dataObj.code) ||
         (typeof dataObj.invoiceNumber === 'string' && dataObj.invoiceNumber) ||
         (typeof dataObj.manualBillNumber === 'string' && dataObj.manualBillNumber) ||
         (typeof dataObj.receiptNumber === 'string' && dataObj.receiptNumber) ||
-        (typeof dataObj.requestNumber === 'string' && dataObj.requestNumber) ||
         (typeof dataObj.id === 'string' && dataObj.id) ||
-        (fullPath.split('/').filter(Boolean).pop() ?? null);
+        (fullPath.includes('/attendance/shift')
+          ? 'Shift'
+          : isActionVerb
+            ? `${module} Record`
+            : lastSeg);
 
       const safeAction = !isSuccess && action === 'Logged In' ? 'Failed Login' : action;
       const severity = !isSuccess

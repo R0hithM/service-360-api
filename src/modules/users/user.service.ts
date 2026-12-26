@@ -239,6 +239,13 @@ export class UserService {
     if (!existing) {
       throw new ApiError('Users.deleteUser', 'User not found');
     }
+    if (existing.staffMemberId) {
+      await this.userRepository.updateUser(organizationId, userId, userId, {
+        securityRoleId: null,
+        isActive: true,
+      });
+      return true;
+    }
     if (existing.securityRole?.code === 'ADMINISTRATOR') {
       throw new ApiError('Users.deleteUser', 'Default Administrator user cannot be deleted');
     }

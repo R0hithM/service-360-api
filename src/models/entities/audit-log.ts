@@ -1,4 +1,5 @@
 import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
+import { unixTimestampTransformer } from '../../utils/unix-time';
 
 @Entity({ name: 'audit_logs' })
 @Index('idx_audit_logs_org_created', ['organizationId', 'createdDate'])
@@ -59,6 +60,6 @@ export class AuditLog {
   @Column({ name: 'user_agent', type: 'varchar', length: 255, nullable: true })
   userAgent!: string | null;
 
-  @Column({ name: 'created_date', type: 'bigint' })
+  @Column({ name: 'created_date', type: 'bigint', transformer: unixTimestampTransformer })
   createdDate!: number;
 }

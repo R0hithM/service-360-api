@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import { Container } from 'typedi';
 import { dbConfig } from '../../config/db';
 import { JwtPayload } from '../../middlewares/auth';
+import { resolveUserPermissions } from '../../middlewares/permission';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { InventoryController } from './inventory.controller';
@@ -58,9 +59,13 @@ inventoryRouter.get('/overview', async (req, res, next) => {
       inStockCount: number;
     }>;
     const row = rows[0] ?? { totalSkus: 0, inventoryValue: 0, lowStockCount: 0, inStockCount: 0 };
+    const resolved = await resolveUserPermissions(res, currentUser(res));
+    const canViewCost =
+      resolved?.roleCode === 'ADMINISTRATOR' ||
+      resolved?.granted.has('inventory:view_cost') === true;
     const totals = {
       totalSkus: Number(row.totalSkus || 0),
-      inventoryValue: Number(row.inventoryValue || 0),
+      inventoryValue: canViewCost ? Number(row.inventoryValue || 0) : 0,
       lowStockCount: Number(row.lowStockCount || 0),
       inStockCount: Number(row.inStockCount || 0),
     };

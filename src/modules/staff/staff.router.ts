@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import { Container } from 'typedi';
 import { z } from 'zod';
 import { JwtPayload } from '../../middlewares/auth';
+import { requirePermission } from '../../middlewares/permission';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { StaffController } from './staff.controller';
@@ -166,6 +167,7 @@ staffRouter.get(
 // POST /api/staff/targets/bulk — assign monthly KPI targets to multiple staff of the same type.
 staffRouter.post(
   '/targets/bulk',
+  requirePermission('staff:edit'),
   validate({ body: staffPerformanceSchemas.bulkAssign }),
   async (req, res, next) => {
     try {
@@ -186,6 +188,7 @@ staffRouter.post(
 // POST /api/staff/targets/copy — copy targets from one month to another.
 staffRouter.post(
   '/targets/copy',
+  requirePermission('staff:edit'),
   validate({ body: staffPerformanceSchemas.copyTargets }),
   async (req, res, next) => {
     try {
@@ -543,7 +546,7 @@ staffRouter.get('/:id', validate({ params: staffSchemas.idParams }), async (req,
 });
 
 // POST /api/staff — create a staff member.
-staffRouter.post('/', validate({ body: staffSchemas.create }), async (req, res, next) => {
+staffRouter.post('/', requirePermission('staff:create'), validate({ body: staffSchemas.create }), async (req, res, next) => {
   try {
     const { organizationId, userId } = currentUser(res);
     const result = await staffController.create(req.body, organizationId, userId);
@@ -560,6 +563,7 @@ staffRouter.post('/', validate({ body: staffSchemas.create }), async (req, res, 
 // PUT /api/staff/:id — update a staff profile.
 staffRouter.put(
   '/:id',
+  requirePermission('staff:edit'),
   validate({ params: staffSchemas.idParams, body: staffSchemas.update }),
   async (req, res, next) => {
     try {
@@ -597,6 +601,7 @@ staffRouter.get(
 // PUT /api/staff/:id/salary-structure — upsert staff salary & financial structure.
 staffRouter.put(
   '/:id/salary-structure',
+  requirePermission('staff:edit'),
   validate({ params: staffSchemas.idParams, body: upsertSalaryStructureSchema }),
   async (req, res, next) => {
     try {
@@ -621,6 +626,7 @@ staffRouter.put(
 // POST /api/staff/:id/portal-password — change or initialize Staff Portal password.
 staffRouter.post(
   '/:id/portal-password',
+  requirePermission('staff:change_password'),
   validate({ params: staffSchemas.idParams, body: changePortalPasswordSchema }),
   async (req, res, next) => {
     try {
@@ -643,7 +649,7 @@ staffRouter.post(
 );
 
 // DELETE /api/staff/:id — soft delete a staff member.
-staffRouter.delete('/:id', validate({ params: staffSchemas.idParams }), async (req, res, next) => {
+staffRouter.delete('/:id', requirePermission('staff:edit'), validate({ params: staffSchemas.idParams }), async (req, res, next) => {
   try {
     const { organizationId, userId } = currentUser(res);
     res.json(await staffController.softDelete(req.params.id, organizationId, userId));
