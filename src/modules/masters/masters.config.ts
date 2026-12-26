@@ -1,5 +1,6 @@
 import { EntityTarget, ObjectLiteral } from 'typeorm';
 import { AmcPlan } from '../../models/entities/amc-plan';
+import { ExpenseForPerson } from '../../models/entities/expense-for-person';
 import { LeadSource } from '../../models/entities/lead-source';
 import { Location } from '../../models/entities/location';
 import { TenantMaster } from '../../models/entities/master-base';
@@ -71,6 +72,7 @@ export const SPECIALIZED_MASTER_RESOURCE_KEYS = [
   'warranties',
   'suppliers',
   'payment-modes',
+  'expense-for-persons',
 ] as const;
 
 export const MASTER_RESOURCE_KEYS = [
@@ -96,7 +98,8 @@ export type MasterExtraKind =
   | 'amc-plan'
   | 'warranty'
   | 'supplier'
-  | 'payment-mode';
+  | 'payment-mode'
+  | 'expense-for-person';
 
 export interface MasterResourceConfig {
   tableName: string;
@@ -203,6 +206,13 @@ export const MASTER_CONFIGS: Record<MasterResourceKey, MasterResourceConfig> = {
     searchSupplierFields: true,
   },
   'payment-modes': standard('payment_modes', 'paymentModeId', PaymentMode, 'PMD', 'payment-mode'),
+  'expense-for-persons': standard(
+    'expense_for_persons',
+    'expenseForPersonId',
+    ExpenseForPerson,
+    'EFP',
+    'expense-for-person',
+  ),
 };
 
 export function isSpecializedMaster(resource: MasterResourceKey): boolean {

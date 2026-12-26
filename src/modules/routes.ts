@@ -401,7 +401,7 @@ mainRouter.use(
       'amc:view', 'warranty:view',
       'billing:view', 'billing:create',
       'purchase:view', 'purchase:create', 'purchase:edit',
-      'expenses:view', 'complaints:view',
+      'expenses:view', 'expenses:create', 'expenses:edit', 'complaints:view',
     ],
   }),
   mastersRouter,

@@ -54,6 +54,7 @@ import { SalesReturnItem } from '../models/entities/sales-return-item';
 import { StockAdjustment } from '../models/entities/stock-adjustment';
 import { InventoryTransaction } from '../models/entities/inventory-transaction';
 import { Expense } from '../models/entities/expense';
+import { ExpenseForPerson } from '../models/entities/expense-for-person';
 import { OrderRequest } from '../models/entities/order-request';
 import { ExchangeTransaction } from '../models/entities/exchange-transaction';
 import { CustomerAmcContract } from '../models/entities/customer-amc-contract';
@@ -230,6 +231,7 @@ export const dbConfig = new DataSource({
     StockAdjustment,
     InventoryTransaction,
     Expense,
+    ExpenseForPerson,
     OrderRequest,
     ExchangeTransaction,
     CustomerAmcContract,
@@ -865,6 +867,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'organization_usage_monitoring.sql',
     'audit_logs.sql',
     'staff_spares_handling_columns.sql',
+    'expense_for_persons.sql',
     'migrate_manual_next_service_date.sql',
   ]) {
     try {

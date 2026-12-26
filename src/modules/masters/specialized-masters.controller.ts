@@ -942,6 +942,8 @@ export class SpecializedMastersController {
         return this.countsSuppliers(organizationId);
       case 'payment-modes':
         return this.countsPaymentModes(organizationId);
+      case 'expense-for-persons':
+        return this.masterService.counts('expense-for-persons', organizationId);
     }
   }
 
@@ -976,6 +978,13 @@ export class SpecializedMastersController {
         return this.listSuppliers(page, limit, search, isActive, organizationId);
       case 'payment-modes':
         return this.listPaymentModes(page, limit, search, isActive, organizationId);
+      case 'expense-for-persons':
+        return this.masterService.list('expense-for-persons', organizationId, {
+          page: page ?? PAGINATION.DEFAULT_PAGE,
+          limit: limit ?? PAGINATION.DEFAULT_LIMIT,
+          search,
+          isActive,
+        });
     }
   }
 
@@ -1009,6 +1018,8 @@ export class SpecializedMastersController {
         return this.optionsSuppliers(search, orderBy, organizationId);
       case 'payment-modes':
         return this.optionsPaymentModes(search, orderBy, organizationId);
+      case 'expense-for-persons':
+        return this.masterService.listOptions('expense-for-persons', organizationId, search, orderBy);
     }
   }
 
@@ -1040,6 +1051,8 @@ export class SpecializedMastersController {
         return this.getSuppliersById(id, organizationId);
       case 'payment-modes':
         return this.getPaymentModesById(id, organizationId);
+      case 'expense-for-persons':
+        return this.masterService.getById('expense-for-persons', organizationId, id);
     }
   }
 
@@ -1071,6 +1084,8 @@ export class SpecializedMastersController {
         return this.getSuppliersAudit(id, organizationId);
       case 'payment-modes':
         return this.getPaymentModesAudit(id, organizationId);
+      case 'expense-for-persons':
+        return this.masterService.getAudit('expense-for-persons', organizationId, id);
     }
   }
 
@@ -1103,6 +1118,8 @@ export class SpecializedMastersController {
         return this.createSuppliers(body as CreateSupplierInput, organizationId, userId);
       case 'payment-modes':
         return this.createPaymentModes(body as CreatePaymentModeInput, organizationId, userId);
+      case 'expense-for-persons':
+        return this.masterService.create('expense-for-persons', organizationId, userId, body);
     }
   }
 
@@ -1136,6 +1153,8 @@ export class SpecializedMastersController {
         return this.updateSuppliers(id, body as UpdateSupplierInput, organizationId, userId);
       case 'payment-modes':
         return this.updatePaymentModes(id, body as UpdatePaymentModeInput, organizationId, userId);
+      case 'expense-for-persons':
+        return this.masterService.update('expense-for-persons', organizationId, userId, id, body);
     }
   }
 
@@ -1168,6 +1187,10 @@ export class SpecializedMastersController {
         return this.deleteSuppliers(id, organizationId, userId);
       case 'payment-modes':
         return this.deletePaymentModes(id, organizationId, userId);
+      case 'expense-for-persons':
+        return {
+          success: await this.masterService.softDelete('expense-for-persons', organizationId, userId, id),
+        };
     }
   }
 }

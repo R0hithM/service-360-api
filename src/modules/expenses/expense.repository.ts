@@ -1,7 +1,9 @@
 import { EntityManager, Repository } from 'typeorm';
 import { Service } from 'typedi';
 import { dbConfig } from '../../config/db';
+import { ApiError } from '../../models/api-error';
 import { Expense } from '../../models/entities/expense';
+import { ExpenseForPerson } from '../../models/entities/expense-for-person';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { StaffMember } from '../../models/entities/staff-member';
 import { User } from '../../models/entities/user';
@@ -40,15 +42,45 @@ export class ExpenseRepository {
       // 2. Fetch logged-in user if available to resolve payer name
       let payerName = input.paidBy || input.submittedBy || '';
       if (!payerName && userId) {
-        const u = await manager.getRepository(User).findOne({ where: { userId } });
+        const u = await manager.getRepository(User).findOne({ where: { userId, organizationId } });
         if (u) payerName = u.fullName || u.email || 'Admin';
       }
       if (!payerName) payerName = 'Administrator';
 
-      // 3. Resolve technician name if technicianId provided
+      // 3. Resolve technician or Operations "Expenses For" person
+      const effectiveExpenseFor = input.expenseFor || 'Office';
+      let techId: string | null = input.technicianId || null;
       let techName = input.technicianName || input.technician || null;
-      if (input.technicianId && !techName) {
-        const staff = await manager.getRepository(StaffMember).findOne({ where: { staffMemberId: input.technicianId, organizationId } });
+      let efpId: string | null = null;
+      let efpName: string | null = null;
+      let efpPhone: string | null = null;
+      let efpPurpose: string | null = null;
+
+      if (effectiveExpenseFor === 'Operations') {
+        techId = null;
+        techName = null;
+        if (input.expenseForPersonId) {
+          const person = await manager.getRepository(ExpenseForPerson).findOne({
+            where: { expenseForPersonId: input.expenseForPersonId, organizationId },
+          });
+          if (!person) {
+            throw new ApiError(
+              'ExpenseForPerson.notFound',
+              'Selected Expenses For person was not found',
+              404,
+            );
+          }
+          efpId = person.expenseForPersonId;
+          efpName = person.name;
+          efpPhone = person.phone || null;
+          efpPurpose = person.reasonCategory || null;
+        } else {
+          efpName = input.expenseForPersonName?.trim() || null;
+          efpPhone = input.expenseForPersonPhone?.trim() || null;
+          efpPurpose = input.expenseForPersonPurpose?.trim() || null;
+        }
+      } else if (techId && !techName) {
+        const staff = await manager.getRepository(StaffMember).findOne({ where: { staffMemberId: techId, organizationId } });
         if (staff) techName = staff.name;
       }
 
@@ -58,10 +90,14 @@ export class ExpenseRepository {
         code: expenseNumber,
         expenseDate: input.date,
         expenseCategory: input.category,
-        expenseFor: input.expenseFor || 'Office',
-        technicianId: input.technicianId || null,
+        expenseFor: effectiveExpenseFor,
+        technicianId: techId,
         technicianName: techName,
-        paidTo: input.expenseFor === 'Technician' ? null : (input.paidTo || null),
+        expenseForPersonId: efpId,
+        expenseForPersonName: efpName,
+        expenseForPersonPhone: efpPhone,
+        expenseForPersonPurpose: efpPurpose,
+        paidTo: effectiveExpenseFor === 'Technician' ? null : (input.paidTo || null),
         paymentMode: input.paymentMode || input.paymentMethod || 'Cash',
         amount: Number(input.amount) || 0,
         paidBy: payerName,
@@ -94,7 +130,7 @@ export class ExpenseRepository {
 
     if (query.search) {
       qb.andWhere(
-        '(e.expenseNumber ILIKE :search OR e.paidBy ILIKE :search OR e.technicianName ILIKE :search OR e.paidTo ILIKE :search OR e.description ILIKE :search)',
+        '(e.expenseNumber ILIKE :search OR e.paidBy ILIKE :search OR e.technicianName ILIKE :search OR e.expenseForPersonName ILIKE :search OR e.expenseForPersonPhone ILIKE :search OR e.expenseForPersonPurpose ILIKE :search OR e.paidTo ILIKE :search OR e.description ILIKE :search)',
         { search: `%${query.search}%` },
       );
     }
@@ -169,11 +205,52 @@ export class ExpenseRepository {
     if (input.amount !== undefined) entity.amount = Number(input.amount);
     if (input.paidBy || input.submittedBy) entity.paidBy = (input.paidBy || input.submittedBy)!;
     if (input.expenseFor) entity.expenseFor = input.expenseFor;
-    if (input.technicianId !== undefined) entity.technicianId = input.technicianId;
-    if (input.technicianName !== undefined || input.technician !== undefined) {
-      entity.technicianName = input.technicianName || input.technician || null;
+    const nextExpenseFor = input.expenseFor || entity.expenseFor;
+    if (nextExpenseFor === 'Operations') {
+      entity.technicianId = null;
+      entity.technicianName = null;
+      if (input.expenseForPersonId !== undefined) {
+        if (input.expenseForPersonId) {
+          const person = await this.repo.manager.getRepository(ExpenseForPerson).findOne({
+            where: { expenseForPersonId: input.expenseForPersonId, organizationId },
+          });
+          if (!person) {
+            throw new ApiError(
+              'ExpenseForPerson.notFound',
+              'Selected Expenses For person was not found',
+              404,
+            );
+          }
+          entity.expenseForPersonId = person.expenseForPersonId;
+          entity.expenseForPersonName = person.name;
+          entity.expenseForPersonPhone = person.phone || null;
+          entity.expenseForPersonPurpose = person.reasonCategory || null;
+        } else {
+          entity.expenseForPersonId = null;
+          if (input.expenseForPersonName !== undefined) entity.expenseForPersonName = input.expenseForPersonName?.trim() || null;
+          if (input.expenseForPersonPhone !== undefined) entity.expenseForPersonPhone = input.expenseForPersonPhone?.trim() || null;
+          if (input.expenseForPersonPurpose !== undefined) entity.expenseForPersonPurpose = input.expenseForPersonPurpose?.trim() || null;
+        }
+      } else {
+        if (input.expenseForPersonName !== undefined) entity.expenseForPersonName = input.expenseForPersonName?.trim() || null;
+        if (input.expenseForPersonPhone !== undefined) entity.expenseForPersonPhone = input.expenseForPersonPhone?.trim() || null;
+        if (input.expenseForPersonPurpose !== undefined) entity.expenseForPersonPurpose = input.expenseForPersonPurpose?.trim() || null;
+      }
+    } else {
+      entity.expenseForPersonId = null;
+      entity.expenseForPersonName = null;
+      entity.expenseForPersonPhone = null;
+      entity.expenseForPersonPurpose = null;
+      if (input.technicianId !== undefined) entity.technicianId = input.technicianId;
+      if (input.technicianName !== undefined || input.technician !== undefined) {
+        entity.technicianName = input.technicianName || input.technician || null;
+      }
     }
-    if (input.paidTo !== undefined) entity.paidTo = input.paidTo;
+    if (nextExpenseFor === 'Technician') {
+      entity.paidTo = null;
+    } else if (input.paidTo !== undefined) {
+      entity.paidTo = input.paidTo;
+    }
     if (input.paymentMode || input.paymentMethod) {
       entity.paymentMode = (input.paymentMode || input.paymentMethod)!;
     }
@@ -220,6 +297,10 @@ export class ExpenseRepository {
       technicianId: e.technicianId,
       technicianName: e.technicianName || e.technician?.name || null,
       technician: e.technicianName || e.technician?.name || null,
+      expenseForPersonId: e.expenseForPersonId ?? null,
+      expenseForPersonName: e.expenseForPersonName ?? null,
+      expenseForPersonPhone: e.expenseForPersonPhone ?? null,
+      expenseForPersonPurpose: e.expenseForPersonPurpose ?? null,
       paidTo: e.paidTo,
       paymentMethod: e.paymentMode,
       description: e.description,
