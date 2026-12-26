@@ -202,6 +202,15 @@ describe('Staff Spares Module Test Suite (PR #49 Review)', () => {
         }
         if (entityClass === StaffSpareTransfer) {
           return {
+            findOne: async ({ where }: any) => {
+              return (
+                transferList.find(
+                  (t) =>
+                    (!where.organizationId || t.organizationId === where.organizationId) &&
+                    (!where.idempotencyKey || t.idempotencyKey === where.idempotencyKey),
+                ) || null
+              );
+            },
             create: (data: any) => ({
               transferId: `transfer-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
               ...data,
