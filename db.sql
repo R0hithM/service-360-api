@@ -3925,11 +3925,14 @@ CREATE TABLE IF NOT EXISTS staff_spare_transfers (
     source_balance      INTEGER NOT NULL,     -- store balance before transfer
     target_balance      INTEGER NOT NULL,     -- trunk balance after transfer
     reference_id        UUID,                 -- optional job / service id
+    condition           VARCHAR(20) DEFAULT 'Good',
+    idempotency_key     VARCHAR(120),
     notes               TEXT,
     transfer_date       BIGINT NOT NULL,
     created_by          UUID,
     CHECK (quantity > 0),
     CHECK (transfer_type IN ('ISSUE', 'RETURN', 'CONSUME')),
+    CHECK (condition IS NULL OR condition IN ('Good', 'Damaged', 'Defective', 'Scrap')),
     CONSTRAINT fk_sst_organization FOREIGN KEY (organization_id)
         REFERENCES organizations (organization_id) ON DELETE CASCADE,
     CONSTRAINT fk_sst_staff FOREIGN KEY (organization_id, staff_member_id)
@@ -3938,8 +3941,16 @@ CREATE TABLE IF NOT EXISTS staff_spare_transfers (
         REFERENCES spare_parts (organization_id, spare_part_id) ON DELETE RESTRICT
 );
 
+ALTER TABLE staff_spare_transfers
+    ADD COLUMN IF NOT EXISTS condition VARCHAR(20) DEFAULT 'Good';
+ALTER TABLE staff_spare_transfers
+    ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(120);
+
 CREATE INDEX IF NOT EXISTS idx_sst_staff_date ON staff_spare_transfers (organization_id, staff_member_id, transfer_date DESC);
 CREATE INDEX IF NOT EXISTS idx_sst_spare_date ON staff_spare_transfers (organization_id, spare_part_id, transfer_date DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sst_org_idempotency
+    ON staff_spare_transfers (organization_id, idempotency_key)
+    WHERE idempotency_key IS NOT NULL;
 
 -- ===========================================================================
 -- Credit Notes & Line Items Schema
@@ -5089,6 +5100,7 @@ INSERT INTO permissions (code, name, description, module, created_date) VALUES
     ('staff:create',              'Create Staff Members',              'Onboard new staff profiles',                           'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
     ('staff:edit',                'Edit Staff Members',                'Update staff profiles, salaries, targets, and leaves', 'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
     ('staff:change_password',     'Change Staff Portal Password',      'Change or reset Staff Portal login passwords',         'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('staff_spares:manage',       'Staff Spare Parts Handling',        'Access Staff Spare Parts Handling menu, assign spare parts to field staff, record returns, and view stock reports & movement history', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
     ('masters:view',              'View System Masters',               'View master tables and lookup values',                 'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
     ('masters:create',            'Create Master Records',             'Add new master entries (zones, categories, taxes, etc.)', 'admin',   EXTRACT(EPOCH FROM NOW())::BIGINT),
     ('masters:edit',              'Edit Master Records',               'Modify existing master entries',                       'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),

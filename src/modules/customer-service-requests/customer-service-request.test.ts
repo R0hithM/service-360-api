@@ -977,6 +977,13 @@ describe('Customer Service Request Test Suite', () => {
           }
           if (entityClass === StaffSpareTransfer) {
             return {
+              find: async ({ where }: any) =>
+                staffTransfers.filter((t) => {
+                  if (where?.organizationId && t.organizationId !== where.organizationId) return false;
+                  if (where?.referenceId && t.referenceId !== where.referenceId) return false;
+                  if (where?.transferType && t.transferType !== where.transferType) return false;
+                  return true;
+                }),
               create: (data: any) => ({
                 transferId: 'sst-' + Math.random().toString(36).slice(2, 8),
                 ...data,

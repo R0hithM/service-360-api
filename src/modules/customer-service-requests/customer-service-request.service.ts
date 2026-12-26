@@ -1152,6 +1152,26 @@ export class CustomerServiceRequestService {
           );
         }
 
+        // Prevent double-deducting parts already recorded via Staff Spare Parts Handling ("Record Usage")
+        // Net consumed = CONSUME minus any edit-restored RETURN entries linked to this serviceRequestId
+        const alreadyConsumedBySpare = new Map<string, number>();
+        const existingSrTransfers = await sstRepo.find({
+          where: {
+            organizationId,
+            referenceId: item.serviceRequestId,
+          },
+          select: { sparePartId: true, transferType: true, quantity: true },
+        });
+        for (const tx of existingSrTransfers) {
+          const prev = alreadyConsumedBySpare.get(tx.sparePartId) || 0;
+          const q = Number(tx.quantity) || 0;
+          if (tx.transferType === 'CONSUME') {
+            alreadyConsumedBySpare.set(tx.sparePartId, prev + q);
+          } else if (tx.transferType === 'RETURN') {
+            alreadyConsumedBySpare.set(tx.sparePartId, Math.max(0, prev - q));
+          }
+        }
+
         // Lock & validate each spare part and trunk stock
         for (const part of input.usedParts) {
           if (part.quantity <= 0) {
@@ -1173,12 +1193,23 @@ export class CustomerServiceRequestService {
             );
           }
 
+          // Compute remaining unrecorded quantity to deduct from trunk/store
+          const preRecorded = alreadyConsumedBySpare.get(part.sparePartId) || 0;
+          const offsetApplied = Math.min(preRecorded, part.quantity);
+          if (offsetApplied > 0) {
+            alreadyConsumedBySpare.set(part.sparePartId, preRecorded - offsetApplied);
+          }
+          const netQtyToDeduct = part.quantity - offsetApplied;
+
           let trunkItem: StaffSparePart | null = null;
           let trunkBefore = 0;
           let trunkDeduct = 0;
           let storeDeduct = 0;
 
-          if (part.source === 'trunk') {
+          if (netQtyToDeduct <= 0) {
+            trunkDeduct = 0;
+            storeDeduct = 0;
+          } else if (part.source === 'trunk') {
             // Lock the technician trunk stock row with pessimistic write lock (FOR UPDATE)
             trunkItem = await sspRepo.findOne({
               where: {
@@ -1190,10 +1221,10 @@ export class CustomerServiceRequestService {
             });
 
             trunkBefore = trunkItem ? trunkItem.quantity : 0;
-            trunkDeduct = Math.min(trunkBefore, part.quantity);
-            storeDeduct = part.quantity - trunkDeduct;
+            trunkDeduct = Math.min(trunkBefore, netQtyToDeduct);
+            storeDeduct = netQtyToDeduct - trunkDeduct;
           } else {
-            storeDeduct = part.quantity;
+            storeDeduct = netQtyToDeduct;
           }
 
           // Track cumulative store deduction per sparePartId (to handle duplicate parts or trunk excess)

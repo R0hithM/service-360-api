@@ -207,7 +207,13 @@ export function auditTrailMiddleware(req: Request, res: Response, next: NextFunc
         typeof req.body === 'object' &&
         Object.keys(req.body).length > 0 &&
         !isSensitiveAuditPath(fullPath)
-          ? redactSensitiveFields({ ...(req.body as Record<string, unknown>) })
+          ? redactSensitiveFields(
+              Object.fromEntries(
+                Object.entries(req.body as Record<string, unknown>).filter(
+                  ([k]) => k !== 'idempotencyKey' && k !== 'idempotency_key',
+                ),
+              ),
+            )
           : null;
       const dataObj = (responseBody?.data as Record<string, unknown> | undefined) ?? responseBody ?? {};
       const newPayload: Record<string, unknown> | null = rawBody

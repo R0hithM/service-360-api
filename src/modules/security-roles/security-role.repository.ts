@@ -194,6 +194,7 @@ export class SecurityRoleRepository {
         ('staff:create', 'Create Staff Members', 'Onboard new staff profiles', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
         ('staff:edit', 'Edit Staff Members', 'Update staff profiles, salaries, targets, and leaves', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
         ('staff:change_password', 'Change Staff Portal Password', 'Change or reset Staff Portal login passwords', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
+        ('staff_spares:manage', 'Staff Spare Parts Handling', 'Access Staff Spare Parts Handling menu, assign spare parts to field staff, record returns, and view stock reports & movement history', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
         ('masters:view', 'View System Masters', 'View master tables and lookup values', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
         ('masters:create', 'Create Master Records', 'Add new master entries (zones, categories, taxes, etc.)', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
         ('masters:edit', 'Edit Master Records', 'Modify existing master entries', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),

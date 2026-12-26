@@ -1,7 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  assignBulkStaffSparesSchema,
   assignStaffSpareSchema,
+  consumeStaffSpareSchema,
   returnStaffSpareSchema,
 } from './staff-spares.schema';
 import { StaffSparesService } from './staff-spares.service';
@@ -200,6 +202,15 @@ describe('Staff Spares Module Test Suite (PR #49 Review)', () => {
         }
         if (entityClass === StaffSpareTransfer) {
           return {
+            findOne: async ({ where }: any) => {
+              return (
+                transferList.find(
+                  (t) =>
+                    (!where.organizationId || t.organizationId === where.organizationId) &&
+                    (!where.idempotencyKey || t.idempotencyKey === where.idempotencyKey),
+                ) || null
+              );
+            },
             create: (data: any) => ({
               transferId: `transfer-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
               ...data,
@@ -704,6 +715,75 @@ describe('Staff Spares Module Test Suite (PR #49 Review)', () => {
           return true;
         },
       );
+    });
+  });
+
+  describe('Staff Spare Parts Handling Extensions', () => {
+    it('validates bulk issue, return conditions, and consume schemas', () => {
+      const bulk = assignBulkStaffSparesSchema.safeParse({
+        staffMemberId: staffA,
+        items: [{ sparePartId: spareA, quantity: 2 }],
+        idempotencyKey: 'issue-key-1',
+      });
+      assert.equal(bulk.success, true);
+
+      const retDamaged = returnStaffSpareSchema.safeParse({
+        staffMemberId: staffA,
+        sparePartId: spareA,
+        quantity: 1,
+        condition: 'Damaged',
+      });
+      assert.equal(retDamaged.success, true);
+
+      const retBad = returnStaffSpareSchema.safeParse({
+        staffMemberId: staffA,
+        sparePartId: spareA,
+        quantity: 1,
+        condition: 'Unknown',
+      });
+      assert.equal(retBad.success, false);
+
+      const consume = consumeStaffSpareSchema.safeParse({
+        staffMemberId: staffA,
+        sparePartId: spareA,
+        quantity: 1,
+        serviceRequestId: '77777777-7777-4777-8777-777777777777',
+      });
+      assert.equal(consume.success, true);
+    });
+
+    it('excludes Damaged returns from sellable org store stock while decrementing staff trunk', async () => {
+      const env = createMockEnvironment({
+        trunk: [
+          {
+            staffSparePartId: '88888888-8888-4888-8888-888888888888',
+            organizationId: orgA,
+            staffMemberId: staffA,
+            sparePartId: spareA,
+            quantity: 5,
+          },
+        ],
+      });
+      (dbConfig as any).transaction = async (cb: any) => cb(env.mockManager);
+
+      const service = new StaffSparesService(new StaffSparesRepository());
+      const storeBefore = env.spareList.find((s) => s.sparePartId === spareA)!.stock;
+
+      await service.returnSparePart(
+        {
+          staffMemberId: staffA,
+          sparePartId: spareA,
+          quantity: 2,
+          condition: 'Damaged',
+        },
+        orgA,
+        userAdmin,
+      );
+
+      const storeAfter = env.spareList.find((s) => s.sparePartId === spareA)!.stock;
+      const trunkAfter = env.trunkList.find((t) => t.sparePartId === spareA)!.quantity;
+      assert.equal(trunkAfter, 3);
+      assert.equal(storeAfter, storeBefore);
     });
   });
 });
