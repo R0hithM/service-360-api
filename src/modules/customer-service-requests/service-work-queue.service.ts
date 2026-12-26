@@ -71,6 +71,7 @@ export interface WorkQueueItemDto {
   approvedAt: number | null;
   approvedBy: string | null;
   completedDate: string | null;
+  closureTimestamp: number | null;
   completionNotes: string | null;
   cancellationReason: string | null;
   cancelledBy: string | null;
@@ -372,6 +373,7 @@ export function enrichWorkQueueRow(
     approvedAt: row.approvedAt ? Number(row.approvedAt) : null,
     approvedBy: row.approvedBy,
     completedDate: row.completedDate,
+    closureTimestamp: row.closureTimestamp ? Number(row.closureTimestamp) : null,
     completionNotes: row.completionNotes,
     cancellationReason: row.cancellationReason,
     cancelledBy: row.cancelledBy,
