@@ -1575,6 +1575,13 @@ export class ServiceWorkQueueService {
     if (row.status !== 'Completed' && row.status !== 'Cancelled') {
       throw new ApiError('WorkQueue.reopen', 'Only completed or cancelled calls can be reopened');
     }
+    if (row.approvalStatus === 'approved' && row.status === 'Completed') {
+      throw new ApiError(
+        'WorkQueue.reopen',
+        'Approved service calls are permanently locked and cannot be reopened',
+        409
+      );
+    }
 
     const prevStatus = row.status;
     row.status = row.technicianId ? 'Assigned' : 'Scheduled';
@@ -1616,6 +1623,13 @@ export class ServiceWorkQueueService {
     });
     if (!row) {
       throw new ApiError('WorkQueue.transition', 'Service request not found');
+    }
+    if (row.approvalStatus === 'approved' && row.status === 'Completed') {
+      throw new ApiError(
+        'WorkQueue.transition',
+        'Approved service calls are permanently locked and cannot be transitioned',
+        409
+      );
     }
 
     const prevStatus = row.status;

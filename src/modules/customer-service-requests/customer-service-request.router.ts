@@ -509,9 +509,10 @@ customerServiceRequestsRouter.post(
   }
 );
 
-// PUT /api/customer-service-requests/:id/closure - Edit completed service closure and payment reconciliation
+// PUT /api/customer-service-requests/:id/closure - Edit completed service closure and payment reconciliation (Pending Approval only)
 customerServiceRequestsRouter.put(
   '/:id/closure',
+  requirePermission('services:approve'),
   validate({
     params: customerServiceRequestSchemas.params,
     body: customerServiceRequestSchemas.completeAndClose,
