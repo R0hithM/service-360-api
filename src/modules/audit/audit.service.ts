@@ -3,6 +3,7 @@ import { dbConfig } from '../../config/db';
 import { AuditLog } from '../../models/entities/audit-log';
 import { logger } from '../../utils/logger';
 import { unixSeconds } from '../../utils/unix-time';
+import { redactSensitiveFields } from './audit.redact';
 import type {
   AuditFilterOptionsDto,
   AuditListFilter,
@@ -101,88 +102,10 @@ function buildWhereClause(organizationId: string, filter: AuditListFilter) {
 
 @Service()
 export class AuditService {
-  private tableReady = false;
-
-  private async ensureTable(): Promise<void> {
-    if (this.tableReady) return;
-    await dbConfig.query(`
-      CREATE TABLE IF NOT EXISTS audit_logs (
-        audit_log_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-        organization_id UUID NOT NULL,
-        actor_user_id UUID NULL,
-        actor_name VARCHAR(150) NOT NULL,
-        actor_role VARCHAR(100) NULL,
-        staff_id UUID NULL,
-        module VARCHAR(60) NOT NULL,
-        action VARCHAR(40) NOT NULL,
-        entity_type VARCHAR(60) NOT NULL,
-        entity_id VARCHAR(120) NULL,
-        entity_label VARCHAR(255) NULL,
-        description TEXT NOT NULL,
-        severity VARCHAR(20) NOT NULL DEFAULT 'info',
-        status VARCHAR(20) NOT NULL DEFAULT 'Success',
-        old_value JSONB NULL,
-        new_value JSONB NULL,
-        ip_address VARCHAR(64) NULL,
-        user_agent VARCHAR(255) NULL,
-        created_date BIGINT NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_audit_logs_org_created ON audit_logs (organization_id, created_date DESC);
-      CREATE INDEX IF NOT EXISTS idx_audit_logs_org_module_action ON audit_logs (organization_id, module, action);
-      CREATE INDEX IF NOT EXISTS idx_audit_logs_org_actor ON audit_logs (organization_id, actor_user_id);
-      CREATE INDEX IF NOT EXISTS idx_audit_logs_org_entity ON audit_logs (organization_id, entity_type, entity_id, created_date DESC);
-      CREATE INDEX IF NOT EXISTS idx_audit_logs_org_staff ON audit_logs (organization_id, staff_id, created_date DESC);
-
-      UPDATE audit_logs
-      SET module = 'Services',
-          entity_type = 'service_invoice',
-          description = 'Updated Services (' || COALESCE(entity_label, entity_id) || ')'
-      WHERE LOWER(module) = 'attendance'
-        AND (entity_label ~* '^(SR|MB)-' OR entity_id ~* '^(SR|MB)-');
-
-      UPDATE audit_logs
-      SET action = 'Punched In',
-          entity_label = 'Shift',
-          description = 'Punched In Attendance (Shift)'
-      WHERE LOWER(module) = 'attendance'
-        AND LOWER(COALESCE(entity_label, entity_id, '')) = 'shift'
-        AND action = 'Created';
-
-      UPDATE audit_logs
-      SET action = 'Updated Break',
-          entity_label = 'Break',
-          description = 'Updated Break Attendance (Break)'
-      WHERE LOWER(module) = 'attendance'
-        AND LOWER(COALESCE(entity_label, entity_id, '')) = 'break'
-        AND action = 'Created';
-
-      UPDATE audit_logs
-      SET module = 'Payments',
-          entity_type = 'payment',
-          description = action || ' Payments (' || COALESCE(entity_label, entity_id) || ')'
-      WHERE LOWER(module) = 'attendance'
-        AND (entity_label ~* '^(PAY|RCPT)-' OR entity_id ~* '^(PAY|RCPT)-');
-
-      UPDATE audit_logs
-      SET module = 'Support',
-          entity_type = 'support_ticket',
-          description = action || ' Support (' || COALESCE(entity_label, entity_id) || ')'
-      WHERE LOWER(module) = 'attendance'
-        AND (entity_label ~* '^TKT-' OR entity_id ~* '^TKT-');
-
-      UPDATE audit_logs
-      SET module = 'Leave',
-          entity_type = 'leave_request',
-          description = action || ' Leave (' || COALESCE(entity_label, entity_id) || ')'
-      WHERE LOWER(module) = 'attendance'
-        AND (entity_label ~* '^(LV|LR)-' OR entity_id ~* '^(LV|LR)-');
-    `);
-    this.tableReady = true;
-  }
-
   async recordAuditLog(input: RecordAuditLogInput): Promise<void> {
     try {
-      await this.ensureTable();
+      const safeOldValue = input.oldValue ? redactSensitiveFields(input.oldValue) : null;
+      const safeNewValue = input.newValue ? redactSensitiveFields(input.newValue) : null;
       await dbConfig.query(
         `INSERT INTO audit_logs (
            organization_id, actor_user_id, actor_name, actor_role, staff_id,
@@ -207,8 +130,8 @@ export class AuditService {
           input.description,
           input.severity ?? 'info',
           input.status ?? 'Success',
-          input.oldValue ? JSON.stringify(input.oldValue) : null,
-          input.newValue ? JSON.stringify(input.newValue) : null,
+          safeOldValue ? JSON.stringify(safeOldValue) : null,
+          safeNewValue ? JSON.stringify(safeNewValue) : null,
           input.ipAddress ? input.ipAddress.slice(0, 64) : null,
           input.userAgent ? input.userAgent.slice(0, 255) : null,
           input.createdDate ?? unixSeconds(),
@@ -496,7 +419,6 @@ export class AuditService {
     organizationId: string,
     filter: AuditListFilter = {},
   ): Promise<AuditListResult> {
-    await this.ensureTable();
     const page = Math.max(1, Math.trunc(Number(filter.page) || 1));
     const limit = Math.min(Math.max(1, Math.trunc(Number(filter.limit) || 25)), 100);
     const offset = (page - 1) * limit;
@@ -550,7 +472,6 @@ export class AuditService {
     organizationId: string,
     filter: AuditListFilter = {},
   ): Promise<AuditOverviewDto> {
-    await this.ensureTable();
     const { whereSql, params } = buildWhereClause(organizationId, filter);
     const now = new Date();
     const startOfToday = Math.floor(
@@ -583,7 +504,6 @@ export class AuditService {
   }
 
   async getFilterOptions(organizationId: string): Promise<AuditFilterOptionsDto> {
-    await this.ensureTable();
     const [modules, actions, actors] = await Promise.all([
       dbConfig.query(
         `SELECT DISTINCT module FROM audit_logs WHERE organization_id = $1 ORDER BY module ASC`,
@@ -621,7 +541,6 @@ export class AuditService {
   }
 
   async getById(organizationId: string, id: string): Promise<AuditLogDto | null> {
-    await this.ensureTable();
     const rows = (await dbConfig.query(
       `SELECT
          audit_log_id AS id,

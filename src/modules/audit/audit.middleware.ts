@@ -2,6 +2,7 @@ import { NextFunction, Request, Response } from 'express';
 import { Container } from 'typedi';
 import { dbConfig } from '../../config/db';
 import { AuditService } from './audit.service';
+import { isSensitiveAuditPath, redactSensitiveFields } from './audit.redact';
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -57,10 +58,10 @@ async function fetchPreviousSnapshot(
     if (!row) return null;
     const camel: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(row)) {
-      if (k === 'password' || k === 'password_hash' || k === 'organization_id') continue;
+      if (k === 'organization_id') continue;
       camel[toCamel(k)] = v;
     }
-    return camel;
+    return redactSensitiveFields(camel);
   } catch {
     return null;
   }
@@ -121,6 +122,14 @@ function inferAction(method: string, path: string): string {
   const lower = path.toLowerCase();
   if (lower.includes('/login')) return 'Logged In';
   if (lower.includes('/logout')) return 'Logged Out';
+  if (
+    lower.includes('/portal-password') ||
+    lower.includes('/reset-password') ||
+    lower.includes('/change-password') ||
+    /\/password(?:\/|$|\?)/.test(lower)
+  ) {
+    return 'Changed Password';
+  }
   if (lower.includes('/bulk-assign')) return 'Bulk Assigned';
   if (lower.includes('/bulk-reschedule')) return 'Bulk Rescheduled';
   if (lower.includes('/approve')) return 'Approved';
@@ -194,12 +203,15 @@ export function auditTrailMiddleware(req: Request, res: Response, next: NextFunc
 
       const previousSnapshot = await oldValuePromise;
       const rawBody =
-        req.body && typeof req.body === 'object' && Object.keys(req.body).length > 0 && !fullPath.includes('/auth/')
-          ? ({ ...(req.body as Record<string, unknown>) })
+        req.body &&
+        typeof req.body === 'object' &&
+        Object.keys(req.body).length > 0 &&
+        !isSensitiveAuditPath(fullPath)
+          ? redactSensitiveFields({ ...(req.body as Record<string, unknown>) })
           : null;
       const dataObj = (responseBody?.data as Record<string, unknown> | undefined) ?? responseBody ?? {};
       const newPayload: Record<string, unknown> | null = rawBody
-        ? {
+        ? redactSensitiveFields({
             ...rawBody,
             ...(rawBody.amountPaid === undefined && dataObj.amountPaid !== undefined
               ? { amountPaid: dataObj.amountPaid }
@@ -207,7 +219,7 @@ export function auditTrailMiddleware(req: Request, res: Response, next: NextFunc
             ...(rawBody.balanceDue === undefined && dataObj.balanceDue !== undefined
               ? { balanceDue: dataObj.balanceDue }
               : {}),
-          }
+          })
         : null;
 
       let filteredOld: Record<string, unknown> | null = null;
@@ -218,9 +230,9 @@ export function auditTrailMiddleware(req: Request, res: Response, next: NextFunc
             filteredOld[key] = previousSnapshot[key];
           }
         }
-        if (Object.keys(filteredOld).length === 0) filteredOld = null;
+        filteredOld = Object.keys(filteredOld).length === 0 ? null : redactSensitiveFields(filteredOld);
       } else if (previousSnapshot && req.method === 'DELETE') {
-        filteredOld = previousSnapshot;
+        filteredOld = redactSensitiveFields(previousSnapshot);
       }
 
       const { module, entityType } = inferModule(fullPath);
@@ -243,7 +255,7 @@ export function auditTrailMiddleware(req: Request, res: Response, next: NextFunc
       const lastSeg = fullPath.split('?')[0].split('/').filter(Boolean).pop() ?? null;
       const isActionVerb =
         lastSeg &&
-        ['assign', 'return', 'consume', 'transfer', 'approve', 'reject', 'cancel', 'reverse', 'shift', 'break', 'bulk-assign', 'bulk-reschedule', 'bulk-update'].includes(
+        ['assign', 'return', 'consume', 'transfer', 'approve', 'reject', 'cancel', 'reverse', 'shift', 'break', 'bulk-assign', 'bulk-reschedule', 'bulk-update', 'password', 'portal-password', 'reset-password', 'change-password'].includes(
           lastSeg.toLowerCase(),
         );
       const entityId =
