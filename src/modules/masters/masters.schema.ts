@@ -90,6 +90,7 @@ export interface CreateMasterInput extends CreateSimpleMasterInput {
   duration?: string | null;
   contactPerson?: string | null;
   phone?: string | null;
+  reasonCategory?: string | null;
   email?: string | null;
   address?: string | null;
   gstin?: string | null;
@@ -148,6 +149,7 @@ export interface UpdateMasterInput extends UpdateSimpleMasterInput {
   duration?: string | null;
   contactPerson?: string | null;
   phone?: string | null;
+  reasonCategory?: string | null;
   email?: string | null;
   address?: string | null;
   gstin?: string | null;
@@ -203,6 +205,7 @@ export interface SimpleMasterRecord {
   quotationStatusId?: string;
   salesStatusId?: string;
   expenseCategoryId?: string;
+  expenseForPersonId?: string;
 }
 
 /** Internal wide record used by the service layer. */
@@ -261,6 +264,7 @@ export interface MasterRecord {
   quotationStatusId?: string;
   salesStatusId?: string;
   expenseCategoryId?: string;
+  expenseForPersonId?: string;
   mrp?: number;
   sellPrice?: number;
   cost?: number;
@@ -284,6 +288,7 @@ export interface MasterRecord {
   duration?: string | null;
   contactPerson?: string | null;
   phone?: string | null;
+  reasonCategory?: string | null;
   email?: string | null;
   address?: string | null;
   gstin?: string | null;
@@ -333,6 +338,7 @@ export interface MasterOption {
   displayOrder?: number;
   color?: string | null;
   phone?: string | null;
+  reasonCategory?: string | null;
   mainAreas?: string[] | null;
   rate?: number;
   duration?: string | null;
@@ -754,6 +760,22 @@ export const updatePaymentModeSchema: z.ZodType<UpdateMasterInput> = z
   })
   .strict() as z.ZodType<UpdateMasterInput>;
 
+export const createExpenseForPersonSchema: z.ZodType<CreateMasterInput> = z
+  .object({
+    ...genericCreateShape,
+    phone: optionalTenDigitPhoneSchema('Phone'),
+    reasonCategory: z.string().max(120).nullable().optional(),
+  })
+  .strict() as z.ZodType<CreateMasterInput>;
+
+export const updateExpenseForPersonSchema: z.ZodType<UpdateMasterInput> = z
+  .object({
+    ...genericUpdateShape,
+    phone: optionalTenDigitPhoneSchema('Phone'),
+    reasonCategory: z.string().max(120).nullable().optional(),
+  })
+  .strict() as z.ZodType<UpdateMasterInput>;
+
 export interface MasterRouteSchemas {
   create: z.ZodTypeAny;
   update: z.ZodTypeAny;
@@ -783,6 +805,8 @@ export function schemasForResource(resource: MasterResourceKey): MasterRouteSche
       return { create: createSupplierSchema, update: updateSupplierSchema };
     case 'payment-modes':
       return { create: createPaymentModeSchema, update: updatePaymentModeSchema };
+    case 'expense-for-persons':
+      return { create: createExpenseForPersonSchema, update: updateExpenseForPersonSchema };
     default:
       return { create: createMasterSchema, update: updateMasterSchema };
   }

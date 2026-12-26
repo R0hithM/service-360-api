@@ -64,6 +64,7 @@ export const AUDIT_FIELDS: { prop: keyof MasterEntity | string; col: string }[] 
   { prop: 'duration', col: 'duration' },
   { prop: 'contactPerson', col: 'contact_person' },
   { prop: 'phone', col: 'phone' },
+  { prop: 'reasonCategory', col: 'reason_category' },
   { prop: 'email', col: 'email' },
   { prop: 'address', col: 'address' },
   { prop: 'gstin', col: 'gstin' },
@@ -183,6 +184,10 @@ function applyCreateExtras(
       row.charge = input.charge ?? 0;
       row.ledgerAccount = input.ledgerAccount ?? null;
       row.instantSettlement = input.instantSettlement ?? false;
+      break;
+    case 'expense-for-person':
+      row.phone = input.phone ?? null;
+      row.reasonCategory = input.reasonCategory ?? null;
       break;
     default:
       break;
@@ -308,6 +313,10 @@ function applyUpdateExtras(
       setIfDefined(patch, 'charge', input.charge);
       setIfDefined(patch, 'ledgerAccount', input.ledgerAccount);
       setIfDefined(patch, 'instantSettlement', input.instantSettlement);
+      break;
+    case 'expense-for-person':
+      setIfDefined(patch, 'phone', input.phone);
+      setIfDefined(patch, 'reasonCategory', input.reasonCategory);
       break;
     default:
       break;

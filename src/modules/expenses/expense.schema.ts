@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PAGINATION } from '../../config/constants';
+import { optionalTenDigitPhoneSchema } from '../../utils/phone.utils';
 
 export interface ExpenseDto {
   id: string;
@@ -12,6 +13,10 @@ export interface ExpenseDto {
   technicianId: string | null;
   technicianName: string | null;
   technician: string | null;
+  expenseForPersonId: string | null;
+  expenseForPersonName: string | null;
+  expenseForPersonPhone: string | null;
+  expenseForPersonPurpose: string | null;
   paidTo: string | null;
   paymentMethod: string;
   description: string | null;
@@ -32,6 +37,10 @@ export interface CreateExpenseInput {
   technicianId?: string | null;
   technicianName?: string | null;
   technician?: string | null;
+  expenseForPersonId?: string | null;
+  expenseForPersonName?: string | null;
+  expenseForPersonPhone?: string | null;
+  expenseForPersonPurpose?: string | null;
   paidTo?: string | null;
   paymentMethod?: string;
   paymentMode?: string;
@@ -51,6 +60,10 @@ export interface UpdateExpenseInput {
   technicianId?: string | null;
   technicianName?: string | null;
   technician?: string | null;
+  expenseForPersonId?: string | null;
+  expenseForPersonName?: string | null;
+  expenseForPersonPhone?: string | null;
+  expenseForPersonPurpose?: string | null;
   paidTo?: string | null;
   paymentMethod?: string;
   paymentMode?: string;
@@ -89,6 +102,10 @@ export const createExpenseSchema: z.ZodType<CreateExpenseInput> = z.object({
   technicianId: z.string().uuid().nullish(),
   technicianName: z.string().nullish(),
   technician: z.string().nullish(),
+  expenseForPersonId: z.string().uuid().nullish(),
+  expenseForPersonName: z.string().max(150).nullish(),
+  expenseForPersonPhone: optionalTenDigitPhoneSchema('Phone number'),
+  expenseForPersonPurpose: z.string().max(150).nullish(),
   paidTo: z.string().nullish(),
   paymentMethod: z.string().optional(),
   paymentMode: z.string().optional(),
@@ -96,6 +113,30 @@ export const createExpenseSchema: z.ZodType<CreateExpenseInput> = z.object({
   receiptAttached: z.string().nullish(),
   receiptUrl: z.string().nullish(),
   notes: z.string().nullish(),
+}).superRefine((data, ctx) => {
+  if (data.expenseFor === 'Operations' && !data.expenseForPersonId) {
+    if (!data.expenseForPersonPurpose?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['expenseForPersonPurpose'],
+        message: 'Purpose is required for manual Operations expense claims',
+      });
+    }
+    if (!data.expenseForPersonName?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['expenseForPersonName'],
+        message: 'Person name is required for manual Operations expense claims',
+      });
+    }
+    if (!data.expenseForPersonPhone?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['expenseForPersonPhone'],
+        message: 'Phone number is required for manual Operations expense claims',
+      });
+    }
+  }
 });
 
 export const updateExpenseSchema: z.ZodType<UpdateExpenseInput> = z.object({
@@ -108,6 +149,10 @@ export const updateExpenseSchema: z.ZodType<UpdateExpenseInput> = z.object({
   technicianId: z.string().uuid().nullish(),
   technicianName: z.string().nullish(),
   technician: z.string().nullish(),
+  expenseForPersonId: z.string().uuid().nullish(),
+  expenseForPersonName: z.string().max(150).nullish(),
+  expenseForPersonPhone: optionalTenDigitPhoneSchema('Phone number'),
+  expenseForPersonPurpose: z.string().max(150).nullish(),
   paidTo: z.string().nullish(),
   paymentMethod: z.string().optional(),
   paymentMode: z.string().optional(),

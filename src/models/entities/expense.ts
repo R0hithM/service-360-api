@@ -1,5 +1,6 @@
 import { Column, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
 import { unixTimestampTransformer } from '../../utils/unix-time';
+import { ExpenseForPerson } from './expense-for-person';
 import { Organization } from './organization';
 import { StaffMember } from './staff-member';
 import { User } from './user';
@@ -11,6 +12,7 @@ import { User } from './user';
 @Index('idx_expenses_expense_date', ['organizationId', 'expenseDate'])
 @Index('idx_expenses_category', ['organizationId', 'expenseCategory'])
 @Index('idx_expenses_technician', ['organizationId', 'technicianId'])
+@Index('idx_expenses_expense_for_person', ['organizationId', 'expenseForPersonId'])
 export class Expense {
   @PrimaryGeneratedColumn('uuid', { name: 'expense_id' })
   expenseId!: string;
@@ -46,6 +48,22 @@ export class Expense {
 
   @Column({ type: 'varchar', length: 100, name: 'technician_name', nullable: true })
   technicianName!: string | null;
+
+  @Column({ type: 'uuid', name: 'expense_for_person_id', nullable: true })
+  expenseForPersonId!: string | null;
+
+  @ManyToOne(() => ExpenseForPerson, { onDelete: 'SET NULL', nullable: true })
+  @JoinColumn({ name: 'expense_for_person_id' })
+  expenseForPerson?: ExpenseForPerson | null;
+
+  @Column({ type: 'varchar', length: 150, name: 'expense_for_person_name', nullable: true })
+  expenseForPersonName!: string | null;
+
+  @Column({ type: 'varchar', length: 20, name: 'expense_for_person_phone', nullable: true })
+  expenseForPersonPhone!: string | null;
+
+  @Column({ type: 'varchar', length: 150, name: 'expense_for_person_purpose', nullable: true })
+  expenseForPersonPurpose!: string | null;
 
   @Column({ type: 'varchar', length: 150, name: 'paid_to', nullable: true })
   paidTo!: string | null;

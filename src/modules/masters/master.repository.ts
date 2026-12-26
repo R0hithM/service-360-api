@@ -175,6 +175,12 @@ export class MasterRepository {
       if (config.extraKind === 'supplier') {
         option.phone = row.phone ?? null;
       }
+      if (config.extraKind === 'expense-for-person') {
+        const r = row as Record<string, unknown>;
+        option.phone = typeof r.phone === 'string' ? r.phone : null;
+        option.reasonCategory =
+          typeof r.reasonCategory === 'string' ? r.reasonCategory : null;
+      }
       if (config.extraKind === 'location' && 'mainAreas' in row) {
         option.mainAreas = (row as any).mainAreas ?? [];
       }
