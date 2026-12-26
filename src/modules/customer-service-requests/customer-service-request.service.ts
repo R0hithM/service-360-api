@@ -616,6 +616,13 @@ export class CustomerServiceRequestService {
     if (!item) {
       throw new ApiError('ServiceRequest.update', 'Service request not found');
     }
+    if (item.approvalStatus === 'approved' && item.status === 'Completed') {
+      throw new ApiError(
+        'ServiceRequest.update',
+        'Approved service calls are permanently locked and cannot be edited',
+        403
+      );
+    }
 
     if (input.serviceCategory !== undefined) item.serviceCategory = input.serviceCategory;
     if (input.serviceType !== undefined) item.serviceType = input.serviceType;
@@ -873,12 +880,21 @@ export class CustomerServiceRequestService {
             'Only completed service requests can have their closure edited'
           );
         }
-        assertWithinEditWindow(
-          'ServiceRequest.updateClosure',
-          item.closureTimestamp ?? item.updatedDate ?? item.createdDate,
-          'Service closures',
-          now
-        );
+        if (item.approvalStatus === 'approved') {
+          throw new ApiError(
+            'ServiceRequest.updateClosure',
+            'Approved service calls and their payment/spare-parts records are permanently locked and cannot be edited',
+            403
+          );
+        }
+        if (item.approvalStatus !== 'pending') {
+          assertWithinEditWindow(
+            'ServiceRequest.updateClosure',
+            item.closureTimestamp ?? item.updatedDate ?? item.createdDate,
+            'Service closures',
+            now
+          );
+        }
       } else {
         if (item.status === 'Completed') {
           throw new ApiError('ServiceRequest.completeAndClose', 'Service request is already marked Completed');
@@ -1916,6 +1932,13 @@ export class CustomerServiceRequestService {
       });
       if (!item) {
         throw new ApiError('ServiceRequest.delete', 'Service request not found');
+      }
+      if (item.approvalStatus === 'approved' && item.status === 'Completed') {
+        throw new ApiError(
+          'ServiceRequest.delete',
+          'Approved service calls are permanently locked and cannot be deleted',
+          403
+        );
       }
 
       item.isDeleted = true;
