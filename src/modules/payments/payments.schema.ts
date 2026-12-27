@@ -112,6 +112,7 @@ export interface OrgUnifiedTransactionDto {
   partyId: string | null;
   partyName: string;
   partyPhone: string | null;
+  customerSegment?: 'B2B' | 'B2C' | null;
   documentType: 'invoice' | 'purchase_order' | 'expense' | 'credit_note' | 'refund' | 'sales_return' | 'receipt' | 'referral_payout';
   documentId: string | null;
   documentNumber: string;
@@ -234,6 +235,8 @@ export const OrgTransactionsQuerySchema = z.object({
   source: z.string().trim().max(60).default('all'),
   paymentMode: z.string().trim().max(60).default('all'),
   status: z.enum(['all', 'Completed', 'Reversed']).default('all'),
+  paymentStatus: z.enum(['all', 'paid', 'due']).default('all'),
+  customerSegment: z.enum(['all', 'B2B', 'B2C']).default('all'),
   fromDate: z.string().trim().max(30).optional(),
   toDate: z.string().trim().max(30).optional(),
   sortOrder: z.enum(['asc', 'desc']).default('desc'),

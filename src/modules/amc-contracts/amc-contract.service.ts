@@ -471,6 +471,27 @@ export class AmcContractService {
       limit,
     });
 
+    const catalogProductIds = Array.from(
+      new Set(
+        Array.from(productsMap.values())
+          .map((p) => p.productId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const productCategoryByProductId = new Map<string, string>();
+    if (catalogProductIds.length > 0) {
+      const catRows = (await dbConfig.query(
+        `SELECT p.product_id AS "productId", pc.name AS "categoryName"
+         FROM products p
+         INNER JOIN product_categories pc ON pc.product_category_id = p.category_id
+         WHERE p.organization_id = $1 AND p.product_id = ANY($2::uuid[])`,
+        [organizationId, catalogProductIds],
+      )) as Array<{ productId: string; categoryName: string | null }>;
+      for (const r of catRows) {
+        if (r.categoryName) productCategoryByProductId.set(r.productId, r.categoryName);
+      }
+    }
+
     let totalActive = 0;
     let totalExpiring = 0;
     let totalExpired = 0;
@@ -531,6 +552,7 @@ export class AmcContractService {
         customerAddress: cust?.address || null,
         customerProductId: c.customerProductId,
         productName: prod?.productName || 'Equipment',
+        productCategoryName: prod?.productId ? (productCategoryByProductId.get(prod.productId) ?? null) : null,
         serialNumber: prod?.serialNumber || null,
         amcPlanId: c.amcPlanId,
         planName: plan?.name || 'AMC Plan',
@@ -679,6 +701,26 @@ export class AmcContractService {
         visitsMap.set(v.amcContractId, list);
       }
 
+      const cpIdsForCat = products.map((p) => p.customerProductId);
+      const productCategoryByCpId = new Map<string, string>();
+      if (cpIdsForCat.length > 0 && dbConfig.isInitialized) {
+        const catRows = (await dbConfig
+          .query(
+            `SELECT cp.customer_product_id AS "customerProductId", pc.name AS "categoryName"
+             FROM customer_products cp
+             LEFT JOIN products p ON p.product_id = cp.product_id
+             INNER JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+             WHERE cp.organization_id = $1 AND cp.customer_product_id = ANY($2::uuid[])`,
+            [organizationId, cpIdsForCat],
+          )
+          .catch(() => [])) as Array<{ customerProductId: string; categoryName: string | null }>;
+        for (const r of catRows) {
+          if (r.customerProductId && r.categoryName) {
+            productCategoryByCpId.set(r.customerProductId, r.categoryName);
+          }
+        }
+      }
+
       return contracts.map((c) => {
         const prod = productsMap.get(c.customerProductId);
         const plan = plansMap.get(c.amcPlanId);
@@ -697,6 +739,7 @@ export class AmcContractService {
           customerAddress: customer?.address || null,
           customerProductId: c.customerProductId,
           productName: prod?.productName || 'Equipment',
+          productCategoryName: productCategoryByCpId.get(c.customerProductId) ?? null,
           serialNumber: prod?.serialNumber || null,
           amcPlanId: c.amcPlanId,
           planName: plan?.name || 'AMC Plan',

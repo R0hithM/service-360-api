@@ -53,6 +53,8 @@ export interface ItemSearchStockOption {
   sku: string;
   barcode: string | null;
   hsn: string | null;
+  categoryId: string | null;
+  categoryName: string | null;
   mrp: number;
   sellPrice: number;
   cost: number;

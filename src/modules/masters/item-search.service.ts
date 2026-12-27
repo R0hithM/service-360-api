@@ -20,6 +20,8 @@ function toStockOption(row: StockItemSearchRow): ItemSearchStockOption {
     sku: row.sku,
     barcode: row.barcode,
     hsn: row.hsn,
+    categoryId: row.categoryId ?? null,
+    categoryName: row.categoryName ?? null,
     mrp: Number(row.mrp),
     sellPrice: Number(row.sellPrice),
     cost: Number(row.cost),

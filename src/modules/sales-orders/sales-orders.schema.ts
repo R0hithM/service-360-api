@@ -31,6 +31,9 @@ export interface ListSalesOrdersQuery {
   /** Free-text search across code, customer name and customer phone. */
   search?: string;
   status?: SalesOrderStatus;
+  paymentStatus?: 'paid' | 'due';
+  customerSegment?: 'B2B' | 'B2C';
+  categoryId?: string;
   /** Filter by the linked customer (customers master). */
   customerId?: string;
   /** Inclusive lower bound for order_date (unix seconds). */
@@ -355,6 +358,9 @@ export const listSalesOrdersQuerySchema = z
       .default(PAGINATION.DEFAULT_LIMIT),
     search: z.string().min(1).max(255).optional(),
     status: statusEnum.optional(),
+    paymentStatus: z.enum(['paid', 'due']).optional(),
+    customerSegment: z.enum(['B2B', 'B2C']).optional(),
+    categoryId: z.string().uuid().optional(),
     customerId: z.string().uuid().optional(),
     orderDateFrom: z.coerce.number().int().min(0).optional(),
     orderDateTo: z.coerce.number().int().min(0).optional(),

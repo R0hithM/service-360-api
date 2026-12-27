@@ -38,6 +38,9 @@ salesOrdersRouter.get(
         query.sortBy,
         query.sortOrder,
         organizationId,
+        query.paymentStatus,
+        query.customerSegment,
+        query.categoryId,
       );
       res.json(result);
     } catch (error: unknown) {

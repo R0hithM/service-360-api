@@ -40,9 +40,12 @@ export interface WorkQueueItemDto {
   customerId: string;
   customerName: string;
   customerPhone: string | null;
+  isGuest: boolean;
   serviceCategory: string;
   warrantyType: string;
   equipment: string | null;
+  productCategoryId: string | null;
+  productCategoryName: string | null;
   priority: string;
   scheduledDate: string;
   scheduledSlot: string;
@@ -116,9 +119,13 @@ interface RawCsrRow {
   customerId: string;
   customerName: string;
   customerPhone: string | null;
+  isGuest?: boolean | null;
   serviceCategory: string;
   warrantyType: string;
   equipment: string | null;
+  productCategoryId?: string | null;
+  productCategoryName?: string | null;
+  complaintRemarks?: string | null;
   priority: string;
   scheduledDate: string;
   scheduledSlot: string;
@@ -336,15 +343,24 @@ export function enrichWorkQueueRow(
     settlementDelayDays = Math.max(0, Math.floor((nowSec - completedEpoch) / 86400));
   }
 
+  const remarkCatMatch = !row.productCategoryName && row.complaintRemarks
+    ? row.complaintRemarks.match(/Product Category:\s*([^\r\n]+)/i)
+    : null;
+  const resolvedProductCategoryName =
+    row.productCategoryName ?? (remarkCatMatch ? remarkCatMatch[1].trim() || null : null);
+
   return {
     id: row.id,
     srNumber: row.srNumber,
     customerId: row.customerId,
     customerName: row.customerName,
     customerPhone: row.customerPhone,
+    isGuest: Boolean(row.isGuest),
     serviceCategory: row.serviceCategory,
     warrantyType: row.warrantyType,
     equipment: row.equipment,
+    productCategoryId: row.productCategoryId ?? null,
+    productCategoryName: resolvedProductCategoryName,
     priority: row.priority,
     scheduledDate: row.scheduledDate,
     scheduledSlot: row.scheduledSlot,
@@ -486,9 +502,13 @@ export class ServiceWorkQueueService {
          csr.customer_id AS "customerId",
          COALESCE(c.name, 'Customer') AS "customerName",
          c.phone AS "customerPhone",
+         COALESCE(c.is_guest, FALSE) AS "isGuest",
          COALESCE(NULLIF(TRIM(csr.service_category), ''), 'Service') AS "serviceCategory",
          COALESCE(NULLIF(TRIM(csr.service_type), ''), 'Paid Service') AS "warrantyType",
          cp.product_name AS equipment,
+         pc.product_category_id AS "productCategoryId",
+         pc.name AS "productCategoryName",
+         COALESCE(cmp.remarks, csr.complaint_remarks) AS "complaintRemarks",
          COALESCE(NULLIF(TRIM(csr.priority), ''), 'Medium') AS priority,
          csr.scheduled_date AS "scheduledDate",
          COALESCE(NULLIF(TRIM(csr.time_slot), ''), '09:00 - 18:00') AS "scheduledSlot",
@@ -524,6 +544,17 @@ export class ServiceWorkQueueService {
        FROM customer_service_requests csr
        LEFT JOIN customers c ON c.customer_id = csr.customer_id
        LEFT JOIN customer_products cp ON cp.customer_product_id = csr.customer_product_id
+       LEFT JOIN products p ON p.product_id = cp.product_id
+       LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+       LEFT JOIN LATERAL (
+         SELECT remarks
+         FROM complaints
+         WHERE organization_id = csr.organization_id
+           AND service_request_id = csr.service_request_id
+           AND is_deleted = FALSE
+         ORDER BY created_date DESC
+         LIMIT 1
+       ) cmp ON TRUE
        WHERE csr.organization_id = $1 AND csr.is_deleted = FALSE`,
       [organizationId],
     )) as RawCsrRow[];
@@ -633,6 +664,7 @@ export class ServiceWorkQueueService {
           item.customerPhone ?? '',
           item.technicianName ?? '',
           item.equipment ?? '',
+          item.productCategoryName ?? '',
           item.serviceCategory,
         ].some((val) => val.toLowerCase().includes(q)),
       );
@@ -654,9 +686,37 @@ export class ServiceWorkQueueService {
       const set = new Set(query.serviceType.map((s) => s.toLowerCase()));
       items = items.filter((i) => set.has(i.serviceCategory.toLowerCase()));
     }
+    if (query.productCategoryId?.length) {
+      const idSet = new Set(query.productCategoryId);
+      const nameSet = new Set<string>();
+      if (dbConfig.isInitialized) {
+        const catRows = (await dbConfig
+          .query(
+            `SELECT name FROM product_categories
+             WHERE organization_id = $1 AND product_category_id = ANY($2::uuid[])`,
+            [organizationId, query.productCategoryId],
+          )
+          .catch(() => [])) as Array<{ name: string | null }>;
+        for (const r of catRows) {
+          if (r.name) nameSet.add(r.name.trim().toLowerCase());
+        }
+      }
+      items = items.filter((i) => {
+        if (i.productCategoryId && idSet.has(i.productCategoryId)) return true;
+        if (i.productCategoryName && nameSet.has(i.productCategoryName.trim().toLowerCase())) {
+          return true;
+        }
+        return false;
+      });
+    }
     if (query.warrantyType?.length) {
       const set = new Set(query.warrantyType.map((w) => w.toLowerCase()));
       items = items.filter((i) => set.has(i.warrantyType.toLowerCase()));
+    }
+    if (query.customerKind === 'existing') {
+      items = items.filter((i) => !i.isGuest);
+    } else if (query.customerKind === 'guest') {
+      items = items.filter((i) => i.isGuest);
     }
     const { fromIso, toIso } = resolveDatePresetBounds(
       query.datePreset,

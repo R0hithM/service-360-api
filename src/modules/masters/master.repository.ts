@@ -157,6 +157,32 @@ export class MasterRepository {
     }
 
     const rows = await qb.getMany();
+    const categoryNameMap = new Map<string, string>();
+    if ((config.extraKind === 'product' || config.extraKind === 'spare-part') && rows.length > 0) {
+      const catIds = Array.from(
+        new Set(
+          rows
+            .map((row) => {
+              const cid = (row as Record<string, unknown>).categoryId;
+              return typeof cid === 'string' && cid ? cid : null;
+            })
+            .filter((id): id is string => Boolean(id)),
+        ),
+      );
+      if (catIds.length > 0) {
+        const cats = await dbConfig.getRepository(ProductCategory).find({
+          where: {
+            organizationId: filter.organizationId,
+            productCategoryId: In(catIds),
+          },
+          select: { productCategoryId: true, name: true },
+        });
+        for (const c of cats) {
+          categoryNameMap.set(c.productCategoryId, c.name);
+        }
+      }
+    }
+
     return rows.map((row) => {
       const option: MasterOption = {
         id: String(row[config.pk]),
@@ -212,6 +238,16 @@ export class MasterRepository {
         if ('taxId' in r) {
           option.taxId = typeof r.taxId === 'string' ? r.taxId : null;
         }
+        if ('categoryId' in r) {
+          const cid = typeof r.categoryId === 'string' && r.categoryId ? r.categoryId : null;
+          option.categoryId = cid;
+          option.categoryName = cid ? categoryNameMap.get(cid) ?? null : null;
+        }
+      }
+      if (config.extraKind === 'service-type') {
+        const r = row as Record<string, unknown>;
+        if ('price' in r) option.price = Number(r.price ?? 0);
+        if ('description' in r) option.description = typeof r.description === 'string' ? r.description : null;
       }
       if (config.extraKind === 'amc-plan') {
         const r = row as Record<string, unknown>;

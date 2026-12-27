@@ -867,6 +867,8 @@ export async function initializeDatabase(): Promise<DataSource> {
     'organization_usage_monitoring.sql',
     'audit_logs.sql',
     'staff_spares_handling_columns.sql',
+    'spare_parts_category_id.sql',
+    'customer_products_category_id.sql',
     'expense_for_persons.sql',
     'migrate_manual_next_service_date.sql',
   ]) {

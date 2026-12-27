@@ -41,6 +41,26 @@ export class CustomerWarrantyServiceClass {
 
     const todayStr = new Date().toISOString().slice(0, 10);
 
+    const cpIdsForCat = products.map((p) => p.customerProductId);
+    const productCategoryByCpId = new Map<string, string>();
+    if (cpIdsForCat.length > 0 && dbConfig.isInitialized) {
+      const catRows = (await dbConfig
+        .query(
+          `SELECT cp.customer_product_id AS "customerProductId", pc.name AS "categoryName"
+           FROM customer_products cp
+           LEFT JOIN products p ON p.product_id = cp.product_id
+           INNER JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+           WHERE cp.organization_id = $1 AND cp.customer_product_id = ANY($2::uuid[])`,
+          [organizationId, cpIdsForCat],
+        )
+        .catch(() => [])) as Array<{ customerProductId: string; categoryName: string | null }>;
+      for (const r of catRows) {
+        if (r.customerProductId && r.categoryName) {
+          productCategoryByCpId.set(r.customerProductId, r.categoryName);
+        }
+      }
+    }
+
     const warrantyDtos: ProductWarrantyDto[] = [];
 
     for (const cp of products) {
@@ -93,6 +113,7 @@ export class CustomerWarrantyServiceClass {
         customerProductId: cp.customerProductId,
         productId: cp.productId ?? null,
         productName: cp.productName,
+        productCategoryName: productCategoryByCpId.get(cp.customerProductId) ?? null,
         brand: cp.brand ?? null,
         modelName: cp.modelName ?? null,
         sku: cp.sku ?? null,

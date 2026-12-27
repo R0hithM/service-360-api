@@ -14,6 +14,7 @@ import { TenantMaster } from './master-base';
 @Index('idx_spare_parts_organization_id', ['organizationId'])
 @Index('idx_spare_parts_is_active', ['isActive'])
 @Index('idx_spare_parts_reorder_level', ['reorderLevel'])
+@Index('idx_spare_parts_category', ['organizationId', 'categoryId'])
 export class SparePart extends TenantMaster {
   @PrimaryGeneratedColumn('uuid', { name: 'spare_part_id' })
   sparePartId!: string;
@@ -23,6 +24,9 @@ export class SparePart extends TenantMaster {
 
   @Column({ type: 'uuid', name: 'brand_id', nullable: true })
   brandId!: string | null;
+
+  @Column({ type: 'uuid', name: 'category_id', nullable: true })
+  categoryId!: string | null;
 
   @Column({ type: 'uuid', name: 'color_id', nullable: true })
   colorId!: string | null;

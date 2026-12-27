@@ -13,6 +13,7 @@ export type CustomerProductType = 'catalog' | 'existing';
 @Index('idx_customer_products_created_date', ['organizationId', 'createdDate'])
 @Index('idx_customer_products_serial', ['organizationId', 'serialNumber'])
 @Index('idx_customer_products_status', ['organizationId', 'status'])
+@Index('idx_customer_products_category', ['organizationId', 'categoryId'])
 export class CustomerProduct {
   @PrimaryGeneratedColumn('uuid', { name: 'customer_product_id' })
   customerProductId!: string;
@@ -40,6 +41,9 @@ export class CustomerProduct {
   @ManyToOne(() => Product, { onDelete: 'SET NULL', nullable: true })
   @JoinColumn({ name: 'product_id' })
   product?: Product | null;
+
+  @Column({ type: 'uuid', name: 'category_id', nullable: true })
+  categoryId!: string | null;
 
   @Column({ type: 'varchar', length: 255, name: 'product_name' })
   productName!: string;

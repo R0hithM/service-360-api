@@ -10,6 +10,8 @@ export interface CustomerProductDto {
   customerPhone?: string;
   productType: CustomerProductType;
   productId: string | null;
+  categoryId?: string | null;
+  productCategoryName?: string | null;
   productName: string;
   brand: string | null;
   modelName: string | null;
@@ -53,6 +55,7 @@ export interface CreateCustomerProductInput {
   customerId: string;
   productType?: CustomerProductType;
   productId?: string | null;
+  categoryId?: string | null;
   productName?: string;
   brand?: string | null;
   modelName?: string | null;
@@ -93,6 +96,7 @@ export interface CreateCustomerProductInput {
 export interface UpdateCustomerProductInput {
   productType?: CustomerProductType;
   productId?: string | null;
+  categoryId?: string | null;
   productName?: string;
   brand?: string | null;
   modelName?: string | null;
@@ -152,6 +156,7 @@ export const customerProductSchemas = {
     customerId: z.string().uuid(),
     productType: z.enum(['catalog', 'existing']).optional().default('catalog'),
     productId: z.string().uuid().nullable().optional(),
+    categoryId: z.string().uuid().nullable().optional(),
     productName: z.string().optional(),
     brand: z.string().nullable().optional(),
     modelName: z.string().nullable().optional(),
@@ -192,6 +197,7 @@ export const customerProductSchemas = {
   update: z.object({
     productType: z.enum(['catalog', 'existing']).optional(),
     productId: z.string().uuid().nullable().optional(),
+    categoryId: z.string().uuid().nullable().optional(),
     productName: z.string().optional(),
     brand: z.string().nullable().optional(),
     modelName: z.string().nullable().optional(),
@@ -252,6 +258,7 @@ export const customerProductSchemas = {
     zoneId: z.string().uuid().optional(),
     area: z.string().trim().optional(),
     productName: z.string().trim().optional(),
+    productCategoryId: z.string().uuid().optional(),
     categoryId: z.string().uuid().optional(),
     customerTypeId: z.string().uuid().optional(),
     duePeriod: z
@@ -286,6 +293,7 @@ export interface ServiceScheduleQuery {
   zoneId?: string;
   area?: string;
   productName?: string;
+  productCategoryId?: string;
   categoryId?: string;
   customerTypeId?: string;
   duePeriod?: ServiceScheduleDuePeriod;
@@ -312,6 +320,8 @@ export interface ServiceScheduleItemDto {
   customerTypeId: string | null;
   customerTypeName: string;
   productId: string | null;
+  productCategoryId?: string | null;
+  productCategoryName?: string | null;
   productType: CustomerProductType;
   productName: string;
   brand: string | null;
@@ -366,6 +376,7 @@ export interface ServiceScheduleResponseDto {
     zones: ServiceScheduleFilterOption[];
     areas: ServiceScheduleFilterOption[];
     products: ServiceScheduleFilterOption[];
+    productCategories?: ServiceScheduleFilterOption[];
     categories: ServiceScheduleFilterOption[];
     customerTypes: ServiceScheduleFilterOption[];
   };

@@ -85,6 +85,7 @@ export class CustomerProductController {
     @Query() limit?: number,
     @Query() exportAll?: boolean,
     @Hidden() @Query() organizationId = '',
+    @Query() productCategoryId?: string,
   ): Promise<ServiceScheduleResponseDto> {
     return this.customerProductService.getServiceSchedule(organizationId, {
       tab,
@@ -92,6 +93,7 @@ export class CustomerProductController {
       zoneId,
       area,
       productName,
+      productCategoryId,
       categoryId,
       customerTypeId,
       duePeriod,
