@@ -4,6 +4,7 @@ import http from 'node:http';
 import express from 'express';
 import { dbConfig, initializeDatabase } from '../config/db';
 import { Customer } from '../models/entities/customer';
+import { CustomerServiceRequest } from '../models/entities/customer-service-request';
 import { Invoice } from '../models/entities/invoice';
 import { Organization } from '../models/entities/organization';
 import { PurchaseOrder } from '../models/entities/purchase-order';
@@ -38,6 +39,7 @@ describe('Overview Endpoints - Envelope, Isolation, Route Order & Exclusions', (
   async function cleanup() {
     if (!isDbConnected) return;
     for (const orgId of [orgA, orgB]) {
+      await dbConfig.getRepository(CustomerServiceRequest).delete({ organizationId: orgId });
       await dbConfig.getRepository(Invoice).delete({ organizationId: orgId });
       await dbConfig.getRepository(SalesOrder).delete({ organizationId: orgId });
       await dbConfig.getRepository(PurchaseOrder).delete({ organizationId: orgId });
@@ -174,11 +176,12 @@ describe('Overview Endpoints - Envelope, Isolation, Route Order & Exclusions', (
 
     const now = unixSeconds();
     const custRepo = dbConfig.getRepository(Customer);
+    const csrRepo = dbConfig.getRepository(CustomerServiceRequest);
     const soRepo = dbConfig.getRepository(SalesOrder);
     const poRepo = dbConfig.getRepository(PurchaseOrder);
     const invRepo = dbConfig.getRepository(Invoice);
 
-    await custRepo.save(
+    const guestA = await custRepo.save(
       custRepo.create({
         organizationId: orgA,
         code: 'CUST-OV-A1',
@@ -188,6 +191,25 @@ describe('Overview Endpoints - Envelope, Isolation, Route Order & Exclusions', (
         productsCount: 2,
         totalSpent: 1500,
         status: 'Active',
+        createdDate: now,
+        updatedDate: now,
+      }),
+    );
+
+    await csrRepo.save(
+      csrRepo.create({
+        organizationId: orgA,
+        requestNumber: 'SR-OV-A1',
+        customerId: guestA.customerId,
+        customerType: 'Guest',
+        serviceCategory: 'Paid Service',
+        serviceType: 'Paid Service',
+        serviceLocation: 'Test Location',
+        scheduledDate: '2026-12-27',
+        timeSlot: '10:00 AM - 12:00 PM',
+        priority: 'Medium',
+        status: 'Completed',
+        completedDate: '2026-12-27',
         createdDate: now,
         updatedDate: now,
       }),
