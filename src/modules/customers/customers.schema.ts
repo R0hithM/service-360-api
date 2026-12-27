@@ -42,6 +42,12 @@ export interface ListCustomersQuery {
   zoneId?: string;
   /** Filter by customer source (lead_sources master). */
   sourceId?: string;
+  /** Filter customers who own at least one product in this product category. */
+  productCategoryId?: string;
+  /** Filter customers who own at least one unit of this catalog product. */
+  productId?: string;
+  /** Filter customers who have at least one completed service call in this service category. */
+  serviceCategory?: string;
   /** Filter by guest customer flag (true = guest only, false = regular only). Default is false. */
   isGuest?: boolean;
   sortBy: CustomerSortBy;
@@ -248,6 +254,8 @@ export interface CustomerDetailDto {
   totalSpent: number;
   productsCount: number;
   isGuest?: boolean;
+  productCategoryNames?: string[];
+  nextServiceDate?: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -305,6 +313,9 @@ export const listCustomersQuerySchema = z
     tagId: z.string().uuid().optional(),
     zoneId: z.string().uuid().optional(),
     sourceId: z.string().uuid().optional(),
+    productCategoryId: z.string().uuid().optional(),
+    productId: z.string().uuid().optional(),
+    serviceCategory: z.string().trim().min(1).max(120).optional(),
     isGuest: z
       .union([
         z.boolean(),

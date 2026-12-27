@@ -246,6 +246,28 @@ export class CustomerWarrantyRepository {
     });
     const customerMap = new Map(customers.map((c) => [c.customerId, c]));
 
+    // 3b. Batch fetch product category names for linked catalog products
+    const catalogProductIds = Array.from(
+      new Set(
+        warrantyProducts
+          .map((p) => p.productId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const productCategoryByProductId = new Map<string, string>();
+    if (catalogProductIds.length > 0) {
+      const catRows = (await dbConfig.query(
+        `SELECT p.product_id AS "productId", pc.name AS "categoryName"
+         FROM products p
+         INNER JOIN product_categories pc ON pc.product_category_id = p.category_id
+         WHERE p.organization_id = $1 AND p.product_id = ANY($2::uuid[])`,
+        [organizationId, catalogProductIds],
+      )) as Array<{ productId: string; categoryName: string | null }>;
+      for (const r of catRows) {
+        if (r.categoryName) productCategoryByProductId.set(r.productId, r.categoryName);
+      }
+    }
+
     // 4. Batch fetch service visits to calculate live completion ratios
     const cpIds = warrantyProducts.map((p) => p.customerProductId);
     const services = await this.repo.find({
@@ -316,6 +338,7 @@ export class CustomerWarrantyRepository {
         customerAddress,
         productId: cp.productId ?? null,
         productName: cp.productName,
+        productCategoryName: cp.productId ? (productCategoryByProductId.get(cp.productId) ?? null) : null,
         brand: cp.brand ?? null,
         modelName: cp.modelName ?? null,
         sku: cp.sku ?? null,

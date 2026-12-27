@@ -53,6 +53,7 @@ export interface ComplaintDto {
   remarks: string;
   serviceRequestId?: string | null;
   serviceRequestNumber?: string | null;
+  productCategoryName?: string | null;
   history: ComplaintHistoryItem[];
   createdDate: number;
   updatedDate: number;

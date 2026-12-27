@@ -53,6 +53,9 @@ export class SalesOrderController {
     @Query() sortBy?: SalesOrderSortBy,
     @Query() sortOrder?: SalesOrderSortOrder,
     @Hidden() @Query() organizationId = '',
+    @Query() paymentStatus?: 'paid' | 'due',
+    @Query() customerSegment?: 'B2B' | 'B2C',
+    @Query() categoryId?: string,
   ): Promise<SalesOrderListResult> {
     return this.salesOrderService.list({
       organizationId,
@@ -60,6 +63,9 @@ export class SalesOrderController {
       limit: limit ?? PAGINATION.DEFAULT_LIMIT,
       search,
       status,
+      paymentStatus,
+      customerSegment,
+      categoryId,
       customerId,
       orderDateFrom,
       orderDateTo,

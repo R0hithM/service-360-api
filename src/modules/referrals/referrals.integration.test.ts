@@ -50,11 +50,11 @@ describe('Referrals & Combined Lead Source - Live PostgreSQL Integration Tests',
     await dbConfig.getRepository(DuePayment).delete({ organizationId: orgId });
     await dbConfig.getRepository(Invoice).delete({ organizationId: orgId });
     await dbConfig.getRepository(CustomerProduct).delete({ organizationId: orgId });
-    await dbConfig.getRepository(Customer).delete({ organizationId: orgId });
     await dbConfig.getRepository(LeadFollowup).delete({ organizationId: orgId });
     await dbConfig.getRepository(LeadLog).delete({ organizationId: orgId });
     await dbConfig.getRepository(LeadProduct).delete({ organizationId: orgId });
     await dbConfig.getRepository(Lead).delete({ organizationId: orgId });
+    await dbConfig.getRepository(Customer).delete({ organizationId: orgId });
     await dbConfig.getRepository(Referral).delete({ organizationId: orgId });
     await dbConfig.getRepository(Product).delete({ organizationId: orgId });
     await dbConfig.getRepository(LeadSource).delete({ organizationId: orgId });
@@ -492,6 +492,8 @@ describe('Referrals & Combined Lead Source - Live PostgreSQL Integration Tests',
       category: 'all',
       paymentMode: 'all',
       status: 'all',
+      customerSegment: 'all',
+      paymentStatus: 'all',
       direction: 'all',
       sortOrder: 'desc',
       tzOffsetMinutes: 330,
@@ -586,6 +588,8 @@ describe('Referrals & Combined Lead Source - Live PostgreSQL Integration Tests',
       category: 'all',
       paymentMode: 'all',
       status: 'all',
+      customerSegment: 'all',
+      paymentStatus: 'all',
       direction: 'all',
       sortOrder: 'desc',
       tzOffsetMinutes: 330,

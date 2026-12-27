@@ -15,6 +15,7 @@ export interface CustomerServiceRequestDto {
   customerPhone?: string | null;
   customerProductId?: string | null;
   productName?: string;
+  productCategoryName?: string | null;
   brand?: string | null;
   modelName?: string | null;
   serialNumber?: string | null;
@@ -31,6 +32,7 @@ export interface CustomerServiceRequestDto {
   internalNotes?: string | null;
   startedDate?: string | null;
   completedDate?: string | null;
+  nextServiceDate?: string | null;
   completedBy?: string | null;
   completionNotes?: string | null;
   cancellationReason?: string | null;

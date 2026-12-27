@@ -1860,6 +1860,8 @@ export class PaymentsLedgerService {
           ...invoices.map((i) => i.customerId),
           ...invoicePayments.map((ip) => ip.customerId),
           ...customerRefunds.map((r) => r.customerId),
+          ...paymentTransactions.map((pt) => pt.customerId),
+          ...salesOrders.map((so) => so.customerId),
         ].filter((id): id is string => Boolean(id)),
       ),
     );
@@ -2113,11 +2115,32 @@ export class PaymentsLedgerService {
       includePreRange: false,
     });
     const { transactions, allocInvoiceMetaMap } = projectOrgTransactions(dataset, tzOffset);
+    const customerSegmentById = new Map<string, 'B2B' | 'B2C'>();
+    for (const c of dataset.customers) {
+      customerSegmentById.set(
+        c.customerId,
+        String(c.customerSegment || 'B2C').trim().toUpperCase() === 'B2B' ? 'B2B' : 'B2C',
+      );
+    }
+    for (const tx of transactions) {
+      if (tx.partyType === 'Customer' && tx.partyId) {
+        tx.customerSegment = customerSegmentById.get(tx.partyId) ?? 'B2C';
+      } else {
+        tx.customerSegment = null;
+      }
+    }
 
     const searchLower = (query.search || '').trim().toLowerCase();
     const filtered = transactions.filter((tx) => {
       if (query.direction !== 'all' && tx.direction !== query.direction) return false;
       if (query.status !== 'all' && tx.status !== query.status) return false;
+      if (query.paymentStatus === 'paid' && Number(tx.remainingDue ?? 0) > 0) return false;
+      if (query.paymentStatus === 'due' && Number(tx.remainingDue ?? 0) <= 0) return false;
+      if (query.customerSegment !== 'all') {
+        if (tx.partyType !== 'Customer' || tx.customerSegment !== query.customerSegment) {
+          return false;
+        }
+      }
       if (!matchesCategoryFilter(tx, query.category, allocInvoiceMetaMap)) return false;
       if (query.source !== 'all' && tx.sourceModule !== query.source) return false;
       if (

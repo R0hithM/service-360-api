@@ -350,6 +350,8 @@ export interface MasterOption {
   cost?: number;
   sku?: string;
   hsn?: string | null;
+  categoryId?: string | null;
+  categoryName?: string | null;
   warrantyMonths?: number | null;
   taxId?: string | null;
   visits?: number;
@@ -557,7 +559,7 @@ export const updateTaxSchema: z.ZodType<UpdateMasterInput> = z
   .strict() as z.ZodType<UpdateMasterInput>;
 
 const productFields = {
-  sku: z.string().min(1, 'SKU is required').max(100),
+  sku: z.string().max(100).nullable().optional(),
   brandId: optionalUuid,
   categoryId: optionalUuid,
   colorId: optionalUuid,
@@ -620,8 +622,9 @@ export const updateProductSchema: z.ZodType<UpdateMasterInput> = z
 export const createSparePartSchema: z.ZodType<CreateMasterInput> = z
   .object({
     ...productLikeCreateBase,
-    sku: z.string().min(1, 'SKU is required').max(100),
+    sku: z.string().max(100).nullable().optional(),
     brandId: optionalUuid,
+    categoryId: z.string().uuid('Category is required'),
     colorId: optionalUuid,
     mrp: z.number().min(0).optional(),
     sellPrice: z.number().min(0).optional(),
@@ -644,6 +647,7 @@ export const updateSparePartSchema: z.ZodType<UpdateMasterInput> = z
     ...productLikeUpdateBase,
     sku: z.string().min(1).max(100).optional(),
     brandId: optionalUuid,
+    categoryId: optionalUuid,
     colorId: optionalUuid,
     mrp: z.number().min(0).optional(),
     sellPrice: z.number().min(0).optional(),

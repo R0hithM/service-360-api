@@ -608,7 +608,7 @@ describe('Complaints Module Test Suite (PR #48 Review)', () => {
       );
     });
 
-    it('should cancel active linked service request when complaint status is updated to Cancelled', async () => {
+    it('should unassign technician on active linked service request when complaint status is updated to Cancelled', async () => {
       const mock = createMockManager({
         complaints: [
           {
@@ -625,6 +625,8 @@ describe('Complaints Module Test Suite (PR #48 Review)', () => {
             requestNumber: 'SR-10001',
             status: 'Assigned',
             technicianId: validAgentId,
+            technicianName: 'Rahul Sharma',
+            internalNotes: 'Original SR notes',
           },
         ],
       });
@@ -637,8 +639,12 @@ describe('Complaints Module Test Suite (PR #48 Review)', () => {
       });
 
       assert.strictEqual(result.status, 'Cancelled');
-      assert.strictEqual(mock.serviceRequests[0].status, 'Cancelled');
-      assert.ok((mock.serviceRequests[0].internalNotes || '').includes('Cancelled due to complaint ticket'));
+      assert.strictEqual(result.assignedAgentId, null);
+      assert.strictEqual(result.assignedAgentName, null);
+      assert.strictEqual(mock.serviceRequests[0].status, 'Scheduled');
+      assert.strictEqual(mock.serviceRequests[0].technicianId, null);
+      assert.strictEqual(mock.serviceRequests[0].technicianName, null);
+      assert.strictEqual(mock.serviceRequests[0].internalNotes, 'Original SR notes');
     });
   });
 

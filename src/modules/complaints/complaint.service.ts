@@ -53,7 +53,7 @@ export function parseComplaintIdentifier(id: string): { isUuid: boolean; value: 
  * - Cancelled: Terminal state, or can be reopened to Open via restore.
  */
 export const VALID_STATUS_TRANSITIONS: Record<ComplaintStatus, ComplaintStatus[]> = {
-  Open: ['Open', 'Assigned', 'Cancelled'],
+  Open: ['Open', 'Assigned', 'Resolved', 'Cancelled'],
   Assigned: ['Assigned', 'Open', 'In Progress', 'Resolved', 'Cancelled'],
   'In Progress': ['In Progress', 'Assigned', 'Resolved', 'Cancelled'],
   Resolved: ['Resolved', 'In Progress', 'Cancelled'],
@@ -425,20 +425,28 @@ export class ComplaintService {
       // 4. Linked Service Request Synchronization (Existing and Guest Complaints)
       let serviceRequestNumber: string | null = null;
 
-      if (complaint.status === 'Cancelled' && complaint.serviceRequestId) {
-        // If complaint cancelled: cancel active linked service request (Scheduled/Assigned)
+      if ((complaint.status === 'Cancelled' || complaint.status === 'Resolved') && complaint.serviceRequestId) {
+        // Manual Resolved/Cancelled: unassign technician from any linked non-completed service request
+        // and keep feedback strictly on the complaint record.
         const existingSr = await manager.getRepository(CustomerServiceRequest).findOne({
           where: { organizationId, serviceRequestId: complaint.serviceRequestId, isDeleted: false },
         });
-        if (existingSr && (existingSr.status === 'Scheduled' || existingSr.status === 'Assigned')) {
-          existingSr.status = 'Cancelled';
-          existingSr.internalNotes = `${existingSr.internalNotes || ''}\nCancelled due to complaint ticket ${complaint.complaintNumber} cancellation`.trim();
-          existingSr.updatedDate = now;
-          existingSr.updatedBy = userId || null;
-          await manager.save(existingSr);
-          changes.push(`Cancelled linked Service Request ${existingSr.requestNumber}`);
+        if (existingSr && existingSr.status !== 'Completed' && existingSr.status !== 'Cancelled') {
+          if (existingSr.technicianId || existingSr.technicianName || existingSr.status === 'Assigned') {
+            existingSr.technicianId = null;
+            existingSr.technicianName = null;
+            if (existingSr.status === 'Assigned') {
+              existingSr.status = 'Scheduled';
+            }
+            existingSr.updatedDate = now;
+            existingSr.updatedBy = userId || null;
+            await manager.save(existingSr);
+            changes.push(`Unassigned technician from linked Service Request ${existingSr.requestNumber}`);
+          }
           serviceRequestNumber = existingSr.requestNumber;
         }
+        complaint.assignedAgentId = null;
+        complaint.assignedAgentName = null;
       } else if (!effectiveAgentId && complaint.serviceRequestId) {
         // Agent was removed: unassign linked service request
         const existingSr = await manager.getRepository(CustomerServiceRequest).findOne({
@@ -635,9 +643,49 @@ export class ComplaintService {
     const totalCount = await qb.getCount();
     const rawAndEntities = await qb.offset(skip).limit(limit).getRawAndEntities();
 
+    const srIds = Array.from(
+      new Set(
+        rawAndEntities.entities
+          .map((e) => e.serviceRequestId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const catBySrId = new Map<string, string>();
+    if (srIds.length > 0 && dbConfig.isInitialized) {
+      const catRows = (await dbConfig
+        .query(
+          `SELECT csr.service_request_id AS "serviceRequestId", pc.name AS "categoryName"
+           FROM customer_service_requests csr
+           INNER JOIN customer_products cp ON cp.customer_product_id = csr.customer_product_id
+           LEFT JOIN products p ON p.product_id = cp.product_id
+           INNER JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+           WHERE csr.organization_id = $1 AND csr.service_request_id = ANY($2::uuid[])`,
+          [organizationId, srIds],
+        )
+        .catch(() => [])) as Array<{ serviceRequestId: string; categoryName: string }>;
+      for (const r of catRows) {
+        if (r.serviceRequestId && r.categoryName) {
+          catBySrId.set(r.serviceRequestId, r.categoryName);
+        }
+      }
+    }
+
+    const extractRemarkCategory = (remarks?: string | null): string | null => {
+      if (!remarks) return null;
+      const match = remarks.match(/Product Category:\s*([^\r\n]+)/i);
+      return match ? match[1].trim() || null : null;
+    };
+
     const items: ComplaintDto[] = rawAndEntities.entities.map((entity, index) => {
       const raw = rawAndEntities.raw[index];
-      return this.toDto(entity, raw?.serviceRequestNumber || null);
+      const resolvedCat =
+        (entity.serviceRequestId ? catBySrId.get(entity.serviceRequestId) : undefined) ||
+        extractRemarkCategory(entity.remarks) ||
+        null;
+      return {
+        ...this.toDto(entity, raw?.serviceRequestNumber || null),
+        productCategoryName: resolvedCat,
+      };
     });
 
     return {

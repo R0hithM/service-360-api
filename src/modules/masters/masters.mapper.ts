@@ -107,7 +107,7 @@ function applyCreateExtras(
       row.igst = input.igst ?? 0;
       break;
     case 'product':
-      row.sku = input.sku;
+      row.sku = (typeof input.sku === 'string' && input.sku.trim()) || String(row.code);
       row.brandId = input.brandId ?? null;
       row.categoryId = input.categoryId ?? null;
       row.colorId = input.colorId ?? null;
@@ -132,8 +132,9 @@ function applyCreateExtras(
       row.referralRewardValue = input.referralRewardValue ?? null;
       break;
     case 'spare-part':
-      row.sku = input.sku;
+      row.sku = (typeof input.sku === 'string' && input.sku.trim()) || String(row.code);
       row.brandId = input.brandId ?? null;
+      row.categoryId = input.categoryId ?? null;
       row.colorId = input.colorId ?? null;
       row.mrp = input.mrp ?? 0;
       row.sellPrice = input.sellPrice ?? 0;
@@ -258,6 +259,7 @@ function applyUpdateExtras(
     case 'spare-part':
       setIfDefined(patch, 'sku', input.sku);
       setIfDefined(patch, 'brandId', input.brandId);
+      setIfDefined(patch, 'categoryId', input.categoryId);
       setIfDefined(patch, 'colorId', input.colorId);
       setIfDefined(patch, 'mrp', input.mrp);
       setIfDefined(patch, 'sellPrice', input.sellPrice);

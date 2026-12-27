@@ -30,6 +30,7 @@ export interface ProductWarrantyDto {
   customerProductId: string;
   productId: string | null;
   productName: string;
+  productCategoryName?: string | null;
   brand: string | null;
   modelName: string | null;
   sku: string | null;
@@ -99,6 +100,7 @@ export interface OrganizationWarrantyItemDto {
   customerAddress: string;
   productId: string | null;
   productName: string;
+  productCategoryName?: string | null;
   brand: string | null;
   modelName: string | null;
   sku: string | null;

@@ -95,9 +95,16 @@ export class CustomerRepository {
   // -------------------------------------------------------------- list + stats
 
   async list(filter: CustomerListFilter): Promise<{ rows: Customer[]; total: number }> {
-    // Free-text search ORs five ILIKE columns, which find options cannot
-    // express - only that path needs the query builder.
-    if (filter.search) {
+    // Free-text search, product/product-category EXISTS filters, and guest
+    // completed-service filtering require the query builder path so rows never
+    // duplicate and counts stay exact.
+    if (
+      filter.search ||
+      filter.productCategoryId ||
+      filter.productId ||
+      filter.serviceCategory ||
+      filter.isGuest === true
+    ) {
       return this.listWithSearch(filter);
     }
 
@@ -149,8 +156,23 @@ export class CustomerRepository {
       .leftJoinAndSelect('c.customerSource', 'customerSource')
       .where('c.organizationId = :organizationId', { organizationId: filter.organizationId })
       .andWhere('c.isDeleted = false')
-      .andWhere('c.isGuest = :isGuest', { isGuest })
-      .andWhere(
+      .andWhere('c.isGuest = :isGuest', { isGuest });
+
+    if (isGuest) {
+      qb.andWhere(
+        `EXISTS (
+          SELECT 1
+          FROM customer_service_requests csr
+          WHERE csr.organization_id = c.organization_id
+            AND csr.customer_id = c.customer_id
+            AND csr.is_deleted = FALSE
+            AND csr.status = 'Completed'
+        )`,
+      );
+    }
+
+    if (filter.search) {
+      qb.andWhere(
         `(
           c.name ILIKE :search
           OR c.phone ILIKE :search
@@ -160,6 +182,101 @@ export class CustomerRepository {
         )`,
         { search: `%${filter.search}%` },
       );
+    }
+
+    if (filter.productCategoryId) {
+      let categoryName: string | null = null;
+      if (dbConfig.isInitialized) {
+        const catRows = (await dbConfig
+          .query(
+            `SELECT name FROM product_categories
+             WHERE organization_id = $1 AND product_category_id = $2
+             LIMIT 1`,
+            [filter.organizationId, filter.productCategoryId],
+          )
+          .catch(() => [])) as Array<{ name: string | null }>;
+        categoryName = catRows[0]?.name?.trim() || null;
+      }
+
+      if (categoryName) {
+        const escapedCategoryName = categoryName.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+        qb.andWhere(
+          `(
+            EXISTS (
+              SELECT 1
+              FROM customer_products cp
+              LEFT JOIN products p ON p.product_id = cp.product_id
+              WHERE cp.organization_id = c.organization_id
+                AND cp.customer_id = c.customer_id
+                AND cp.is_deleted = FALSE
+                AND COALESCE(cp.category_id, p.category_id) = :productCategoryId
+            )
+            OR EXISTS (
+              SELECT 1
+              FROM customer_service_requests csr
+              WHERE csr.organization_id = c.organization_id
+                AND csr.customer_id = c.customer_id
+                AND csr.is_deleted = FALSE
+                AND csr.complaint_remarks ILIKE :productCategoryRemark ESCAPE '\\'
+            )
+            OR EXISTS (
+              SELECT 1
+              FROM complaints cmp
+              WHERE cmp.organization_id = c.organization_id
+                AND cmp.customer_id = c.customer_id
+                AND cmp.is_deleted = FALSE
+                AND cmp.remarks ILIKE :productCategoryRemark ESCAPE '\\'
+            )
+          )`,
+          {
+            productCategoryId: filter.productCategoryId,
+            productCategoryRemark: `%Product Category: ${escapedCategoryName}%`,
+          },
+        );
+      } else {
+        qb.andWhere(
+          `EXISTS (
+            SELECT 1
+            FROM customer_products cp
+            LEFT JOIN products p ON p.product_id = cp.product_id
+            WHERE cp.organization_id = c.organization_id
+              AND cp.customer_id = c.customer_id
+              AND cp.is_deleted = FALSE
+              AND COALESCE(cp.category_id, p.category_id) = :productCategoryId
+          )`,
+          { productCategoryId: filter.productCategoryId },
+        );
+      }
+    }
+
+    if (filter.productId) {
+      qb.andWhere(
+        `EXISTS (
+          SELECT 1
+          FROM customer_products cp
+          WHERE cp.organization_id = c.organization_id
+            AND cp.customer_id = c.customer_id
+            AND cp.is_deleted = FALSE
+            AND cp.product_id = :productId
+        )`,
+        { productId: filter.productId },
+      );
+    }
+
+    if (filter.serviceCategory) {
+      qb.andWhere(
+        `EXISTS (
+          SELECT 1
+          FROM customer_service_requests csr
+          WHERE csr.organization_id = c.organization_id
+            AND csr.customer_id = c.customer_id
+            AND csr.is_deleted = FALSE
+            AND csr.status = 'Completed'
+            AND LOWER(TRIM(csr.service_category)) = LOWER(TRIM(:serviceCategory))
+        )`,
+        { serviceCategory: filter.serviceCategory },
+      );
+    }
 
     if (filter.status) qb.andWhere('c.status = :status', { status: filter.status });
     if (filter.customerSegment) {
@@ -245,7 +362,16 @@ export class CustomerRepository {
       .getRepository(Customer)
       .createQueryBuilder('c')
       .select('COUNT(*) FILTER (WHERE c.isGuest = false)', 'total')
-      .addSelect('COUNT(*) FILTER (WHERE c.isGuest = true)', 'guestTotal')
+      .addSelect(
+        `COUNT(*) FILTER (WHERE c.isGuest = true AND EXISTS (
+          SELECT 1 FROM customer_service_requests csr
+          WHERE csr.organization_id = c.organization_id
+            AND csr.customer_id = c.customer_id
+            AND csr.is_deleted = FALSE
+            AND csr.status = 'Completed'
+        ))`,
+        'guestTotal',
+      )
       .addSelect('COALESCE(SUM(CASE WHEN c.isGuest = false THEN c.totalSpent ELSE 0 END), 0)', 'totalSpent')
       .addSelect('COALESCE(SUM(c.productsCount), 0)', 'productsSold')
       .addSelect('COUNT(*) FILTER (WHERE c.createdDate >= :monthStart AND c.isGuest = false)', 'newThisMonth')

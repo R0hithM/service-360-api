@@ -132,9 +132,8 @@ export class SalesOrderRepository {
   // -------------------------------------------------------------- list + stats
 
   async list(filter: SalesOrderListFilter): Promise<{ rows: SalesOrder[]; total: number }> {
-    // Free-text search ORs three ILIKE columns, which find options cannot
-    // express - only that path needs the query builder.
-    if (filter.search) {
+    // Free-text search, paymentStatus, customerSegment, or categoryId require QueryBuilder.
+    if (filter.search || filter.paymentStatus || filter.customerSegment || filter.categoryId) {
       return this.listWithSearch(filter);
     }
 
@@ -170,8 +169,10 @@ export class SalesOrderRepository {
       .getRepository(SalesOrder)
       .createQueryBuilder('so')
       .where('so.organizationId = :organizationId', { organizationId: filter.organizationId })
-      .andWhere('so.isDeleted = false')
-      .andWhere(
+      .andWhere('so.isDeleted = false');
+
+    if (filter.search) {
+      qb.andWhere(
         `(
           so.code ILIKE :search
           OR so.customerName ILIKE :search
@@ -179,6 +180,39 @@ export class SalesOrderRepository {
         )`,
         { search: `%${filter.search}%` },
       );
+    }
+
+    if (filter.paymentStatus === 'paid') {
+      qb.andWhere('COALESCE(so.balanceDue, 0) <= 0');
+    } else if (filter.paymentStatus === 'due') {
+      qb.andWhere('COALESCE(so.balanceDue, 0) > 0');
+    }
+
+    if (filter.customerSegment) {
+      qb.leftJoin(
+        Customer,
+        'cust',
+        'cust.customer_id = so.customer_id AND cust.organization_id = so.organization_id',
+      ).andWhere("UPPER(COALESCE(cust.customer_segment, 'B2C')) = :customerSegment", {
+        customerSegment: filter.customerSegment,
+      });
+    }
+
+    if (filter.categoryId) {
+      qb.andWhere(
+        `EXISTS (
+          SELECT 1
+          FROM sales_order_items soi
+          INNER JOIN products p
+            ON p.product_id = soi.product_id
+           AND p.organization_id = soi.organization_id
+          WHERE soi.sales_order_id = so.sales_order_id
+            AND soi.organization_id = so.organization_id
+            AND p.category_id = :categoryId
+        )`,
+        { categoryId: filter.categoryId },
+      );
+    }
 
     if (filter.status) qb.andWhere('so.status = :status', { status: filter.status });
     if (filter.customerId) {

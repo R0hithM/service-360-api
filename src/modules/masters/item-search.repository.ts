@@ -2,7 +2,7 @@ import { Service } from 'typedi';
 import { ObjectLiteral, SelectQueryBuilder } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { Product } from '../../models/entities/product';
-import { Unit } from '../../models/entities/simple-masters';
+import { ProductCategory, Unit } from '../../models/entities/simple-masters';
 import { SparePart } from '../../models/entities/spare-part';
 import { Tax } from '../../models/entities/tax';
 import { Warranty } from '../../models/entities/warranty';
@@ -19,6 +19,8 @@ export interface StockItemSearchRow {
   sku: string;
   barcode: string | null;
   hsn: string | null;
+  categoryId: string | null;
+  categoryName: string | null;
   mrp: string;
   sellPrice: string;
   cost: string;
@@ -91,6 +93,11 @@ export class ItemSearchRepository {
       .createQueryBuilder(a)
       .leftJoin(Unit, 'u', `u.unitId = ${a}.unitId AND u.organizationId = ${a}.organizationId`)
       .leftJoin(Tax, 't', `t.taxId = ${a}.taxId AND t.organizationId = ${a}.organizationId`)
+      .leftJoin(
+        ProductCategory,
+        'pc',
+        `pc.productCategoryId = ${a}.categoryId AND pc.organizationId = ${a}.organizationId`,
+      )
       .leftJoin(Warranty, 'w', `w.warrantyId = ${a}.warrantyId AND w.organizationId = ${a}.organizationId`)
       .select(`${a}.productId`, 'id')
       .addSelect(`${a}.code`, 'code')
@@ -98,6 +105,8 @@ export class ItemSearchRepository {
       .addSelect(`${a}.sku`, 'sku')
       .addSelect(`${a}.barcode`, 'barcode')
       .addSelect(`${a}.hsn`, 'hsn')
+      .addSelect('pc.productCategoryId', 'categoryId')
+      .addSelect('pc.name', 'categoryName')
       .addSelect(`${a}.mrp`, 'mrp')
       .addSelect(`${a}.sellPrice`, 'sellPrice')
       .addSelect(`${a}.cost`, 'cost')
@@ -167,12 +176,19 @@ export class ItemSearchRepository {
       .createQueryBuilder(a)
       .leftJoin(Unit, 'u', `u.unitId = ${a}.unitId AND u.organizationId = ${a}.organizationId`)
       .leftJoin(Tax, 't', `t.taxId = ${a}.taxId AND t.organizationId = ${a}.organizationId`)
+      .leftJoin(
+        ProductCategory,
+        'pc',
+        `pc.productCategoryId = ${a}.categoryId AND pc.organizationId = ${a}.organizationId`,
+      )
       .select(`${a}.${pk}`, 'id')
       .addSelect(`${a}.code`, 'code')
       .addSelect(`${a}.name`, 'name')
       .addSelect(`${a}.sku`, 'sku')
       .addSelect(`${a}.barcode`, 'barcode')
       .addSelect(`${a}.hsn`, 'hsn')
+      .addSelect('pc.productCategoryId', 'categoryId')
+      .addSelect('pc.name', 'categoryName')
       .addSelect(`${a}.mrp`, 'mrp')
       .addSelect(`${a}.sellPrice`, 'sellPrice')
       .addSelect(`${a}.cost`, 'cost')

@@ -35,7 +35,9 @@ export interface WorkQueueQuery {
   priority?: string[];
   technicianId?: string[];
   serviceType?: string[];
+  productCategoryId?: string[];
   warrantyType?: string[];
+  customerKind?: 'all' | 'existing' | 'guest';
   datePreset: DatePreset;
   fromDate?: string;
   toDate?: string;
@@ -151,7 +153,9 @@ export const workQueueSchemas = {
     priority: csvOrArray,
     technicianId: csvOrArray,
     serviceType: csvOrArray,
+    productCategoryId: csvOrArray,
     warrantyType: csvOrArray,
+    customerKind: z.enum(['all', 'existing', 'guest']).optional().default('all'),
     datePreset: z
       .enum(['all', 'today', 'tomorrow', 'this_week', 'last_7_days', 'last_30_days', 'custom'])
       .default('all'),

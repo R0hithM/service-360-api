@@ -2,6 +2,8 @@ import { Service } from 'typedi';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { Customer } from '../../models/entities/customer';
+import { CustomerProduct } from '../../models/entities/customer-product';
+import { CustomerServiceRequest } from '../../models/entities/customer-service-request';
 import { Lead } from '../../models/entities/lead';
 import { Location } from '../../models/entities/location';
 import { CustomerCategory, CustomerTag, CustomerType, LeadStatus } from '../../models/entities/simple-masters';
@@ -38,6 +40,114 @@ export class CustomerService {
       filter.organizationId,
       rows.map((r) => r.sourceLeadId).filter((id): id is string => Boolean(id)),
     );
+
+    const guestIds = rows.filter((r) => r.isGuest).map((r) => r.customerId);
+    const guestVisitCountMap = new Map<string, number>();
+    const guestCategoriesMap = new Map<string, Set<string>>();
+    const guestNextServiceMap = new Map<string, string>();
+    if (guestIds.length > 0 && dbConfig.isInitialized) {
+      const [visitRows, srInfoRows, cpCatRows, cmpRows] = await Promise.all([
+        dbConfig
+          .query(
+            `SELECT customer_id AS "customerId", COUNT(*)::int AS "visitsCount"
+             FROM customer_service_requests
+             WHERE organization_id = $1
+               AND customer_id = ANY($2::uuid[])
+               AND is_deleted = FALSE
+               AND status = 'Completed'
+             GROUP BY customer_id`,
+            [filter.organizationId, guestIds],
+          )
+          .catch(() => []) as Promise<Array<{ customerId: string; visitsCount: number }>>,
+        dbConfig
+          .query(
+            `SELECT
+               customer_id AS "customerId",
+               complaint_remarks AS "complaintRemarks",
+               next_service_date AS "nextServiceDate"
+             FROM customer_service_requests
+             WHERE organization_id = $1
+               AND customer_id = ANY($2::uuid[])
+               AND is_deleted = FALSE
+             ORDER BY COALESCE(closure_timestamp, updated_date, created_date) DESC`,
+            [filter.organizationId, guestIds],
+          )
+          .catch(() => []) as Promise<
+            Array<{
+              customerId: string;
+              complaintRemarks: string | null;
+              nextServiceDate: string | null;
+            }>
+          >,
+        dbConfig
+          .query(
+            `SELECT cp.customer_id AS "customerId", pc.name AS "categoryName", cp.next_service_date AS "nextServiceDate"
+             FROM customer_products cp
+             LEFT JOIN products p ON p.product_id = cp.product_id
+             LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+             WHERE cp.organization_id = $1
+               AND cp.customer_id = ANY($2::uuid[])
+               AND cp.is_deleted = FALSE`,
+            [filter.organizationId, guestIds],
+          )
+          .catch(() => []) as Promise<
+            Array<{
+              customerId: string;
+              categoryName: string | null;
+              nextServiceDate: string | null;
+            }>
+          >,
+        dbConfig
+          .query(
+            `SELECT customer_id AS "customerId", remarks
+             FROM complaints
+             WHERE organization_id = $1
+               AND customer_id = ANY($2::uuid[])
+               AND is_deleted = FALSE`,
+            [filter.organizationId, guestIds],
+          )
+          .catch(() => []) as Promise<Array<{ customerId: string; remarks: string | null }>>,
+      ]);
+
+      const addCat = (custId: string, catName?: string | null) => {
+        const clean = catName?.trim();
+        if (!custId || !clean) return;
+        let set = guestCategoriesMap.get(custId);
+        if (!set) {
+          set = new Set<string>();
+          guestCategoriesMap.set(custId, set);
+        }
+        set.add(clean);
+      };
+
+      const parseRemarkCat = (remarks?: string | null): string | null => {
+        if (!remarks) return null;
+        const m = remarks.match(/Product Category:\s*([^\r\n]+)/i);
+        return m ? m[1].trim() || null : null;
+      };
+
+      for (const vr of visitRows) {
+        if (vr.customerId) {
+          guestVisitCountMap.set(vr.customerId, Number(vr.visitsCount || 0));
+        }
+      }
+      for (const sr of srInfoRows) {
+        addCat(sr.customerId, parseRemarkCat(sr.complaintRemarks));
+        if (sr.nextServiceDate && !guestNextServiceMap.has(sr.customerId)) {
+          guestNextServiceMap.set(sr.customerId, sr.nextServiceDate);
+        }
+      }
+      for (const cp of cpCatRows) {
+        addCat(cp.customerId, cp.categoryName);
+        if (cp.nextServiceDate && !guestNextServiceMap.has(cp.customerId)) {
+          guestNextServiceMap.set(cp.customerId, cp.nextServiceDate);
+        }
+      }
+      for (const cm of cmpRows) {
+        addCat(cm.customerId, parseRemarkCat(cm.remarks));
+      }
+    }
+
     return {
       totalPages: total === 0 ? 0 : Math.ceil(total / filter.limit),
       totalElements: total,
@@ -45,7 +155,19 @@ export class CustomerService {
       pageSize: filter.limit,
       // Rows come back with all master relations loaded (typeorm `relations`),
       // so every value is mapped synchronously - no extra lookups per row.
-      data: rows.map((customer) => this.toDetailDto(customer, leadCodeMap)),
+      data: rows.map((customer) => {
+        const dto = this.toDetailDto(customer, leadCodeMap);
+        if (customer.isGuest) {
+          const visits = guestVisitCountMap.get(customer.customerId) ?? 0;
+          return {
+            ...dto,
+            productsCount: visits,
+            productCategoryNames: Array.from(guestCategoriesMap.get(customer.customerId) ?? []),
+            nextServiceDate: guestNextServiceMap.get(customer.customerId) ?? null,
+          };
+        }
+        return dto;
+      }),
     };
   }
 
@@ -86,18 +208,167 @@ export class CustomerService {
   /** Converts a guest customer into a permanent registered customer profile. */
   async convertGuestToRegular(organizationId: string, customerId: string): Promise<CustomerDetailDto> {
     const scope = 'Customers.convertGuestToRegular';
-    const customer = await this.customerRepository.findById(organizationId, customerId);
-    if (!customer || customer.isDeleted) {
+    const existingCustomer = await this.customerRepository.findById(organizationId, customerId);
+    if (!existingCustomer || existingCustomer.isDeleted) {
       throw new ApiError(scope, 'Customer not found or deleted');
     }
-    const updated = await this.customerRepository.convertGuestToRegular(organizationId, customerId);
-    if (!updated) {
-      throw new ApiError(scope, 'Failed to convert guest customer');
-    }
-    const leadCodeMap = updated.sourceLeadId
-      ? await this.customerRepository.findSourceLeadCodes(organizationId, [updated.sourceLeadId])
+
+    const updated = await dbConfig.transaction(async (manager) => {
+      const now = unixSeconds();
+      const custRepo = manager.getRepository(Customer);
+      const cpRepo = manager.getRepository(CustomerProduct);
+      const csrRepo = manager.getRepository(CustomerServiceRequest);
+
+      const cust = await custRepo.findOne({
+        where: { customerId, organizationId, isDeleted: false },
+      });
+      if (!cust) {
+        throw new ApiError(scope, 'Customer not found or deleted');
+      }
+
+      const wasGuest = Boolean(cust.isGuest);
+      cust.isGuest = false;
+      cust.updatedDate = now;
+      await custRepo.save(cust);
+
+      if (wasGuest) {
+        const srRows = (await manager.query(
+          `SELECT
+             csr.service_request_id AS "serviceRequestId",
+             csr.request_number AS "requestNumber",
+             csr.customer_product_id AS "customerProductId",
+             csr.service_category AS "serviceCategory",
+             csr.completed_date AS "completedDate",
+             csr.next_service_date AS "nextServiceDate",
+             COALESCE(cmp.remarks, csr.complaint_remarks) AS "complaintRemarks"
+           FROM customer_service_requests csr
+           LEFT JOIN LATERAL (
+             SELECT remarks
+             FROM complaints
+             WHERE organization_id = csr.organization_id
+               AND service_request_id = csr.service_request_id
+               AND is_deleted = FALSE
+             ORDER BY created_date DESC
+             LIMIT 1
+           ) cmp ON TRUE
+           WHERE csr.organization_id = $1
+             AND csr.customer_id = $2
+             AND csr.is_deleted = FALSE
+             AND csr.status = 'Completed'
+             AND csr.next_service_date IS NOT NULL
+             AND TRIM(csr.next_service_date) <> ''
+           ORDER BY COALESCE(csr.closure_timestamp, csr.updated_date, csr.created_date) DESC`,
+          [organizationId, customerId],
+        )) as Array<{
+          serviceRequestId: string;
+          requestNumber: string;
+          customerProductId: string | null;
+          serviceCategory: string | null;
+          completedDate: string | null;
+          nextServiceDate: string;
+          complaintRemarks: string | null;
+        }>;
+
+        if (srRows.length > 0) {
+          const allCats = (await manager.query(
+            `SELECT product_category_id AS "id", name
+             FROM product_categories
+             WHERE organization_id = $1`,
+            [organizationId],
+          )) as Array<{ id: string; name: string }>;
+          const catIdByName = new Map<string, string>();
+          for (const cat of allCats) {
+            if (cat.id && cat.name) {
+              catIdByName.set(cat.name.trim().toLowerCase(), cat.id);
+            }
+          }
+
+          const syncedProductKeySet = new Map<string, CustomerProduct>();
+          for (const sr of srRows) {
+            const nextDate = sr.nextServiceDate.trim().slice(0, 10);
+            const completedIso = sr.completedDate ? sr.completedDate.trim().slice(0, 10) : null;
+
+            if (sr.customerProductId) {
+              const linkedCp = await cpRepo.findOne({
+                where: { organizationId, customerProductId: sr.customerProductId, isDeleted: false },
+              });
+              if (linkedCp) {
+                if (!linkedCp.nextServiceDate || linkedCp.nextServiceDate < nextDate) {
+                  linkedCp.nextServiceDate = nextDate;
+                }
+                if (completedIso && (!linkedCp.lastCompletedServiceDate || linkedCp.lastCompletedServiceDate < completedIso)) {
+                  linkedCp.lastCompletedServiceDate = completedIso;
+                }
+                linkedCp.updatedDate = now;
+                await cpRepo.save(linkedCp);
+              }
+              continue;
+            }
+
+            const remarks = sr.complaintRemarks || '';
+            const prodMatch = remarks.match(/Product:\s*([^\r\n]+)/i);
+            const catMatch = remarks.match(/Product Category:\s*([^\r\n]+)/i);
+            const parsedProductName = prodMatch ? prodMatch[1].trim() : '';
+            const parsedCategoryName = catMatch ? catMatch[1].trim() : '';
+            const resolvedCategoryId = parsedCategoryName
+              ? catIdByName.get(parsedCategoryName.toLowerCase()) ?? null
+              : null;
+            const finalProductName =
+              parsedProductName || sr.serviceCategory?.trim() || 'Serviced Equipment';
+            const dedupeKey = `${finalProductName.toLowerCase()}::${resolvedCategoryId ?? ''}`;
+
+            let targetCp = syncedProductKeySet.get(dedupeKey);
+            if (!targetCp) {
+              targetCp = cpRepo.create({
+                organizationId,
+                customerId,
+                productType: 'existing',
+                productId: null,
+                categoryId: resolvedCategoryId,
+                productName: finalProductName,
+                quantity: 1,
+                price: 0,
+                nextServiceDate: nextDate,
+                lastCompletedServiceDate: completedIso,
+                installationRequired: false,
+                installationStatus: 'Not Required',
+                registrationStatus: 'Completed',
+                status: 'Completed',
+                notes: `Auto-created from guest customer conversion (${sr.requestNumber})`,
+                isDeleted: false,
+                createdDate: now,
+                updatedDate: now,
+              });
+              targetCp = await cpRepo.save(targetCp);
+              syncedProductKeySet.set(dedupeKey, targetCp);
+            } else if (!targetCp.nextServiceDate || targetCp.nextServiceDate < nextDate) {
+              targetCp.nextServiceDate = nextDate;
+              targetCp.updatedDate = now;
+              targetCp = await cpRepo.save(targetCp);
+            }
+
+            await csrRepo.update(
+              { organizationId, serviceRequestId: sr.serviceRequestId },
+              { customerProductId: targetCp.customerProductId, updatedDate: now },
+            );
+          }
+
+          const count = await cpRepo.count({
+            where: { organizationId, customerId, isDeleted: false },
+          });
+          cust.productsCount = count;
+          await custRepo.save(cust);
+        }
+      }
+
+      return cust;
+    });
+
+    const reloaded = (await this.customerRepository.findById(organizationId, customerId)) ?? updated;
+    const leadCodeMap = reloaded.sourceLeadId
+      ? await this.customerRepository.findSourceLeadCodes(organizationId, [reloaded.sourceLeadId])
       : undefined;
-    return this.toDetailDto(updated, leadCodeMap);
+    return this.toDetailDto(reloaded, leadCodeMap);
   }
 
   /** Retrieves single customer profile by ID. */

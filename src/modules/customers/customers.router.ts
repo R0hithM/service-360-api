@@ -55,6 +55,9 @@ customersRouter.get('/', validate({ query: customersSchemas.list }), async (req,
       query.sortOrder,
       organizationId,
       query.customerSegment,
+      query.productCategoryId,
+      query.productId,
+      query.serviceCategory,
     );
     res.json(result);
   } catch (error: unknown) {
@@ -98,10 +101,18 @@ customersRouter.get('/guests/overview', async (_req, res, next) => {
     const rows = (await dbConfig.query(
       `SELECT
          COUNT(*)::int AS "guestTotal",
-         COALESCE(SUM(products_count), 0)::int AS "guestServiceCalls",
-         COALESCE(SUM(total_spent), 0)::numeric AS "guestSpendTotal"
-       FROM customers
-       WHERE organization_id = $1 AND is_deleted = FALSE AND is_guest = TRUE`,
+         COALESCE(SUM(sr.completed_count), 0)::int AS "guestServiceCalls",
+         COALESCE(SUM(c.total_spent), 0)::numeric AS "guestSpendTotal"
+       FROM customers c
+       INNER JOIN LATERAL (
+         SELECT COUNT(*)::int AS completed_count
+         FROM customer_service_requests csr
+         WHERE csr.organization_id = c.organization_id
+           AND csr.customer_id = c.customer_id
+           AND csr.is_deleted = FALSE
+           AND csr.status = 'Completed'
+       ) sr ON sr.completed_count > 0
+       WHERE c.organization_id = $1 AND c.is_deleted = FALSE AND c.is_guest = TRUE`,
       [organizationId],
     )) as Array<{ guestTotal: number; guestServiceCalls: number; guestSpendTotal: string | number }>;
     const row = rows[0] ?? { guestTotal: 0, guestServiceCalls: 0, guestSpendTotal: 0 };

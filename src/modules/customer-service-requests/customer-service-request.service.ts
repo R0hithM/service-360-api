@@ -560,7 +560,31 @@ export class CustomerServiceRequestService {
 
     const prodMap = new Map(products.map((p) => [p.customerProductId, p]));
 
-    return items.map((item) => this.toDto(item, customer || undefined, item.customerProductId ? prodMap.get(item.customerProductId) : undefined));
+    const catNameMap = new Map<string, string>();
+    const cpIdsForCat = products.map((p) => p.customerProductId);
+    if (cpIdsForCat.length > 0 && dbConfig.isInitialized) {
+      const catRows = (await dbConfig
+        .query(
+          `SELECT cp.customer_product_id AS "customerProductId", pc.name AS "categoryName"
+           FROM customer_products cp
+           LEFT JOIN products p ON p.product_id = cp.product_id
+           INNER JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+           WHERE cp.organization_id = $1 AND cp.customer_product_id = ANY($2::uuid[])`,
+          [organizationId, cpIdsForCat],
+        )
+        .catch(() => [])) as Array<{ customerProductId: string; categoryName: string }>;
+      for (const r of catRows) {
+        if (r.customerProductId && r.categoryName) catNameMap.set(r.customerProductId, r.categoryName);
+      }
+    }
+
+    return items.map((item) => {
+      const prod = item.customerProductId ? prodMap.get(item.customerProductId) : undefined;
+      return {
+        ...this.toDto(item, customer || undefined, prod),
+        productCategoryName: prod ? catNameMap.get(prod.customerProductId) ?? null : null,
+      };
+    });
   }
 
   async getById(
@@ -589,8 +613,56 @@ export class CustomerServiceRequestService {
       safeListMedia('service_request_complete'),
     ]);
 
+    let catalogMeta: { brandName: string | null; categoryName: string | null } | null = null;
+    if (product && dbConfig.isInitialized) {
+      const metaRows = (await dbConfig.query(
+        `SELECT
+           b.name AS "brandName",
+           pc.name AS "categoryName"
+         FROM customer_products cp
+         LEFT JOIN products p ON p.product_id = cp.product_id
+         LEFT JOIN brands b ON b.brand_id = p.brand_id
+         LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+         WHERE cp.organization_id = $1 AND cp.customer_product_id = $2
+         LIMIT 1`,
+        [organizationId, product.customerProductId],
+      ).catch(() => [])) as Array<{ brandName: string | null; categoryName: string | null }>;
+      if (metaRows.length > 0) {
+        catalogMeta = metaRows[0];
+      }
+    }
+
+    const baseDto = this.toDto(item, customer || undefined, product || undefined);
+    const remarkCatMatch = !catalogMeta?.categoryName && item.complaintRemarks
+      ? item.complaintRemarks.match(/Product Category:\s*([^\r\n]+)/i)
+      : null;
+    const resolvedCategoryName =
+      catalogMeta?.categoryName || (remarkCatMatch ? remarkCatMatch[1].trim() || null : null);
+
+    let nextServiceDate: string | null = item.nextServiceDate || null;
+    if (!nextServiceDate && dbConfig.isInitialized) {
+      const nsdRows = (await dbConfig
+        .query(
+          `SELECT new_date AS "newDate"
+           FROM next_service_date_history
+           WHERE organization_id = $1
+             AND service_request_id = $2
+           ORDER BY changed_at DESC
+           LIMIT 1`,
+          [organizationId, item.serviceRequestId],
+        )
+        .catch(() => [])) as Array<{ newDate: string | null }>;
+      nextServiceDate = nsdRows[0]?.newDate || product?.nextServiceDate || null;
+    } else if (!nextServiceDate) {
+      nextServiceDate = product?.nextServiceDate || null;
+    }
+
     return {
-      ...this.toDto(item, customer || undefined, product || undefined),
+      ...baseDto,
+      brand: baseDto.brand || catalogMeta?.brandName || null,
+      serialNumber: baseDto.serialNumber || item.verifiedSerialCode || null,
+      productCategoryName: resolvedCategoryName,
+      nextServiceDate,
       startImages: startImages.map((m) => ({
         mediaId: m.mediaId,
         url: m.url,
@@ -1980,6 +2052,7 @@ export class CustomerServiceRequestService {
       internalNotes: entity.internalNotes,
       startedDate: entity.startedDate,
       completedDate: entity.completedDate,
+      nextServiceDate: entity.nextServiceDate ?? null,
       completedBy: entity.completedBy,
       completionNotes: entity.completionNotes,
       cancellationReason: entity.cancellationReason,

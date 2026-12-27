@@ -202,6 +202,7 @@ customerProductsRouter.get(
         query.limit,
         query.exportAll,
         organizationId,
+        query.productCategoryId,
       );
       res.json(result);
     } catch (error: unknown) {
@@ -227,8 +228,10 @@ customerProductsRouter.get(
            cp.customer_product_id AS id,
            cp.customer_id AS "customerId",
            cp.product_id AS "productId",
+           COALESCE(cp.category_id, p.category_id) AS "categoryId",
            cp.product_type AS "productType",
            cp.product_name AS "productName",
+           pc.name AS "productCategoryName",
            cp.brand,
            cp.model_name AS "modelName",
            cp.sku,
@@ -269,6 +272,8 @@ customerProductsRouter.get(
            COALESCE(amc.completed_visits, 0)::int AS "amcCompletedVisits",
            amc.validity_months AS "amcValidityMonths"
          FROM customer_products cp
+         LEFT JOIN products p ON p.product_id = cp.product_id
+         LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
          ${LATEST_AMC_LATERAL_JOIN}
          LEFT JOIN LATERAL (
            SELECT ma.url
@@ -321,8 +326,10 @@ customerProductsRouter.get(
         id: string;
         customerId: string;
         productId: string | null;
+        categoryId?: string | null;
         productType: string;
         productName: string;
+        productCategoryName?: string | null;
         brand: string | null;
         modelName: string | null;
         sku: string | null;
@@ -421,9 +428,11 @@ customerProductsRouter.get(
            COALESCE(amc.total_visits, 0)::int AS "amcTotalVisits",
            COALESCE(amc.completed_visits, 0)::int AS "amcCompletedVisits",
            COALESCE(w.visits, wvc.total_count, 0)::int AS "warrantyTotalVisits",
-           COALESCE(wvc.completed_count, 0)::int AS "warrantyCompletedVisits"
+           COALESCE(wvc.completed_count, 0)::int AS "warrantyCompletedVisits",
+           pc.name AS "categoryName"
          FROM customer_products cp
          LEFT JOIN products p ON p.product_id = cp.product_id
+         LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
          LEFT JOIN warranties w ON w.warranty_id = p.warranty_id
          LEFT JOIN LATERAL (
            SELECT
@@ -482,6 +491,7 @@ customerProductsRouter.get(
         amcCompletedVisits: number;
         warrantyTotalVisits: number;
         warrantyCompletedVisits: number;
+        categoryName: string | null;
       }>;
 
       res.json({ success: true, data: rows });

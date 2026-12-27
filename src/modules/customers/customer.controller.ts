@@ -43,6 +43,9 @@ export class CustomerController {
     @Query() sortOrder?: CustomerSortOrder,
     @Hidden() @Query() organizationId = '',
     @Query() customerSegment?: 'B2B' | 'B2C',
+    @Query() productCategoryId?: string,
+    @Query() productId?: string,
+    @Query() serviceCategory?: string,
   ): Promise<CustomerListResult> {
     return this.customerService.list({
       organizationId,
@@ -56,6 +59,9 @@ export class CustomerController {
       tagId,
       zoneId,
       sourceId,
+      productCategoryId,
+      productId,
+      serviceCategory,
       isGuest,
       sortBy: sortBy ?? 'createdAt',
       sortOrder: sortOrder ?? 'desc',

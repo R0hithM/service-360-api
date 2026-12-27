@@ -112,6 +112,7 @@ export class CustomerProductService {
       customerPhone: entity.customer?.phone,
       productType: entity.productType,
       productId: entity.productId,
+      categoryId: entity.categoryId ?? null,
       productName: entity.productName,
       brand: entity.brand,
       modelName: entity.modelName,
@@ -195,6 +196,19 @@ export class CustomerProductService {
     let masterProduct: Product | null = null;
     const qtyToDeduct = Math.max(1, Number(input.quantity) || 1);
 
+    if (input.categoryId && dbConfig.isInitialized) {
+      const catRows = (await dbConfig.query(
+        `SELECT product_category_id
+         FROM product_categories
+         WHERE organization_id = $1 AND product_category_id = $2
+         LIMIT 1`,
+        [organizationId, input.categoryId],
+      )) as Array<{ product_category_id: string }>;
+      if (catRows.length === 0) {
+        throw new ApiError(scope, 'Product category not found in this organization', 404);
+      }
+    }
+
     // Pre-validate stock availability before billing/registration
     if (input.productId && productType === 'catalog') {
       masterProduct = await prodRepo.findOne({
@@ -229,6 +243,7 @@ export class CustomerProductService {
       customerId: input.customerId,
       productType,
       productId: input.productId ?? null,
+      categoryId: input.categoryId ?? masterProduct?.categoryId ?? null,
       productName,
       brand: input.brand ?? null,
       modelName: input.modelName ?? null,
@@ -670,6 +685,21 @@ export class CustomerProductService {
 
     if (input.productType !== undefined) patch.productType = input.productType;
     if (input.productId !== undefined) patch.productId = input.productId;
+    if (input.categoryId !== undefined) {
+      if (input.categoryId && dbConfig.isInitialized) {
+        const catRows = (await dbConfig.query(
+          `SELECT product_category_id
+           FROM product_categories
+           WHERE organization_id = $1 AND product_category_id = $2
+           LIMIT 1`,
+          [organizationId, input.categoryId],
+        )) as Array<{ product_category_id: string }>;
+        if (catRows.length === 0) {
+          throw new ApiError(scope, 'Product category not found in this organization', 404);
+        }
+      }
+      patch.categoryId = input.categoryId;
+    }
     if (input.productName !== undefined) patch.productName = input.productName;
     if (input.brand !== undefined) patch.brand = input.brand;
     if (input.modelName !== undefined) patch.modelName = input.modelName;
@@ -1077,6 +1107,8 @@ export class CustomerProductService {
          c.customer_type_id AS "customerTypeId",
          COALESCE(NULLIF(TRIM(ct.name), ''), 'Standard') AS "customerTypeName",
          cp.product_id AS "productId",
+         COALESCE(cp.category_id, p.category_id) AS "productCategoryId",
+         COALESCE(NULLIF(TRIM(pc.name), ''), 'Uncategorized') AS "productCategoryName",
          COALESCE(cp.product_type, 'catalog') AS "productType",
          cp.product_name AS "productName",
          cp.brand AS brand,
@@ -1117,6 +1149,7 @@ export class CustomerProductService {
        LEFT JOIN customer_categories cc ON cc.customer_category_id = c.customer_category_id
        LEFT JOIN customer_types ct ON ct.customer_type_id = c.customer_type_id
        LEFT JOIN products p ON p.product_id = cp.product_id
+       LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
        LEFT JOIN warranties w ON w.warranty_id = p.warranty_id
        LEFT JOIN warranty_visit_counts wvc ON wvc.customer_product_id = cp.customer_product_id
        LEFT JOIN active_amc aa ON aa.customer_product_id = cp.customer_product_id
@@ -1134,6 +1167,7 @@ export class CustomerProductService {
     const zoneMap = new Map<string, string>();
     const areaMap = new Map<string, { label: string; zoneId: string | null }>();
     const productSet = new Set<string>();
+    const productCategoryMap = new Map<string, string>();
     const categoryMap = new Map<string, string>();
     const typeMap = new Map<string, string>();
 
@@ -1146,6 +1180,9 @@ export class CustomerProductService {
       }
       if (item.productName) {
         productSet.add(item.productName);
+      }
+      if (item.productCategoryId && item.productCategoryName && item.productCategoryName !== 'Uncategorized') {
+        productCategoryMap.set(item.productCategoryId, item.productCategoryName);
       }
       if (item.categoryId && item.categoryName !== 'Uncategorized') {
         categoryMap.set(item.categoryId, item.categoryName);
@@ -1164,6 +1201,7 @@ export class CustomerProductService {
       if (query.zoneId && item.zoneId !== query.zoneId) return false;
       if (query.area && item.area.toLowerCase() !== query.area.toLowerCase()) return false;
       if (query.productName && item.productName.toLowerCase() !== query.productName.toLowerCase()) return false;
+      if (query.productCategoryId && item.productCategoryId !== query.productCategoryId) return false;
       if (query.categoryId && item.categoryId !== query.categoryId) return false;
       if (query.customerTypeId && item.customerTypeId !== query.customerTypeId) return false;
       if (query.search) {
@@ -1239,6 +1277,7 @@ export class CustomerProductService {
         products: Array.from(productSet)
           .sort((a, b) => a.localeCompare(b))
           .map((name) => ({ value: name, label: name })),
+        productCategories: toSortedOptions(productCategoryMap.entries()),
         categories: toSortedOptions(categoryMap.entries()),
         customerTypes: toSortedOptions(typeMap.entries()),
       },
@@ -1262,6 +1301,8 @@ export interface RawServiceScheduleRow {
   customerTypeId: string | null;
   customerTypeName: string;
   productId: string | null;
+  productCategoryId?: string | null;
+  productCategoryName?: string | null;
   productType: 'catalog' | 'existing';
   productName: string;
   brand: string | null;
@@ -1543,6 +1584,8 @@ export function computeProductServiceSchedule(
     customerTypeId: row.customerTypeId,
     customerTypeName: row.customerTypeName,
     productId: row.productId,
+    productCategoryId: row.productCategoryId ?? null,
+    productCategoryName: row.productCategoryName ?? null,
     productType: row.productType,
     productName: row.productName,
     brand: row.brand,

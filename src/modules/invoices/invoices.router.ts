@@ -197,22 +197,212 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
     });
 
     const dueNoteMap = new Map<string, string | null>();
+    const prodCatMap = new Map<string, Set<string>>();
     if (invoices.length > 0) {
+      const invoiceIds = invoices.map((i) => i.invoiceId);
       const dueRows = await dbConfig.getRepository(DuePayment).find({
-        where: { organizationId: orgId, invoiceId: In(invoices.map((i) => i.invoiceId)), isDeleted: false },
+        where: { organizationId: orgId, invoiceId: In(invoiceIds), isDeleted: false },
       });
       for (const dp of dueRows) {
         dueNoteMap.set(dp.invoiceId, dp.notes || null);
       }
+
+      const catRows = (await dbConfig
+        .query(
+          `SELECT inv.invoice_id AS "invoiceId", pc.name AS "categoryName"
+           FROM invoices inv
+           INNER JOIN customer_service_requests csr
+             ON csr.organization_id = inv.organization_id
+            AND (csr.invoice_id = inv.invoice_id OR (inv.source_type = 'service_booking' AND csr.service_request_id::text = inv.source_id))
+            AND csr.is_deleted = FALSE
+           INNER JOIN customer_products cp ON cp.customer_product_id = csr.customer_product_id
+           LEFT JOIN products p ON p.product_id = cp.product_id
+           INNER JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+           WHERE inv.organization_id = $1
+             AND inv.invoice_id = ANY($2::uuid[])
+             AND pc.name IS NOT NULL
+           UNION ALL
+           SELECT inv.invoice_id AS "invoiceId", pc.name AS "categoryName"
+           FROM invoices inv
+           INNER JOIN sales_order_items soi
+             ON inv.source_type = 'sales_order'
+            AND soi.sales_order_id::text = inv.source_id
+           INNER JOIN products p ON p.product_id = soi.product_id
+           INNER JOIN product_categories pc ON pc.product_category_id = p.category_id
+           WHERE inv.organization_id = $1
+             AND inv.invoice_id = ANY($2::uuid[])
+             AND pc.name IS NOT NULL
+           UNION ALL
+           SELECT inv.invoice_id AS "invoiceId", pc.name AS "categoryName"
+           FROM invoices inv
+           INNER JOIN customer_amc_contracts cac
+             ON cac.organization_id = inv.organization_id
+            AND inv.source_type = 'amc_contract'
+            AND cac.amc_contract_id::text = inv.source_id
+            AND cac.is_deleted = FALSE
+           INNER JOIN customer_products cp ON cp.customer_product_id = cac.customer_product_id
+           LEFT JOIN products p ON p.product_id = cp.product_id
+           INNER JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+           WHERE inv.organization_id = $1
+             AND inv.invoice_id = ANY($2::uuid[])
+             AND pc.name IS NOT NULL
+           UNION ALL
+           SELECT inv.invoice_id AS "invoiceId", pc.name AS "categoryName"
+           FROM invoices inv
+           INNER JOIN customer_warranty_services cws
+             ON cws.organization_id = inv.organization_id
+            AND inv.source_type = 'warranty_claim'
+            AND cws.customer_warranty_service_id::text = inv.source_id
+            AND cws.is_deleted = FALSE
+           INNER JOIN customer_products cp ON cp.customer_product_id = cws.customer_product_id
+           LEFT JOIN products p ON p.product_id = cp.product_id
+           INNER JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+           WHERE inv.organization_id = $1
+             AND inv.invoice_id = ANY($2::uuid[])
+             AND pc.name IS NOT NULL`,
+          [orgId, invoiceIds],
+        )
+        .catch(() => [])) as Array<{ invoiceId: string; categoryName: string }>;
+
+      for (const r of catRows) {
+        if (!r.invoiceId || !r.categoryName) continue;
+        let set = prodCatMap.get(r.invoiceId);
+        if (!set) {
+          set = new Set<string>();
+          prodCatMap.set(r.invoiceId, set);
+        }
+        set.add(r.categoryName);
+      }
     }
 
-    res.json(
-      invoices.map((i) => ({
+    const existingInvoiceIds = new Set(invoices.map((i) => i.invoiceId));
+    const existingServiceSourceIds = new Set(
+      invoices
+        .filter((i) => i.sourceType === 'service_booking' && i.sourceId)
+        .map((i) => String(i.sourceId)),
+    );
+
+    const completedSrRows = (await dbConfig
+      .query(
+        `SELECT
+           csr.service_request_id AS "serviceRequestId",
+           csr.request_number AS "requestNumber",
+           csr.manual_bill_number AS "manualBillNumber",
+           csr.invoice_id AS "invoiceId",
+           csr.total_charges AS "totalCharges",
+           csr.customer_paid_amount AS "customerPaidAmount",
+           csr.customer_balance_due AS "customerBalanceDue",
+           csr.bill_date AS "billDate",
+           csr.completed_date AS "completedDate",
+           csr.closure_timestamp AS "closureTimestamp",
+           csr.service_category AS "serviceCategory",
+           csr.service_type AS "serviceType",
+           csr.complaint_remarks AS "complaintRemarks",
+           csr.completion_notes AS "completionNotes",
+           c.name AS "customerName",
+           c.phone AS "customerPhone",
+           c.address AS "customerAddress",
+           pc.name AS "productCategoryName"
+         FROM customer_service_requests csr
+         INNER JOIN customers c ON c.customer_id = csr.customer_id
+         LEFT JOIN customer_products cp ON cp.customer_product_id = csr.customer_product_id
+         LEFT JOIN products p ON p.product_id = cp.product_id
+         LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+         WHERE csr.organization_id = $1
+           AND csr.customer_id = $2
+           AND csr.is_deleted = FALSE
+           AND csr.status = 'Completed'
+         ORDER BY COALESCE(csr.closure_timestamp, csr.updated_date, csr.created_date) DESC`,
+        [orgId, targetCustId],
+      )
+      .catch(() => [])) as Array<{
+      serviceRequestId: string;
+      requestNumber: string;
+      manualBillNumber: string | null;
+      invoiceId: string | null;
+      totalCharges: string | number | null;
+      customerPaidAmount: string | number | null;
+      customerBalanceDue: string | number | null;
+      billDate: string | null;
+      completedDate: string | null;
+      closureTimestamp: string | number | null;
+      serviceCategory: string | null;
+      serviceType: string | null;
+      complaintRemarks: string | null;
+      completionNotes: string | null;
+      customerName: string | null;
+      customerPhone: string | null;
+      customerAddress: string | null;
+      productCategoryName: string | null;
+    }>;
+
+    const syntheticSrInvoices = completedSrRows
+      .filter(
+        (sr) =>
+          !(sr.invoiceId && existingInvoiceIds.has(sr.invoiceId)) &&
+          !existingServiceSourceIds.has(sr.serviceRequestId),
+      )
+      .map((sr) => {
+        const grandTotal = Math.max(0, Number(sr.totalCharges || 0));
+        const amountPaid = Math.max(0, Number(sr.customerPaidAmount || 0));
+        const balanceDue =
+          sr.customerBalanceDue !== null && sr.customerBalanceDue !== undefined
+            ? Math.max(0, Number(sr.customerBalanceDue))
+            : Math.max(0, Math.round((grandTotal - amountPaid) * 100) / 100);
+        const status =
+          grandTotal === 0 || balanceDue <= 0
+            ? 'Paid'
+            : amountPaid > 0
+              ? 'Partially Paid'
+              : 'Pending';
+        const dateStr = sr.billDate || sr.completedDate || null;
+        const invoiceDateSec =
+          sr.closureTimestamp && Number(sr.closureTimestamp) > 0
+            ? Number(sr.closureTimestamp)
+            : dateStr
+              ? Math.floor(new Date(dateStr).getTime() / 1000) || Math.floor(Date.now() / 1000)
+              : Math.floor(Date.now() / 1000);
+        const remarkCatMatch = !sr.productCategoryName && sr.complaintRemarks
+          ? sr.complaintRemarks.match(/Product Category:\s*([^\r\n]+)/i)
+          : null;
+        const catName =
+          sr.productCategoryName || (remarkCatMatch ? remarkCatMatch[1].trim() || null : null);
+
+        return {
+          id: sr.invoiceId || sr.serviceRequestId,
+          invoiceId: sr.invoiceId || sr.serviceRequestId,
+          invoiceNumber: sr.manualBillNumber || sr.requestNumber,
+          customerId: targetCustId,
+          customerName: sr.customerName || 'Guest Customer',
+          customerPhone: sr.customerPhone || null,
+          customerAddress: sr.customerAddress || null,
+          invoiceCategory: 'Service Booking',
+          sourceType: 'service_booking',
+          sourceId: sr.serviceRequestId,
+          invoiceDate: invoiceDateSec,
+          dueDate: null,
+          subtotal: grandTotal,
+          taxAmount: 0,
+          discountAmount: 0,
+          grandTotal,
+          amountPaid,
+          balanceDue,
+          status,
+          notes: sr.completionNotes || sr.complaintRemarks || `Service Call ${sr.requestNumber}`,
+          dueNote: null,
+          productCategoryNames: catName ? [catName] : [],
+        };
+      });
+
+    res.json([
+      ...invoices.map((i) => ({
         ...i,
         id: i.invoiceId,
         dueNote: dueNoteMap.get(i.invoiceId) ?? null,
-      }))
-    );
+        productCategoryNames: Array.from(prodCatMap.get(i.invoiceId) ?? []),
+      })),
+      ...syntheticSrInvoices,
+    ]);
   } catch (err: unknown) {
     if (err instanceof ApiError) {
       res.status(err.statusCode || 403).json({ success: false, message: err.message });
