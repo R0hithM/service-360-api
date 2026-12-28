@@ -135,6 +135,9 @@ export class ProductCategory extends MasterBase {
 
   @Column({ type: 'varchar', length: 15, nullable: true })
   hsn!: string | null;
+
+  @Column({ type: 'uuid', name: 'tax_id', nullable: true })
+  taxId?: string | null;
 }
 
 @Entity({ name: 'warranty_types' })

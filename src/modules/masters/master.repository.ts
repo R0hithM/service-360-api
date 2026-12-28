@@ -158,6 +158,31 @@ export class MasterRepository {
 
     const rows = await qb.getMany();
     const categoryNameMap = new Map<string, string>();
+    const taxMetaMap = new Map<string, { name: string; rate: number }>();
+    if (config.extraKind === 'product-category' && rows.length > 0) {
+      const taxIds = Array.from(
+        new Set(
+          rows
+            .map((row) => {
+              const tid = (row as Record<string, unknown>).taxId;
+              return typeof tid === 'string' && tid ? tid : null;
+            })
+            .filter((id): id is string => Boolean(id)),
+        ),
+      );
+      if (taxIds.length > 0) {
+        const taxes = await dbConfig.getRepository(Tax).find({
+          where: {
+            organizationId: filter.organizationId,
+            taxId: In(taxIds),
+          },
+          select: { taxId: true, name: true, rate: true },
+        });
+        for (const t of taxes) {
+          taxMetaMap.set(t.taxId, { name: t.name, rate: Number(t.rate ?? 0) });
+        }
+      }
+    }
     if ((config.extraKind === 'product' || config.extraKind === 'spare-part') && rows.length > 0) {
       const catIds = Array.from(
         new Set(
@@ -212,6 +237,15 @@ export class MasterRepository {
       }
       if ('hsn' in row && (row as { hsn?: string | null }).hsn) {
         option.hsn = (row as { hsn?: string | null }).hsn ?? null;
+      }
+      if (config.extraKind === 'product-category') {
+        const tid = (row as Record<string, unknown>).taxId;
+        if (typeof tid === 'string' && tid) {
+          const tMeta = taxMetaMap.get(tid);
+          option.taxId = tid;
+          option.taxName = tMeta?.name ?? null;
+          option.taxRate = tMeta ? tMeta.rate : null;
+        }
       }
       if (config.extraKind === 'tax' && 'rate' in row) {
         option.rate = Number((row as Record<string, unknown>).rate ?? 0);
@@ -483,7 +517,7 @@ export class MasterRepository {
     if (!ids.size) return map;
     const rows = await dbConfig.getRepository(ProductCategory).find({
       where: { organizationId, productCategoryId: In([...ids]) },
-      select: { productCategoryId: true, code: true, name: true, hsn: true },
+      select: { productCategoryId: true, code: true, name: true, hsn: true, taxId: true },
     });
     for (const c of rows) {
       map.set(c.productCategoryId, {
@@ -491,6 +525,7 @@ export class MasterRepository {
         code: c.code,
         name: c.name,
         hsn: c.hsn,
+        taxId: c.taxId ?? null,
       });
     }
     return map;

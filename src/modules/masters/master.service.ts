@@ -4,6 +4,7 @@ import { ApiError } from '../../models/api-error';
 import { MasterFieldChanges } from '../../models/entities/master-audit-log';
 import { Product } from '../../models/entities/product';
 import { SparePart } from '../../models/entities/spare-part';
+import { Tax } from '../../models/entities/tax';
 import { unixSeconds } from '../../utils/unix-time';
 import { MasterAuditRepository } from './master-audit.repository';
 import { MasterRepository } from './master.repository';
@@ -401,6 +402,12 @@ export class MasterService {
     input: CreateMasterInput,
   ): Promise<MasterRecord> {
     const config = MASTER_CONFIGS[resource];
+    if (config.extraKind === 'product-category' && input.taxId) {
+      const tax = await this.masterRepository.findById(Tax, 'taxId', organizationId, input.taxId);
+      if (!tax) {
+        throw new ApiError('Masters.create', 'Tax not found in this organization', 404);
+      }
+    }
     const now = unixSeconds();
     const isBarcodeResource = resource === 'products' || resource === 'spare-parts';
     const isAutoBarcode =
@@ -449,6 +456,12 @@ export class MasterService {
     );
     if (!existing) {
       throw new ApiError('Masters.update', 'Master record not found');
+    }
+    if (config.extraKind === 'product-category' && input.taxId) {
+      const tax = await this.masterRepository.findById(Tax, 'taxId', organizationId, input.taxId);
+      if (!tax) {
+        throw new ApiError('Masters.update', 'Tax not found in this organization', 404);
+      }
     }
 
     const isBarcodeResource = resource === 'products' || resource === 'spare-parts';

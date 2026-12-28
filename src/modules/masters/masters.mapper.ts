@@ -96,6 +96,7 @@ function applyCreateExtras(
       break;
     case 'product-category':
       row.hsn = input.hsn ?? null;
+      row.taxId = input.taxId ?? null;
       break;
     case 'service-type':
       row.price = input.price ?? 0;
@@ -153,6 +154,7 @@ function applyCreateExtras(
       break;
     case 'product-category':
       row.hsn = input.hsn ?? null;
+      row.taxId = input.taxId ?? null;
       break;
     case 'amc-plan':
       row.visits = input.visits ?? 0;
@@ -216,6 +218,7 @@ function applyUpdateExtras(
       break;
     case 'product-category':
       setIfDefined(patch, 'hsn', input.hsn);
+      setIfDefined(patch, 'taxId', input.taxId);
       break;
     case 'service-type':
       setIfDefined(patch, 'price', input.price);

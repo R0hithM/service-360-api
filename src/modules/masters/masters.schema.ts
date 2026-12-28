@@ -350,6 +350,8 @@ export interface MasterOption {
   cost?: number;
   sku?: string;
   hsn?: string | null;
+  taxRate?: number | null;
+  taxName?: string | null;
   categoryId?: string | null;
   categoryName?: string | null;
   warrantyMonths?: number | null;
@@ -517,12 +519,14 @@ export const createProductCategorySchema: z.ZodType<CreateMasterInput> = z
   .object({
     ...genericCreateShape,
     hsn: z.string().max(15).nullable().optional(),
+    taxId: z.string().uuid().nullable().optional(),
   })
   .strict() as z.ZodType<CreateMasterInput>;
 export const updateProductCategorySchema: z.ZodType<UpdateMasterInput> = z
   .object({
     ...genericUpdateShape,
     hsn: z.string().max(15).nullable().optional(),
+    taxId: z.string().uuid().nullable().optional(),
   })
   .strict() as z.ZodType<UpdateMasterInput>;
 
