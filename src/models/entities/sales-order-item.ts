@@ -43,6 +43,9 @@ export class SalesOrderItem {
   @Column({ type: 'uuid', name: 'service_type_id', nullable: true })
   serviceTypeId!: string | null;
 
+  @Column({ type: 'uuid', name: 'product_category_id', nullable: true })
+  productCategoryId?: string | null;
+
   @Column({ type: 'varchar', length: 255, name: 'item_name' })
   itemName!: string;
 

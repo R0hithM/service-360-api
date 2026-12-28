@@ -996,6 +996,18 @@ describe('Customer Service Request Test Suite', () => {
           }
           if (entityClass === SparePart) {
             return {
+              find: async ({ where }: any) =>
+                spareParts.filter((sp) => {
+                  if (where?.organizationId && sp.organizationId !== where.organizationId) return false;
+                  if (where?.sparePartId) {
+                    if (where.sparePartId._value && Array.isArray(where.sparePartId._value)) {
+                      if (!where.sparePartId._value.includes(sp.sparePartId)) return false;
+                    } else if (sp.sparePartId !== where.sparePartId) {
+                      return false;
+                    }
+                  }
+                  return true;
+                }),
               findOne: async ({ where, lock }: any) => {
                 if (lock) {
                   locksAcquired.push({ entity: 'SparePart', lock, id: where?.sparePartId });
@@ -1674,8 +1686,8 @@ describe('Customer Service Request Test Suite', () => {
     it('should restore prior store stock and reconcile invoice, payment, and due balance on updateClosure', async () => {
       const harness = setupClosureHarness({
         spareParts: [
-          { sparePartId: testPartId1, stock: 10, negativeStockAllowed: false },
-          { sparePartId: testPartId2, stock: 8, negativeStockAllowed: false },
+          { sparePartId: testPartId1, stock: 10, negativeStockAllowed: false, sellPrice: 500 },
+          { sparePartId: testPartId2, stock: 8, negativeStockAllowed: false, sellPrice: 400 },
         ],
       });
 

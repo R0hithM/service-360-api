@@ -63,6 +63,18 @@ export class CustomerSparePart {
   @Column({ type: 'numeric', precision: 12, scale: 2, name: 'total_price', nullable: true, default: null })
   totalPrice!: number | null;
 
+  @Column({ type: 'boolean', name: 'is_covered', default: false })
+  isCovered?: boolean;
+
+  @Column({ type: 'varchar', length: 30, name: 'coverage_type', nullable: true })
+  coverageType?: string | null;
+
+  @Column({ type: 'numeric', precision: 5, scale: 2, name: 'gst_rate', default: 0 })
+  gstRate?: number | null;
+
+  @Column({ type: 'varchar', length: 20, name: 'hsn_code', nullable: true })
+  hsnCode?: string | null;
+
   @Column({ type: 'uuid', name: 'customer_product_id', nullable: true })
   customerProductId!: string | null;
 

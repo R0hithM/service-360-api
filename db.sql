@@ -5802,3 +5802,72 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_org_entity
 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_org_staff
     ON audit_logs (organization_id, staff_id, created_date DESC);
+
+-- ===========================================================================
+-- Customer Service Requests — Additional Charges & Billing Breakdown
+-- (Parity with customer_service_requests_additional_charges.sql and
+--  customer_service_requests_billing_breakdown.sql)
+-- ===========================================================================
+ALTER TABLE customer_service_requests
+    ADD COLUMN IF NOT EXISTS additional_charges JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+ALTER TABLE customer_service_requests
+    ADD COLUMN IF NOT EXISTS labour_fee NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS tax_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS tax_mode VARCHAR(20) NOT NULL DEFAULT 'included',
+    ADD COLUMN IF NOT EXISTS is_full_coverage BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS coverage_waiver_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS verification_notes TEXT;
+
+-- ===========================================================================
+-- Service Reporting & Spare Part Tax/Coverage Snapshot Schema Readiness
+-- (Parity with service_reporting_schema_readiness.sql)
+-- ===========================================================================
+ALTER TABLE customer_service_requests
+    ADD COLUMN IF NOT EXISTS product_category_id UUID NULL
+        REFERENCES product_categories (product_category_id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_csr_org_category_type_date
+    ON customer_service_requests (organization_id, product_category_id, service_type, scheduled_date)
+    WHERE is_deleted = FALSE;
+
+ALTER TABLE customer_spare_parts
+    ADD COLUMN IF NOT EXISTS is_covered BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS coverage_type VARCHAR(30) NULL,
+    ADD COLUMN IF NOT EXISTS gst_rate NUMERIC(5, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(20) NULL;
+
+CREATE INDEX IF NOT EXISTS idx_csp_org_sr_covered
+    ON customer_spare_parts (organization_id, service_request_id, is_covered)
+    WHERE is_deleted = FALSE;
+
+-- ===========================================================================
+-- Product Category, Revenue Stream & Day-Wise Reporting Schema Readiness
+-- (Parity with reports_category_stream_readiness.sql)
+-- ===========================================================================
+ALTER TABLE sales_order_items
+    ADD COLUMN IF NOT EXISTS product_category_id UUID NULL
+        REFERENCES product_categories (product_category_id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_soi_org_category_type
+    ON sales_order_items (organization_id, product_category_id, item_type);
+
+ALTER TABLE invoices
+    ADD COLUMN IF NOT EXISTS revenue_stream VARCHAR(30) NULL,
+    ADD COLUMN IF NOT EXISTS product_category_id UUID NULL
+        REFERENCES product_categories (product_category_id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS service_type VARCHAR(30) NULL;
+
+CREATE INDEX IF NOT EXISTS idx_invoices_org_stream_cat_date
+    ON invoices (organization_id, revenue_stream, product_category_id, invoice_date DESC)
+    WHERE is_deleted = FALSE;
+
+ALTER TABLE due_payments
+    ADD COLUMN IF NOT EXISTS revenue_stream VARCHAR(30) NULL,
+    ADD COLUMN IF NOT EXISTS product_category_id UUID NULL
+        REFERENCES product_categories (product_category_id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_due_payments_org_cat_status_due
+    ON due_payments (organization_id, product_category_id, status, due_date)
+    WHERE is_deleted = FALSE;

@@ -285,6 +285,7 @@ export class CustomerServiceRequestService {
         customerId: effectiveCustomerId!,
         customerType: input.customerType || 'Existing',
         customerProductId: input.customerProductId || null,
+        productCategoryId: input.productCategoryId || product?.categoryId || null,
         serviceCategory: input.serviceCategory,
         serviceType: input.serviceType,
         serviceLocation: input.serviceLocation,
@@ -1013,7 +1014,67 @@ export class CustomerServiceRequestService {
           .join(' • ');
       }
 
-      // 3. Compute Financial Breakdown
+      // Allow updating serviceCategory and storing dynamic additional charges on closure
+      if (input.serviceCategory && input.serviceCategory.trim()) {
+        item.serviceCategory = input.serviceCategory.trim();
+      }
+      const normalizedAdditionalCharges = (input.additionalCharges || [])
+        .map((c) => ({
+          label: String(c.label || '').trim(),
+          amount: Math.max(0, Number(c.amount) || 0),
+        }))
+        .filter((c) => c.label.length > 0);
+      item.additionalCharges = normalizedAdditionalCharges;
+      const additionalChargesTotal = normalizedAdditionalCharges.reduce(
+        (sum, c) => sum + c.amount,
+        0
+      );
+
+      // 3. Freeze authoritative spare-part rates & real GST rates from master catalog (never trust client-submitted unitPrice)
+      const spareTaxRateById = new Map<string, number>();
+      if (input.usedParts && input.usedParts.length > 0) {
+        const spareRepoForPricing = manager.getRepository(SparePart);
+        const spareIds = Array.from(new Set(input.usedParts.map((p) => p.sparePartId)));
+        const masterSpares = await spareRepoForPricing.find({
+          where: spareIds.map((id) => ({ organizationId, sparePartId: id })),
+        });
+        const masterSpareMap = new Map(masterSpares.map((s) => [s.sparePartId, s]));
+        const taxIds = Array.from(
+          new Set(masterSpares.map((s) => s.taxId).filter((id): id is string => Boolean(id))),
+        );
+        const taxRateMap = new Map<string, number>();
+        if (taxIds.length > 0 && dbConfig.isInitialized) {
+          const taxRows = (await manager.query(
+            `SELECT tax_id, COALESCE(rate, 0)::numeric AS rate
+             FROM taxes
+             WHERE organization_id = $1 AND tax_id = ANY($2::uuid[])`,
+            [organizationId, taxIds],
+          )) as Array<{ tax_id: string; rate: string | number }>;
+          for (const tr of taxRows) {
+            const parsed = Number(tr.rate ?? 0);
+            taxRateMap.set(tr.tax_id, Number.isFinite(parsed) && parsed > 0 ? parsed : 0);
+          }
+        }
+        for (const p of input.usedParts) {
+          const master = masterSpareMap.get(p.sparePartId);
+          if (!master) {
+            throw new ApiError(
+              'ServiceRequest.completeAndClose',
+              `Spare part not found in this organization: ${p.sparePartId}`,
+              404,
+            );
+          }
+          const sellPrice = Number(master.sellPrice ?? 0);
+          const mrpPrice = Number(master.mrp ?? 0);
+          p.unitPrice = sellPrice > 0 ? sellPrice : Math.max(0, mrpPrice);
+          spareTaxRateById.set(
+            p.sparePartId,
+            master.taxId ? (taxRateMap.get(master.taxId) ?? 0) : 0,
+          );
+        }
+      }
+
+      // Compute Financial Breakdown
       const isFullCoverage = Boolean(input.isFullCoverage);
       const partsGrossSubtotal = (input.usedParts || []).reduce(
         (sum, p) => sum + p.quantity * p.unitPrice,
@@ -1022,7 +1083,8 @@ export class CustomerServiceRequestService {
       const serviceGrossSubtotal =
         Math.max(0, input.labourFee || 0) +
         Math.max(0, input.diagnosticFee || 0) +
-        Math.max(0, input.conveyanceFee || 0);
+        Math.max(0, input.conveyanceFee || 0) +
+        additionalChargesTotal;
 
       const partsSubtotal = isFullCoverage
         ? 0
@@ -1034,17 +1096,49 @@ export class CustomerServiceRequestService {
       const grossTotal = partsSubtotal + serviceSubtotal;
       const netTaxable = Math.max(0, grossTotal - Math.max(0, input.discountAmount || 0));
 
-      const taxAmount = isFullCoverage
-        ? 0
-        : input.taxMode === 'included'
-          ? Math.round((netTaxable - netTaxable / 1.18) * 100) / 100
-          : Math.round(netTaxable * 0.18 * 100) / 100;
+      // Calculate GST strictly from each non-covered spare part's real master tax_id -> taxes.rate
+      // Labour / service fee and additional charges carry 0% GST.
+      let taxAmount = 0;
+      if (!isFullCoverage) {
+        for (const p of input.usedParts || []) {
+          if (p.isCovered) continue;
+          const rate = spareTaxRateById.get(p.sparePartId) ?? 0;
+          if (rate <= 0) continue;
+          const lineGross = Math.max(0, p.quantity * p.unitPrice);
+          taxAmount +=
+            input.taxMode === 'included'
+              ? lineGross - lineGross / (1 + rate / 100)
+              : lineGross * (rate / 100);
+        }
+        taxAmount = Math.round(taxAmount * 100) / 100;
+      }
 
       const grandTotal = isFullCoverage
         ? 0
-        : input.taxMode === 'included'
-          ? Math.round(netTaxable)
-          : Math.round(netTaxable + taxAmount);
+        : input.taxMode === 'excluded'
+          ? Math.round(netTaxable + taxAmount)
+          : Math.round(netTaxable);
+
+      const coveredPartsGross = (input.usedParts || []).reduce(
+        (sum, p) => sum + (p.isCovered ? p.quantity * p.unitPrice : 0),
+        0,
+      );
+      const fullCoverageExcludedTax =
+        isFullCoverage && input.taxMode === 'excluded'
+          ? (input.usedParts || []).reduce((sum, p) => {
+              const rate = spareTaxRateById.get(p.sparePartId) ?? 0;
+              if (rate <= 0) return sum;
+              return sum + Math.max(0, p.quantity * p.unitPrice) * (rate / 100);
+            }, 0)
+          : 0;
+      item.labourFee = Math.max(0, Number(input.labourFee) || 0);
+      item.discountAmount = isFullCoverage ? 0 : Math.max(0, Number(input.discountAmount) || 0);
+      item.taxAmount = taxAmount;
+      item.taxMode = input.taxMode === 'excluded' ? 'excluded' : 'included';
+      item.isFullCoverage = isFullCoverage;
+      item.coverageWaiverAmount = isFullCoverage
+        ? Math.round((partsGrossSubtotal + serviceGrossSubtotal + fullCoverageExcludedTax) * 100) / 100
+        : Math.round(coveredPartsGross * 100) / 100;
 
       const customerPaid = isFullCoverage ? 0 : Math.max(0, input.customerPaidAmount || 0);
       const customerDue = Math.max(0, grandTotal - customerPaid);
@@ -1439,6 +1533,7 @@ export class CustomerServiceRequestService {
 
           // 3. Register in customer_spare_parts for customer equipment history
           const isCoveredPart = isFullCoverage || Boolean(part.isCovered);
+          const partGstRate = spareTaxRateById.get(part.sparePartId) ?? 0;
           const saleDateStr = input.billDate || todayStr;
           const custSpare = custSpareRepo.create({
             organizationId,
@@ -1453,8 +1548,12 @@ export class CustomerServiceRequestService {
             sku: part.sku || spare.sku || null,
             partCategory: 'Service Replacement',
             quantity: part.quantity,
-            unitPrice: isCoveredPart ? 0 : part.unitPrice,
-            totalPrice: isCoveredPart ? 0 : part.quantity * part.unitPrice,
+            unitPrice: part.unitPrice,
+            totalPrice: part.quantity * part.unitPrice,
+            isCovered: isCoveredPart,
+            coverageType: isCoveredPart ? item.serviceType || 'AMC' : null,
+            gstRate: partGstRate,
+            hsnCode: spare.hsn || null,
             saleDate: saleDateStr,
             replacementDueDate: computedDueDate,
             warrantyMonths: renewalMonths,
@@ -1515,8 +1614,16 @@ export class CustomerServiceRequestService {
       const computedSubtotal = isFullCoverage
         ? partsGrossSubtotal + serviceGrossSubtotal
         : partsSubtotal + serviceSubtotal;
+      const additionalChargesSummary =
+        normalizedAdditionalCharges.length > 0
+          ? `Additional Charges: ${normalizedAdditionalCharges
+              .map((c) => `${c.label} ₹${c.amount.toLocaleString('en-IN')}`)
+              .join(', ')}`
+          : '';
       const invoiceNotes = [
         `Service Request #${item.requestNumber}`,
+        `Service: ${item.serviceCategory}`,
+        additionalChargesSummary,
         `Verified by: ${input.verifiedBy}`,
         input.paymentTransactionRef ? `Ref: ${input.paymentTransactionRef}` : '',
         input.customerDueNotes ? `Due Notes: ${input.customerDueNotes}` : '',
@@ -1537,6 +1644,9 @@ export class CustomerServiceRequestService {
           customerPhone: customer.phone || null,
           customerAddress: customer.address || item.serviceLocation || null,
           invoiceCategory: 'Service Booking',
+          revenueStream: 'service',
+          productCategoryId: item.productCategoryId ?? null,
+          serviceType: item.serviceType,
           sourceType: 'service_booking',
           sourceId: item.serviceRequestId,
           invoiceDate: invoiceDateEpoch,
@@ -1597,6 +1707,8 @@ export class CustomerServiceRequestService {
             customerName: customer.name,
             customerPhone: customer.phone || null,
             invoiceCategory: 'Service Booking',
+            revenueStream: 'service',
+            productCategoryId: item.productCategoryId ?? null,
             originalAmount: grandTotal,
             paidAmount: customerPaid,
             outstandingAmount: customerDue,
@@ -1635,6 +1747,9 @@ export class CustomerServiceRequestService {
         invoice.invoiceNumber = effectiveBillNo;
         invoice.invoiceDate = invoiceDateEpoch;
         invoice.dueDate = dueDateEpoch;
+        invoice.revenueStream = 'service';
+        invoice.productCategoryId = item.productCategoryId ?? invoice.productCategoryId ?? null;
+        invoice.serviceType = item.serviceType;
         invoice.subtotal = computedSubtotal;
         invoice.taxAmount = taxAmount;
         invoice.discountAmount = input.discountAmount || 0;
@@ -1734,6 +1849,8 @@ export class CustomerServiceRequestService {
               customerName: customer.name,
               customerPhone: customer.phone || null,
               invoiceCategory: 'Service Booking',
+              revenueStream: 'service',
+              productCategoryId: item.productCategoryId ?? null,
               originalAmount: grandTotal,
               paidAmount: totalPaid,
               outstandingAmount: remainingDue,
@@ -2035,11 +2152,33 @@ export class CustomerServiceRequestService {
       customerName: customer?.name || undefined,
       customerPhone: customer?.phone || null,
       customerProductId: entity.customerProductId,
+      productCategoryId: entity.productCategoryId ?? null,
       productName: product?.productName || undefined,
       brand: product?.brand || null,
       modelName: product?.modelName || null,
       serialNumber: product?.serialNumber || null,
       serviceCategory: entity.serviceCategory,
+      additionalCharges: Array.isArray(entity.additionalCharges)
+        ? entity.additionalCharges
+        : [],
+      labourFee:
+        entity.labourFee !== null && entity.labourFee !== undefined
+          ? Number(entity.labourFee)
+          : null,
+      discountAmount:
+        entity.discountAmount !== null && entity.discountAmount !== undefined
+          ? Number(entity.discountAmount)
+          : null,
+      taxAmount:
+        entity.taxAmount !== null && entity.taxAmount !== undefined
+          ? Number(entity.taxAmount)
+          : null,
+      taxMode: entity.taxMode ?? 'included',
+      isFullCoverage: Boolean(entity.isFullCoverage),
+      coverageWaiverAmount:
+        entity.coverageWaiverAmount !== null && entity.coverageWaiverAmount !== undefined
+          ? Number(entity.coverageWaiverAmount)
+          : null,
       serviceType: entity.serviceType,
       serviceLocation: entity.serviceLocation,
       scheduledDate: entity.scheduledDate,
@@ -2071,6 +2210,7 @@ export class CustomerServiceRequestService {
       cashShortfall: entity.cashShortfall !== null && entity.cashShortfall !== undefined ? Number(entity.cashShortfall) : null,
       shortfallReason: entity.shortfallReason,
       shortfallSettlementNotes: entity.shortfallSettlementNotes,
+      verificationNotes: entity.verificationNotes ?? null,
       closedBy: entity.closedBy,
       closureTimestamp: entity.closureTimestamp !== null && entity.closureTimestamp !== undefined ? Number(entity.closureTimestamp) : null,
       approvalStatus: entity.approvalStatus ?? 'approved',

@@ -36,6 +36,15 @@ export class Invoice {
   @Column({ type: 'varchar', length: 50, name: 'invoice_category' })
   invoiceCategory!: string;
 
+  @Column({ type: 'varchar', length: 30, name: 'revenue_stream', nullable: true })
+  revenueStream?: string | null;
+
+  @Column({ type: 'uuid', name: 'product_category_id', nullable: true })
+  productCategoryId?: string | null;
+
+  @Column({ type: 'varchar', length: 30, name: 'service_type', nullable: true })
+  serviceType?: string | null;
+
   @Column({ type: 'varchar', length: 50, name: 'source_type' })
   sourceType!: string;
 
