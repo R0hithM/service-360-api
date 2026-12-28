@@ -129,7 +129,7 @@ export const invoiceSettingsSchemas = {
       .max(255)
       .refine((v) => v === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), 'Invalid company email address')
       .optional(),
-    companyPhone: z.string().trim().max(30).optional(),
+    companyPhone: z.string().trim().max(20, 'Phone number must be 20 characters or fewer').optional(),
     addressLine1: z.string().trim().max(255).optional(),
     addressLine2: z.string().trim().max(255).optional(),
     gstin: z.string().trim().max(20).optional(),
