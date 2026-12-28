@@ -545,7 +545,7 @@ export class ServiceWorkQueueService {
        LEFT JOIN customers c ON c.customer_id = csr.customer_id
        LEFT JOIN customer_products cp ON cp.customer_product_id = csr.customer_product_id
        LEFT JOIN products p ON p.product_id = cp.product_id
-       LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+       LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(csr.product_category_id, cp.category_id, p.category_id)
        LEFT JOIN LATERAL (
          SELECT remarks
          FROM complaints
@@ -1046,6 +1046,9 @@ export class ServiceWorkQueueService {
         row.shortfallReason =
           shortfallForRow > 0 ? input.shortfallReason?.trim() || 'Technician Retention' : null;
         row.shortfallSettlementNotes = shortfallForRow > 0 ? input.notes?.trim() || null : null;
+        if (input.notes?.trim()) {
+          row.verificationNotes = input.notes.trim();
+        }
         row.paymentStatus =
           shortfallForRow > 0
             ? 'with_technician'
@@ -1132,6 +1135,8 @@ export class ServiceWorkQueueService {
                   customerName: inv.customerName || 'Customer',
                   customerPhone: inv.customerPhone || null,
                   invoiceCategory: 'Service Booking',
+                  revenueStream: 'service',
+                  productCategoryId: row.productCategoryId ?? null,
                   originalAmount: Number(inv.grandTotal ?? row.totalCharges ?? 0),
                   paidAmount: paidAmt,
                   outstandingAmount: custDueForRow,
@@ -1412,6 +1417,8 @@ export class ServiceWorkQueueService {
                   customerName: inv.customerName || 'Customer',
                   customerPhone: inv.customerPhone || null,
                   invoiceCategory: 'Service Booking',
+                  revenueStream: 'service',
+                  productCategoryId: row.productCategoryId ?? null,
                   originalAmount: Number(inv.grandTotal ?? totalBill),
                   paidAmount: newPaidTotal,
                   outstandingAmount: newBalanceDue,
@@ -1438,6 +1445,7 @@ export class ServiceWorkQueueService {
       if (nextApproval === 'approved') {
         row.nextServiceDate = input.nextServiceDate;
       }
+      row.verificationNotes = input.notes?.trim() || row.verificationNotes || null;
       row.updatedBy = actorUserId ?? null;
       row.updatedDate = now;
       await repo.save(row);

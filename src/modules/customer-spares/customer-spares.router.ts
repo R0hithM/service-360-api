@@ -231,7 +231,52 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
       where: { organizationId: defaultOrg, customerId: targetCustId, isDeleted: false },
       order: { createdDate: 'DESC' },
     });
-    res.json(items.map((i) => ({ ...i, id: i.customerSparePartId })));
+
+    const spareIds = Array.from(
+      new Set(items.map((i) => i.sparePartId).filter((id): id is string => Boolean(id))),
+    );
+    const spareTaxMap = new Map<string, { gstRate: number; hsn: string | null }>();
+    if (spareIds.length > 0 && dbConfig.isInitialized) {
+      try {
+        const taxRows = (await dbConfig.query(
+          `SELECT sp.spare_part_id AS id,
+                  COALESCE(t.rate, 0)::numeric AS rate,
+                  sp.hsn AS hsn
+           FROM spare_parts sp
+           LEFT JOIN taxes t ON t.tax_id = sp.tax_id
+           WHERE sp.organization_id = $1 AND sp.spare_part_id = ANY($2::uuid[])`,
+          [defaultOrg, spareIds],
+        )) as Array<{ id: string; rate: string | number; hsn: string | null }>;
+        for (const tr of taxRows) {
+          const parsed = Number(tr.rate ?? 0);
+          spareTaxMap.set(tr.id, {
+            gstRate: Number.isFinite(parsed) && parsed > 0 ? parsed : 0,
+            hsn: tr.hsn ?? null,
+          });
+        }
+      } catch {
+        // default 0%
+      }
+    }
+
+    res.json(
+      items.map((i) => {
+        const masterMeta = i.sparePartId ? spareTaxMap.get(i.sparePartId) : undefined;
+        const storedGst = Number(i.gstRate ?? 0);
+        const resolvedGst =
+          storedGst > 0 ? storedGst : (masterMeta?.gstRate ?? 0);
+        const resolvedHsn = i.hsnCode || masterMeta?.hsn || undefined;
+        return {
+          ...i,
+          id: i.customerSparePartId,
+          gstRate: resolvedGst,
+          hsn: resolvedHsn,
+          hsnCode: resolvedHsn,
+          isCovered: Boolean(i.isCovered),
+          coverageType: i.coverageType ?? null,
+        };
+      }),
+    );
   } catch (err: unknown) {
     if (err instanceof ApiError) {
       res.status(err.statusCode).json({ success: false, message: err.message });

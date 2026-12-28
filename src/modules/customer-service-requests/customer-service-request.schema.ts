@@ -14,12 +14,20 @@ export interface CustomerServiceRequestDto {
   customerName?: string;
   customerPhone?: string | null;
   customerProductId?: string | null;
+  productCategoryId?: string | null;
   productName?: string;
   productCategoryName?: string | null;
   brand?: string | null;
   modelName?: string | null;
   serialNumber?: string | null;
   serviceCategory: string;
+  additionalCharges?: AdditionalChargeItemInput[];
+  labourFee?: number | null;
+  discountAmount?: number | null;
+  taxAmount?: number | null;
+  taxMode?: 'included' | 'excluded' | string | null;
+  isFullCoverage?: boolean;
+  coverageWaiverAmount?: number | null;
   serviceType: ServiceRequestType;
   serviceLocation: string;
   scheduledDate: string;
@@ -53,6 +61,7 @@ export interface CustomerServiceRequestDto {
   cashShortfall?: number | null;
   shortfallReason?: string | null;
   shortfallSettlementNotes?: string | null;
+  verificationNotes?: string | null;
   closedBy?: string | null;
   closureTimestamp?: number | null;
   approvalStatus?: 'pending' | 'approved' | 'rejected' | null;
@@ -111,6 +120,7 @@ export interface CreateServiceRequestInput {
   customerPhone?: string;
   customerAddress?: string;
   customerProductId?: string | null;
+  productCategoryId?: string | null;
   serviceCategory: string;
   serviceType: ServiceRequestType;
   serviceLocation: string;
@@ -188,13 +198,26 @@ export const completeAndCloseServiceRequestSchema = z.object({
     .optional()
     .default([]),
 
+  serviceCategory: z.string().trim().min(1).max(100).optional().nullable(),
+  additionalCharges: z
+    .array(
+      z.object({
+        label: z.string().trim().min(1, 'Charge description is required').max(150),
+        amount: z.number().finite().min(0, 'Charge amount cannot be negative'),
+      })
+    )
+    .max(50)
+    .optional()
+    .default([]),
+
   labourFee: z.number().min(0).default(0),
   diagnosticFee: z.number().min(0).default(0),
   conveyanceFee: z.number().min(0).default(0),
   discountAmount: z.number().min(0).default(0),
 
   isFullCoverage: z.boolean().optional().default(false),
-  taxMode: z.enum(['included', 'excluded']).optional().default('included'),
+  taxMode: z.enum(['none', 'included', 'excluded']).optional().default('included'),
+  gstRate: z.number().min(0).max(100).optional().nullable(),
   coverageWaiverAmount: z.number().min(0).optional().default(0),
 
   billType: z.enum(['manual', 'system']).default('manual'),
@@ -242,12 +265,19 @@ export interface CompleteAndCloseUsedPartInput {
   isCovered?: boolean;
 }
 
+export interface AdditionalChargeItemInput {
+  label: string;
+  amount: number;
+}
+
 export interface CompleteAndCloseServiceRequestInput {
   workVerified?: boolean;
   verificationRemarks?: string | null;
   barcodeVerified?: boolean;
   verifiedSerialCode?: string | null;
   customerProductId?: string | null;
+  serviceCategory?: string | null;
+  additionalCharges?: AdditionalChargeItemInput[];
   guestEquipmentName?: string | null;
   usedParts?: CompleteAndCloseUsedPartInput[];
   labourFee?: number;
@@ -255,7 +285,8 @@ export interface CompleteAndCloseServiceRequestInput {
   conveyanceFee?: number;
   discountAmount?: number;
   isFullCoverage?: boolean;
-  taxMode?: 'included' | 'excluded';
+  taxMode?: 'none' | 'included' | 'excluded';
+  gstRate?: number | null;
   coverageWaiverAmount?: number;
   billType?: 'manual' | 'system';
   manualBillNumber?: string | null;
@@ -285,6 +316,7 @@ export const customerServiceRequestSchemas = {
       customerPhone: optionalTenDigitPhoneSchema('Customer phone'),
       customerAddress: z.string().optional().nullable(),
       customerProductId: z.string().uuid().optional().nullable(),
+      productCategoryId: z.string().uuid().optional().nullable(),
       serviceCategory: z.string().min(1, 'Service category is required'),
       serviceType: z.enum(['Warranty', 'Out-of-Warranty', 'AMC', 'Paid Service']),
       serviceLocation: z.string().min(1, 'Service location is required'),

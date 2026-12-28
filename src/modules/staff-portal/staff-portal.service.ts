@@ -67,6 +67,46 @@ export class StaffPortalService {
   private readonly documentPdfService = Container.get(DocumentPdfService);
   private readonly documentShareService = Container.get(DocumentShareService);
 
+  private async hydrateProductCategories<
+    T extends { serviceRequestId: string; complaintRemarks?: string | null }
+  >(organizationId: string, items: T[]): Promise<Map<string, string>> {
+    const map = new Map<string, string>();
+    if (items.length === 0 || !dbConfig.isInitialized) return map;
+    const ids = items.map((i) => i.serviceRequestId).filter(Boolean);
+    if (ids.length === 0) return map;
+    try {
+      const rows = (await dbConfig.query(
+        `SELECT
+           csr.service_request_id AS id,
+           COALESCE(
+             NULLIF(TRIM(pc.name), ''),
+             NULLIF(TRIM(SUBSTRING(csr.complaint_remarks FROM 'Product Category:\\s*([^\\n\\r|]+)')), '')
+           ) AS "productCategoryName"
+         FROM customer_service_requests csr
+         LEFT JOIN customer_products cp ON cp.customer_product_id = csr.customer_product_id
+         LEFT JOIN products p ON p.product_id = cp.product_id
+         LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+         WHERE csr.organization_id = $1
+           AND csr.service_request_id = ANY($2::uuid[])`,
+        [organizationId, ids],
+      )) as Array<{ id: string; productCategoryName: string | null }>;
+      for (const r of rows) {
+        if (r.productCategoryName) {
+          map.set(r.id, r.productCategoryName);
+        }
+      }
+    } catch {
+      // Fall back to remark parsing below
+    }
+    for (const item of items) {
+      if (!map.has(item.serviceRequestId) && item.complaintRemarks) {
+        const m = String(item.complaintRemarks).match(/Product Category:\s*([^\n\r|]+)/i);
+        if (m?.[1]?.trim()) map.set(item.serviceRequestId, m[1].trim());
+      }
+    }
+    return map;
+  }
+
   async getDashboard(ctx: StaffPortalContext) {
     const { organizationId, staffMemberId, staffType } = ctx;
     const { year, month1, monthYear } = parseMonthYear();
@@ -95,6 +135,7 @@ export class StaffPortalService {
         customerName: string;
         customerPhone: string | null;
         productName: string | null;
+        productCategoryName?: string | null;
         serviceCategory: string;
         serviceType: string;
         serviceLocation: string;
@@ -102,6 +143,7 @@ export class StaffPortalService {
         timeSlot: string;
         priority: string;
         status: string;
+        createdDate?: number | null;
       }>;
     } | null = null;
 
@@ -132,6 +174,9 @@ export class StaffPortalService {
         )
         .reduce((sum, s) => sum + Number(s.customerPaidAmount ?? 0), 0);
 
+      const recentSlice = activeServices.slice(0, 5);
+      const recentCatMap = await this.hydrateProductCategories(organizationId, recentSlice);
+
       fieldOps = {
         assignedOpenCount: items.filter(
           (s) => s.status === 'Assigned' || s.status === 'Scheduled',
@@ -144,12 +189,13 @@ export class StaffPortalService {
         }).length,
         pendingCashAmount: Number(cashRes.summary?.totalPending ?? 0) + pendingApprovalCash,
         trunkStockItems: trunkRes.filter((item) => Number(item.quantity ?? 0) > 0).length,
-        recentAssignedServices: activeServices.slice(0, 5).map((s) => ({
+        recentAssignedServices: recentSlice.map((s) => ({
           serviceRequestId: s.serviceRequestId,
           requestNumber: s.requestNumber,
           customerName: s.customerName || 'Customer',
           customerPhone: s.customerPhone ?? null,
           productName: s.productName ?? null,
+          productCategoryName: recentCatMap.get(s.serviceRequestId) ?? null,
           serviceCategory: s.serviceCategory,
           serviceType: s.serviceType,
           serviceLocation: s.serviceLocation,
@@ -157,6 +203,7 @@ export class StaffPortalService {
           timeSlot: s.timeSlot,
           priority: s.priority,
           status: s.status,
+          createdDate: s.createdDate ?? null,
         })),
       };
     }
@@ -420,6 +467,11 @@ export class StaffPortalService {
       limit: 200,
     });
     const allItems = allRes.items ?? [];
+    const catMap = await this.hydrateProductCategories(organizationId, allItems);
+    for (const s of allItems) {
+      (s as unknown as Record<string, unknown>).productCategoryName =
+        catMap.get(s.serviceRequestId) ?? null;
+    }
 
     const assignedCount = allItems.filter(
       (s) => s.status === 'Scheduled' || s.status === 'Assigned',
@@ -523,7 +575,7 @@ export class StaffPortalService {
       }
     }
 
-    const [cpImages, catImages, startImages, completeImages, trunkStock, serviceTypeRows] =
+    const [cpImages, catImages, startImages, completeImages, trunkStock, serviceTypeRows, allServiceTypes] =
       await Promise.all([
         sr.customerProductId
           ? this.mediaService.list(organizationId, 'customer_product_attachment', sr.customerProductId)
@@ -543,6 +595,13 @@ export class StaffPortalService {
               [organizationId, sr.serviceCategory],
             )
           : Promise.resolve([]),
+        dbConfig.query(
+          `SELECT service_type_id AS id, name, COALESCE(price, 0)::numeric AS price
+           FROM service_types
+           WHERE organization_id = $1 AND is_active = TRUE
+           ORDER BY name ASC`,
+          [organizationId],
+        ),
       ]);
 
     const configuredPrice =
@@ -550,11 +609,7 @@ export class StaffPortalService {
         ? Number(serviceTypeRows[0].price)
         : 0;
     const isCoveredType = sr.serviceType === 'AMC' || sr.serviceType === 'Warranty';
-    const defaultLabourFee = isCoveredType
-      ? 0
-      : configuredPrice > 0
-        ? configuredPrice
-        : 350;
+    const defaultLabourFee = configuredPrice > 0 ? configuredPrice : 0;
 
     const resolvedProductImages = (() => {
       if (sr.serviceCategory === 'Installation' && !installedImageUrl) {
@@ -576,16 +631,49 @@ export class StaffPortalService {
       return [...cpImages, ...catImages];
     })();
 
+    const activeTrunk = trunkStock.filter((item) => Number(item.quantity ?? 0) > 0);
+    const trunkSpareIds = Array.from(
+      new Set(activeTrunk.map((item) => item.sparePartId).filter(Boolean)),
+    );
+    const trunkTaxRateMap = new Map<string, number>();
+    if (trunkSpareIds.length > 0 && dbConfig.isInitialized) {
+      try {
+        const taxRows = (await dbConfig.query(
+          `SELECT sp.spare_part_id AS id, COALESCE(t.rate, 0)::numeric AS rate
+           FROM spare_parts sp
+           LEFT JOIN taxes t ON t.tax_id = sp.tax_id
+           WHERE sp.organization_id = $1 AND sp.spare_part_id = ANY($2::uuid[])`,
+          [organizationId, trunkSpareIds],
+        )) as Array<{ id: string; rate: string | number }>;
+        for (const tr of taxRows) {
+          const parsed = Number(tr.rate ?? 0);
+          trunkTaxRateMap.set(tr.id, Number.isFinite(parsed) && parsed > 0 ? parsed : 0);
+        }
+      } catch {
+        // default 0%
+      }
+    }
+
     return {
       ...sr,
       defaultLabourFee,
+      serviceTypes: Array.isArray(allServiceTypes)
+        ? allServiceTypes.map((st: { id: string; name: string; price: string | number }) => ({
+            id: String(st.id),
+            name: String(st.name),
+            price: Number(st.price ?? 0),
+          }))
+        : [],
       productColor,
       warrantyStatus,
       warrantyEndDate,
       productImages: resolvedProductImages,
       startImages,
       completeImages,
-      trunkStock: trunkStock.filter((item) => Number(item.quantity ?? 0) > 0),
+      trunkStock: activeTrunk.map((item) => ({
+        ...item,
+        taxRate: trunkTaxRateMap.get(item.sparePartId) ?? 0,
+      })),
     };
   }
 
@@ -999,12 +1087,7 @@ export class StaffPortalService {
           sourceId: invRow.sourceId,
           invoiceDate: invRow.invoiceDate,
           dueDate: invRow.dueDate,
-          subtotal:
-            Number(invRow.grandTotal) > 0 &&
-            Number(invRow.taxAmount) > 0 &&
-            Math.abs(Number(invRow.subtotal) - Number(invRow.grandTotal)) < 0.05
-              ? Math.round((Number(invRow.grandTotal) - Number(invRow.taxAmount)) * 100) / 100
-              : invRow.subtotal,
+          subtotal: invRow.subtotal,
           taxAmount: invRow.taxAmount,
           discountAmount: invRow.discountAmount,
           exchangeAmount: invRow.exchangeAmount,
@@ -1017,11 +1100,34 @@ export class StaffPortalService {
         }
       : null;
 
+    const spareIdsForTax = Array.from(
+      new Set(spareRows.map((sp) => sp.sparePartId).filter((id): id is string => Boolean(id))),
+    );
+    const spareTaxMap = new Map<string, number>();
+    if (spareIdsForTax.length > 0 && dbConfig.isInitialized) {
+      try {
+        const taxRows = (await dbConfig.query(
+          `SELECT sp.spare_part_id AS id, COALESCE(t.rate, 0)::numeric AS rate
+           FROM spare_parts sp
+           LEFT JOIN taxes t ON t.tax_id = sp.tax_id
+           WHERE sp.organization_id = $1 AND sp.spare_part_id = ANY($2::uuid[])`,
+          [organizationId, spareIdsForTax],
+        )) as Array<{ id: string; rate: string | number }>;
+        for (const tr of taxRows) {
+          const parsed = Number(tr.rate ?? 0);
+          spareTaxMap.set(tr.id, Number.isFinite(parsed) && parsed > 0 ? parsed : 0);
+        }
+      } catch {
+        // default 0%
+      }
+    }
+
     const usedParts = spareRows.map((sp) => ({
       customerSpareId: sp.customerSparePartId,
       partName: sp.partName,
       quantity: sp.quantity,
       unitPrice: Number(sp.unitPrice ?? 0),
+      gstRate: sp.sparePartId ? (spareTaxMap.get(sp.sparePartId) ?? 0) : 0,
       totalAmount: Number(sp.totalPrice ?? Number(sp.unitPrice ?? 0) * Math.max(1, sp.quantity)),
       serviceRequestId: sp.serviceRequestId,
     }));

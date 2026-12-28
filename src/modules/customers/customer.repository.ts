@@ -373,7 +373,7 @@ export class CustomerRepository {
         'guestTotal',
       )
       .addSelect('COALESCE(SUM(CASE WHEN c.isGuest = false THEN c.totalSpent ELSE 0 END), 0)', 'totalSpent')
-      .addSelect('COALESCE(SUM(c.productsCount), 0)', 'productsSold')
+      .addSelect('COALESCE(SUM(CASE WHEN c.isGuest = false THEN c.productsCount ELSE 0 END), 0)', 'productsSold')
       .addSelect('COUNT(*) FILTER (WHERE c.createdDate >= :monthStart AND c.isGuest = false)', 'newThisMonth')
       .where('c.organizationId = :organizationId', { organizationId })
       .andWhere('c.isDeleted = false')
@@ -387,6 +387,7 @@ export class CustomerRepository {
       .addSelect('COUNT(*)', 'count')
       .where('c.organizationId = :organizationId', { organizationId })
       .andWhere('c.isDeleted = false')
+      .andWhere('c.isGuest = false')
       .groupBy('c.status')
       .getRawMany()) as Array<Record<string, string | number>>;
 
@@ -400,6 +401,7 @@ export class CustomerRepository {
       .addSelect('COUNT(*)', 'count')
       .where('c.organizationId = :organizationId', { organizationId })
       .andWhere('c.isDeleted = false')
+      .andWhere('c.isGuest = false')
       .groupBy('t.customerTypeId')
       .addGroupBy('t.name')
       .addGroupBy('t.displayOrder')

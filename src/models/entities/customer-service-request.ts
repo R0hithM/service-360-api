@@ -53,6 +53,9 @@ export class CustomerServiceRequest {
   @Column({ type: 'uuid', name: 'customer_product_id', nullable: true })
   customerProductId!: string | null;
 
+  @Column({ type: 'uuid', name: 'product_category_id', nullable: true })
+  productCategoryId?: string | null;
+
   @Column({ type: 'varchar', length: 100, name: 'service_category' })
   serviceCategory!: string;
 
@@ -146,6 +149,9 @@ export class CustomerServiceRequest {
   @Column({ type: 'text', name: 'shortfall_settlement_notes', nullable: true })
   shortfallSettlementNotes!: string | null;
 
+  @Column({ type: 'text', name: 'verification_notes', nullable: true })
+  verificationNotes?: string | null;
+
   @Column({ type: 'varchar', length: 150, name: 'closed_by', nullable: true })
   closedBy!: string | null;
 
@@ -223,6 +229,27 @@ export class CustomerServiceRequest {
 
   @Column({ type: 'bigint', name: 'barcode_verified_at', nullable: true, transformer: unixTimestampTransformer })
   barcodeVerifiedAt?: number | null;
+
+  @Column({ type: 'jsonb', name: 'additional_charges', default: () => "'[]'::jsonb" })
+  additionalCharges?: Array<{ label: string; amount: number }>;
+
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'labour_fee', default: 0 })
+  labourFee?: number | null;
+
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'discount_amount', default: 0 })
+  discountAmount?: number | null;
+
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'tax_amount', default: 0 })
+  taxAmount?: number | null;
+
+  @Column({ type: 'varchar', length: 20, name: 'tax_mode', default: 'included' })
+  taxMode?: string | null;
+
+  @Column({ type: 'boolean', name: 'is_full_coverage', default: false })
+  isFullCoverage?: boolean;
+
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'coverage_waiver_amount', default: 0 })
+  coverageWaiverAmount?: number | null;
 
   @Column({ type: 'boolean', name: 'is_deleted', default: false })
   isDeleted!: boolean;

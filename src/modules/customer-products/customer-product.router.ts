@@ -516,6 +516,32 @@ customerProductsRouter.get(
         req.params.customerId,
         organizationId
       );
+      if (Array.isArray(result) && result.length > 0 && dbConfig.isInitialized) {
+        const ids = result.map((r) => r.id).filter(Boolean);
+        if (ids.length > 0) {
+          const catRows = (await dbConfig.query(
+            `SELECT
+               cp.customer_product_id AS id,
+               COALESCE(cp.category_id, p.category_id) AS "categoryId",
+               pc.name AS "categoryName"
+             FROM customer_products cp
+             LEFT JOIN products p ON p.product_id = cp.product_id
+             LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+             WHERE cp.organization_id = $1
+               AND cp.customer_product_id = ANY($2::uuid[])`,
+            [organizationId, ids],
+          )) as Array<{ id: string; categoryId: string | null; categoryName: string | null }>;
+          const catMap = new Map(catRows.map((c) => [c.id, c]));
+          for (const item of result) {
+            const meta = catMap.get(item.id);
+            if (meta) {
+              (item as unknown as Record<string, unknown>).categoryId = meta.categoryId;
+              (item as unknown as Record<string, unknown>).categoryName = meta.categoryName;
+              (item as unknown as Record<string, unknown>).productCategoryName = meta.categoryName;
+            }
+          }
+        }
+      }
       res.json(result);
     } catch (error: unknown) {
       if (error instanceof ApiError) {

@@ -918,12 +918,51 @@ export class SalesOrderRepository {
     now: number,
     items: SalesOrderItemInput[],
   ): Promise<void> {
+    const productIds = Array.from(
+      new Set(
+        items
+          .filter((i) => i.itemType === 'product' && Boolean(i.productId))
+          .map((i) => i.productId as string),
+      ),
+    );
+    const sparePartIds = Array.from(
+      new Set(
+        items
+          .filter((i) => i.itemType === 'spare_part' && Boolean(i.sparePartId))
+          .map((i) => i.sparePartId as string),
+      ),
+    );
+
+    const [prodRows, spareRows] = await Promise.all([
+      productIds.length > 0
+        ? manager.getRepository(Product).find({
+            where: { organizationId, productId: In(productIds) },
+            select: { productId: true, categoryId: true },
+          })
+        : Promise.resolve([] as Product[]),
+      sparePartIds.length > 0
+        ? manager.getRepository(SparePart).find({
+            where: { organizationId, sparePartId: In(sparePartIds) },
+            select: { sparePartId: true, categoryId: true },
+          })
+        : Promise.resolve([] as SparePart[]),
+    ]);
+
+    const prodCatMap = new Map(prodRows.map((p) => [p.productId, p.categoryId ?? null]));
+    const spareCatMap = new Map(spareRows.map((s) => [s.sparePartId, s.categoryId ?? null]));
+
     await manager.getRepository(SalesOrderItem).insert(
       items.map((item, index) => ({
         organizationId,
         salesOrderId,
         lineNo: index + 1,
         ...this.toItemRow(item),
+        productCategoryId:
+          item.itemType === 'product' && item.productId
+            ? (prodCatMap.get(item.productId) ?? null)
+            : item.itemType === 'spare_part' && item.sparePartId
+              ? (spareCatMap.get(item.sparePartId) ?? null)
+              : null,
         createdDate: now,
         updatedDate: now,
       })),

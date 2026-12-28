@@ -95,7 +95,7 @@ export class SummaryService {
         `SELECT COUNT(*)::int AS total,
                 COUNT(*) FILTER (WHERE COALESCE(NULLIF(TRIM(status), ''), 'Active') = 'Active')::int AS active
          FROM customers
-         WHERE organization_id = $1 AND is_deleted = FALSE
+         WHERE organization_id = $1 AND is_deleted = FALSE AND is_guest = FALSE
            AND created_date >= $2 AND created_date <= $3`,
         [organizationId, r.fromDate, r.toDate],
       ) as Promise<Array<{ total: number; active: number }>>,
@@ -109,10 +109,12 @@ export class SummaryService {
                     WHERE newer.organization_id = amc.organization_id
                       AND newer.customer_id = amc.customer_id
                       AND newer.amc_contract_id <> amc.amc_contract_id
+                      AND newer.is_deleted = FALSE
                       AND (newer.start_date >= amc.end_date OR newer.created_date > amc.created_date)
                   ) AS is_renewed
            FROM customer_amc_contracts amc
-           WHERE amc.organization_id = $1
+           INNER JOIN customers c ON c.customer_id = amc.customer_id AND c.is_deleted = FALSE
+           WHERE amc.organization_id = $1 AND amc.is_deleted = FALSE
          )
          SELECT COUNT(*) FILTER (WHERE status = 'Active' AND end_date >= $2::text)::int AS active,
                 COUNT(*) FILTER (WHERE status = 'Active' AND end_date >= $2::text AND end_date <= $3::text)::int AS expiring,
@@ -128,11 +130,12 @@ export class SummaryService {
                   EXISTS (
                     SELECT 1 FROM customer_amc_contracts a
                     WHERE a.organization_id = cp.organization_id
+                      AND a.is_deleted = FALSE
                       AND (a.customer_product_id = cp.customer_product_id OR a.customer_id = cp.customer_id)
                   ) AS has_amc
            FROM customer_products cp
-           INNER JOIN customers c ON c.customer_id = cp.customer_id AND c.is_deleted = FALSE
-           WHERE cp.organization_id = $1
+           INNER JOIN customers c ON c.customer_id = cp.customer_id AND c.is_deleted = FALSE AND c.is_guest = FALSE
+           WHERE cp.organization_id = $1 AND cp.is_deleted = FALSE
              AND COALESCE(NULLIF(TRIM(cp.warranty_end_date), ''), '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
          )
          SELECT COUNT(*) FILTER (WHERE warranty_end_date >= $2::text)::int AS active,
@@ -146,18 +149,20 @@ export class SummaryService {
                 COALESCE(SUM(grand_total), 0)::numeric AS invoiced,
                 COALESCE(SUM(tax_amount), 0)::numeric AS gst
          FROM sales_orders
-         WHERE organization_id = $1 AND is_deleted = FALSE AND status <> 'Draft'
+         WHERE organization_id = $1 AND is_deleted = FALSE AND status NOT IN ('Draft', 'Cancelled')
            AND order_date >= $2 AND order_date <= $3`,
         [organizationId, r.fromDate, r.toDate],
       ) as Promise<Array<{ total: number; invoiced: string; gst: string }>>,
       dbConfig.query(
         `SELECT COUNT(*)::int AS total,
-                COUNT(*) FILTER (WHERE status = 'Completed')::int AS completed
-         FROM customer_service_requests
-         WHERE organization_id = $1
-           AND scheduled_date >= $2 AND scheduled_date <= $3`,
+                COUNT(*) FILTER (WHERE csr.status = 'Completed')::int AS completed,
+                COUNT(*) FILTER (WHERE c.is_guest = TRUE OR csr.customer_type = 'Guest')::int AS guest_calls
+         FROM customer_service_requests csr
+         LEFT JOIN customers c ON c.customer_id = csr.customer_id
+         WHERE csr.organization_id = $1 AND csr.is_deleted = FALSE
+           AND csr.scheduled_date >= $2 AND csr.scheduled_date <= $3`,
         [organizationId, r.fromIso, r.toIso],
-      ) as Promise<Array<{ total: number; completed: number }>>,
+      ) as Promise<Array<{ total: number; completed: number; guest_calls: number }>>,
       dbConfig.query(
         `SELECT (
            (SELECT COALESCE(SUM(stock * cost), 0) FROM products WHERE organization_id = $1 AND is_active = TRUE) +
@@ -184,7 +189,7 @@ export class SummaryService {
     const a = amcRows[0] ?? { active: 0, expiring: 0, not_renewed: 0, renewed: 0 };
     const w = warrantyRows[0] ?? { active: 0, converted: 0, not_converted: 0 };
     const s = salesRows[0] ?? { total: 0, invoiced: '0', gst: '0' };
-    const sr = serviceRows[0] ?? { total: 0, completed: 0 };
+    const sr = serviceRows[0] ?? { total: 0, completed: 0, guest_calls: 0 };
     const inv = invRows[0] ?? { stock_value: '0', low_stock: 0 };
     const cr = crmRows[0] ?? { leads: 0, converted: 0 };
 
@@ -217,7 +222,7 @@ export class SummaryService {
         tabKey: 'service',
         label: 'Service & Technicians',
         metric: `${Number(sr.total || 0)} Calls`,
-        subMetric: `${Number(sr.completed || 0)} Completed`,
+        subMetric: `${Number(sr.completed || 0)} Completed • ${Number(sr.guest_calls || 0)} Guest`,
       },
       {
         tabKey: 'inventory',
@@ -278,12 +283,38 @@ export class SummaryService {
           phone: string;
           area: string;
           category: string;
+          segment: string;
           amcStatus: string;
           warrantyStatus: string;
           lastServiceDate: string | null;
         }
 
-        const [customerRows, productCustomerRows] = await Promise.all([
+        interface ProductCategoryCustomerRow {
+          productCategory: string;
+          customerId: string;
+          customerNumber: string;
+          customerName: string;
+          phone: string;
+          area: string;
+          category: string;
+          segment: string;
+          amcStatus: string;
+          warrantyStatus: string;
+          lastServiceDate: string | null;
+          productCount: number;
+        }
+
+        interface GuestCustomerRow {
+          customerId: string;
+          customerNumber: string;
+          customerName: string;
+          phone: string;
+          visitsCount: number;
+          productCategories: string;
+          nextServiceDate: string | null;
+        }
+
+        const [customerRows, productCustomerRows, prodCatCustomerRows, guestCustomerRows] = await Promise.all([
           dbConfig.query(
             `WITH latest_amc AS (
                SELECT DISTINCT ON (amc.customer_id)
@@ -303,7 +334,7 @@ export class SummaryService {
                  MAX(CASE WHEN cp.warranty_end_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN cp.warranty_end_date ELSE NULL END) AS max_warranty_end,
                  COUNT(*)::int AS product_count
                FROM customer_products cp
-               WHERE cp.organization_id = $1
+               WHERE cp.organization_id = $1 AND cp.is_deleted = FALSE
                GROUP BY cp.customer_id
              ),
              latest_service AS (
@@ -360,7 +391,7 @@ export class SummaryService {
              LEFT JOIN latest_amc la ON la.customer_id = c.customer_id
              LEFT JOIN latest_warranty lw ON lw.customer_id = c.customer_id
              LEFT JOIN latest_service ls ON ls.customer_id = c.customer_id
-             WHERE c.organization_id = $1 AND c.is_deleted = FALSE
+             WHERE c.organization_id = $1 AND c.is_deleted = FALSE AND c.is_guest = FALSE
                AND c.created_date >= $2 AND c.created_date <= $3
                AND (
                  $4::text IS NULL
@@ -394,7 +425,7 @@ export class SummaryService {
                  cp.customer_id,
                  MAX(CASE WHEN cp.warranty_end_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN cp.warranty_end_date ELSE NULL END) AS max_warranty_end
                FROM customer_products cp
-               WHERE cp.organization_id = $1
+               WHERE cp.organization_id = $1 AND cp.is_deleted = FALSE
                GROUP BY cp.customer_id
              ),
              latest_service AS (
@@ -412,7 +443,7 @@ export class SummaryService {
                  CASE WHEN COALESCE(cp.product_type, 'catalog') = 'existing' THEN TRUE ELSE FALSE END AS is_existing,
                  CASE WHEN COALESCE(cp.product_type, 'catalog') <> 'existing' THEN TRUE ELSE FALSE END AS is_catalog
                FROM customer_products cp
-               WHERE cp.organization_id = $1 AND COALESCE(TRIM(cp.product_name), '') <> ''
+               WHERE cp.organization_id = $1 AND cp.is_deleted = FALSE AND COALESCE(TRIM(cp.product_name), '') <> ''
                UNION ALL
                SELECT
                  soi.item_name AS prod,
@@ -421,7 +452,7 @@ export class SummaryService {
                  TRUE AS is_catalog
                FROM sales_order_items soi
                INNER JOIN sales_orders so ON so.sales_order_id = soi.sales_order_id
-               WHERE soi.organization_id = $1 AND so.is_deleted = FALSE AND so.status <> 'Draft'
+               WHERE soi.organization_id = $1 AND so.is_deleted = FALSE AND so.status NOT IN ('Draft', 'Cancelled')
                  AND so.customer_id IS NOT NULL AND soi.item_type = 'product'
                  AND COALESCE(TRIM(soi.item_name), '') <> ''
              ),
@@ -444,6 +475,7 @@ export class SummaryService {
                COALESCE(NULLIF(TRIM(c.phone), ''), '—') AS phone,
                COALESCE(NULLIF(TRIM(c.main_area), ''), NULLIF(TRIM(z.name), ''), NULLIF(TRIM(c.city), ''), 'Unassigned') AS area,
                COALESCE(NULLIF(TRIM(cc.name), ''), 'Uncategorized') AS category,
+               CASE WHEN COALESCE(c.customer_segment, '') = 'B2B' OR COALESCE(TRIM(c.gstin), '') <> '' THEN 'B2B' ELSE 'B2C' END AS segment,
                CASE
                  WHEN la.customer_id IS NULL THEN 'No AMC'
                  WHEN la.end_date IS NOT NULL AND la.end_date < $3::text THEN 'Expired AMC'
@@ -459,7 +491,7 @@ export class SummaryService {
                END AS "warrantyStatus",
                ls.last_service_date AS "lastServiceDate"
              FROM prod_cust pc
-             INNER JOIN customers c ON c.customer_id = pc.customer_id AND c.is_deleted = FALSE
+             INNER JOIN customers c ON c.customer_id = pc.customer_id AND c.is_deleted = FALSE AND c.is_guest = FALSE
              LEFT JOIN locations z ON z.location_id = c.zone_id
              LEFT JOIN customer_categories cc ON cc.customer_category_id = c.customer_category_id
              LEFT JOIN latest_amc la ON la.customer_id = c.customer_id
@@ -469,11 +501,114 @@ export class SummaryService {
              ORDER BY pc.prod ASC, c.name ASC`,
             [organizationId, r.search, todayIso, in90Iso],
           ) as Promise<ProductCustomerRow[]>,
+          dbConfig.query(
+            `WITH latest_amc AS (
+               SELECT DISTINCT ON (amc.customer_id)
+                 amc.customer_id,
+                 amc.status AS raw_status,
+                 CASE WHEN amc.end_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN amc.end_date ELSE NULL END AS end_date
+               FROM customer_amc_contracts amc
+               WHERE amc.organization_id = $1 AND amc.is_deleted = FALSE
+               ORDER BY amc.customer_id,
+                 CASE WHEN COALESCE(amc.status, '') = 'Active' THEN 0 ELSE 1 END,
+                 amc.end_date DESC NULLS LAST,
+                 amc.created_date DESC
+             ),
+             latest_warranty AS (
+               SELECT
+                 cp.customer_id,
+                 MAX(CASE WHEN cp.warranty_end_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN cp.warranty_end_date ELSE NULL END) AS max_warranty_end
+               FROM customer_products cp
+               WHERE cp.organization_id = $1 AND cp.is_deleted = FALSE
+               GROUP BY cp.customer_id
+             ),
+             latest_service AS (
+               SELECT
+                 csr.customer_id,
+                 MAX(CASE WHEN csr.scheduled_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN csr.scheduled_date ELSE NULL END) AS last_service_date
+               FROM customer_service_requests csr
+               WHERE csr.organization_id = $1 AND csr.is_deleted = FALSE
+               GROUP BY csr.customer_id
+             )
+             SELECT
+               COALESCE(NULLIF(TRIM(pc.name), ''), 'Uncategorized') AS "productCategory",
+               c.customer_id AS "customerId",
+               COALESCE(NULLIF(TRIM(c.code), ''), '—') AS "customerNumber",
+               COALESCE(NULLIF(TRIM(c.name), ''), 'Unnamed Customer') AS "customerName",
+               COALESCE(NULLIF(TRIM(c.phone), ''), '—') AS phone,
+               COALESCE(NULLIF(TRIM(c.main_area), ''), NULLIF(TRIM(z.name), ''), NULLIF(TRIM(c.city), ''), 'Unassigned') AS area,
+               COALESCE(NULLIF(TRIM(cc.name), ''), 'Uncategorized') AS category,
+               CASE WHEN COALESCE(c.customer_segment, '') = 'B2B' OR COALESCE(TRIM(c.gstin), '') <> '' THEN 'B2B' ELSE 'B2C' END AS segment,
+               CASE
+                 WHEN la.customer_id IS NULL THEN 'No AMC'
+                 WHEN la.end_date IS NOT NULL AND la.end_date < $3::text THEN 'Expired AMC'
+                 WHEN COALESCE(la.raw_status, '') = 'Expired' THEN 'Expired AMC'
+                 WHEN la.end_date IS NOT NULL AND la.end_date >= $3::text AND la.end_date <= $4::text THEN 'Expiring Soon'
+                 ELSE 'Active AMC'
+               END AS "amcStatus",
+               CASE
+                 WHEN lw.customer_id IS NULL OR lw.max_warranty_end IS NULL THEN 'No Warranty'
+                 WHEN lw.max_warranty_end < $3::text THEN 'Expired Warranty'
+                 WHEN lw.max_warranty_end >= $3::text AND lw.max_warranty_end <= $4::text THEN 'Expiring Soon'
+                 ELSE 'Active Warranty'
+               END AS "warrantyStatus",
+               ls.last_service_date AS "lastServiceDate",
+               COUNT(cp.customer_product_id)::int AS "productCount"
+             FROM customer_products cp
+             INNER JOIN customers c ON c.customer_id = cp.customer_id AND c.is_deleted = FALSE AND c.is_guest = FALSE
+             LEFT JOIN products p ON p.product_id = cp.product_id
+             LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+             LEFT JOIN locations z ON z.location_id = c.zone_id
+             LEFT JOIN customer_categories cc ON cc.customer_category_id = c.customer_category_id
+             LEFT JOIN latest_amc la ON la.customer_id = c.customer_id
+             LEFT JOIN latest_warranty lw ON lw.customer_id = c.customer_id
+             LEFT JOIN latest_service ls ON ls.customer_id = c.customer_id
+             WHERE cp.organization_id = $1 AND cp.is_deleted = FALSE
+               AND ($2::text IS NULL OR COALESCE(pc.name, 'Uncategorized') ILIKE $2 OR c.name ILIKE $2 OR c.phone ILIKE $2)
+             GROUP BY COALESCE(NULLIF(TRIM(pc.name), ''), 'Uncategorized'),
+                      c.customer_id, c.code, c.name, c.phone, c.main_area, z.name, c.city, cc.name,
+                      c.customer_segment, c.gstin,
+                      la.customer_id, la.end_date, la.raw_status, lw.customer_id, lw.max_warranty_end, ls.last_service_date
+             ORDER BY "productCategory" ASC, c.name ASC`,
+            [organizationId, r.search, todayIso, in90Iso],
+          ) as Promise<ProductCategoryCustomerRow[]>,
+          dbConfig.query(
+            `SELECT
+               c.customer_id AS "customerId",
+               COALESCE(NULLIF(TRIM(c.code), ''), '—') AS "customerNumber",
+               COALESCE(NULLIF(TRIM(c.name), ''), 'Guest Customer') AS "customerName",
+               COALESCE(NULLIF(TRIM(c.phone), ''), '—') AS phone,
+               COUNT(DISTINCT csr.service_request_id) FILTER (WHERE csr.status = 'Completed')::int AS "visitsCount",
+               COALESCE(
+                 STRING_AGG(DISTINCT NULLIF(TRIM(COALESCE(
+                   pc.name,
+                   SUBSTRING(csr.complaint_remarks FROM 'Product Category:\\s*([^\\n\\r|]+)')
+                 )), ''), ', '),
+                 '—'
+               ) AS "productCategories",
+               MAX(NULLIF(TRIM(csr.next_service_date), '')) AS "nextServiceDate"
+             FROM customers c
+             INNER JOIN customer_service_requests csr
+               ON csr.organization_id = c.organization_id
+              AND csr.customer_id = c.customer_id
+              AND csr.is_deleted = FALSE
+              AND csr.status = 'Completed'
+             LEFT JOIN customer_products cp ON cp.customer_product_id = csr.customer_product_id
+             LEFT JOIN products p ON p.product_id = cp.product_id
+             LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+             WHERE c.organization_id = $1 AND c.is_deleted = FALSE AND c.is_guest = TRUE
+               AND ($2::text IS NULL OR c.name ILIKE $2 OR c.phone ILIKE $2)
+             GROUP BY c.customer_id, c.code, c.name, c.phone
+             ORDER BY "visitsCount" DESC, c.name ASC
+             LIMIT 100`,
+            [organizationId, r.search],
+          ) as Promise<GuestCustomerRow[]>,
         ]);
 
         const customerChildColumns: SummaryTableColumnDto[] = [
           { key: 'customerNumber', label: 'Customer #', format: 'text' },
           { key: 'customerName', label: 'Customer Name', format: 'text' },
+          { key: 'segment', label: 'B2B / B2C', format: 'status' },
           { key: 'phone', label: 'Phone', format: 'text' },
           { key: 'area', label: 'Area / City', format: 'text' },
           { key: 'category', label: 'Category', format: 'text' },
@@ -485,6 +620,7 @@ export class SummaryService {
         const toChildRow = (c: EnrichedCustomerRow): SummaryChildRow => ({
           customerNumber: c.customerNumber,
           customerName: c.customerName,
+          segment: c.segment,
           phone: c.phone,
           area: c.area,
           category: c.category,
@@ -558,9 +694,12 @@ export class SummaryService {
               productName,
               productTag: resolveProductTag(hasExisting, hasCatalog),
               customers: list.length,
+              b2b: list.filter((item) => item.segment === 'B2B').length,
+              b2c: list.filter((item) => item.segment === 'B2C').length,
               children: list.slice(0, 100).map((item) => ({
                 customerNumber: item.customerNumber,
                 customerName: item.customerName,
+                segment: item.segment,
                 phone: item.phone,
                 area: item.area,
                 category: item.category,
@@ -570,6 +709,55 @@ export class SummaryService {
               })),
             };
           });
+
+        const prodCatMap = new Map<string, ProductCategoryCustomerRow[]>();
+        for (const row of prodCatCustomerRows) {
+          const list = prodCatMap.get(row.productCategory) ?? [];
+          list.push(row);
+          prodCatMap.set(row.productCategory, list);
+        }
+        const toProdCatChild = (item: ProductCategoryCustomerRow): SummaryChildRow => ({
+          customerNumber: item.customerNumber,
+          customerName: item.customerName,
+          segment: item.segment,
+          phone: item.phone,
+          area: item.area,
+          category: item.category,
+          amcStatus: item.amcStatus,
+          warrantyStatus: item.warrantyStatus,
+          lastServiceDate: item.lastServiceDate,
+        });
+        const productCategoryRows: SummaryRow[] = Array.from(prodCatMap.entries())
+          .sort((a, b) => b[1].length - a[1].length)
+          .slice(0, 25)
+          .map(([productCategory, list]) => ({
+            productCategory,
+            customers: list.length,
+            b2b: list.filter((x) => x.segment === 'B2B').length,
+            b2c: list.filter((x) => x.segment === 'B2C').length,
+            products: list.reduce((sum, item) => sum + Number(item.productCount || 0), 0),
+            children: list.slice(0, 100).map(toProdCatChild),
+          }));
+
+        const totalGuestServices = guestCustomerRows.reduce(
+          (sum, g) => sum + Number(g.visitsCount || 0),
+          0,
+        );
+        const guestSummaryRows: SummaryRow[] = [
+          {
+            label: 'Guest Customers',
+            guestCount: guestCustomerRows.length,
+            servicesTaken: totalGuestServices,
+            children: guestCustomerRows.slice(0, 100).map((g) => ({
+              customerNumber: g.customerNumber,
+              customerName: g.customerName,
+              phone: g.phone,
+              productCategories: g.productCategories || '—',
+              visitsCount: Number(g.visitsCount || 0),
+              nextServiceDate: g.nextServiceDate || '—',
+            })),
+          },
+        ];
 
         const totalCustomers = customerRows.length;
         const activeCustomers = customerRows.filter((c) => c.status === 'Active').length;
@@ -606,12 +794,52 @@ export class SummaryService {
           title: 'Customers Summary',
           subtitle: 'Click any row to expand and inspect the matching customer list across categories, types, AMC, warranty, and service follow-ups.',
           kpis: [
-            { label: 'Total Customers', value: totalCustomers, format: 'number' },
+            {
+              label: 'Total Customers',
+              value: totalCustomers,
+              format: 'number',
+              hint: guestCustomerRows.length > 0 ? `+ ${guestCustomerRows.length} Guest Customer${guestCustomerRows.length > 1 ? 's' : ''}` : undefined,
+            },
             { label: 'Active Customers', value: activeCustomers, format: 'number' },
             { label: 'B2B / B2C Split', value: `${b2bCustomers} / ${b2cCustomers}`, format: 'text' },
             { label: 'Out-of-Service Follow-up', value: outOfServiceCount, format: 'number', hint: '6+ months or 1+ year without service' },
           ],
           sections: [
+            {
+              id: 'product-category-customers',
+              title: 'Product Category-wise Customers',
+              description: 'Registered customers grouped by product category. Customers owning products in multiple categories appear under each category.',
+              reportKey: 'customer-master-directory',
+              columns: [
+                { key: 'productCategory', label: 'Product Category', format: 'text' },
+                { key: 'customers', label: 'Total Customers', align: 'right', format: 'number' },
+                { key: 'b2b', label: 'B2B', align: 'right', format: 'number' },
+                { key: 'b2c', label: 'B2C', align: 'right', format: 'number' },
+                { key: 'products', label: 'Products', align: 'right', format: 'number' },
+              ],
+              childColumns: customerChildColumns,
+              rows: productCategoryRows,
+            },
+            {
+              id: 'guest-customers',
+              title: 'Guest Customers',
+              description: 'Click to expand and view guest customers with completed services.',
+              reportKey: 'customer-master-directory',
+              columns: [
+                { key: 'label', label: 'Group', format: 'text' },
+                { key: 'guestCount', label: 'Total Guests', align: 'right', format: 'number' },
+                { key: 'servicesTaken', label: 'Services Taken', align: 'right', format: 'number' },
+              ],
+              childColumns: [
+                { key: 'customerNumber', label: 'Customer #', format: 'text' },
+                { key: 'customerName', label: 'Guest Name', format: 'text' },
+                { key: 'phone', label: 'Phone', format: 'text' },
+                { key: 'productCategories', label: 'Product Categories', format: 'text' },
+                { key: 'visitsCount', label: 'Completed Visits', align: 'right', format: 'number' },
+                { key: 'nextServiceDate', label: 'Next Service Date', format: 'date' },
+              ],
+              rows: guestSummaryRows,
+            },
             {
               id: 'category-customers',
               title: 'Category-wise Customers',
@@ -698,6 +926,8 @@ export class SummaryService {
                 { key: 'productName', label: 'Product', format: 'text' },
                 { key: 'productTag', label: 'Product Tag', format: 'status' },
                 { key: 'customers', label: 'Customers', align: 'right', format: 'number' },
+                { key: 'b2b', label: 'B2B', align: 'right', format: 'number' },
+                { key: 'b2c', label: 'B2C', align: 'right', format: 'number' },
               ],
               childColumns: customerChildColumns,
               rows: productRows,
@@ -747,18 +977,21 @@ export class SummaryService {
                     WHERE newer.organization_id = amc.organization_id
                       AND newer.customer_id = amc.customer_id
                       AND newer.amc_contract_id <> amc.amc_contract_id
+                      AND newer.is_deleted = FALSE
                       AND (newer.start_date >= amc.end_date OR newer.created_date > amc.created_date)
                   ) AS "isRenewed"
            FROM customer_amc_contracts amc
-           LEFT JOIN customers c ON c.customer_id = amc.customer_id
+           INNER JOIN customers c ON c.customer_id = amc.customer_id AND c.is_deleted = FALSE
            LEFT JOIN amc_plans ap ON ap.amc_plan_id = amc.amc_plan_id
            LEFT JOIN customer_products cp ON cp.customer_product_id = amc.customer_product_id
            WHERE amc.organization_id = $1
+             AND amc.is_deleted = FALSE
              AND ($2::text IS NULL OR amc.contract_number ILIKE $2 OR COALESCE(c.name, '') ILIKE $2 OR COALESCE(c.phone, '') ILIKE $2 OR COALESCE(ap.name, '') ILIKE $2)
            ORDER BY amc.end_date DESC`,
           [organizationId, r.search],
         )) as Array<Record<string, unknown>>;
 
+        const activeContracts: Array<Record<string, SummaryCellValue>> = [];
         const upcoming: Array<Record<string, SummaryCellValue>> = [];
         const expiredNotRenewed: Array<Record<string, SummaryCellValue>> = [];
         const renewed: Array<Record<string, SummaryCellValue>> = [];
@@ -791,6 +1024,7 @@ export class SummaryService {
           if (status === 'Active' && endDate >= r.todayIso) {
             activeCount += 1;
             activeValue += total;
+            activeContracts.push(item);
             if (endDate <= r.plus90Iso) {
               upcoming.push(item);
             }
@@ -828,6 +1062,22 @@ export class SummaryService {
             },
           ],
           sections: [
+            {
+              id: 'amc-active',
+              title: 'Active AMC Contracts',
+              reportKey: 'amc-contracts',
+              columns: [
+                { key: 'contractNumber', label: 'Contract #', format: 'text' },
+                { key: 'customerName', label: 'Customer', format: 'text' },
+                { key: 'customerPhone', label: 'Phone', format: 'text' },
+                { key: 'planName', label: 'Plan', format: 'text' },
+                { key: 'productName', label: 'Product', format: 'text' },
+                { key: 'endDate', label: 'Expiry Date', format: 'text' },
+                { key: 'grandTotal', label: 'Value', align: 'right', format: 'currency' },
+                { key: 'renewalStatus', label: 'Status', format: 'status' },
+              ],
+              rows: activeContracts.slice(0, 50),
+            },
             {
               id: 'amc-upcoming',
               title: 'Upcoming Expiring AMCs (Next 90 Days)',
@@ -888,24 +1138,27 @@ export class SummaryService {
                   EXISTS (
                     SELECT 1 FROM customer_amc_contracts a
                     WHERE a.organization_id = cp.organization_id
+                      AND a.is_deleted = FALSE
                       AND (a.customer_product_id = cp.customer_product_id OR a.customer_id = cp.customer_id)
                   ) AS "hasAmc",
                   EXISTS (
                     SELECT 1 FROM customer_service_requests csr
                     WHERE csr.organization_id = cp.organization_id
+                      AND csr.is_deleted = FALSE
                       AND csr.customer_id = cp.customer_id
                       AND csr.service_type IN ('Paid Service', 'Out-of-Warranty')
                       AND csr.scheduled_date >= cp.warranty_end_date
                   ) AS "hasPaidService"
            FROM customer_products cp
-           INNER JOIN customers c ON c.customer_id = cp.customer_id AND c.is_deleted = FALSE
-           WHERE cp.organization_id = $1
+           INNER JOIN customers c ON c.customer_id = cp.customer_id AND c.is_deleted = FALSE AND c.is_guest = FALSE
+           WHERE cp.organization_id = $1 AND cp.is_deleted = FALSE
              AND COALESCE(NULLIF(TRIM(cp.warranty_end_date), ''), '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
              AND ($2::text IS NULL OR c.name ILIKE $2 OR c.phone ILIKE $2 OR cp.product_name ILIKE $2 OR COALESCE(cp.serial_number, '') ILIKE $2)
            ORDER BY cp.warranty_end_date DESC`,
           [organizationId, r.search],
         )) as Array<Record<string, unknown>>;
 
+        const activeWarranties: Array<Record<string, SummaryCellValue>> = [];
         const notConverted: Array<Record<string, SummaryCellValue>> = [];
         const converted: Array<Record<string, SummaryCellValue>> = [];
         const expiringSoon: Array<Record<string, SummaryCellValue>> = [];
@@ -937,6 +1190,7 @@ export class SummaryService {
 
           if (endDate >= r.todayIso) {
             activeCount += 1;
+            activeWarranties.push(item);
             if (endDate <= r.plus90Iso) {
               expiringSoon.push(item);
             }
@@ -967,6 +1221,20 @@ export class SummaryService {
             { label: 'Expired — Not Converted', value: notConverted.length, format: 'number' },
           ],
           sections: [
+            {
+              id: 'warranty-active',
+              title: 'Active Warranties',
+              reportKey: 'warranty-conversion',
+              columns: [
+                { key: 'customerName', label: 'Customer', format: 'text' },
+                { key: 'customerPhone', label: 'Phone', format: 'text' },
+                { key: 'productName', label: 'Product', format: 'text' },
+                { key: 'serialNumber', label: 'Serial #', format: 'text' },
+                { key: 'warrantyEndDate', label: 'Expiry Date', format: 'text' },
+                { key: 'conversionStatus', label: 'Status', format: 'status' },
+              ],
+              rows: activeWarranties.slice(0, 50),
+            },
             {
               id: 'warranty-not-converted',
               title: 'Expired Warranties — Still Not Converted (Follow-up Priority)',
@@ -1025,7 +1293,7 @@ export class SummaryService {
         const paidExpr = `GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0))`;
         const dueExpr = `GREATEST(0, so.grand_total - ${paidExpr})`;
 
-        const [kpiRows, gstRows, itemRows] = await Promise.all([
+        const [kpiRows, gstRows, itemRows, invCatRows] = await Promise.all([
           dbConfig.query(
             `SELECT COUNT(*)::int AS invoices,
                     COALESCE(SUM(so.grand_total), 0)::numeric AS invoiced,
@@ -1034,7 +1302,7 @@ export class SummaryService {
                     COALESCE(SUM(so.tax_amount), 0)::numeric AS gst
              FROM sales_orders so
              ${invJoin}
-             WHERE so.organization_id = $1 AND so.is_deleted = FALSE AND so.status <> 'Draft'
+             WHERE so.organization_id = $1 AND so.is_deleted = FALSE AND so.status NOT IN ('Draft', 'Cancelled')
                AND so.order_date >= $2 AND so.order_date <= $3`,
             [organizationId, r.fromDate, r.toDate],
           ) as Promise<Array<Record<string, string | number>>>,
@@ -1045,7 +1313,7 @@ export class SummaryService {
                     COALESCE(SUM(tax_amount), 0)::numeric AS gst,
                     COALESCE(SUM(grand_total), 0)::numeric AS total
              FROM sales_orders
-             WHERE organization_id = $1 AND is_deleted = FALSE AND status <> 'Draft'
+             WHERE organization_id = $1 AND is_deleted = FALSE AND status NOT IN ('Draft', 'Cancelled')
                AND tax_amount > 0
                AND order_date >= $2 AND order_date <= $3
              GROUP BY segment`,
@@ -1058,7 +1326,7 @@ export class SummaryService {
                     COALESCE(SUM(soi.line_total), 0)::numeric AS revenue
              FROM sales_order_items soi
              INNER JOIN sales_orders so ON so.sales_order_id = soi.sales_order_id
-             WHERE soi.organization_id = $1 AND so.is_deleted = FALSE AND so.status <> 'Draft'
+             WHERE soi.organization_id = $1 AND so.is_deleted = FALSE AND so.status NOT IN ('Draft', 'Cancelled')
                AND so.order_date >= $2 AND so.order_date <= $3
                AND ($4::text IS NULL OR soi.item_name ILIKE $4)
              GROUP BY soi.item_name, soi.item_type
@@ -1066,7 +1334,59 @@ export class SummaryService {
              LIMIT 25`,
             [organizationId, r.fromDate, r.toDate, r.search],
           ) as Promise<Array<Record<string, SummaryCellValue>>>,
+          dbConfig.query(
+            `SELECT
+               COALESCE(NULLIF(TRIM(pc.name), ''), 'Uncategorized') AS "productCategory",
+               so.sales_order_id AS "orderId",
+               so.code AS "invoiceNumber",
+               COALESCE(NULLIF(TRIM(so.customer_name), ''), 'Walk-in Customer') AS "customerName",
+               TO_CHAR(TO_TIMESTAMP(so.order_date) AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS "invoiceDate",
+               so.status,
+               COALESCE(SUM(soi.quantity), 0)::numeric AS quantity,
+               COALESCE(SUM(soi.taxable_amount), 0)::numeric AS taxable,
+               COALESCE(SUM(soi.tax_amount), 0)::numeric AS gst,
+               COALESCE(SUM(soi.line_total), 0)::numeric AS total
+             FROM sales_orders so
+             INNER JOIN sales_order_items soi ON soi.sales_order_id = so.sales_order_id AND soi.organization_id = so.organization_id
+             LEFT JOIN products p ON p.product_id = soi.product_id
+             LEFT JOIN spare_parts sp ON sp.spare_part_id = soi.spare_part_id
+             LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(p.category_id, sp.category_id)
+             WHERE so.organization_id = $1
+               AND so.is_deleted = FALSE
+               AND so.status NOT IN ('Draft', 'Cancelled')
+               AND so.order_date >= $2 AND so.order_date <= $3
+               AND ($4::text IS NULL OR COALESCE(pc.name, 'Uncategorized') ILIKE $4 OR so.code ILIKE $4 OR COALESCE(so.customer_name, '') ILIKE $4)
+             GROUP BY COALESCE(NULLIF(TRIM(pc.name), ''), 'Uncategorized'), so.sales_order_id, so.code, so.customer_name, so.order_date, so.status
+             ORDER BY "productCategory" ASC, so.order_date DESC`,
+            [organizationId, r.fromDate, r.toDate, r.search],
+          ) as Promise<Array<Record<string, SummaryCellValue>>>,
         ]);
+
+        const invCatMap = new Map<string, Array<Record<string, SummaryCellValue>>>();
+        for (const row of invCatRows) {
+          const cat = String(row.productCategory || 'Uncategorized');
+          const list = invCatMap.get(cat) ?? [];
+          list.push(row);
+          invCatMap.set(cat, list);
+        }
+        const productCategoryInvoices: SummaryRow[] = Array.from(invCatMap.entries())
+          .map(([productCategory, list]) => ({
+            productCategory,
+            invoices: list.length,
+            quantity: list.reduce((sum, x) => sum + Number(x.quantity || 0), 0),
+            taxable: list.reduce((sum, x) => sum + Number(x.taxable || 0), 0),
+            gst: list.reduce((sum, x) => sum + Number(x.gst || 0), 0),
+            total: list.reduce((sum, x) => sum + Number(x.total || 0), 0),
+            children: list.slice(0, 100).map((x) => ({
+              invoiceNumber: x.invoiceNumber,
+              customerName: x.customerName,
+              invoiceDate: x.invoiceDate,
+              quantity: x.quantity,
+              total: x.total,
+              status: x.status,
+            })),
+          }))
+          .sort((a, b) => Number(b.total || 0) - Number(a.total || 0));
 
         const k = kpiRows[0] ?? {};
         return {
@@ -1080,6 +1400,29 @@ export class SummaryService {
             { label: 'Total GST', value: Number(k.gst || 0), format: 'currency' },
           ],
           sections: [
+            {
+              id: 'product-category-invoices',
+              title: 'Product Category-wise Invoices',
+              description: 'Click a product category to expand matching invoices.',
+              reportKey: 'item-sales',
+              columns: [
+                { key: 'productCategory', label: 'Product Category', format: 'text' },
+                { key: 'invoices', label: 'Invoices', align: 'right', format: 'number' },
+                { key: 'quantity', label: 'Qty Sold', align: 'right', format: 'number' },
+                { key: 'taxable', label: 'Taxable', align: 'right', format: 'currency' },
+                { key: 'gst', label: 'Total GST', align: 'right', format: 'currency' },
+                { key: 'total', label: 'Gross Total', align: 'right', format: 'currency' },
+              ],
+              childColumns: [
+                { key: 'invoiceNumber', label: 'Invoice #', format: 'text' },
+                { key: 'customerName', label: 'Customer', format: 'text' },
+                { key: 'invoiceDate', label: 'Date', format: 'date' },
+                { key: 'quantity', label: 'Qty', align: 'right', format: 'number' },
+                { key: 'total', label: 'Total', align: 'right', format: 'currency' },
+                { key: 'status', label: 'Status', format: 'status' },
+              ],
+              rows: productCategoryInvoices,
+            },
             {
               id: 'gst-b2b-b2c-split',
               title: 'GST Applicable Invoices (B2B vs B2C)',
@@ -1110,14 +1453,17 @@ export class SummaryService {
       }
 
       case 'service': {
-        const [kpiRows, techRows, typeRows] = await Promise.all([
+        const [kpiRows, techRows, typeRows, serviceCatRows] = await Promise.all([
           dbConfig.query(
             `SELECT COUNT(*)::int AS total,
-                    COUNT(*) FILTER (WHERE status = 'Completed')::int AS completed,
-                    COALESCE(SUM(total_charges), 0)::numeric AS worth,
-                    COALESCE(SUM(customer_paid_amount), 0)::numeric AS collected
-             FROM customer_service_requests
-             WHERE organization_id = $1 AND scheduled_date >= $2 AND scheduled_date <= $3`,
+                    COUNT(*) FILTER (WHERE csr.status = 'Completed')::int AS completed,
+                    COUNT(*) FILTER (WHERE c.is_guest = TRUE OR csr.customer_type = 'Guest')::int AS guest_calls,
+                    COUNT(*) FILTER (WHERE (c.is_guest = TRUE OR csr.customer_type = 'Guest') AND csr.status = 'Completed')::int AS guest_completed,
+                    COALESCE(SUM(csr.total_charges), 0)::numeric AS worth,
+                    COALESCE(SUM(csr.customer_paid_amount), 0)::numeric AS collected
+             FROM customer_service_requests csr
+             LEFT JOIN customers c ON c.customer_id = csr.customer_id
+             WHERE csr.organization_id = $1 AND csr.is_deleted = FALSE AND csr.scheduled_date >= $2 AND csr.scheduled_date <= $3`,
             [organizationId, r.fromIso, r.toIso],
           ) as Promise<Array<Record<string, string | number>>>,
           dbConfig.query(
@@ -1126,7 +1472,7 @@ export class SummaryService {
                     COUNT(*) FILTER (WHERE status = 'Completed')::int AS completed,
                     COALESCE(SUM(total_charges), 0)::numeric AS worth
              FROM customer_service_requests
-             WHERE organization_id = $1 AND scheduled_date >= $2 AND scheduled_date <= $3
+             WHERE organization_id = $1 AND is_deleted = FALSE AND scheduled_date >= $2 AND scheduled_date <= $3
                AND ($4::text IS NULL OR COALESCE(technician_name, '') ILIKE $4)
              GROUP BY "technicianName"
              ORDER BY completed DESC, worth DESC
@@ -1139,25 +1485,105 @@ export class SummaryService {
                     COUNT(*) FILTER (WHERE status = 'Completed')::int AS completed,
                     COALESCE(SUM(total_charges), 0)::numeric AS worth
              FROM customer_service_requests
-             WHERE organization_id = $1 AND scheduled_date >= $2 AND scheduled_date <= $3
+             WHERE organization_id = $1 AND is_deleted = FALSE AND scheduled_date >= $2 AND scheduled_date <= $3
              GROUP BY service_type
              ORDER BY calls DESC`,
             [organizationId, r.fromIso, r.toIso],
           ) as Promise<Array<Record<string, SummaryCellValue>>>,
+          dbConfig.query(
+            `SELECT
+               COALESCE(
+                 NULLIF(TRIM(pc.name), ''),
+                 NULLIF(TRIM(SUBSTRING(csr.complaint_remarks FROM 'Product Category:\\s*([^\\n\\r|]+)')), ''),
+                 'Uncategorized'
+               ) AS "productCategory",
+               csr.request_number AS "requestNumber",
+               COALESCE(NULLIF(TRIM(c.name), ''), 'Customer') AS "customerName",
+               CASE WHEN c.is_guest = TRUE OR csr.customer_type = 'Guest' THEN 'Guest' ELSE 'Existing' END AS "customerKind",
+               csr.service_type AS "serviceType",
+               csr.status,
+               csr.scheduled_date AS "scheduledDate",
+               COALESCE(csr.total_charges, 0)::numeric AS charges
+             FROM customer_service_requests csr
+             LEFT JOIN customers c ON c.customer_id = csr.customer_id
+             LEFT JOIN customer_products cp ON cp.customer_product_id = csr.customer_product_id
+             LEFT JOIN products p ON p.product_id = cp.product_id
+             LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+             WHERE csr.organization_id = $1
+               AND csr.is_deleted = FALSE
+               AND csr.scheduled_date >= $2 AND csr.scheduled_date <= $3
+               AND ($4::text IS NULL OR COALESCE(pc.name, 'Uncategorized') ILIKE $4 OR csr.request_number ILIKE $4 OR COALESCE(c.name, '') ILIKE $4)
+             ORDER BY "productCategory" ASC, csr.scheduled_date DESC`,
+            [organizationId, r.fromIso, r.toIso, r.search],
+          ) as Promise<Array<Record<string, SummaryCellValue>>>,
         ]);
+
+        const srvCatMap = new Map<string, Array<Record<string, SummaryCellValue>>>();
+        for (const row of serviceCatRows) {
+          const cat = String(row.productCategory || 'Uncategorized');
+          const list = srvCatMap.get(cat) ?? [];
+          list.push(row);
+          srvCatMap.set(cat, list);
+        }
+        const productCategoryServices: SummaryRow[] = Array.from(srvCatMap.entries())
+          .map(([productCategory, list]) => ({
+            productCategory,
+            calls: list.length,
+            completed: list.filter((x) => x.status === 'Completed').length,
+            guestCalls: list.filter((x) => x.customerKind === 'Guest').length,
+            worth: list.reduce((sum, x) => sum + Number(x.charges || 0), 0),
+            children: list.slice(0, 100).map((x) => ({
+              requestNumber: x.requestNumber,
+              customerName: x.customerName,
+              customerKind: x.customerKind,
+              serviceType: x.serviceType,
+              status: x.status,
+              scheduledDate: x.scheduledDate,
+              charges: x.charges,
+            })),
+          }))
+          .sort((a, b) => Number(b.calls || 0) - Number(a.calls || 0));
 
         const k = kpiRows[0] ?? {};
         return {
           tabKey: 'service',
           title: 'Service Calls & Technicians Summary',
-          subtitle: 'Service SLA completion, coverage breakdown, and technician revenue.',
+          subtitle: 'Service SLA completion, coverage breakdown, guest calls, product categories, and technician revenue.',
           kpis: [
-            { label: 'Total Calls', value: Number(k.total || 0), format: 'number' },
+            {
+              label: 'Total Calls',
+              value: Number(k.total || 0),
+              format: 'number',
+              hint: `Guest: ${Number(k.guest_calls || 0)} (${Number(k.guest_completed || 0)} completed)`,
+            },
             { label: 'Completed Calls', value: Number(k.completed || 0), format: 'number' },
             { label: 'Service Worth', value: Number(k.worth || 0), format: 'currency' },
             { label: 'Collected', value: Number(k.collected || 0), format: 'currency' },
           ],
           sections: [
+            {
+              id: 'product-category-services',
+              title: 'Product Category-wise Service Calls',
+              description: 'Click a product category to view matching existing and guest service calls.',
+              reportKey: 'monthly-services-worth',
+              columns: [
+                { key: 'productCategory', label: 'Product Category', format: 'text' },
+                { key: 'calls', label: 'Total Calls', align: 'right', format: 'number' },
+                { key: 'completed', label: 'Completed', align: 'right', format: 'number' },
+                { key: 'guestCalls', label: 'Guest Calls', align: 'right', format: 'number' },
+                { key: 'worth', label: 'Service Worth', align: 'right', format: 'currency' },
+              ],
+              childColumns: [
+                { key: 'requestNumber', label: 'Request #', format: 'text' },
+                { key: 'customerName', label: 'Customer', format: 'text' },
+                { key: 'customerKind', label: 'Type', format: 'status' },
+                { key: 'serviceType', label: 'Service Type', format: 'status' },
+                { key: 'status', label: 'Status', format: 'status' },
+                { key: 'scheduledDate', label: 'Date', format: 'date' },
+                { key: 'charges', label: 'Charges', align: 'right', format: 'currency' },
+              ],
+              rows: productCategoryServices,
+            },
             {
               id: 'service-type-breakdown',
               title: 'Service Type Breakdown (AMC / Warranty / Paid)',
@@ -1187,7 +1613,7 @@ export class SummaryService {
       }
 
       case 'inventory': {
-        const [stockKpi, poKpi, expKpi, lowStockRows, expCatRows] = await Promise.all([
+        const [stockKpi, poKpi, expKpi, lowStockRows, expCatRows, invCatItemRows] = await Promise.all([
           dbConfig.query(
             `SELECT (
                (SELECT COALESCE(SUM(stock * cost), 0) FROM products WHERE organization_id = $1 AND is_active = TRUE) +
@@ -1198,7 +1624,7 @@ export class SummaryService {
           dbConfig.query(
             `SELECT COALESCE(SUM(grand_total), 0)::numeric AS purchases
              FROM purchase_orders
-             WHERE organization_id = $1 AND is_deleted = FALSE AND po_date >= $2 AND po_date <= $3`,
+             WHERE organization_id = $1 AND is_deleted = FALSE AND status NOT IN ('Draft', 'Cancelled') AND po_date >= $2 AND po_date <= $3`,
             [organizationId, r.fromDate, r.toDate],
           ) as Promise<Array<{ purchases: string }>>,
           dbConfig.query(
@@ -1232,7 +1658,57 @@ export class SummaryService {
              LIMIT 25`,
             [organizationId, r.fromIso, r.toIso],
           ) as Promise<Array<Record<string, SummaryCellValue>>>,
+          dbConfig.query(
+            `SELECT
+               COALESCE(NULLIF(TRIM(pc.name), ''), 'Uncategorized') AS "productCategory",
+               s.name,
+               s.sku,
+               s.item_type AS "itemType",
+               s.stock,
+               s.reorder_level AS "reorderLevel",
+               (s.stock * s.cost)::numeric AS "stockValue"
+             FROM (
+               SELECT name, sku, category_id, 'Product' AS item_type, stock, reorder_level, cost
+               FROM products
+               WHERE organization_id = $1 AND is_active = TRUE
+               UNION ALL
+               SELECT name, sku, category_id, 'Spare Part' AS item_type, stock, reorder_level, cost
+               FROM spare_parts
+               WHERE organization_id = $1 AND is_active = TRUE
+             ) s
+             LEFT JOIN product_categories pc ON pc.product_category_id = s.category_id
+             WHERE ($2::text IS NULL OR COALESCE(pc.name, 'Uncategorized') ILIKE $2 OR s.name ILIKE $2 OR COALESCE(s.sku, '') ILIKE $2)
+             ORDER BY "productCategory" ASC, s.name ASC`,
+            [organizationId, r.search],
+          ) as Promise<Array<Record<string, SummaryCellValue>>>,
         ]);
+
+        const stockCatMap = new Map<string, Array<Record<string, SummaryCellValue>>>();
+        for (const row of invCatItemRows) {
+          const cat = String(row.productCategory || 'Uncategorized');
+          const list = stockCatMap.get(cat) ?? [];
+          list.push(row);
+          stockCatMap.set(cat, list);
+        }
+        const productCategoryInventory: SummaryRow[] = Array.from(stockCatMap.entries())
+          .map(([productCategory, list]) => ({
+            productCategory,
+            items: list.length,
+            products: list.filter((x) => x.itemType === 'Product').length,
+            spareParts: list.filter((x) => x.itemType === 'Spare Part').length,
+            stockQty: list.reduce((sum, x) => sum + Number(x.stock || 0), 0),
+            lowStock: list.filter((x) => Number(x.stock || 0) <= Number(x.reorderLevel || 0)).length,
+            stockValue: list.reduce((sum, x) => sum + Number(x.stockValue || 0), 0),
+            children: list.slice(0, 100).map((x) => ({
+              name: x.name,
+              itemType: x.itemType,
+              sku: x.sku || '—',
+              stock: x.stock,
+              reorderLevel: x.reorderLevel,
+              stockValue: x.stockValue,
+            })),
+          }))
+          .sort((a, b) => Number(b.stockValue || 0) - Number(a.stockValue || 0));
 
         return {
           tabKey: 'inventory',
@@ -1245,6 +1721,30 @@ export class SummaryService {
             { label: 'Damaged Units', value: Number(expKpi[0]?.damaged || 0), format: 'number' },
           ],
           sections: [
+            {
+              id: 'product-category-inventory',
+              title: 'Product Category-wise Inventory',
+              description: 'Active products and spare parts grouped by product category.',
+              reportKey: 'stock-valuation',
+              columns: [
+                { key: 'productCategory', label: 'Product Category', format: 'text' },
+                { key: 'items', label: 'Items', align: 'right', format: 'number' },
+                { key: 'products', label: 'Products', align: 'right', format: 'number' },
+                { key: 'spareParts', label: 'Spare Parts', align: 'right', format: 'number' },
+                { key: 'stockQty', label: 'Stock Qty', align: 'right', format: 'number' },
+                { key: 'lowStock', label: 'Low Stock', align: 'right', format: 'number' },
+                { key: 'stockValue', label: 'Stock Value', align: 'right', format: 'currency' },
+              ],
+              childColumns: [
+                { key: 'name', label: 'Item Name', format: 'text' },
+                { key: 'itemType', label: 'Type', format: 'text' },
+                { key: 'sku', label: 'SKU', format: 'text' },
+                { key: 'stock', label: 'Stock Qty', align: 'right', format: 'number' },
+                { key: 'reorderLevel', label: 'Reorder Lvl', align: 'right', format: 'number' },
+                { key: 'stockValue', label: 'Value', align: 'right', format: 'currency' },
+              ],
+              rows: productCategoryInventory,
+            },
             {
               id: 'low-stock-alerts',
               title: 'Low & Out-of-Stock Items',

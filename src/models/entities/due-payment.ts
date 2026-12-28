@@ -30,6 +30,12 @@ export class DuePayment {
   @Column({ type: 'varchar', length: 50, name: 'invoice_category' })
   invoiceCategory!: string;
 
+  @Column({ type: 'varchar', length: 30, name: 'revenue_stream', nullable: true })
+  revenueStream?: string | null;
+
+  @Column({ type: 'uuid', name: 'product_category_id', nullable: true })
+  productCategoryId?: string | null;
+
   @Column({ type: 'numeric', precision: 12, scale: 2, name: 'original_amount', default: 0, transformer: requiredNumericTransformer })
   originalAmount!: number;
 
