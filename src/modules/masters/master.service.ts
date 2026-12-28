@@ -1,5 +1,6 @@
 import { Service } from 'typedi';
-import { QueryFailedError } from 'typeorm';
+import { In, QueryFailedError } from 'typeorm';
+import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { MasterFieldChanges } from '../../models/entities/master-audit-log';
 import { Product } from '../../models/entities/product';
@@ -180,12 +181,38 @@ export class MasterService {
       searchSupplierFields: config.searchSupplierFields,
     });
     const totalPages = totalElements === 0 ? 0 : Math.ceil(totalElements / query.limit);
+    let records = data.map(toRecord);
+    if (config.extraKind === 'product-category' && records.length > 0) {
+      const taxIds = Array.from(
+        new Set(
+          records
+            .map((r) => (typeof r.taxId === 'string' && r.taxId ? r.taxId : null))
+            .filter((id): id is string => Boolean(id)),
+        ),
+      );
+      if (taxIds.length > 0) {
+        const taxes = await dbConfig.getRepository(Tax).find({
+          where: { organizationId, taxId: In(taxIds) },
+          select: { taxId: true, name: true, rate: true },
+        });
+        const taxMap = new Map(taxes.map((t) => [t.taxId, { name: t.name, rate: Number(t.rate ?? 0) }]));
+        records = records.map((r) => {
+          const tid = typeof r.taxId === 'string' && r.taxId ? r.taxId : null;
+          const meta = tid ? taxMap.get(tid) : undefined;
+          return {
+            ...r,
+            taxName: meta?.name ?? null,
+            taxRate: meta ? meta.rate : null,
+          };
+        });
+      }
+    }
     return {
       totalPages,
       totalElements,
       pageOffset: query.page,
       pageSize: query.limit,
-      data: data.map(toRecord),
+      data: records,
     };
   }
 
@@ -364,7 +391,18 @@ export class MasterService {
     if (!row) {
       throw new ApiError('Masters.getById', 'Master record not found');
     }
-    return toRecord(row);
+    const record = toRecord(row);
+    if (config.extraKind === 'product-category' && typeof record.taxId === 'string' && record.taxId) {
+      const tax = await dbConfig.getRepository(Tax).findOne({
+        where: { organizationId, taxId: record.taxId },
+        select: { taxId: true, name: true, rate: true },
+      });
+      if (tax) {
+        record.taxName = tax.name;
+        record.taxRate = Number(tax.rate ?? 0);
+      }
+    }
+    return record;
   }
 
   async getAudit(
