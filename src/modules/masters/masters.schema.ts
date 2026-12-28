@@ -54,6 +54,8 @@ export interface CreateMasterInput extends CreateSimpleMasterInput {
   referencePerson?: string | null;
   referencePhone?: string | null;
   hsn?: string | null;
+  taxName?: string | null;
+  taxRate?: number | null;
   price?: number;
   rate?: number;
   cgst?: number;
@@ -113,6 +115,8 @@ export interface UpdateMasterInput extends UpdateSimpleMasterInput {
   referencePerson?: string | null;
   referencePhone?: string | null;
   hsn?: string | null;
+  taxName?: string | null;
+  taxRate?: number | null;
   price?: number;
   rate?: number;
   cgst?: number;
@@ -237,6 +241,8 @@ export interface MasterRecord {
   referencePerson?: string | null;
   referencePhone?: string | null;
   hsn?: string | null;
+  taxName?: string | null;
+  taxRate?: number | null;
   price?: number;
   rate?: number;
   cgst?: number;
