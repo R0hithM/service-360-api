@@ -595,7 +595,7 @@ export class SummaryService {
               AND csr.status = 'Completed'
              LEFT JOIN customer_products cp ON cp.customer_product_id = csr.customer_product_id
              LEFT JOIN products p ON p.product_id = cp.product_id
-             LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+             LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(csr.product_category_id, cp.category_id, p.category_id)
              WHERE c.organization_id = $1 AND c.is_deleted = FALSE AND c.is_guest = TRUE
                AND ($2::text IS NULL OR c.name ILIKE $2 OR c.phone ILIKE $2)
              GROUP BY c.customer_id, c.code, c.name, c.phone
@@ -1350,7 +1350,7 @@ export class SummaryService {
              INNER JOIN sales_order_items soi ON soi.sales_order_id = so.sales_order_id AND soi.organization_id = so.organization_id
              LEFT JOIN products p ON p.product_id = soi.product_id
              LEFT JOIN spare_parts sp ON sp.spare_part_id = soi.spare_part_id
-             LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(p.category_id, sp.category_id)
+             LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(soi.product_category_id, p.category_id, sp.category_id)
              WHERE so.organization_id = $1
                AND so.is_deleted = FALSE
                AND so.status NOT IN ('Draft', 'Cancelled')
@@ -1508,7 +1508,7 @@ export class SummaryService {
              LEFT JOIN customers c ON c.customer_id = csr.customer_id
              LEFT JOIN customer_products cp ON cp.customer_product_id = csr.customer_product_id
              LEFT JOIN products p ON p.product_id = cp.product_id
-             LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+             LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(csr.product_category_id, cp.category_id, p.category_id)
              WHERE csr.organization_id = $1
                AND csr.is_deleted = FALSE
                AND csr.scheduled_date >= $2 AND csr.scheduled_date <= $3

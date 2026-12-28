@@ -96,6 +96,7 @@ function toSparePartRecord(
   row: SparePart,
   refs: {
     brandsById: Map<string, BrandRef>;
+    categoriesById?: Map<string, ProductCategoryRef>;
     colorsById: Map<string, ColorRef>;
     unitsById: Map<string, UnitRef>;
     taxesById: Map<string, TaxRef>;
@@ -104,6 +105,7 @@ function toSparePartRecord(
 ): SparePartRecord {
   const record = row as unknown as SparePartRecord;
   record.brand = row.brandId ? (refs.brandsById.get(row.brandId) ?? null) : null;
+  record.category = row.categoryId ? (refs.categoriesById?.get(row.categoryId) ?? null) : null;
   record.color = row.colorId ? (refs.colorsById.get(row.colorId) ?? null) : null;
   // `unit_id` is NOT NULL on spare_parts, so a unit should always resolve.
   // Guard with a fallback to keep the response shape non-null for `unit`.
@@ -164,6 +166,34 @@ export class MasterService {
     private readonly mediaService: MediaService,
   ) {}
 
+  private async hydrateProductCategoryTaxes(
+    organizationId: string,
+    records: MasterRecord[],
+  ): Promise<MasterRecord[]> {
+    const taxIds = Array.from(
+      new Set(
+        records
+          .map((r) => (typeof r.taxId === 'string' && r.taxId ? r.taxId : null))
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    if (taxIds.length === 0) return records;
+    const taxes = await dbConfig.getRepository(Tax).find({
+      where: { organizationId, taxId: In(taxIds) },
+      select: { taxId: true, name: true, rate: true },
+    });
+    const taxMap = new Map(taxes.map((t) => [t.taxId, { name: t.name, rate: Number(t.rate ?? 0) }]));
+    return records.map((r) => {
+      const tid = typeof r.taxId === 'string' && r.taxId ? r.taxId : null;
+      const meta = tid ? taxMap.get(tid) : undefined;
+      return {
+        ...r,
+        taxName: meta?.name ?? null,
+        taxRate: meta ? meta.rate : null,
+      };
+    });
+  }
+
   async list(
     resource: MasterResourceKey,
     organizationId: string,
@@ -183,29 +213,7 @@ export class MasterService {
     const totalPages = totalElements === 0 ? 0 : Math.ceil(totalElements / query.limit);
     let records = data.map(toRecord);
     if (config.extraKind === 'product-category' && records.length > 0) {
-      const taxIds = Array.from(
-        new Set(
-          records
-            .map((r) => (typeof r.taxId === 'string' && r.taxId ? r.taxId : null))
-            .filter((id): id is string => Boolean(id)),
-        ),
-      );
-      if (taxIds.length > 0) {
-        const taxes = await dbConfig.getRepository(Tax).find({
-          where: { organizationId, taxId: In(taxIds) },
-          select: { taxId: true, name: true, rate: true },
-        });
-        const taxMap = new Map(taxes.map((t) => [t.taxId, { name: t.name, rate: Number(t.rate ?? 0) }]));
-        records = records.map((r) => {
-          const tid = typeof r.taxId === 'string' && r.taxId ? r.taxId : null;
-          const meta = tid ? taxMap.get(tid) : undefined;
-          return {
-            ...r,
-            taxName: meta?.name ?? null,
-            taxRate: meta ? meta.rate : null,
-          };
-        });
-      }
+      records = await this.hydrateProductCategoryTaxes(organizationId, records);
     }
     return {
       totalPages,
@@ -392,15 +400,9 @@ export class MasterService {
       throw new ApiError('Masters.getById', 'Master record not found');
     }
     const record = toRecord(row);
-    if (config.extraKind === 'product-category' && typeof record.taxId === 'string' && record.taxId) {
-      const tax = await dbConfig.getRepository(Tax).findOne({
-        where: { organizationId, taxId: record.taxId },
-        select: { taxId: true, name: true, rate: true },
-      });
-      if (tax) {
-        record.taxName = tax.name;
-        record.taxRate = Number(tax.rate ?? 0);
-      }
+    if (config.extraKind === 'product-category') {
+      const [hydrated] = await this.hydrateProductCategoryTaxes(organizationId, [record]);
+      return hydrated;
     }
     return record;
   }
@@ -467,7 +469,12 @@ export class MasterService {
           now,
           attemptInput,
         );
-        return toRecord(saved);
+        const record = toRecord(saved);
+        if (config.extraKind === 'product-category') {
+          const [hydrated] = await this.hydrateProductCategoryTaxes(organizationId, [record]);
+          return hydrated;
+        }
+        return record;
       } catch (error) {
         if (isAutoBarcode && attempt < maxAttempts && isUniqueConflict(error, '_org_barcode')) {
           continue;
@@ -539,7 +546,12 @@ export class MasterService {
             : null,
           { clearOtherDefaults: Boolean(config.hasIsDefault && patch.isDefault === true) },
         );
-        return toRecord(saved);
+        const record = toRecord(saved);
+        if (config.extraKind === 'product-category') {
+          const [hydrated] = await this.hydrateProductCategoryTaxes(organizationId, [record]);
+          return hydrated;
+        }
+        return record;
       } catch (error) {
         if (isAutoBarcode && attempt < maxAttempts && isUniqueConflict(error, '_org_barcode')) {
           continue;
