@@ -211,13 +211,21 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
         .query(
           `SELECT inv.invoice_id AS "invoiceId", pc.name AS "categoryName"
            FROM invoices inv
+           INNER JOIN product_categories pc ON pc.product_category_id = inv.product_category_id
+           WHERE inv.organization_id = $1
+             AND inv.invoice_id = ANY($2::uuid[])
+             AND inv.product_category_id IS NOT NULL
+             AND pc.name IS NOT NULL
+           UNION ALL
+           SELECT inv.invoice_id AS "invoiceId", pc.name AS "categoryName"
+           FROM invoices inv
            INNER JOIN customer_service_requests csr
              ON csr.organization_id = inv.organization_id
             AND (csr.invoice_id = inv.invoice_id OR (inv.source_type = 'service_booking' AND csr.service_request_id::text = inv.source_id))
             AND csr.is_deleted = FALSE
-           INNER JOIN customer_products cp ON cp.customer_product_id = csr.customer_product_id
+           LEFT JOIN customer_products cp ON cp.customer_product_id = csr.customer_product_id
            LEFT JOIN products p ON p.product_id = cp.product_id
-           INNER JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+           INNER JOIN product_categories pc ON pc.product_category_id = COALESCE(inv.product_category_id, csr.product_category_id, cp.category_id, p.category_id)
            WHERE inv.organization_id = $1
              AND inv.invoice_id = ANY($2::uuid[])
              AND pc.name IS NOT NULL
@@ -227,8 +235,9 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
            INNER JOIN sales_order_items soi
              ON inv.source_type = 'sales_order'
             AND soi.sales_order_id::text = inv.source_id
-           INNER JOIN products p ON p.product_id = soi.product_id
-           INNER JOIN product_categories pc ON pc.product_category_id = p.category_id
+           LEFT JOIN products p ON p.product_id = soi.product_id
+           LEFT JOIN spare_parts sp ON sp.spare_part_id = soi.spare_part_id
+           INNER JOIN product_categories pc ON pc.product_category_id = COALESCE(soi.product_category_id, p.category_id, sp.category_id)
            WHERE inv.organization_id = $1
              AND inv.invoice_id = ANY($2::uuid[])
              AND pc.name IS NOT NULL
@@ -307,7 +316,7 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
          INNER JOIN customers c ON c.customer_id = csr.customer_id
          LEFT JOIN customer_products cp ON cp.customer_product_id = csr.customer_product_id
          LEFT JOIN products p ON p.product_id = cp.product_id
-         LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+         LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(csr.product_category_id, cp.category_id, p.category_id)
          WHERE csr.organization_id = $1
            AND csr.customer_id = $2
            AND csr.is_deleted = FALSE

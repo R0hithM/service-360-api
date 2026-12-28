@@ -308,6 +308,8 @@ export interface SparePartRecord {
   description: string | null;
   sku: string;
   brandId: string | null;
+  categoryId?: string | null;
+  category?: ProductCategoryRef | null;
   colorId: string | null;
   mrp: number;
   sellPrice: number;

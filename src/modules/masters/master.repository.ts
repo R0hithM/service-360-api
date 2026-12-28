@@ -338,30 +338,34 @@ export class MasterRepository {
     spareParts: SparePart[],
   ): Promise<{
     brandsById: Map<string, BrandRef>;
+    categoriesById: Map<string, ProductCategoryRef>;
     colorsById: Map<string, ColorRef>;
     unitsById: Map<string, UnitRef>;
     taxesById: Map<string, TaxRef>;
     fieldStockBySparePartId: Map<string, number>;
   }> {
     const brandIds = new Set<string>();
+    const categoryIds = new Set<string>();
     const colorIds = new Set<string>();
     const unitIds = new Set<string>();
     const taxIds = new Set<string>();
     const sparePartIds = spareParts.map((sp) => sp.sparePartId).filter(Boolean);
     for (const sp of spareParts) {
       if (sp.brandId) brandIds.add(sp.brandId);
+      if (sp.categoryId) categoryIds.add(sp.categoryId);
       if (sp.colorId) colorIds.add(sp.colorId);
       if (sp.unitId) unitIds.add(sp.unitId);
       if (sp.taxId) taxIds.add(sp.taxId);
     }
-    const [brandsById, colorsById, unitsById, taxesById, fieldStockBySparePartId] = await Promise.all([
+    const [brandsById, categoriesById, colorsById, unitsById, taxesById, fieldStockBySparePartId] = await Promise.all([
       this.findBrandRefs(organizationId, brandIds),
+      this.findProductCategoryRefs(organizationId, categoryIds),
       this.findColorRefs(organizationId, colorIds),
       this.findUnitRefs(organizationId, unitIds),
       this.findTaxRefs(organizationId, taxIds),
       this.findFieldStockMap(organizationId, sparePartIds),
     ]);
-    return { brandsById, colorsById, unitsById, taxesById, fieldStockBySparePartId };
+    return { brandsById, categoriesById, colorsById, unitsById, taxesById, fieldStockBySparePartId };
   }
 
   /**

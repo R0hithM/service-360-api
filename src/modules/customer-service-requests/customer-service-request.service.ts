@@ -615,18 +615,19 @@ export class CustomerServiceRequestService {
     ]);
 
     let catalogMeta: { brandName: string | null; categoryName: string | null } | null = null;
-    if (product && dbConfig.isInitialized) {
+    if (dbConfig.isInitialized && (product || item.productCategoryId)) {
       const metaRows = (await dbConfig.query(
         `SELECT
            b.name AS "brandName",
            pc.name AS "categoryName"
-         FROM customer_products cp
+         FROM customer_service_requests csr
+         LEFT JOIN customer_products cp ON cp.customer_product_id = csr.customer_product_id
          LEFT JOIN products p ON p.product_id = cp.product_id
          LEFT JOIN brands b ON b.brand_id = p.brand_id
-         LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
-         WHERE cp.organization_id = $1 AND cp.customer_product_id = $2
+         LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(csr.product_category_id, cp.category_id, p.category_id)
+         WHERE csr.organization_id = $1 AND csr.service_request_id = $2
          LIMIT 1`,
-        [organizationId, product.customerProductId],
+        [organizationId, item.serviceRequestId],
       ).catch(() => [])) as Array<{ brandName: string | null; categoryName: string | null }>;
       if (metaRows.length > 0) {
         catalogMeta = metaRows[0];

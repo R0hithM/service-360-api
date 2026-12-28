@@ -85,7 +85,7 @@ export class StaffPortalService {
          FROM customer_service_requests csr
          LEFT JOIN customer_products cp ON cp.customer_product_id = csr.customer_product_id
          LEFT JOIN products p ON p.product_id = cp.product_id
-         LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+         LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(csr.product_category_id, cp.category_id, p.category_id)
          WHERE csr.organization_id = $1
            AND csr.service_request_id = ANY($2::uuid[])`,
         [organizationId, ids],
