@@ -249,9 +249,9 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
             AND inv.source_type = 'amc_contract'
             AND cac.amc_contract_id::text = inv.source_id
             AND cac.is_deleted = FALSE
-           INNER JOIN customer_products cp ON cp.customer_product_id = cac.customer_product_id
+           LEFT JOIN customer_products cp ON cp.customer_product_id = cac.customer_product_id
            LEFT JOIN products p ON p.product_id = cp.product_id
-           INNER JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+           INNER JOIN product_categories pc ON pc.product_category_id = COALESCE(inv.product_category_id, cp.category_id, p.category_id)
            WHERE inv.organization_id = $1
              AND inv.invoice_id = ANY($2::uuid[])
              AND pc.name IS NOT NULL
@@ -263,9 +263,9 @@ router.get('/customer/:customerId', async (req: Request, res: Response) => {
             AND inv.source_type = 'warranty_claim'
             AND cws.customer_warranty_service_id::text = inv.source_id
             AND cws.is_deleted = FALSE
-           INNER JOIN customer_products cp ON cp.customer_product_id = cws.customer_product_id
+           LEFT JOIN customer_products cp ON cp.customer_product_id = cws.customer_product_id
            LEFT JOIN products p ON p.product_id = cp.product_id
-           INNER JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
+           INNER JOIN product_categories pc ON pc.product_category_id = COALESCE(inv.product_category_id, cp.category_id, p.category_id)
            WHERE inv.organization_id = $1
              AND inv.invoice_id = ANY($2::uuid[])
              AND pc.name IS NOT NULL`,
