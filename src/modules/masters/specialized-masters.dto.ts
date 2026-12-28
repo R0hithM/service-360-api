@@ -58,14 +58,17 @@ export interface UpdateLeadSourceInput extends UpdateSimpleMasterInput {
 export interface ProductCategoryRecord extends LookupMasterRecord {
   productCategoryId: string;
   hsn: string | null;
+  taxId?: string | null;
 }
 
 export interface CreateProductCategoryInput extends CreateSimpleMasterInput {
   hsn?: string | null;
+  taxId?: string | null;
 }
 
 export interface UpdateProductCategoryInput extends UpdateSimpleMasterInput {
   hsn?: string | null;
+  taxId?: string | null;
 }
 
 export interface ServiceTypeRecord extends LookupMasterRecord {
@@ -271,6 +274,7 @@ export interface ProductCategoryRef {
   code: string;
   name: string;
   hsn: string | null;
+  taxId?: string | null;
 }
 
 /**

@@ -5871,3 +5871,14 @@ ALTER TABLE due_payments
 CREATE INDEX IF NOT EXISTS idx_due_payments_org_cat_status_due
     ON due_payments (organization_id, product_category_id, status, due_date)
     WHERE is_deleted = FALSE;
+
+-- ===========================================================================
+-- Product Category Default GST (tax_id)
+-- (Parity with product_categories_tax_id.sql)
+-- ===========================================================================
+ALTER TABLE product_categories
+    ADD COLUMN IF NOT EXISTS tax_id UUID NULL
+        REFERENCES taxes (tax_id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_product_categories_tax
+    ON product_categories (organization_id, tax_id);
