@@ -1300,6 +1300,34 @@ export class ServiceWorkQueueService {
         row.approvedById = actorUserId ?? null;
         nextPayment = 'not_applicable';
         auditNote = input.notes || 'AMC / Warranty work verified & approved by office';
+      } else if (
+        input.collectionChannel === 'direct_office' &&
+        input.directOfficeReceived === false
+      ) {
+        const unreceivedAmount = Math.max(
+          prevDirect,
+          Number(input.directOfficeAmount ?? 0),
+          prevPaidTotal,
+        );
+        row.directOfficeAmount = 0;
+        row.officeVerifiedCash = 0;
+        row.cashHandedOver = 0;
+        row.cashShortfall = unreceivedAmount;
+        row.shortfallReason =
+          input.shortfallReason?.trim() || 'Direct Office Payment Not Received';
+        row.shortfallSettlementNotes = input.notes?.trim() || null;
+        if (input.directOfficeMode) row.paymentMode = input.directOfficeMode;
+        if (input.directOfficeRef) row.paymentReference = input.directOfficeRef;
+
+        nextApproval = 'approved';
+        row.approvalStatus = 'approved';
+        row.approvedAt = now;
+        row.approvedBy = actorName ?? 'Office Staff';
+        row.approvedById = actorUserId ?? null;
+        nextPayment = 'with_technician';
+        auditNote =
+          input.notes ||
+          `Direct office payment of ₹${unreceivedAmount} marked NOT RECEIVED — moved to Staff Submissions Pending`;
       } else {
         const officeVerifiedCash = Math.max(0, Number(input.officeVerifiedCash ?? 0));
         const directOfficeAdd = Math.max(0, Number(input.directOfficeAmount ?? 0));
@@ -1444,6 +1472,21 @@ export class ServiceWorkQueueService {
       row.updatedBy = actorUserId ?? null;
       if (nextApproval === 'approved') {
         row.nextServiceDate = input.nextServiceDate;
+      }
+      if (row.completionNotes && /Cash Handover:/i.test(row.completionNotes)) {
+        const latestCollected = Number(row.customerPaidAmount || 0);
+        const latestHandedOver = Number(row.cashHandedOver || 0);
+        const latestVerified = Number(row.officeVerifiedCash || 0);
+        const latestShortfall = Number(row.cashShortfall || 0);
+        const latestReason = row.shortfallReason || 'Unspecified';
+        const syncedHandoverLine =
+          latestShortfall > 0
+            ? `Cash Handover: Collected ₹${latestCollected.toLocaleString('en-IN')}, Handed over ₹${latestHandedOver.toLocaleString('en-IN')}, Office Verified: ₹${latestVerified.toLocaleString('en-IN')} (Total Shortfall: ₹${latestShortfall.toLocaleString('en-IN')}, Reason: ${latestReason}).`
+            : `Cash Handover: 100% matched (₹${latestVerified.toLocaleString('en-IN')} verified & received in office cash drawer).`;
+        row.completionNotes = row.completionNotes.replace(
+          /Cash Handover:[^\n|]*/i,
+          syncedHandoverLine,
+        );
       }
       row.verificationNotes = input.notes?.trim() || row.verificationNotes || null;
       row.updatedBy = actorUserId ?? null;
