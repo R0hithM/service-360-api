@@ -99,6 +99,7 @@ export interface ApproveAndSettleInput {
   directOfficeAmount?: number;
   directOfficeMode?: string;
   directOfficeRef?: string;
+  directOfficeReceived?: boolean;
   customerDueCollected?: number;
   shortfallReason?: string;
   notes?: string;
@@ -230,6 +231,7 @@ export const workQueueSchemas = {
     directOfficeAmount: z.coerce.number().min(0).optional().default(0),
     directOfficeMode: z.string().trim().max(50).optional(),
     directOfficeRef: z.string().trim().max(150).optional(),
+    directOfficeReceived: z.boolean().optional(),
     customerDueCollected: z.coerce.number().min(0).optional().default(0),
     shortfallReason: z.string().trim().max(100).optional(),
     notes: z.string().trim().max(500).optional(),
