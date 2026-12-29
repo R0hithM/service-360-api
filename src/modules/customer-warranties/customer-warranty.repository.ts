@@ -176,8 +176,8 @@ export class CustomerWarrantyRepository {
           AND (
             service_type = 'Warranty'
             OR LOWER(COALESCE(service_category, '')) LIKE '%warranty%'
-            OR LOWER(COALESCE(service_category, '')) LIKE '%install%'
           )
+          AND LOWER(TRIM(COALESCE(service_category, ''))) NOT LIKE 'install%'
         GROUP BY customer_product_id
         `,
         [organizationId, customerId, wpIds],

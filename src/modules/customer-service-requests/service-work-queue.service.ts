@@ -1,4 +1,4 @@
-import { In } from 'typeorm';
+import { type EntityManager, In, IsNull } from 'typeorm';
 import { Container } from 'typedi';
 import { MediaService } from '../media/media.service';
 import { StaffNotificationService } from '../staff-portal/staff-notifications.service';
@@ -11,6 +11,8 @@ import {
 } from '../../models/entities/customer-service-request';
 import { CustomerProduct } from '../../models/entities/customer-product';
 import { CustomerAmcContract } from '../../models/entities/customer-amc-contract';
+import { AmcServiceVisit } from '../../models/entities/amc-service-visit';
+import { CustomerWarrantyService } from '../../models/entities/customer-warranty-service';
 import {
   NextServiceDateHistory,
   type NextServiceDateChangeSource,
@@ -1172,30 +1174,36 @@ export class ServiceWorkQueueService {
                 cp.lastCompletedServiceDate = completedIso;
               }
             }
+            const catLower = (row.serviceCategory || '').trim().toLowerCase();
+            const isAmcService =
+              !isInstallation &&
+              (catLower.includes('amc') || (row.serviceType || '').trim().toUpperCase() === 'AMC');
+            const isWarrantyService =
+              !isInstallation &&
+              (catLower.includes('warranty') || (row.serviceType || '').trim().toUpperCase() === 'WARRANTY');
+            if (isAmcService) {
+              await ServiceWorkQueueService.completeNextAmcVisitAndSyncContract(manager, {
+                organizationId,
+                row,
+                nextServiceDate: rowNextDate ?? null,
+                completedByFallback: actorName ?? 'Accounts',
+                actorUserId: actorUserId ?? null,
+                now,
+              });
+            } else if (isWarrantyService) {
+              await ServiceWorkQueueService.completeNextWarrantyVisit(manager, {
+                organizationId,
+                row,
+                completedByFallback: actorName ?? 'Accounts',
+                actorUserId: actorUserId ?? null,
+                now,
+              });
+            }
             if (rowNextDate) {
               const prevNext = cp.nextServiceDate ?? null;
               cp.nextServiceDate = rowNextDate;
               cp.nextServiceDateUpdatedAt = now;
               cp.nextServiceDateUpdatedBy = actorName ?? 'Accounts';
-
-              const catLower = (row.serviceCategory || '').trim().toLowerCase();
-              const isAmcService = catLower.includes('amc') || row.serviceType === 'AMC';
-              if (isAmcService) {
-                await manager
-                  .getRepository(CustomerAmcContract)
-                  .createQueryBuilder()
-                  .update(CustomerAmcContract)
-                  .set({
-                    nextServiceDate: rowNextDate,
-                    completedVisits: () => 'COALESCE(completed_visits, 0) + 1',
-                    updatedDate: now,
-                  })
-                  .where('organization_id = :organizationId', { organizationId })
-                  .andWhere('customer_product_id = :cpId', { cpId: cp.customerProductId })
-                  .andWhere('is_deleted = FALSE')
-                  .andWhere("status IN ('Active', 'Expiring', 'Scheduled')")
-                  .execute();
-              }
 
               await manager.getRepository(NextServiceDateHistory).save(
                 manager.getRepository(NextServiceDateHistory).create({
@@ -1547,17 +1555,29 @@ export class ServiceWorkQueueService {
           await cpRepo.save(cp);
 
           const catLower = (row.serviceCategory || '').trim().toLowerCase();
-          if (catLower.includes('amc')) {
-            await manager
-              .getRepository(CustomerAmcContract)
-              .createQueryBuilder()
-              .update(CustomerAmcContract)
-              .set({ nextServiceDate: input.nextServiceDate, updatedDate: now })
-              .where('organization_id = :organizationId', { organizationId })
-              .andWhere('customer_product_id = :cpId', { cpId: cp.customerProductId })
-              .andWhere('is_deleted = FALSE')
-              .andWhere("status IN ('Active', 'Expiring', 'Scheduled')")
-              .execute();
+          const isAmcService =
+            !isInstallation &&
+            (catLower.includes('amc') || (row.serviceType || '').trim().toUpperCase() === 'AMC');
+          const isWarrantyService =
+            !isInstallation &&
+            (catLower.includes('warranty') || (row.serviceType || '').trim().toUpperCase() === 'WARRANTY');
+          if (isAmcService) {
+            await ServiceWorkQueueService.completeNextAmcVisitAndSyncContract(manager, {
+              organizationId,
+              row,
+              nextServiceDate: input.nextServiceDate ?? null,
+              completedByFallback: actorName ?? 'Office Staff',
+              actorUserId: actorUserId ?? null,
+              now,
+            });
+          } else if (isWarrantyService) {
+            await ServiceWorkQueueService.completeNextWarrantyVisit(manager, {
+              organizationId,
+              row,
+              completedByFallback: actorName ?? 'Office Staff',
+              actorUserId: actorUserId ?? null,
+              now,
+            });
           }
 
           await manager.getRepository(NextServiceDateHistory).save(
@@ -1801,6 +1821,279 @@ export class ServiceWorkQueueService {
     );
 
     return { id: row.serviceRequestId, status: row.status };
+  }
+
+  static async completeNextAmcVisitAndSyncContract(
+    manager: EntityManager,
+    params: {
+      organizationId: string;
+      row: CustomerServiceRequest;
+      nextServiceDate: string | null;
+      completedByFallback: string;
+      actorUserId: string | null;
+      now: number;
+    },
+  ): Promise<void> {
+    const { organizationId, row, nextServiceDate, completedByFallback, actorUserId, now } = params;
+    if (!row.customerProductId) return;
+
+    const visitRepo = manager.getRepository(AmcServiceVisit);
+    const contractRepo = manager.getRepository(CustomerAmcContract);
+
+    const effectiveServiceDate = (
+      row.completedDate ||
+      row.scheduledDate ||
+      toIstIsoDate(now)
+    ).slice(0, 10);
+
+    // 1. Check if this service request is already linked to an AMC visit (idempotent)
+    let targetVisit = await visitRepo.findOne({
+      where: {
+        organizationId,
+        serviceRequestId: row.serviceRequestId,
+        isDeleted: false,
+      },
+      lock: { mode: 'pessimistic_write' },
+    });
+
+    // 2. Otherwise locate the active/expiring/scheduled contract covering the product/date
+    let targetContract: CustomerAmcContract | null = null;
+    if (targetVisit) {
+      targetContract = await contractRepo.findOne({
+        where: {
+          organizationId,
+          amcContractId: targetVisit.amcContractId,
+          isDeleted: false,
+        },
+        lock: { mode: 'pessimistic_write' },
+      });
+    } else {
+      targetContract = await contractRepo
+        .createQueryBuilder('c')
+        .where('c.organization_id = :organizationId', { organizationId })
+        .andWhere('c.customer_product_id = :customerProductId', {
+          customerProductId: row.customerProductId,
+        })
+        .andWhere('c.is_deleted = FALSE')
+        .andWhere("COALESCE(c.status, '') IN ('Active', 'Expiring', 'Scheduled')")
+        .andWhere('(c.start_date IS NULL OR LEFT(c.start_date, 10) <= :effectiveServiceDate)', {
+          effectiveServiceDate,
+        })
+        .andWhere('(c.end_date IS NULL OR LEFT(c.end_date, 10) >= :effectiveServiceDate)', {
+          effectiveServiceDate,
+        })
+        .orderBy("CASE WHEN c.status = 'Active' THEN 0 ELSE 1 END", 'ASC')
+        .addOrderBy('c.end_date', 'DESC', 'NULLS LAST')
+        .addOrderBy('c.created_date', 'DESC')
+        .getOne();
+
+      if (targetContract) {
+        targetVisit = await visitRepo.findOne({
+          where: {
+            organizationId,
+            customerProductId: row.customerProductId,
+            amcContractId: targetContract.amcContractId,
+            serviceRequestId: IsNull(),
+            status: In(['Upcoming', 'Assigned', 'In Progress']),
+            isDeleted: false,
+          },
+          order: { sequenceNumber: 'ASC', scheduledDate: 'ASC' },
+          lock: { mode: 'pessimistic_write' },
+        });
+      }
+    }
+
+    // 3. Complete existing visit row, or create a completed visit row when contract has no pre-generated visits
+    if (targetVisit && targetVisit.status !== 'Completed') {
+      targetVisit.status = 'Completed';
+      targetVisit.completedDate = effectiveServiceDate;
+      targetVisit.completedBy = row.completedBy || completedByFallback;
+      targetVisit.completionNotes =
+        row.completionNotes || `Completed via Service ${row.requestNumber}`;
+      targetVisit.serviceRequestId = row.serviceRequestId;
+      targetVisit.invoiceId = row.invoiceId ?? targetVisit.invoiceId ?? null;
+      targetVisit.invoiceNumber = row.manualBillNumber ?? targetVisit.invoiceNumber ?? null;
+      targetVisit.updatedBy = actorUserId;
+      targetVisit.updatedDate = now;
+      await visitRepo.save(targetVisit);
+    } else if (!targetVisit && targetContract) {
+      const existingContractVisits = await visitRepo.find({
+        where: {
+          organizationId,
+          amcContractId: targetContract.amcContractId,
+        },
+        select: ['sequenceNumber'],
+      });
+      const maxSeq = existingContractVisits.reduce(
+        (max, v) => Math.max(max, Number(v.sequenceNumber || 0)),
+        0,
+      );
+      const nextSeq = maxSeq + 1;
+      const baseNum = (targetContract.contractNumber || 'AMC').slice(0, 22);
+      const visitNumber = `${baseNum}-V${nextSeq}`.slice(0, 30);
+      const serviceLabel = (row.serviceCategory || 'AMC Routine Service').slice(0, 50);
+
+      const newVisit = visitRepo.create({
+        organizationId,
+        amcContractId: targetContract.amcContractId,
+        customerId: row.customerId,
+        customerProductId: row.customerProductId,
+        visitNumber,
+        sequenceNumber: nextSeq,
+        serviceType: serviceLabel,
+        coverage: 'Under AMC',
+        scheduledDate: (row.scheduledDate || effectiveServiceDate).slice(0, 30),
+        technicianId: row.technicianId ?? null,
+        technicianName: row.technicianName ?? null,
+        status: 'Completed',
+        startedDate: row.startedDate ? row.startedDate.slice(0, 30) : null,
+        completedDate: effectiveServiceDate,
+        completedBy: row.completedBy || completedByFallback,
+        completionNotes: row.completionNotes || `Completed via Service ${row.requestNumber}`,
+        cancellationReason: null,
+        serviceRequestId: row.serviceRequestId,
+        invoiceId: row.invoiceId ?? null,
+        invoiceNumber: row.manualBillNumber ?? null,
+        isDeleted: false,
+        createdBy: actorUserId,
+        updatedBy: actorUserId,
+        createdDate: now,
+        updatedDate: now,
+      });
+      await visitRepo.save(newVisit);
+    }
+
+    // 4. Recompute exact completed_visits from amc_service_visits and update next_service_date
+    if (targetContract) {
+      const completedCount = await visitRepo.count({
+        where: {
+          organizationId,
+          amcContractId: targetContract.amcContractId,
+          status: 'Completed',
+          isDeleted: false,
+        },
+      });
+      targetContract.completedVisits = completedCount;
+      if (nextServiceDate) {
+        targetContract.nextServiceDate = nextServiceDate;
+      }
+      targetContract.updatedDate = now;
+      await contractRepo.save(targetContract);
+    } else if (nextServiceDate) {
+      await contractRepo
+        .createQueryBuilder()
+        .update(CustomerAmcContract)
+        .set({ nextServiceDate, updatedDate: now })
+        .where('organization_id = :organizationId', { organizationId })
+        .andWhere('customer_product_id = :cpId', { cpId: row.customerProductId })
+        .andWhere('is_deleted = FALSE')
+        .andWhere("status IN ('Active', 'Expiring', 'Scheduled')")
+        .execute();
+    }
+  }
+
+  static async completeNextWarrantyVisit(
+    manager: EntityManager,
+    params: {
+      organizationId: string;
+      row: CustomerServiceRequest;
+      completedByFallback: string;
+      actorUserId: string | null;
+      now: number;
+    },
+  ): Promise<void> {
+    const { organizationId, row, completedByFallback, actorUserId, now } = params;
+    if (!row.customerProductId) return;
+
+    const cwsRepo = manager.getRepository(CustomerWarrantyService);
+    const effectiveServiceDate = (
+      row.completedDate ||
+      row.scheduledDate ||
+      toIstIsoDate(now)
+    ).slice(0, 10);
+
+    // 1. Check if this service request is already linked to a warranty visit (idempotent)
+    let targetVisit = await cwsRepo.findOne({
+      where: {
+        organizationId,
+        serviceRequestId: row.serviceRequestId,
+        isDeleted: false,
+      },
+      lock: { mode: 'pessimistic_write' },
+    });
+
+    // 2. Otherwise locate the next open unlinked pre-generated warranty visit
+    if (!targetVisit) {
+      targetVisit = await cwsRepo.findOne({
+        where: {
+          organizationId,
+          customerProductId: row.customerProductId,
+          serviceRequestId: IsNull(),
+          status: In(['Upcoming', 'Unassigned', 'Assigned', 'In Progress']),
+          isDeleted: false,
+        },
+        order: { sequenceNumber: 'ASC', scheduledDate: 'ASC' },
+        lock: { mode: 'pessimistic_write' },
+      });
+    }
+
+    // 3. Complete existing row OR insert a new Completed visit row when none are pre-generated
+    if (targetVisit && targetVisit.status !== 'Completed') {
+      targetVisit.status = 'Completed';
+      targetVisit.completedDate = effectiveServiceDate;
+      targetVisit.completedBy = row.completedBy || completedByFallback;
+      targetVisit.completionNotes =
+        row.completionNotes || `Completed via Service ${row.requestNumber}`;
+      targetVisit.serviceRequestId = row.serviceRequestId;
+      targetVisit.invoiceId = row.invoiceId ?? targetVisit.invoiceId ?? null;
+      targetVisit.invoiceNumber = row.manualBillNumber ?? targetVisit.invoiceNumber ?? null;
+      targetVisit.updatedBy = actorUserId;
+      targetVisit.updatedDate = now;
+      await cwsRepo.save(targetVisit);
+    } else if (!targetVisit) {
+      const existingVisits = await cwsRepo.find({
+        where: {
+          organizationId,
+          customerProductId: row.customerProductId,
+        },
+        select: ['sequenceNumber'],
+      });
+      const maxSeq = existingVisits.reduce(
+        (max, v) => Math.max(max, Number(v.sequenceNumber || 0)),
+        0,
+      );
+      const nextSeq = maxSeq + 1;
+      const serviceNumber = `WS-${String(nextSeq).padStart(2, '0')}`;
+      const serviceLabel = (row.serviceCategory || 'General Service').slice(0, 100);
+
+      const newVisit = cwsRepo.create({
+        organizationId,
+        customerId: row.customerId,
+        customerProductId: row.customerProductId,
+        serviceNumber,
+        sequenceNumber: nextSeq,
+        serviceType: serviceLabel,
+        coverage: 'Under Warranty',
+        scheduledDate: (row.scheduledDate || effectiveServiceDate).slice(0, 30),
+        technicianId: row.technicianId ?? null,
+        technicianName: row.technicianName ?? null,
+        status: 'Completed',
+        startedDate: row.startedDate ? row.startedDate.slice(0, 30) : null,
+        completedDate: effectiveServiceDate,
+        completedBy: row.completedBy || completedByFallback,
+        completionNotes: row.completionNotes || `Completed via Service ${row.requestNumber}`,
+        cancellationReason: null,
+        serviceRequestId: row.serviceRequestId,
+        invoiceId: row.invoiceId ?? null,
+        invoiceNumber: row.manualBillNumber ?? null,
+        isDeleted: false,
+        createdBy: actorUserId,
+        updatedBy: actorUserId,
+        createdDate: now,
+        updatedDate: now,
+      });
+      await cwsRepo.save(newVisit);
+    }
   }
 
   static async getAuditLogs(

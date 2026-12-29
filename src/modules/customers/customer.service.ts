@@ -178,13 +178,22 @@ export class CustomerService {
     search?: string,
     orderBy?: CustomerOptionOrderBy,
     isActive?: boolean,
+    includeGuests?: boolean,
   ): Promise<CustomerOption[]> {
-    const rows = await this.customerRepository.listOptions(organizationId, limit, search, orderBy, isActive);
+    const rows = await this.customerRepository.listOptions(
+      organizationId,
+      limit,
+      search,
+      orderBy,
+      isActive,
+      includeGuests,
+    );
     return rows.map((customer) => ({
       id: customer.customerId,
       code: customer.code,
       name: customer.name,
       phone: customer.phone ?? null,
+      isGuest: Boolean(customer.isGuest),
     }));
   }
 
@@ -466,6 +475,7 @@ export class CustomerService {
       siteAddress: input.siteAddress ?? null,
       status: input.status ?? 'Active',
       sourceLeadId: input.sourceLeadId ?? null,
+      isGuest: Boolean(input.isGuest),
     } satisfies CreateCustomerRow);
 
     // Re-fetch so the master relations (type/category/tag/zone/source) are

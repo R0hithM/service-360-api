@@ -360,6 +360,9 @@ export class CustomerWarrantyServiceClass {
       completedBy: s.completedBy,
       completionNotes: s.completionNotes,
       cancellationReason: s.cancellationReason,
+      serviceRequestId: s.serviceRequestId ?? null,
+      invoiceId: s.invoiceId ?? null,
+      invoiceNumber: s.invoiceNumber ?? null,
       createdDate: Number(s.createdDate),
       updatedDate: Number(s.updatedDate),
     };
