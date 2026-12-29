@@ -2261,6 +2261,7 @@ CREATE TABLE IF NOT EXISTS sales_orders (
     customer_name         VARCHAR(255)  NOT NULL,
     customer_phone        VARCHAR(20),
     customer_gstin        VARCHAR(15),
+    customer_segment      VARCHAR(10),
     order_date            BIGINT        NOT NULL,
     gross_amount          NUMERIC(12,2) NOT NULL DEFAULT 0,
     discount_amount       NUMERIC(12,2) NOT NULL DEFAULT 0,

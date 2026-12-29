@@ -42,6 +42,9 @@ export class SalesOrder {
   @Column({ type: 'varchar', length: 15, name: 'customer_gstin', nullable: true })
   customerGstin!: string | null;
 
+  @Column({ type: 'varchar', length: 10, name: 'customer_segment', nullable: true })
+  customerSegment!: 'B2B' | 'B2C' | null;
+
   @Column({ type: 'bigint', name: 'order_date', transformer: unixTimestampTransformer })
   orderDate!: number;
 

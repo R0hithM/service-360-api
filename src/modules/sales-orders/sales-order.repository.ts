@@ -70,6 +70,7 @@ export interface CreateSalesOrderRow {
   customerName: string;
   customerPhone: string | null;
   customerGstin: string | null;
+  customerSegment?: 'B2B' | 'B2C' | null;
   orderDate: number;
   grossAmount: number;
   discountAmount: number;
@@ -131,6 +132,42 @@ function aggregateStockLines(items: StockLine[]) {
 export class SalesOrderRepository {
   // -------------------------------------------------------------- list + stats
 
+  private async overlayInvoicePaymentState(
+    organizationId: string,
+    rows: SalesOrder[],
+  ): Promise<SalesOrder[]> {
+    if (rows.length === 0) return rows;
+    const ids = rows.map((r) => r.salesOrderId);
+    const invRows = (await dbConfig.query(
+      `SELECT source_id AS "salesOrderId",
+              amount_paid AS "amountPaid",
+              balance_due AS "balanceDue"
+       FROM invoices
+       WHERE organization_id = $1
+         AND source_type = 'sales_order'
+         AND source_id = ANY($2::text[])
+         AND is_deleted = FALSE`,
+      [organizationId, ids],
+    )) as Array<{ salesOrderId: string; amountPaid: string | number; balanceDue: string | number }>;
+
+    if (invRows.length === 0) return rows;
+    const byOrderId = new Map<string, { amountPaid: number; balanceDue: number }>();
+    for (const inv of invRows) {
+      byOrderId.set(String(inv.salesOrderId), {
+        amountPaid: toMoney(Number(inv.amountPaid ?? 0)),
+        balanceDue: Math.max(0, toMoney(Number(inv.balanceDue ?? 0))),
+      });
+    }
+
+    for (const row of rows) {
+      const live = byOrderId.get(row.salesOrderId);
+      if (!live) continue;
+      row.amountPaid = live.amountPaid;
+      row.balanceDue = live.balanceDue;
+    }
+    return rows;
+  }
+
   async list(filter: SalesOrderListFilter): Promise<{ rows: SalesOrder[]; total: number }> {
     // Free-text search, paymentStatus, customerSegment, or categoryId require QueryBuilder.
     if (filter.search || filter.paymentStatus || filter.customerSegment || filter.categoryId) {
@@ -158,6 +195,7 @@ export class SalesOrderRepository {
       take: filter.limit,
     });
 
+    await this.overlayInvoicePaymentState(filter.organizationId, rows);
     return { rows, total };
   }
 
@@ -183,9 +221,17 @@ export class SalesOrderRepository {
     }
 
     if (filter.paymentStatus === 'paid') {
-      qb.andWhere('COALESCE(so.balanceDue, 0) <= 0');
+      qb.leftJoin(
+        'invoices',
+        'inv_ps',
+        "inv_ps.organization_id = so.organization_id AND inv_ps.source_type = 'sales_order' AND inv_ps.source_id = so.sales_order_id::text AND inv_ps.is_deleted = FALSE",
+      ).andWhere('COALESCE(inv_ps.balance_due, so.balanceDue, 0) <= 0');
     } else if (filter.paymentStatus === 'due') {
-      qb.andWhere('COALESCE(so.balanceDue, 0) > 0');
+      qb.leftJoin(
+        'invoices',
+        'inv_ps',
+        "inv_ps.organization_id = so.organization_id AND inv_ps.source_type = 'sales_order' AND inv_ps.source_id = so.sales_order_id::text AND inv_ps.is_deleted = FALSE",
+      ).andWhere('COALESCE(inv_ps.balance_due, so.balanceDue, 0) > 0');
     }
 
     if (filter.customerSegment) {
@@ -193,9 +239,12 @@ export class SalesOrderRepository {
         Customer,
         'cust',
         'cust.customer_id = so.customer_id AND cust.organization_id = so.organization_id',
-      ).andWhere("UPPER(COALESCE(cust.customer_segment, 'B2C')) = :customerSegment", {
-        customerSegment: filter.customerSegment,
-      });
+      ).andWhere(
+        "UPPER(COALESCE(so.customer_segment, cust.customer_segment, CASE WHEN NULLIF(TRIM(so.customer_gstin), '') IS NOT NULL THEN 'B2B' ELSE 'B2C' END)) = :customerSegment",
+        {
+          customerSegment: filter.customerSegment,
+        },
+      );
     }
 
     if (filter.categoryId) {
@@ -236,6 +285,7 @@ export class SalesOrderRepository {
       .take(filter.limit)
       .getMany();
 
+    await this.overlayInvoicePaymentState(filter.organizationId, rows);
     return { rows, total };
   }
 
@@ -254,12 +304,17 @@ export class SalesOrderRepository {
     const row = (await dbConfig
       .getRepository(SalesOrder)
       .createQueryBuilder('so')
+      .leftJoin(
+        'invoices',
+        'inv',
+        "inv.organization_id = so.organization_id AND inv.source_type = 'sales_order' AND inv.source_id = so.sales_order_id::text AND inv.is_deleted = FALSE",
+      )
       .select('COUNT(*)', 'total')
       .addSelect('COUNT(*) FILTER (WHERE so.status = :draft)', 'draftCount')
       .addSelect('COUNT(*) FILTER (WHERE so.status = :completed)', 'completedCount')
       .addSelect('COALESCE(SUM(so.grandTotal), 0)', 'totalValue')
-      .addSelect('COALESCE(SUM(so.amountPaid), 0)', 'totalPaid')
-      .addSelect('COALESCE(SUM(so.balanceDue), 0)', 'totalBalanceDue')
+      .addSelect('COALESCE(SUM(COALESCE(inv.amount_paid, so.amountPaid)), 0)', 'totalPaid')
+      .addSelect('COALESCE(SUM(COALESCE(inv.balance_due, so.balanceDue)), 0)', 'totalBalanceDue')
       .where('so.organizationId = :organizationId', { organizationId })
       .andWhere('so.isDeleted = false')
       .setParameters({ draft: DRAFT_STATUS, completed: COMPLETED_STATUS })
@@ -301,7 +356,10 @@ export class SalesOrderRepository {
 
   /** Existing sales order row (deleted rows included). */
   async findById(organizationId: string, salesOrderId: string): Promise<SalesOrder | null> {
-    return dbConfig.getRepository(SalesOrder).findOneBy({ organizationId, salesOrderId });
+    const row = await dbConfig.getRepository(SalesOrder).findOneBy({ organizationId, salesOrderId });
+    if (!row) return null;
+    await this.overlayInvoicePaymentState(organizationId, [row]);
+    return row;
   }
 
   /** Lines ordered by line_no (used by the detail payload). */
@@ -436,6 +494,7 @@ export class SalesOrderRepository {
         customerName: row.customerName,
         customerPhone: row.customerPhone,
         customerGstin: row.customerGstin,
+        customerSegment: row.customerSegment ?? (row.customerGstin?.trim() ? 'B2B' : 'B2C'),
         orderDate: row.orderDate,
         grossAmount: row.grossAmount,
         discountAmount: row.discountAmount,
@@ -1698,11 +1757,23 @@ export class SalesOrderRepository {
     const header = await manager
       .getRepository(SalesOrder)
       .findOneByOrFail({ organizationId, salesOrderId });
-    const amountPaid = toMoney(await this.sumPayments(manager, organizationId, salesOrderId));
+    const sumPaid = toMoney(await this.sumPayments(manager, organizationId, salesOrderId));
+    const invRows = (await manager.query(
+      `SELECT amount_paid AS "amountPaid"
+       FROM invoices
+       WHERE organization_id = $1
+         AND source_type = 'sales_order'
+         AND source_id = $2
+         AND is_deleted = FALSE
+       LIMIT 1`,
+      [organizationId, salesOrderId],
+    )) as Array<{ amountPaid?: string | number | null }>;
+    const invPaid = invRows[0] ? toMoney(Number(invRows[0].amountPaid ?? 0)) : 0;
+    const amountPaid = Math.max(sumPaid, invPaid);
 
     await manager.getRepository(SalesOrder).update(
       { organizationId, salesOrderId },
-      { amountPaid, balanceDue: toMoney(header.grandTotal - amountPaid) },
+      { amountPaid, balanceDue: Math.max(0, toMoney(header.grandTotal - amountPaid)) },
     );
   }
 

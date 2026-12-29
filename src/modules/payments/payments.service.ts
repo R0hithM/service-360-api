@@ -18,6 +18,55 @@ import { CollectPaymentInput, RefundCustomerAdvanceInput } from './payments.sche
 const isUuid = (val?: string | null): boolean =>
   Boolean(val && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(val).trim()));
 
+export async function syncLinkedSourcePaymentState(
+  manager: { query: (sql: string, params?: unknown[]) => Promise<unknown> },
+  invoice: Pick<Invoice, 'invoiceId' | 'sourceType' | 'sourceId'>,
+  newPaid: number,
+  newBalance: number,
+  nowEpoch: number,
+  orgId: string,
+): Promise<void> {
+  if (invoice.sourceType === 'sales_order' && invoice.sourceId) {
+    await manager.query(
+      `UPDATE sales_orders
+       SET amount_paid = $1,
+           balance_due = GREATEST(0, grand_total - $1),
+           updated_date = $2
+       WHERE organization_id = $3
+         AND sales_order_id = $4
+         AND is_deleted = FALSE`,
+      [newPaid, nowEpoch, orgId, invoice.sourceId],
+    );
+  }
+
+  const isServiceSource =
+    invoice.sourceType === 'service_booking' || invoice.sourceType === 'service_call';
+  if (isServiceSource || invoice.invoiceId) {
+    const nextServicePayStatus =
+      newBalance <= 0 ? 'paid' : newPaid > 0 ? 'partial' : 'pending';
+    await manager.query(
+      `UPDATE customer_service_requests
+       SET customer_paid_amount = $1,
+           customer_balance_due = $2,
+           payment_status = $3,
+           updated_date = $4
+       WHERE organization_id = $5
+         AND is_deleted = FALSE
+         AND (invoice_id = $6 OR ($7::boolean AND service_request_id::text = $8))`,
+      [
+        newPaid,
+        newBalance,
+        nextServicePayStatus,
+        nowEpoch,
+        orgId,
+        invoice.invoiceId,
+        isServiceSource,
+        invoice.sourceId ?? '',
+      ],
+    );
+  }
+}
+
 export function normalizePhoneKey(phone?: string | null): string {
   const digits = (phone || '').replace(/\D/g, '');
   if (digits.length >= 7) return digits.slice(-10);
@@ -496,6 +545,15 @@ export class PaymentsService {
         invoice.updatedBy = isUuid(userId) ? userId : invoice.updatedBy;
         await invoiceRepo.save(invoice);
 
+        await syncLinkedSourcePaymentState(
+          manager,
+          invoice,
+          newPaid,
+          newBalance,
+          nowEpoch,
+          effectiveOrgId,
+        );
+
         // Sync DuePayment record if present
         const duePayment = await dueRepo.findOne({
           where: { invoiceId: invoice.invoiceId, organizationId: effectiveOrgId, isDeleted: false },
@@ -654,6 +712,15 @@ export class PaymentsService {
         invoice.updatedDate = nowEpoch;
         invoice.updatedBy = isUuid(userId) ? userId : invoice.updatedBy;
         await invoiceRepo.save(invoice);
+
+        await syncLinkedSourcePaymentState(
+          manager,
+          invoice,
+          newPaid,
+          newBalance,
+          nowEpoch,
+          orgId,
+        );
 
         revertedInvoices.push({
           invoiceId: invoice.invoiceId,

@@ -7,6 +7,7 @@ import { Customer } from '../../models/entities/customer';
 import { fromPaise, toPaise } from '../../utils/currency';
 import { ApiError } from '../../models/api-error';
 import { requireOrgId, resolveTenantCustomer } from '../../utils/tenant-context';
+import { syncLinkedSourcePaymentState } from '../payments/payments.service';
 
 const router = Router();
 
@@ -232,18 +233,14 @@ router.post('/:id/settle', async (req: Request, res: Response) => {
         invoice.updatedBy = actorId;
         await invoiceRepo.save(invoice);
 
-        if (invoice.sourceType === 'sales_order' && invoice.sourceId) {
-          await manager.query(
-            `UPDATE sales_orders
-             SET amount_paid = GREATEST(amount_paid, $1),
-                 balance_due = GREATEST(0, grand_total - GREATEST(amount_paid, $1)),
-                 updated_date = $2
-             WHERE organization_id = $3
-               AND sales_order_id = $4
-               AND is_deleted = FALSE`,
-            [newInvPaid, nowEpoch, due.organizationId, invoice.sourceId],
-          );
-        }
+        await syncLinkedSourcePaymentState(
+          manager,
+          invoice,
+          newInvPaid,
+          newInvBalance,
+          nowEpoch,
+          due.organizationId,
+        );
 
         due.originalAmount = Number(invoice.grandTotal) || due.originalAmount;
         due.paidAmount = newInvPaid;

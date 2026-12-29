@@ -129,15 +129,43 @@ export class SalesOrderService {
       filter.organizationId,
       rows.map((salesOrder) => salesOrder.salesOrderId),
     );
+    const customerIds = Array.from(
+      new Set(rows.map((r) => r.customerId).filter((id): id is string => Boolean(id))),
+    );
+    const segmentByCustomerId = new Map<string, 'B2B' | 'B2C'>();
+    if (customerIds.length > 0) {
+      const custRows = (await dbConfig.query(
+        `SELECT customer_id AS "customerId", customer_segment AS "customerSegment"
+         FROM customers
+         WHERE organization_id = $1 AND customer_id = ANY($2::uuid[])`,
+        [filter.organizationId, customerIds],
+      )) as Array<{ customerId: string; customerSegment?: string | null }>;
+      for (const c of custRows) {
+        segmentByCustomerId.set(
+          String(c.customerId),
+          String(c.customerSegment || 'B2C').trim().toUpperCase() === 'B2B' ? 'B2B' : 'B2C',
+        );
+      }
+    }
 
     return {
       totalPages: total === 0 ? 0 : Math.ceil(total / filter.limit),
       totalElements: total,
       pageOffset: filter.page,
       pageSize: filter.limit,
-      data: rows.map((salesOrder) =>
-        this.toListDto(salesOrder, itemCountsById.get(salesOrder.salesOrderId) ?? 0),
-      ),
+      data: rows.map((salesOrder) => {
+        const segment: 'B2B' | 'B2C' = salesOrder.customerSegment
+          ? (salesOrder.customerSegment === 'B2B' ? 'B2B' : 'B2C')
+          : salesOrder.customerId
+            ? (segmentByCustomerId.get(salesOrder.customerId) ??
+              (salesOrder.customerGstin?.trim() ? 'B2B' : 'B2C'))
+            : (salesOrder.customerGstin?.trim() ? 'B2B' : 'B2C');
+        return this.toListDto(
+          salesOrder,
+          itemCountsById.get(salesOrder.salesOrderId) ?? 0,
+          segment,
+        );
+      }),
     };
   }
 
@@ -182,6 +210,7 @@ export class SalesOrderService {
       customerName: input.customerName,
       customerPhone: input.customerPhone ?? null,
       customerGstin: input.customerGstin ?? null,
+      customerSegment: input.customerSegment ?? (input.customerGstin?.trim() ? 'B2B' : 'B2C'),
       orderDate: input.orderDate,
       grossAmount: input.grossAmount ?? 0,
       discountAmount: input.discountAmount ?? 0,
@@ -233,6 +262,7 @@ export class SalesOrderService {
     if (input.customerName !== undefined) patch.customerName = input.customerName;
     if (input.customerPhone !== undefined) patch.customerPhone = input.customerPhone;
     if (input.customerGstin !== undefined) patch.customerGstin = input.customerGstin;
+    if (input.customerSegment !== undefined) patch.customerSegment = input.customerSegment;
     if (input.orderDate !== undefined) patch.orderDate = input.orderDate;
     if (input.grossAmount !== undefined) patch.grossAmount = input.grossAmount;
     if (input.discountAmount !== undefined) patch.discountAmount = input.discountAmount;
@@ -627,6 +657,9 @@ export class SalesOrderService {
       customerName: salesOrder.customerName,
       customerPhone: salesOrder.customerPhone,
       customerGstin: salesOrder.customerGstin,
+      customerSegment:
+        salesOrder.customerSegment ??
+        (customer?.customerSegment === 'B2B' || salesOrder.customerGstin?.trim() ? 'B2B' : 'B2C'),
       orderDate: salesOrder.orderDate,
       grossAmount: salesOrder.grossAmount,
       discountAmount: salesOrder.discountAmount,
@@ -655,13 +688,18 @@ export class SalesOrderService {
     };
   }
 
-  private toListDto(salesOrder: SalesOrder, itemsCount: number): SalesOrderListDto {
+  private toListDto(
+    salesOrder: SalesOrder,
+    itemsCount: number,
+    customerSegment: 'B2B' | 'B2C' = 'B2C',
+  ): SalesOrderListDto {
     return {
       id: salesOrder.salesOrderId,
       code: salesOrder.code,
       customerId: salesOrder.customerId,
       customerName: salesOrder.customerName,
       customerPhone: salesOrder.customerPhone,
+      customerSegment,
       orderDate: salesOrder.orderDate,
       taxableAmount: salesOrder.taxableAmount,
       taxAmount: salesOrder.taxAmount,

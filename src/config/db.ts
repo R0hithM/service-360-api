@@ -875,6 +875,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'service_reporting_schema_readiness.sql',
     'reports_category_stream_readiness.sql',
     'product_categories_tax_id.sql',
+    'sales_orders_customer_segment.sql',
     'db_hardening_indexes_and_fks.sql',
     'expense_for_persons.sql',
     'migrate_manual_next_service_date.sql',
