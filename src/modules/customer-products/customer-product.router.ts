@@ -232,7 +232,7 @@ customerProductsRouter.get(
            cp.product_type AS "productType",
            cp.product_name AS "productName",
            pc.name AS "productCategoryName",
-           cp.brand,
+           COALESCE(NULLIF(TRIM(cp.brand), ''), b.name) AS brand,
            cp.model_name AS "modelName",
            cp.sku,
            cp.serial_number AS "serialNumber",
@@ -247,8 +247,10 @@ customerProductsRouter.get(
            cp.installation_status AS "installationStatus",
            cp.installation_date AS "installationDate",
            cp.installation_time_slot AS "installationTimeSlot",
+           cp.installation_technician_id AS "installationTechnicianId",
            cp.installation_technician_name AS "installationTechnicianName",
            cp.installation_note AS "installationNote",
+           cp.notes,
            inst_srv.closure_timestamp AS "installationCompletedAt",
            inst_srv.approval_status AS "installationApprovalStatus",
            cp.registration_status AS "registrationStatus",
@@ -273,6 +275,7 @@ customerProductsRouter.get(
            amc.validity_months AS "amcValidityMonths"
          FROM customer_products cp
          LEFT JOIN products p ON p.product_id = cp.product_id
+         LEFT JOIN brands b ON b.brand_id = p.brand_id
          LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(cp.category_id, p.category_id)
          ${LATEST_AMC_LATERAL_JOIN}
          LEFT JOIN LATERAL (

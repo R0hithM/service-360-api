@@ -25,7 +25,7 @@ import { SalesOrderItem } from '../../models/entities/sales-order-item';
 import { SalesOrderPayment } from '../../models/entities/sales-order-payment';
 import { SalesReturn } from '../../models/entities/sales-return';
 import { SalesReturnItem } from '../../models/entities/sales-return-item';
-import { ServiceType } from '../../models/entities/simple-masters';
+import { Brand, ServiceType } from '../../models/entities/simple-masters';
 import { SparePart } from '../../models/entities/spare-part';
 import { Tax } from '../../models/entities/tax';
 import { Warranty } from '../../models/entities/warranty';
@@ -1456,6 +1456,18 @@ export class SalesOrderRepository {
       : [];
     const warrantyMap = new Map(masterWarranties.map((w) => [w.warrantyId, w]));
 
+    const brandIds = Array.from(
+      new Set(
+        masterProducts
+          .map((p) => p.brandId)
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+    const masterBrands = brandIds.length > 0
+      ? await manager.getRepository(Brand).find({ where: { organizationId, brandId: In(brandIds) } })
+      : [];
+    const brandMap = new Map(masterBrands.map((b) => [b.brandId, b.name]));
+
     const rowsToInsert: Partial<CustomerProduct>[] = [];
 
     for (const line of productLines) {
@@ -1463,12 +1475,17 @@ export class SalesOrderRepository {
 
       const masterProd = line.productId ? productMap.get(line.productId) : null;
       let lineTimeline = 'None';
+      let lineWarrantyCode: string | null = null;
       let lineStartDate: string | null = null;
+      const resolvedBrand =
+        masterProd?.brandId ? (brandMap.get(masterProd.brandId) ?? null) : null;
+      const resolvedModelName = line.itemName || masterProd?.name || null;
 
       if (masterProd) {
         if (masterProd.warrantyId && warrantyMap.has(masterProd.warrantyId)) {
           const w = warrantyMap.get(masterProd.warrantyId)!;
           lineTimeline = w.name || w.duration || '1 Year';
+          lineWarrantyCode = w.code ?? null;
           lineStartDate = purchaseDateStr;
         } else if (masterProd.warrantyMonths && masterProd.warrantyMonths > 0) {
           const m = masterProd.warrantyMonths;
@@ -1488,8 +1505,8 @@ export class SalesOrderRepository {
           productType: 'catalog',
           productId: line.productId ?? null,
           productName: line.itemName || 'Purchased Equipment',
-          brand: null,
-          modelName: null,
+          brand: resolvedBrand,
+          modelName: resolvedModelName,
           sku: line.sku ?? null,
           quantity: 1, // 1 unit per physical tracking record
           price: line.unitPrice || 0,
@@ -1503,6 +1520,7 @@ export class SalesOrderRepository {
           installationStatus: 'Pending',
           registrationStatus: 'Pending',
           status: 'Pending Setup',
+          warrantyCode: lineWarrantyCode,
           warrantyTimeline: lineTimeline,
           warrantyStartDate: lineStartDate,
           isDeleted: false,

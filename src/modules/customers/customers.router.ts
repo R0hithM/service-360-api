@@ -161,6 +161,7 @@ customersRouter.get(
           query.orderBy,
           query.limit,
           query.isActive,
+          query.includeGuests,
           organizationId
         ),
       );

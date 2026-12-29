@@ -738,6 +738,31 @@ export function projectOrgTransactions(
         : 'Product Sale';
     const rowModuleGroup = isServiceBookingInvoice || isAmcInvoice ? 'service' : 'product';
 
+    const zeroSrType = (zeroSr?.serviceType || '').trim().toLowerCase();
+    const zeroSrCat = (zeroSr?.serviceCategory || '').trim().toLowerCase();
+    const coverageType: 'AMC' | 'Warranty' | null = isZeroCovered
+      ? zeroSrType === 'amc' || zeroSrCat.includes('amc')
+        ? 'AMC'
+        : zeroSrType === 'warranty' || zeroSrCat.includes('warranty')
+          ? 'Warranty'
+          : null
+      : null;
+    const coverageWaiverAmount = isZeroCovered
+      ? Math.max(0, Number(zeroSr?.coverageWaiverAmount ?? 0))
+      : null;
+    const coverageModeLabel =
+      coverageType === 'AMC'
+        ? 'AMC Covered'
+        : coverageType === 'Warranty'
+          ? 'Warranty Covered'
+          : 'Warranty / Covered';
+    const coverageRemarks =
+      coverageType && (coverageWaiverAmount ?? 0) > 0
+        ? `Covered under ${coverageType} — ₹${Number(coverageWaiverAmount).toLocaleString('en-IN')} value (zero-billing)`
+        : coverageType
+          ? `Covered under ${coverageType} — Zero-billing service`
+          : 'Under Warranty / Zero-billing service';
+
     results.push({
       id: inv.invoiceId,
       code: `${invNumber}-PAY`,
@@ -753,7 +778,7 @@ export function projectOrgTransactions(
       documentId: inv.invoiceId,
       documentNumber: invNumber,
       receiptNumber: null,
-      paymentMode: isApprovedUnpaidDue ? 'Customer Due' : 'Warranty / Covered',
+      paymentMode: isApprovedUnpaidDue ? 'Customer Due' : coverageModeLabel,
       channel: 'Other',
       referenceNo: null,
       amount: 0,
@@ -770,7 +795,7 @@ export function projectOrgTransactions(
           ? isServiceBookingInvoice
             ? `Approved service invoice with ₹${Number(inv.balanceDue || 0).toLocaleString('en-IN')} customer due`
             : `Unpaid invoice with ₹${Number(inv.balanceDue || 0).toLocaleString('en-IN')} customer due`
-          : 'Under Warranty / Zero-billing service'),
+          : coverageRemarks),
       attachmentUrl: null,
       documentTotal: Number(inv.grandTotal || 0),
       remainingDue: isApprovedUnpaidDue ? Number(inv.balanceDue || 0) : 0,
@@ -782,8 +807,11 @@ export function projectOrgTransactions(
       serviceRequestId: isServiceBookingInvoice ? (zeroSr?.serviceRequestId ?? (inv.sourceId || null)) : null,
       serviceScheduledDate: zeroSr?.scheduledDate ?? null,
       serviceCompletedDate: zeroSr?.completedDate ?? null,
+      coverageType,
+      coverageWaiverAmount,
+      isFullCoverage: isZeroCovered ? Boolean(zeroSr?.isFullCoverage || true) : false,
       agentHandover: isServiceBookingInvoice
-        ? buildAgentHandover(inv.sourceId || null, isApprovedUnpaidDue ? 'Customer Due' : 'Warranty / Covered')
+        ? buildAgentHandover(inv.sourceId || null, isApprovedUnpaidDue ? 'Customer Due' : coverageModeLabel)
         : null,
       channelSplit: null,
     });
@@ -1357,6 +1385,7 @@ export function computeOrgPaymentsSummary(
   let monthOutflowPaise = 0;
   let dueClearedCount = 0;
   let dueClearedPaise = 0;
+  let totalCoveredValuePaise = 0;
   let reversedCount = 0;
   let serviceCollectedPaise = 0;
   let productCollectedPaise = 0;
@@ -1458,6 +1487,9 @@ export function computeOrgPaymentsSummary(
       }
       if (tx.moduleGroup === 'product' || tx.category === 'Product Sale' || tx.category === 'Sale Payment') {
         productCollectedPaise += amtPaise;
+      }
+      if (tx.coverageWaiverAmount && tx.coverageWaiverAmount > 0) {
+        totalCoveredValuePaise += toPaise(Number(tx.coverageWaiverAmount));
       }
     } else {
       const chBucket = channelMap.get(tx.channel) ?? channelMap.get('Other')!;
@@ -1565,6 +1597,7 @@ export function computeOrgPaymentsSummary(
     monthOutflow: fromPaise(monthOutflowPaise),
     monthNetCashflow: fromPaise(monthCollectedPaise - monthOutflowPaise),
     dueClearedCount,
+    totalCoveredValueGiven: fromPaise(totalCoveredValuePaise),
     dueClearedAmount: fromPaise(dueClearedPaise),
     pendingCustomerDueAmount: fromPaise(pendingCustPaise),
     pendingCustomerDueCount: pendingCustCount,

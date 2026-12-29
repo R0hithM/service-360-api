@@ -69,6 +69,8 @@ export interface CustomerOptionsQuery {
    */
   isActive?: boolean;
   orderBy?: CustomerOptionOrderBy;
+  /** When true, includes Guest customers (is_guest = true) alongside regular customers. */
+  includeGuests?: boolean;
   /** Max rows returned (1–100, default 20). */
   limit: number;
 }
@@ -82,6 +84,7 @@ export interface CustomerOption {
   code: string;
   name: string;
   phone: string | null;
+  isGuest?: boolean;
 }
 
 /**
@@ -139,6 +142,8 @@ export interface CreateCustomerInput {
   status?: CustomerStatus;
   /** Converting lead, when the customer came from the CRM. */
   sourceLeadId?: string | null;
+  /** When true, marks the customer as a shadow Guest client (e.g. from Schedule Service Call). */
+  isGuest?: boolean;
 }
 
 /** Request body for editing a customer (all fields optional; null clears). */
@@ -339,6 +344,12 @@ export const customerOptionsQuerySchema = z
       ])
       .optional(),
     orderBy: z.enum(['name', 'createdDate']).optional(),
+    includeGuests: z
+      .union([
+        z.boolean(),
+        z.enum(['true', 'false']).transform((val) => val === 'true'),
+      ])
+      .optional(),
     limit: z.coerce
       .number()
       .int()
@@ -387,6 +398,7 @@ export const createCustomerSchema: z.ZodType<CreateCustomerInput> = z
     siteAddress: optionalNullableText(),
     status: z.enum(['Active', 'Inactive', 'Blocked']).optional(),
     sourceLeadId: z.string().uuid().nullable().optional(),
+    isGuest: z.boolean().optional(),
   })
   .strict()
   .superRefine((value, ctx) => {

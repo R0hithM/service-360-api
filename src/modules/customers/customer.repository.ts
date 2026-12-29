@@ -77,6 +77,7 @@ export interface CreateCustomerRow {
   siteAddress: string | null;
   status: string;
   sourceLeadId: string | null;
+  isGuest?: boolean;
 }
 
 /** Raw aggregates for GET /api/customers/stats. */
@@ -319,14 +320,18 @@ export class CustomerRepository {
     search?: string,
     orderBy?: CustomerOptionOrderBy,
     isActive?: boolean,
+    includeGuests?: boolean,
   ): Promise<Customer[]> {
     const qb = dbConfig
       .getRepository(Customer)
       .createQueryBuilder('c')
-      .select(['c.customerId', 'c.code', 'c.name', 'c.phone'])
+      .select(['c.customerId', 'c.code', 'c.name', 'c.phone', 'c.isGuest'])
       .where('c.organizationId = :organizationId', { organizationId })
-      .andWhere('c.isDeleted = false')
-      .andWhere('c.isGuest = false');
+      .andWhere('c.isDeleted = false');
+
+    if (!includeGuests) {
+      qb.andWhere('c.isGuest = false');
+    }
 
     if (isActive !== undefined) {
       if (isActive) {
@@ -559,6 +564,7 @@ export class CustomerRepository {
           siteAddress: row.siteAddress,
           status: row.status,
           sourceLeadId: row.sourceLeadId,
+          isGuest: Boolean(row.isGuest),
           totalSpent: 0,
           productsCount: 0,
           isDeleted: false,

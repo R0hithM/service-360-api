@@ -761,6 +761,7 @@ export class AmcContractService {
           status: effStatus,
           paymentMethod: c.paymentMethod,
           dueDate: c.dueDate,
+          nextServiceDate: c.nextServiceDate ?? null,
           notes: c.notes,
           visits: cVisits.map(toVisitDto),
           createdDate: Number(c.createdDate),

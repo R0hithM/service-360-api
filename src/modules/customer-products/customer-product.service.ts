@@ -645,7 +645,23 @@ export class CustomerProductService {
     if (!found) {
       throw new ApiError(scope, 'Customer product not found');
     }
-    return this.toDto(found);
+    const dto = this.toDto(found);
+    if ((!dto.brand || !dto.brand.trim()) && dto.productId && dbConfig.isInitialized) {
+      const brandRows = (await dbConfig
+        .query(
+          `SELECT b.name AS "brandName"
+           FROM products p
+           INNER JOIN brands b ON b.brand_id = p.brand_id
+           WHERE p.organization_id = $1 AND p.product_id = $2
+           LIMIT 1`,
+          [organizationId, dto.productId],
+        )
+        .catch(() => [])) as Array<{ brandName?: string | null }>;
+      if (brandRows[0]?.brandName) {
+        dto.brand = brandRows[0].brandName;
+      }
+    }
+    return dto;
   }
 
   async list(organizationId: string, filter: ListCustomerProductsQuery): Promise<CustomerProductListResult> {
@@ -1099,6 +1115,7 @@ export class CustomerProductService {
          COALESCE(NULLIF(TRIM(c.phone), ''), '—') AS "customerPhone",
          NULLIF(TRIM(c.address), '') AS "customerAddress",
          COALESCE(NULLIF(TRIM(c.customer_segment), ''), 'B2C') AS "customerSegment",
+         COALESCE(c.is_guest, FALSE) AS "isGuest",
          c.zone_id AS "zoneId",
          COALESCE(NULLIF(TRIM(z.name), ''), 'Unassigned') AS "zoneName",
          COALESCE(NULLIF(TRIM(c.main_area), ''), NULLIF(TRIM(c.city), ''), 'Unassigned') AS area,
@@ -1158,6 +1175,12 @@ export class CustomerProductService {
        LEFT JOIN open_srv os ON os.customer_product_id = cp.customer_product_id
        WHERE cp.organization_id = $1
          AND cp.is_deleted = FALSE
+         AND (
+           COALESCE(c.is_guest, FALSE) = FALSE
+           OR cs.service_date IS NOT NULL
+           OR NULLIF(TRIM(cp.next_service_date), '') IS NOT NULL
+           OR NULLIF(TRIM(cp.last_completed_service_date), '') IS NOT NULL
+         )
        ORDER BY cp.created_date DESC`,
       [organizationId, todayIso],
     )) as RawServiceScheduleRow[];
@@ -1300,6 +1323,7 @@ export interface RawServiceScheduleRow {
   categoryName: string;
   customerTypeId: string | null;
   customerTypeName: string;
+  isGuest?: boolean;
   productId: string | null;
   productCategoryId?: string | null;
   productCategoryName?: string | null;
@@ -1583,6 +1607,7 @@ export function computeProductServiceSchedule(
     categoryName: row.categoryName,
     customerTypeId: row.customerTypeId,
     customerTypeName: row.customerTypeName,
+    isGuest: Boolean(row.isGuest),
     productId: row.productId,
     productCategoryId: row.productCategoryId ?? null,
     productCategoryName: row.productCategoryName ?? null,
