@@ -692,7 +692,7 @@ export function projectOrgTransactions(
     });
   }
 
-  // 2b. Service invoices without InvoicePayment rows (Warranty/AMC ₹0 or Approved Customer Due ₹0-received)
+  // 2b. Unpaid invoices without InvoicePayment rows (Service Warranty/AMC ₹0, Approved Service Due, or Unpaid Sales/AMC Due)
   for (const inv of dataset.invoices) {
     if (inv.isDeleted || inv.status === 'Cancelled' || inv.status === 'Void' || inv.status === 'Draft') continue;
     if (invoiceIdsWithPayments.has(inv.invoiceId) || toPaise(Number(inv.amountPaid || 0)) > 0) continue;
@@ -704,14 +704,16 @@ export function projectOrgTransactions(
       invSrc === 'service_booking' ||
       invSrc === 'service_request' ||
       invSrc === 'service_closure';
-    if (!isServiceBookingInvoice) continue;
-    const zeroSr = inv.sourceId ? serviceRequestMap.get(inv.sourceId) : undefined;
-    if (zeroSr && zeroSr.approvalStatus === 'pending') continue;
+    const isAmcInvoice = isAmcInvoiceMeta(inv.invoiceCategory, inv.sourceType);
+    const zeroSr = isServiceBookingInvoice && inv.sourceId ? serviceRequestMap.get(inv.sourceId) : undefined;
+    if (isServiceBookingInvoice && zeroSr && zeroSr.approvalStatus === 'pending') continue;
 
     const grandPaise = toPaise(Number(inv.grandTotal || 0));
     const balPaise = toPaise(Number(inv.balanceDue || 0));
-    const isZeroCovered = grandPaise === 0 && balPaise === 0;
-    const isApprovedUnpaidDue = balPaise > 0 && zeroSr?.approvalStatus === 'approved';
+    const isZeroCovered = isServiceBookingInvoice && grandPaise === 0 && balPaise === 0;
+    const isApprovedUnpaidDue = isServiceBookingInvoice
+      ? balPaise > 0 && zeroSr?.approvalStatus === 'approved'
+      : balPaise > 0;
     if (!isZeroCovered && !isApprovedUnpaidDue) {
       continue;
     }
@@ -729,12 +731,19 @@ export function projectOrgTransactions(
         ? createdEpoch
         : invEpoch;
 
+    const rowCategory: OrgTransactionCategory = isServiceBookingInvoice
+      ? 'Service Payment'
+      : isAmcInvoice
+        ? 'AMC Subscription'
+        : 'Product Sale';
+    const rowModuleGroup = isServiceBookingInvoice || isAmcInvoice ? 'service' : 'product';
+
     results.push({
       id: inv.invoiceId,
       code: `${invNumber}-PAY`,
       direction: 'Credit',
-      category: 'Service Payment',
-      moduleGroup: 'service',
+      category: rowCategory,
+      moduleGroup: rowModuleGroup,
       sourceModule: 'invoice_payment',
       partyType: 'Customer',
       partyId: inv.customerId ?? null,
@@ -758,7 +767,9 @@ export function projectOrgTransactions(
       remarks:
         inv.notes ||
         (isApprovedUnpaidDue
-          ? `Approved service invoice with ₹${Number(inv.balanceDue || 0).toLocaleString('en-IN')} customer due`
+          ? isServiceBookingInvoice
+            ? `Approved service invoice with ₹${Number(inv.balanceDue || 0).toLocaleString('en-IN')} customer due`
+            : `Unpaid invoice with ₹${Number(inv.balanceDue || 0).toLocaleString('en-IN')} customer due`
           : 'Under Warranty / Zero-billing service'),
       attachmentUrl: null,
       documentTotal: Number(inv.grandTotal || 0),
@@ -768,10 +779,12 @@ export function projectOrgTransactions(
           ? 'Partially Paid'
           : 'Pending'
         : 'Paid',
-      serviceRequestId: zeroSr?.serviceRequestId ?? (inv.sourceId || null),
+      serviceRequestId: isServiceBookingInvoice ? (zeroSr?.serviceRequestId ?? (inv.sourceId || null)) : null,
       serviceScheduledDate: zeroSr?.scheduledDate ?? null,
       serviceCompletedDate: zeroSr?.completedDate ?? null,
-      agentHandover: buildAgentHandover(inv.sourceId || null, isApprovedUnpaidDue ? 'Customer Due' : 'Warranty / Covered'),
+      agentHandover: isServiceBookingInvoice
+        ? buildAgentHandover(inv.sourceId || null, isApprovedUnpaidDue ? 'Customer Due' : 'Warranty / Covered')
+        : null,
       channelSplit: null,
     });
   }
@@ -921,7 +934,13 @@ export function projectOrgTransactions(
       channel: normalizePaymentChannel(modeName),
       referenceNo: pop.referenceNo || null,
       amount: fromPaise(amountPaise),
-      transactionDate: pop.paymentDate,
+      transactionDate:
+        pop.paymentDate &&
+        pop.createdDate &&
+        epochToDateKey(pop.paymentDate, tzOffsetMinutes) ===
+          epochToDateKey(pop.createdDate, tzOffsetMinutes)
+          ? pop.createdDate
+          : pop.paymentDate,
       dateKey: epochToDateKey(pop.paymentDate, tzOffsetMinutes),
       status: 'Completed',
       isRealized: true,
@@ -1833,18 +1852,18 @@ export class PaymentsLedgerService {
       }
       if (lowerEpoch !== undefined && upperEpoch !== undefined) {
         clauses.push(
-          "(inv.sourceType IN ('service_booking', 'service_request', 'service_closure') AND inv.grandTotal = 0 AND COALESCE(NULLIF(inv.invoiceDate, 0), inv.createdDate) BETWEEN :invLower AND :invUpper)",
+          "(((inv.sourceType IN ('service_booking', 'service_request', 'service_closure') AND inv.grandTotal = 0) OR (inv.amountPaid = 0 AND inv.balanceDue > 0)) AND COALESCE(NULLIF(inv.invoiceDate, 0), inv.createdDate) BETWEEN :invLower AND :invUpper)",
         );
         params.invLower = lowerEpoch;
         params.invUpper = upperEpoch;
       } else if (lowerEpoch !== undefined) {
         clauses.push(
-          "(inv.sourceType IN ('service_booking', 'service_request', 'service_closure') AND inv.grandTotal = 0 AND COALESCE(NULLIF(inv.invoiceDate, 0), inv.createdDate) >= :invLower)",
+          "(((inv.sourceType IN ('service_booking', 'service_request', 'service_closure') AND inv.grandTotal = 0) OR (inv.amountPaid = 0 AND inv.balanceDue > 0)) AND COALESCE(NULLIF(inv.invoiceDate, 0), inv.createdDate) >= :invLower)",
         );
         params.invLower = lowerEpoch;
       } else if (upperEpoch !== undefined) {
         clauses.push(
-          "(inv.sourceType IN ('service_booking', 'service_request', 'service_closure') AND inv.grandTotal = 0 AND COALESCE(NULLIF(inv.invoiceDate, 0), inv.createdDate) <= :invUpper)",
+          "(((inv.sourceType IN ('service_booking', 'service_request', 'service_closure') AND inv.grandTotal = 0) OR (inv.amountPaid = 0 AND inv.balanceDue > 0)) AND COALESCE(NULLIF(inv.invoiceDate, 0), inv.createdDate) <= :invUpper)",
         );
         params.invUpper = upperEpoch;
       }
@@ -2122,9 +2141,20 @@ export class PaymentsLedgerService {
         String(c.customerSegment || 'B2C').trim().toUpperCase() === 'B2B' ? 'B2B' : 'B2C',
       );
     }
+    const b2bOrderCodes = new Set<string>();
+    for (const so of dataset.salesOrders) {
+      if (so.customerSegment === 'B2B' || so.customerGstin?.trim()) {
+        b2bOrderCodes.add(so.code.toUpperCase());
+      }
+    }
     for (const tx of transactions) {
       if (tx.partyType === 'Customer' && tx.partyId) {
         tx.customerSegment = customerSegmentById.get(tx.partyId) ?? 'B2C';
+      } else if (tx.partyType === 'Customer') {
+        const isGuestB2b =
+          (tx.documentNumber && b2bOrderCodes.has(tx.documentNumber.toUpperCase())) ||
+          tx.allocatedInvoiceNumbers.some((n) => b2bOrderCodes.has(n.toUpperCase()));
+        tx.customerSegment = isGuestB2b ? 'B2B' : 'B2C';
       } else {
         tx.customerSegment = null;
       }
@@ -2171,7 +2201,19 @@ export class PaymentsLedgerService {
     });
 
     if (query.sortOrder === 'asc') {
-      filtered.sort((a, b) => a.transactionDate - b.transactionDate);
+      filtered.sort(
+        (a, b) =>
+          a.transactionDate - b.transactionDate ||
+          (a.code || '').localeCompare(b.code || '') ||
+          (a.id || '').localeCompare(b.id || ''),
+      );
+    } else {
+      filtered.sort(
+        (a, b) =>
+          b.transactionDate - a.transactionDate ||
+          (b.code || '').localeCompare(a.code || '') ||
+          (b.id || '').localeCompare(a.id || ''),
+      );
     }
 
     const total = filtered.length;

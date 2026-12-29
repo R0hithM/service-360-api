@@ -325,6 +325,7 @@ describe('Payments Module - Unit Tests', () => {
         customerName: 'Ramesh Dual',
         customerPhone: '9000000001',
         customerGstin: null,
+        customerSegment: null,
         orderDate: day1,
         grossAmount: 1000,
         discountAmount: 0,

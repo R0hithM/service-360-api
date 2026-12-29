@@ -96,6 +96,7 @@ export interface CreateSalesOrderInput {
   customerName: string;
   customerPhone?: string | null;
   customerGstin?: string | null;
+  customerSegment?: 'B2B' | 'B2C' | null;
   /** Order date (unix seconds). */
   orderDate: number;
   grossAmount?: number;
@@ -130,6 +131,7 @@ export interface UpdateSalesOrderInput {
   customerName?: string;
   customerPhone?: string | null;
   customerGstin?: string | null;
+  customerSegment?: 'B2B' | 'B2C' | null;
   orderDate?: number;
   grossAmount?: number;
   discountAmount?: number;
@@ -201,6 +203,7 @@ export interface SalesOrderDetailDto {
   customerName: string;
   customerPhone: string | null;
   customerGstin: string | null;
+  customerSegment?: 'B2B' | 'B2C' | null;
   orderDate: number;
   grossAmount: number;
   discountAmount: number;
@@ -231,6 +234,7 @@ export interface SalesOrderListDto {
   customerId: string | null;
   customerName: string;
   customerPhone: string | null;
+  customerSegment?: 'B2B' | 'B2C';
   orderDate: number;
   taxableAmount: number;
   taxAmount: number;
@@ -428,6 +432,7 @@ export const createSalesOrderSchema: z.ZodType<CreateSalesOrderInput> = z
     customerName: z.string().min(1, 'Customer name is required').max(255),
     customerPhone: optionalTenDigitPhoneSchema('Customer phone'),
     customerGstin: z.string().max(15).nullable().optional(),
+    customerSegment: z.enum(['B2B', 'B2C']).nullable().optional(),
     orderDate: z.number().int().min(0, 'orderDate is required (unix seconds)'),
     grossAmount: money.default(0),
     discountAmount: money.default(0),
@@ -455,6 +460,7 @@ export const updateSalesOrderSchema: z.ZodType<UpdateSalesOrderInput> = z
     customerName: z.string().min(1).max(255).optional(),
     customerPhone: optionalTenDigitPhoneSchema('Customer phone'),
     customerGstin: z.string().max(15).nullable().optional(),
+    customerSegment: z.enum(['B2B', 'B2C']).nullable().optional(),
     orderDate: z.number().int().min(0).optional(),
     grossAmount: money.optional(),
     discountAmount: money.optional(),
