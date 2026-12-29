@@ -570,11 +570,23 @@ export const updateTaxSchema: z.ZodType<UpdateMasterInput> = z
 
 const productFields = {
   sku: z.string().max(100).nullable().optional(),
-  brandId: optionalUuid,
-  categoryId: optionalUuid,
+  brandId: z.string({ required_error: 'Brand is required' }).uuid('Brand is required'),
+  categoryId: z.string({ required_error: 'Category is required' }).uuid('Category is required'),
   colorId: optionalUuid,
-  mrp: z.number().min(0).optional(),
-  sellPrice: z.number().min(0).optional(),
+  mrp: z
+    .number({
+      required_error: 'MRP is required',
+      invalid_type_error: 'Invalid MRP',
+    })
+    .finite('Invalid MRP')
+    .positive('Must be > 0'),
+  sellPrice: z
+    .number({
+      required_error: 'Price is required',
+      invalid_type_error: 'Invalid price',
+    })
+    .finite('Invalid price')
+    .positive('Must be > 0'),
   cost: z.number().min(0).optional(),
   taxId: optionalUuid,
   hsn: z.string().max(15).nullable().optional(),
@@ -599,7 +611,16 @@ export const createProductSchema: z.ZodType<CreateMasterInput> = z
     ...productLikeCreateBase,
     ...productFields,
   })
-  .strict() as z.ZodType<CreateMasterInput>;
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.barcodeOption === 'manual' && !String(data.barcode ?? '').trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['barcode'],
+        message: 'Barcode is required',
+      });
+    }
+  }) as z.ZodType<CreateMasterInput>;
 export const updateProductSchema: z.ZodType<UpdateMasterInput> = z
   .object({
     ...productLikeUpdateBase,
@@ -607,8 +628,8 @@ export const updateProductSchema: z.ZodType<UpdateMasterInput> = z
     brandId: optionalUuid,
     categoryId: optionalUuid,
     colorId: optionalUuid,
-    mrp: z.number().min(0).optional(),
-    sellPrice: z.number().min(0).optional(),
+    mrp: z.number().finite('Invalid MRP').positive('Must be > 0').optional(),
+    sellPrice: z.number().finite('Invalid price').positive('Must be > 0').optional(),
     cost: z.number().min(0).optional(),
     taxId: optionalUuid,
     hsn: z.string().max(15).nullable().optional(),
@@ -636,8 +657,20 @@ export const createSparePartSchema: z.ZodType<CreateMasterInput> = z
     brandId: optionalUuid,
     categoryId: z.string().uuid('Category is required'),
     colorId: optionalUuid,
-    mrp: z.number().min(0).optional(),
-    sellPrice: z.number().min(0).optional(),
+    mrp: z
+      .number({
+        required_error: 'MRP is required',
+        invalid_type_error: 'Invalid MRP',
+      })
+      .finite('Invalid MRP')
+      .positive('Must be > 0'),
+    sellPrice: z
+      .number({
+        required_error: 'Price is required',
+        invalid_type_error: 'Invalid price',
+      })
+      .finite('Invalid price')
+      .positive('Must be > 0'),
     cost: z.number().min(0).optional(),
     stock: z.number().int().min(0).optional(),
     reorderLevel: z.number().int().min(0).optional(),
@@ -651,7 +684,16 @@ export const createSparePartSchema: z.ZodType<CreateMasterInput> = z
     renewalMonths: z.number().int().min(0).nullable().optional(),
     renewalType: z.enum(['Time-based', 'Usage-based', 'None']).nullable().optional(),
   })
-  .strict() as z.ZodType<CreateMasterInput>;
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.barcodeOption === 'manual' && !String(data.barcode ?? '').trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['barcode'],
+        message: 'Barcode is required',
+      });
+    }
+  }) as z.ZodType<CreateMasterInput>;
 export const updateSparePartSchema: z.ZodType<UpdateMasterInput> = z
   .object({
     ...productLikeUpdateBase,
@@ -659,8 +701,8 @@ export const updateSparePartSchema: z.ZodType<UpdateMasterInput> = z
     brandId: optionalUuid,
     categoryId: optionalUuid,
     colorId: optionalUuid,
-    mrp: z.number().min(0).optional(),
-    sellPrice: z.number().min(0).optional(),
+    mrp: z.number().finite('Invalid MRP').positive('Must be > 0').optional(),
+    sellPrice: z.number().finite('Invalid price').positive('Must be > 0').optional(),
     cost: z.number().min(0).optional(),
     stock: z.number().int().min(0).optional(),
     reorderLevel: z.number().int().min(0).optional(),

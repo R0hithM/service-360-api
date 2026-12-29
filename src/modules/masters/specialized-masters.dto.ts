@@ -164,11 +164,11 @@ export interface CreateProductInput {
   description?: string | null;
   isActive?: boolean;
   sku: string;
-  brandId?: string | null;
-  categoryId?: string | null;
+  brandId: string;
+  categoryId: string;
   colorId?: string | null;
-  mrp?: number;
-  sellPrice?: number;
+  mrp: number;
+  sellPrice: number;
   cost?: number;
   taxId?: string | null;
   hsn?: string | null;
@@ -349,9 +349,10 @@ export interface CreateSparePartInput {
   isActive?: boolean;
   sku: string;
   brandId?: string | null;
+  categoryId: string;
   colorId?: string | null;
-  mrp?: number;
-  sellPrice?: number;
+  mrp: number;
+  sellPrice: number;
   cost?: number;
   stock?: number;
   reorderLevel?: number;
