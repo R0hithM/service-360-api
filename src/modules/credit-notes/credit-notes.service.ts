@@ -4,6 +4,7 @@ import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
 import { CreditNote } from '../../models/entities/credit-note';
 import { CreditNoteItem } from '../../models/entities/credit-note-item';
+import { CreditNotePayment } from '../../models/entities/credit-note-payment';
 import { Customer } from '../../models/entities/customer';
 import { CustomerProduct } from '../../models/entities/customer-product';
 import { CustomerRefund } from '../../models/entities/customer-refund';
@@ -22,6 +23,7 @@ import { unixSeconds } from '../../utils/unix-time';
 import { COMPLETED_STATUS, SalesOrderRepository } from '../sales-orders/sales-order.repository';
 import { SalesOrderItemInput, SalesOrderPaymentInput } from '../sales-orders/sales-orders.schema';
 import {
+  AddCreditNotePaymentInput,
   ApplyCreditNoteInput,
   ApplyCreditNoteResult,
   ConvertToInvoiceInput,
@@ -36,6 +38,7 @@ import {
   CreditNoteItemType,
   CreditNoteListFilter,
   CreditNoteListResult,
+  CreditNotePaymentDto,
   CreditNoteRefundStatus,
   CreditNoteStatsDto,
   CreditNoteStatus,
@@ -51,6 +54,8 @@ import {
 
 const CREDIT_NOTE_TABLE = 'credit_notes';
 const CREDIT_NOTE_CODE_PREFIX = 'CN-';
+const CREDIT_NOTE_PAYMENT_TABLE = 'credit_note_payments';
+const CREDIT_NOTE_PAYMENT_CODE_PREFIX = 'CNP-';
 const CUSTOMER_REFUND_TABLE = 'customer_refunds';
 const CUSTOMER_REFUND_CODE_PREFIX = 'RFD-';
 const ISSUE_REQUIRES_CUSTOMER_MESSAGE =
@@ -259,6 +264,33 @@ export class CreditNotesService {
 
     const row = rows[0];
     const prefix = row?.code_prefix || CREDIT_NOTE_CODE_PREFIX;
+    const seqNum = Number(row?.last_number || 1);
+    return `${prefix}${String(seqNum).padStart(5, '0')}`;
+  }
+
+  public static async allocateNextCreditNotePaymentCode(
+    manager: EntityManager,
+    organizationId: string,
+    now: number,
+  ): Promise<string> {
+    const rows = (await manager.query(
+      `
+      INSERT INTO organization_code_sequences (
+        organization_id, master_table, code_prefix, last_number, created_date, updated_date
+      )
+      VALUES ($1, $2, $3, 1, $4, $4)
+      ON CONFLICT (organization_id, master_table)
+      DO UPDATE SET
+        last_number = organization_code_sequences.last_number + 1,
+        code_prefix = EXCLUDED.code_prefix,
+        updated_date = EXCLUDED.updated_date
+      RETURNING code_prefix, last_number
+      `,
+      [organizationId, CREDIT_NOTE_PAYMENT_TABLE, CREDIT_NOTE_PAYMENT_CODE_PREFIX, now],
+    )) as Array<{ code_prefix: string; last_number: number }>;
+
+    const row = rows[0];
+    const prefix = row?.code_prefix || CREDIT_NOTE_PAYMENT_CODE_PREFIX;
     const seqNum = Number(row?.last_number || 1);
     return `${prefix}${String(seqNum).padStart(5, '0')}`;
   }
@@ -497,6 +529,7 @@ export class CreditNotesService {
     items: CreditNoteItem[] = [],
     customerProductDetails: LinkedCustomerProductDto | null = null,
     refundHistory?: CustomerRefundDto[],
+    payments?: CreditNotePaymentDto[],
   ): CreditNoteDto {
     const noteType: CreditNoteType = header.noteType === 'direct' ? 'direct' : 'product';
     const names = items.map((i) => i.itemName).filter(Boolean);
@@ -563,8 +596,43 @@ export class CreditNotesService {
       itemsCount: items.length,
       createdDate: header.createdDate,
       updatedDate: header.updatedDate,
+      ...(payments !== undefined ? { payments } : {}),
       ...(refundHistory !== undefined ? { refundHistory } : {}),
     };
+  }
+
+  private toPaymentDto(row: CreditNotePayment): CreditNotePaymentDto {
+    return {
+      paymentId: row.paymentId,
+      creditNoteId: row.creditNoteId,
+      receiptNumber: row.receiptNumber,
+      amount: Number(row.amount || 0),
+      paymentModeId: row.paymentModeId ?? null,
+      paymentMode: row.paymentMode || 'Cash',
+      referenceNo: row.referenceNo ?? null,
+      paymentDate: Number(row.paymentDate || row.createdDate),
+      notes: row.notes ?? null,
+      createdDate: Number(row.createdDate),
+    };
+  }
+
+  private async loadPaymentsMap(
+    organizationId: string,
+    creditNoteIds: string[],
+  ): Promise<Map<string, CreditNotePaymentDto[]>> {
+    const map = new Map<string, CreditNotePaymentDto[]>();
+    if (creditNoteIds.length === 0) return map;
+
+    const rows = await dbConfig.getRepository(CreditNotePayment).find({
+      where: { organizationId, creditNoteId: In(creditNoteIds), isDeleted: false },
+      order: { paymentDate: 'ASC', createdDate: 'ASC' },
+    });
+    for (const row of rows) {
+      const existing = map.get(row.creditNoteId) ?? [];
+      existing.push(this.toPaymentDto(row));
+      map.set(row.creditNoteId, existing);
+    }
+    return map;
   }
 
   private async loadCustomerProductsMap(
@@ -800,13 +868,14 @@ export class CreditNotesService {
   async getById(idOrCode: string, organizationId: string): Promise<CreditNoteDetailDto> {
     const scope = 'CreditNotes.getById';
     const header = await this.findByIdOrCode(scope, organizationId, idOrCode);
-    const [items, customerProductsMap, refundsMap] = await Promise.all([
+    const [items, customerProductsMap, refundsMap, paymentsMap] = await Promise.all([
       dbConfig.getRepository(CreditNoteItem).find({
         where: { organizationId, creditNoteId: header.creditNoteId },
         order: { lineNo: 'ASC' },
       }),
       this.loadCustomerProductsMap(organizationId, [header.customerProductId]),
       this.loadRefundsMap(organizationId, [header.creditNoteId]),
+      this.loadPaymentsMap(organizationId, [header.creditNoteId]),
     ]);
     return {
       ...this.toHeaderDto(
@@ -814,6 +883,7 @@ export class CreditNotesService {
         items,
         header.customerProductId ? customerProductsMap.get(header.customerProductId) ?? null : null,
         refundsMap.get(header.creditNoteId) ?? [],
+        paymentsMap.get(header.creditNoteId) ?? [],
       ),
       items: items.map((i) => this.toItemDto(i)),
     };
@@ -1098,6 +1168,32 @@ export class CreditNotesService {
         );
       }
 
+      if (status === 'Issued' && creditPaise > 0) {
+        const payReceipt = await CreditNotesService.allocateNextCreditNotePaymentCode(
+          manager,
+          organizationId,
+          now,
+        );
+        await manager.getRepository(CreditNotePayment).save(
+          manager.getRepository(CreditNotePayment).create({
+            organizationId,
+            creditNoteId: header.creditNoteId,
+            receiptNumber: payReceipt,
+            amount: creditAmount,
+            paymentModeId: resolvedMode.paymentModeId,
+            paymentMode: resolvedMode.paymentMode || 'Cash',
+            referenceNo: input.referenceNo?.trim() || null,
+            paymentDate: issueDate % 86400 !== 0 ? issueDate : now,
+            notes: input.notes?.trim() || input.reason.trim() || 'Initial deposit',
+            isDeleted: false,
+            createdBy: isUuid(userId) ? userId : null,
+            createdDate: now,
+            updatedBy: isUuid(userId) ? userId : null,
+            updatedDate: now,
+          }),
+        );
+      }
+
       return header.creditNoteId;
     });
 
@@ -1354,6 +1450,113 @@ export class CreditNotesService {
     return this.update(existing.creditNoteId, { status: 'Cancelled' }, organizationId, userId);
   }
 
+  async getPayments(idOrCode: string, organizationId: string): Promise<CreditNotePaymentDto[]> {
+    const scope = 'CreditNotes.getPayments';
+    const existing = await this.findByIdOrCode(scope, organizationId, idOrCode);
+    const rows = await dbConfig.getRepository(CreditNotePayment).find({
+      where: { organizationId, creditNoteId: existing.creditNoteId, isDeleted: false },
+      order: { paymentDate: 'ASC', createdDate: 'ASC' },
+    });
+    return rows.map((r) => this.toPaymentDto(r));
+  }
+
+  /**
+   * Records an additional deposit / installment payment on an active Product Credit Note
+   * (e.g., Day 1: 10%, Day 3: another 10%) with pessimistic locking so concurrent deposits
+   * cannot exceed grandTotal.
+   */
+  async addPayment(
+    idOrCode: string,
+    input: AddCreditNotePaymentInput,
+    organizationId: string,
+    userId: string | null,
+  ): Promise<{ creditNote: CreditNoteDetailDto; payment: CreditNotePaymentDto }> {
+    const scope = 'CreditNotes.addPayment';
+    const now = unixSeconds();
+    const amountPaise = toPaise(Number(input.amount || 0));
+    if (amountPaise <= 0) {
+      throw new ApiError(scope, 'Deposit amount must be greater than 0');
+    }
+
+    const result = await dbConfig.transaction(async (manager) => {
+      const cn = await this.findByIdOrCode(scope, organizationId, idOrCode, manager, true);
+
+      if (cn.status === 'Invoiced' || cn.status === 'Cancelled' || cn.status === 'Refunded' || cn.status === 'Refund Issued') {
+        throw new ApiError(scope, `Cannot add deposit to a ${cn.status} credit note (${cn.code})`);
+      }
+      if (cn.noteType === 'direct') {
+        throw new ApiError(
+          scope,
+          `Additional installments are only supported on Product-Based Credit Notes. Create a new Direct Advance for ${cn.customerName}.`,
+        );
+      }
+
+      const grandTotalPaise = toPaise(Number(cn.grandTotal || 0));
+      const existingCreditPaise = toPaise(Number(cn.creditAmount || 0));
+      const maxAddablePaise = Math.max(0, grandTotalPaise - existingCreditPaise);
+      if (amountPaise > maxAddablePaise) {
+        throw new ApiError(
+          scope,
+          `Deposit exceeds remaining balance (max ₹${fromPaise(maxAddablePaise).toFixed(2)})`,
+        );
+      }
+
+      const resolvedMode = await this.resolvePaymentModeWithFallback(
+        manager,
+        scope,
+        organizationId,
+        input.paymentModeId,
+        input.paymentMode,
+      );
+      const parsedDate = parseEpochSeconds(input.paymentDate, now);
+      const paymentDate = parsedDate % 86400 !== 0 ? parsedDate : now;
+      const receiptNumber = await CreditNotesService.allocateNextCreditNotePaymentCode(
+        manager,
+        organizationId,
+        now,
+      );
+      const safeUser = isUuid(userId) ? userId : null;
+
+      const savedPayment = await manager.getRepository(CreditNotePayment).save(
+        manager.getRepository(CreditNotePayment).create({
+          organizationId,
+          creditNoteId: cn.creditNoteId,
+          receiptNumber,
+          amount: fromPaise(amountPaise),
+          paymentModeId: resolvedMode.paymentModeId,
+          paymentMode: resolvedMode.paymentMode || 'Cash',
+          referenceNo: input.referenceNo?.trim() || null,
+          paymentDate,
+          notes: input.notes?.trim() || `Installment deposit for ${cn.code}`,
+          isDeleted: false,
+          createdBy: safeUser,
+          createdDate: now,
+          updatedBy: safeUser,
+          updatedDate: now,
+        }),
+      );
+
+      const nextCreditPaise = existingCreditPaise + amountPaise;
+      const nextRemainingPaise = toPaise(Number(cn.remainingCredit || 0)) + amountPaise;
+      const nextBalancePayablePaise = Math.max(0, grandTotalPaise - nextCreditPaise);
+
+      cn.creditAmount = fromPaise(nextCreditPaise);
+      cn.remainingCredit = cn.status === 'Draft' ? 0 : fromPaise(nextRemainingPaise);
+      cn.balancePayable = fromPaise(nextBalancePayablePaise);
+      cn.updatedDate = now;
+      cn.updatedBy = safeUser ?? cn.updatedBy;
+      await manager.getRepository(CreditNote).save(cn);
+
+      return {
+        creditNoteId: cn.creditNoteId,
+        payment: this.toPaymentDto(savedPayment),
+      };
+    });
+
+    const creditNote = await this.getById(result.creditNoteId, organizationId);
+    return { creditNote, payment: result.payment };
+  }
+
   async getRefundHistory(idOrCode: string, organizationId: string): Promise<CustomerRefundDto[]> {
     const scope = 'CreditNotes.refundHistory';
     const existing = await this.findByIdOrCode(scope, organizationId, idOrCode);
@@ -1425,10 +1628,17 @@ export class CreditNotesService {
       }
 
       const isProductNote = cn.noteType !== 'direct';
-      // Partial immediate refunds automatically transfer the remaining eligible received funds
-      // into Customer Advance Payments and close the Credit Note 100% as 'Refund Issued'.
+      const wantsRetainToAdvance =
+        isProductNote && Boolean(input.retainRemainingAsAdvance);
+      const isPartialRefund = refundPaise < availablePaise;
+
+      // Only transfer the remaining balance into Customer Advance when explicitly opted in
+      // on a product-linked credit note. Direct advances stay open on their own balance
+      // (avoiding redundant Advance -> Advance transfers).
       const retainPaise =
-        refundPaise < availablePaise ? Math.max(0, availablePaise - refundPaise) : 0;
+        isPartialRefund && wantsRetainToAdvance
+          ? Math.max(0, availablePaise - refundPaise)
+          : 0;
 
       if (refundPaise <= 0 && retainPaise <= 0) {
         throw new ApiError(scope, 'Enter a refund amount greater than 0');
@@ -1436,16 +1646,22 @@ export class CreditNotesService {
 
       const newRefundedPaise = toPaise(Number(cn.refundedAmount || 0)) + refundPaise;
       const newRetainedPaise = toPaise(Number(cn.retainedAdvanceAmount || 0)) + retainPaise;
-      const newRemainingPaise = 0;
+      const newRemainingPaise = Math.max(0, availablePaise - refundPaise - retainPaise);
       const unsettledPaise = isProductNote
         ? Math.max(0, toPaise(Number(cn.grandTotal || 0)) - toPaise(Number(cn.creditAmount || 0)))
         : 0;
 
       cn.refundedAmount = fromPaise(newRefundedPaise);
       cn.retainedAdvanceAmount = fromPaise(newRetainedPaise);
-      cn.remainingCredit = 0;
-      cn.refundStatus = retainPaise > 0 ? 'Settled to Advance' : 'Refunded';
-      cn.status = 'Refund Issued';
+      cn.remainingCredit = fromPaise(newRemainingPaise);
+
+      if (newRemainingPaise > 0) {
+        cn.refundStatus = 'Partially Refunded';
+        cn.status = 'Partially Refunded';
+      } else {
+        cn.refundStatus = retainPaise > 0 ? 'Settled to Advance' : 'Refunded';
+        cn.status = 'Refund Issued';
+      }
 
       cn.updatedDate = now;
       cn.updatedBy = isUuid(userId) ? userId : cn.updatedBy;
@@ -1461,6 +1677,10 @@ export class CreditNotesService {
       const refundCode = await CreditNotesService.allocateNextRefundCode(manager, organizationId, now);
       const refundDate = parseEpochSeconds(input.refundDate, now);
 
+      // Record source_invoice_id only when actual cash/digital refund leaves the business
+      // for a credit note linked to an invoice (never for non-cash CN -> Advance moves).
+      const sourceInvoiceId = refundPaise > 0 ? (cn.convertedInvoiceId ?? null) : null;
+
       const savedRefund = await manager.getRepository(CustomerRefund).save(
         manager.getRepository(CustomerRefund).create({
           organizationId,
@@ -1468,6 +1688,7 @@ export class CreditNotesService {
           customerId: cn.customerId ?? null,
           refundSource: 'credit_note',
           creditNoteId: cn.creditNoteId,
+          sourceInvoiceId,
           requestedAmount: fromPaise(requestedPaise > 0 ? requestedPaise : refundPaise),
           refundAmount: fromPaise(refundPaise),
           retainedToAdvanceAmount: fromPaise(retainPaise),

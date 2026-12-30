@@ -1,6 +1,7 @@
 import { Between, In, LessThanOrEqual, MoreThanOrEqual, type FindOperator } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { CreditNote } from '../../models/entities/credit-note';
+import { CreditNotePayment } from '../../models/entities/credit-note-payment';
 import { Customer } from '../../models/entities/customer';
 import { CustomerRefund } from '../../models/entities/customer-refund';
 import { CustomerServiceRequest } from '../../models/entities/customer-service-request';
@@ -35,6 +36,7 @@ import type {
   OrgLedgerResponseDto,
   OrgPaymentsSummaryDto,
   OrgPendingDueItemDto,
+  OrgTodayBreakdownDto,
   OrgTransactionCategory,
   OrgTransactionsQuery,
   OrgUnifiedTransactionDto,
@@ -73,11 +75,19 @@ export interface OrgLedgerDataset {
   paymentModes: PaymentMode[];
   expenses: Expense[];
   creditNotes: CreditNote[];
+  creditNotePayments?: CreditNotePayment[];
   customerRefunds: CustomerRefund[];
   salesReturns: SalesReturn[];
   customers: Customer[];
   serviceRequests?: CustomerServiceRequest[];
-  complaints?: Array<{ complaintId: string; complaintNumber: string; serviceRequestId: string }>;
+  complaints?: Array<{
+    complaintId: string;
+    complaintNumber: string;
+    serviceRequestId: string;
+    isRemark?: boolean;
+    createdDate?: number;
+  }>;
+  productCategoryNames?: Record<string, string>;
   referralCommissions?: ReferralCommission[];
   referralPayouts?: ReferralPayout[];
   referrals?: Referral[];
@@ -422,8 +432,24 @@ export function projectOrgTransactions(
   const results: OrgUnifiedTransactionDto[] = [];
   const allocInvoiceMetaMap = new Map<string, { categories: string[]; sourceTypes: string[] }>();
 
+  // Pre-index Credit Note deposit installments so we project each installment individually
+  // and never double-count the header credit_notes row or legacy advance-adjustment PaymentTransaction.
+  const creditNoteMap = new Map(dataset.creditNotes.map((cn) => [cn.creditNoteId, cn]));
+  const cnIdsWithInstallments = new Set<string>();
+  const cnPaymentTxIdsWithInstallments = new Set<string>();
+  for (const cnp of dataset.creditNotePayments ?? []) {
+    if (cnp.isDeleted) continue;
+    cnIdsWithInstallments.add(cnp.creditNoteId);
+    const parentCn = creditNoteMap.get(cnp.creditNoteId);
+    if (parentCn?.paymentTransactionId) {
+      cnPaymentTxIdsWithInstallments.add(parentCn.paymentTransactionId);
+    }
+  }
+
   // 1. PaymentTransaction receipts (REC-xxxxx)
   for (const pt of dataset.paymentTransactions) {
+    if (cnPaymentTxIdsWithInstallments.has(pt.paymentTransactionId)) continue;
+    if (pt.paymentMode === 'Credit Note') continue;
     const amountPaise = toPaise(Number(pt.totalAmount || 0));
     if (amountPaise <= 0) continue;
 
@@ -493,6 +519,11 @@ export function projectOrgTransactions(
             ? 'Completed'
             : 'Pending';
 
+    const ptTxDate =
+      pt.paymentDate && pt.paymentDate % 86400 !== 0
+        ? pt.paymentDate
+        : pt.createdDate || pt.paymentDate;
+
     results.push({
       id: pt.paymentTransactionId,
       code: pt.receiptNumber,
@@ -512,8 +543,8 @@ export function projectOrgTransactions(
       channel: normalizePaymentChannel(pt.paymentMode),
       referenceNo: pt.transactionReference || null,
       amount: fromPaise(amountPaise),
-      transactionDate: pt.paymentDate,
-      dateKey: epochToDateKey(pt.paymentDate, tzOffsetMinutes),
+      transactionDate: ptTxDate,
+      dateKey: epochToDateKey(ptTxDate, tzOffsetMinutes),
       status: normalizedStatus,
       isRealized: normalizedStatus === 'Completed',
       isDueCleared,
@@ -686,7 +717,14 @@ export function projectOrgTransactions(
       isDueCleared,
       clearedInvoicesCount: isDueCleared ? 1 : 0,
       allocatedInvoiceNumbers: inv ? [inv.invoiceNumber] : [],
-      remarks: cleanRemarks || `${invCategory} payment`,
+      remarks: (() => {
+        const base = cleanRemarks || `${invCategory} payment`;
+        const advAmt = inv ? Number(inv.advanceAppliedAmount || 0) : 0;
+        if (advAmt > 0 && !/used from (credit note|advance)/i.test(base)) {
+          return `₹${advAmt} used from credit note, ₹${fromPaise(amountPaise)} paid`;
+        }
+        return base;
+      })(),
       attachmentUrl: null,
       documentTotal: invTotal,
       remainingDue: invDue,
@@ -901,14 +939,70 @@ export function projectOrgTransactions(
     });
   }
 
-  // 4. Non-converted Credit Note advance receipts (CN-xxxxx without PaymentTransaction)
+  // 4a. Credit Note individual deposit installments (CNP-xxxxx) — supports multi-installment (10% + 10%)
+  for (const cnp of dataset.creditNotePayments ?? []) {
+    if (cnp.isDeleted) continue;
+    const cn = creditNoteMap.get(cnp.creditNoteId);
+    if (!cn || !ELIGIBLE_CN_STATUSES.has(cn.status)) continue;
+    const amountPaise = toPaise(Number(cnp.amount || 0));
+    if (amountPaise <= 0) continue;
+
+    const txDate =
+      cnp.paymentDate && cnp.paymentDate % 86400 !== 0
+        ? cnp.paymentDate
+        : cnp.createdDate || cnp.paymentDate;
+    const modeName = cnp.paymentMode || 'Cash';
+    const allocatedInvs = cn.convertedInvoiceNumber ? [cn.convertedInvoiceNumber] : [];
+
+    results.push({
+      id: cnp.paymentId,
+      code: cnp.receiptNumber,
+      direction: 'Credit',
+      category: 'Credit Note Advance',
+      moduleGroup: 'advance',
+      sourceModule: 'credit_note',
+      partyType: 'Customer',
+      partyId: cn.customerId,
+      partyName: cn.customerName,
+      partyPhone: cn.customerPhone || null,
+      documentType: 'credit_note',
+      documentId: cn.creditNoteId,
+      documentNumber: cn.code,
+      receiptNumber: cnp.receiptNumber,
+      paymentMode: modeName,
+      channel: normalizePaymentChannel(modeName),
+      referenceNo: cnp.referenceNo || null,
+      amount: fromPaise(amountPaise),
+      transactionDate: txDate,
+      dateKey: epochToDateKey(txDate, tzOffsetMinutes),
+      status: 'Completed',
+      isRealized: true,
+      isDueCleared: false,
+      clearedInvoicesCount: 0,
+      allocatedInvoiceNumbers: allocatedInvs,
+      remarks:
+        cnp.notes ||
+        (cn.convertedInvoiceNumber
+          ? `Deposit for ${cn.code} (converted to ${cn.convertedInvoiceNumber})`
+          : cn.reason),
+      attachmentUrl: null,
+    });
+  }
+
+  // 4b. Legacy / non-converted Credit Note advance receipts (CN-xxxxx without installments or PaymentTransaction)
   for (const cn of dataset.creditNotes) {
     if (!ELIGIBLE_CN_STATUSES.has(cn.status)) continue;
+    if (cnIdsWithInstallments.has(cn.creditNoteId)) continue;
     if (cn.paymentTransactionId) continue;
     const creditPaise = toPaise(Number(cn.creditAmount || 0));
     if (creditPaise <= 0) continue;
 
-    const txDate = cn.issueDate || cn.createdDate;
+    // Preserve real creation clock time when issueDate is UTC midnight of the same day
+    // so new Credit Notes / Advances appear at the top of Payments with accurate timestamps.
+    const txDate =
+      cn.issueDate && cn.issueDate % 86400 !== 0
+        ? cn.issueDate
+        : cn.createdDate || cn.issueDate;
     const modeName = cn.paymentMode || 'Cash';
 
     results.push({
@@ -1097,7 +1191,11 @@ export function projectOrgTransactions(
     if (amountPaise <= 0) continue;
 
     const cust = rfd.customerId ? customerMap.get(rfd.customerId) : undefined;
-    const txDate = rfd.refundDate || rfd.createdDate;
+    // Preserve real creation clock time when refundDate is UTC midnight
+    const txDate =
+      rfd.refundDate && rfd.refundDate % 86400 !== 0
+        ? rfd.refundDate
+        : rfd.createdDate || rfd.refundDate;
     const normalizedStatus: OrgUnifiedTransactionDto['status'] =
       rfd.status === 'Reversed' ? 'Reversed' : rfd.status === 'Cancelled' ? 'Cancelled' : 'Completed';
 
@@ -1373,6 +1471,17 @@ export function computeOrgPaymentsSummary(
   toDate?: string,
   nowEpoch = Math.floor(Date.now() / 1000),
   invoices: Invoice[] = [],
+  creditNotes: CreditNote[] = [],
+  salesOrders: SalesOrder[] = [],
+  serviceRequests: CustomerServiceRequest[] = [],
+  complaints: Array<{
+    complaintId: string;
+    complaintNumber: string;
+    serviceRequestId: string;
+    isRemark?: boolean;
+    createdDate?: number;
+  }> = [],
+  productCategoryNames: Record<string, string> = {},
 ): OrgPaymentsSummaryDto {
   const todayKey = epochToDateKey(nowEpoch, tzOffsetMinutes);
   const monthPrefix = todayKey.slice(0, 7);
@@ -1604,6 +1713,437 @@ export function computeOrgPaymentsSummary(
     }))
     .sort((a, b) => b.remainingAmount - a.remainingAmount);
 
+  // Build detailed range-aware Breakdown (defaults to todayKey when no fromDate/toDate supplied)
+  const bdFromKey = fromDate || todayKey;
+  const bdToKey = toDate || bdFromKey;
+  const inBreakdownRange = (dateKey: string): boolean => dateKey >= bdFromKey && dateKey <= bdToKey;
+
+  const cnNoteTypeMap = new Map<string, string>();
+  for (const cn of creditNotes) {
+    cnNoteTypeMap.set(cn.creditNoteId, cn.noteType || 'product');
+  }
+  const soSegmentMap = new Map<string, 'B2B' | 'B2C'>();
+  for (const so of salesOrders) {
+    soSegmentMap.set(so.salesOrderId, so.customerSegment === 'B2B' ? 'B2B' : 'B2C');
+  }
+  const srLookupMap = new Map<string, CustomerServiceRequest>();
+  for (const sr of serviceRequests) {
+    srLookupMap.set(sr.serviceRequestId, sr);
+  }
+
+  // Services, B2B/B2C & Category-wise invoice breakdown
+  let svcCompletedCount = 0;
+  let svcBilledPaise = 0;
+  let svcPaidPaise = 0;
+  let svcDuePaise = 0;
+  let svcPaidCount = 0;
+  let svcZeroCount = 0;
+  let svcWarrantyCount = 0;
+  let svcWarrantyValPaise = 0;
+  let svcAmcCount = 0;
+  let svcAmcValPaise = 0;
+  let svcStaffHeldPaise = 0;
+  let svcOpenCount = 0;
+  let svcOpenDuePaise = 0;
+
+  const svcByCatMap = new Map<
+    string,
+    {
+      callCount: number;
+      paidCount: number;
+      zeroBillingCount: number;
+      billedPaise: number;
+      collectedPaise: number;
+      duePaise: number;
+      coveredPaise: number;
+    }
+  >();
+  const svcByProdCatMap = new Map<
+    string,
+    {
+      callCount: number;
+      paidCount: number;
+      zeroBillingCount: number;
+      billedPaise: number;
+      collectedPaise: number;
+      duePaise: number;
+      coveredPaise: number;
+    }
+  >();
+  // Count all non-deleted complaints & recall remarks created in the selected breakdown range
+  // (independent of whether a service invoice was created on the same day).
+  let bdComplaintsCount = 0;
+  let bdRemarksCount = 0;
+  const seenComplaintIds = new Set<string>();
+  for (const cmp of complaints) {
+    if (!cmp.complaintId || seenComplaintIds.has(cmp.complaintId)) continue;
+    const cmpDate = cmp.createdDate;
+    if (cmpDate !== undefined) {
+      const cmpKey = epochToDateKey(cmpDate, tzOffsetMinutes);
+      if (!inBreakdownRange(cmpKey)) continue;
+    }
+    seenComplaintIds.add(cmp.complaintId);
+    bdComplaintsCount += 1;
+    if (cmp.isRemark) {
+      bdRemarksCount += 1;
+    }
+  }
+  const svcItems: NonNullable<OrgTodayBreakdownDto['services']['items']> = [];
+
+  const b2b = { count: 0, billedPaise: 0, collectedPaise: 0, duePaise: 0 };
+  const b2c = { count: 0, billedPaise: 0, collectedPaise: 0, duePaise: 0 };
+  const catMap = new Map<string, { count: number; billedPaise: number; collectedPaise: number; duePaise: number }>();
+  const salesProdCatMap = new Map<string, { count: number; billedPaise: number; collectedPaise: number; duePaise: number }>();
+
+  for (const inv of invoices) {
+    if (inv.isDeleted || inv.status === 'Cancelled' || inv.status === 'Void') continue;
+    const invKey = epochToDateKey(inv.invoiceDate || inv.createdDate, tzOffsetMinutes);
+    if (!inBreakdownRange(invKey)) continue;
+
+    const totalP = toPaise(Number(inv.grandTotal || 0));
+    const paidP = toPaise(Number(inv.amountPaid || 0));
+    const dueP = Math.max(0, toPaise(Number(inv.balanceDue || 0)));
+    const isSvc = isServiceInvoiceMeta(inv.invoiceCategory, inv.sourceType);
+    const catName = (inv.invoiceCategory || 'General').trim() || 'General';
+
+    if (isSvc) {
+      svcCompletedCount += 1;
+      svcBilledPaise += totalP;
+      svcPaidPaise += paidP;
+      svcDuePaise += dueP;
+      if (totalP === 0) {
+        svcZeroCount += 1;
+      } else if (paidP > 0) {
+        svcPaidCount += 1;
+      }
+
+      const linkedSr = inv.sourceId ? srLookupMap.get(inv.sourceId) : undefined;
+      const srCatRaw = (linkedSr?.serviceCategory || '').trim();
+      const srTypeRaw = (linkedSr?.serviceType || '').toLowerCase();
+      const svcCategory = srCatRaw || catName || 'Service Booking';
+      const waiverP = toPaise(Math.max(0, Number(linkedSr?.coverageWaiverAmount ?? 0)));
+
+      const isAmcCall = srTypeRaw === 'amc' || svcCategory.toLowerCase().includes('amc');
+      const isWarrantyCall =
+        !isAmcCall && (srTypeRaw === 'warranty' || svcCategory.toLowerCase().includes('warranty'));
+      const isOpenCall = dueP > 0;
+      if (isOpenCall) {
+        svcOpenCount += 1;
+        svcOpenDuePaise += dueP;
+      }
+
+      const classifiedType: 'Warranty' | 'AMC' | 'Paid' | 'Open' = isAmcCall
+        ? 'AMC'
+        : isWarrantyCall
+          ? 'Warranty'
+          : isOpenCall
+            ? 'Open'
+            : 'Paid';
+
+      const svcCatBucket = svcByCatMap.get(svcCategory) ?? {
+        callCount: 0,
+        paidCount: 0,
+        zeroBillingCount: 0,
+        billedPaise: 0,
+        collectedPaise: 0,
+        duePaise: 0,
+        coveredPaise: 0,
+      };
+      svcCatBucket.callCount += 1;
+      if (totalP === 0) svcCatBucket.zeroBillingCount += 1;
+      else if (paidP > 0) svcCatBucket.paidCount += 1;
+      svcCatBucket.billedPaise += totalP;
+      svcCatBucket.collectedPaise += paidP;
+      svcCatBucket.duePaise += dueP;
+      svcCatBucket.coveredPaise += waiverP;
+      svcByCatMap.set(svcCategory, svcCatBucket);
+
+      const prodCatId = inv.productCategoryId || null;
+      const prodCatName = (prodCatId && productCategoryNames[prodCatId]) || 'Uncategorized';
+      const prodCatBucket = svcByProdCatMap.get(prodCatName) ?? {
+        callCount: 0,
+        paidCount: 0,
+        zeroBillingCount: 0,
+        billedPaise: 0,
+        collectedPaise: 0,
+        duePaise: 0,
+        coveredPaise: 0,
+      };
+      prodCatBucket.callCount += 1;
+      if (totalP === 0) prodCatBucket.zeroBillingCount += 1;
+      else if (paidP > 0) prodCatBucket.paidCount += 1;
+      prodCatBucket.billedPaise += totalP;
+      prodCatBucket.collectedPaise += paidP;
+      prodCatBucket.duePaise += dueP;
+      prodCatBucket.coveredPaise += waiverP;
+      svcByProdCatMap.set(prodCatName, prodCatBucket);
+
+      svcItems.push({
+        id: inv.invoiceId,
+        requestNumber: linkedSr?.requestNumber ?? null,
+        invoiceNumber: inv.invoiceNumber,
+        customerName: inv.customerName || 'Customer',
+        category: svcCategory,
+        serviceType: classifiedType,
+        billedAmount: fromPaise(totalP),
+        paidAmount: fromPaise(paidP),
+        dueAmount: fromPaise(dueP),
+        coveredValue: fromPaise(waiverP),
+      });
+    } else {
+      const seg =
+        inv.salesSourceType === 'referral' && inv.sourceId && soSegmentMap.has(inv.sourceId)
+          ? soSegmentMap.get(inv.sourceId)!
+          : inv.sourceId && soSegmentMap.has(inv.sourceId)
+            ? soSegmentMap.get(inv.sourceId)!
+            : 'B2C';
+      const target = seg === 'B2B' ? b2b : b2c;
+      target.count += 1;
+      target.billedPaise += totalP;
+      target.collectedPaise += paidP;
+      target.duePaise += dueP;
+
+      // Exclude Service Bookings from Sales Category & Product Category breakdowns
+      // (already covered in the Services & Coverage tab).
+      const catBucket = catMap.get(catName) ?? { count: 0, billedPaise: 0, collectedPaise: 0, duePaise: 0 };
+      catBucket.count += 1;
+      catBucket.billedPaise += totalP;
+      catBucket.collectedPaise += paidP;
+      catBucket.duePaise += dueP;
+      catMap.set(catName, catBucket);
+
+      const invProdCatName = (inv.productCategoryId && productCategoryNames[inv.productCategoryId]) || 'Uncategorized';
+      const invProdCatBucket = salesProdCatMap.get(invProdCatName) ?? { count: 0, billedPaise: 0, collectedPaise: 0, duePaise: 0 };
+      invProdCatBucket.count += 1;
+      invProdCatBucket.billedPaise += totalP;
+      invProdCatBucket.collectedPaise += paidP;
+      invProdCatBucket.duePaise += dueP;
+      salesProdCatMap.set(invProdCatName, invProdCatBucket);
+    }
+  }
+
+  // Transaction-level breakdown for Warranty/AMC waivers, staff held, CNs/Advances/Refunds/Dues/Outflows
+  let bdInflowPaise = 0;
+  let bdOutflowPaise = 0;
+  let productCnCount = 0;
+  let productCnPaise = 0;
+  let directAdvCount = 0;
+  let directAdvPaise = 0;
+  let refundCount = 0;
+  let refundPaise = 0;
+  let bdDueClearedCount = 0;
+  let bdDueClearedPaise = 0;
+  let bdDueCollectionCount = 0;
+  let bdDueCollectionPaise = 0;
+  let expCount = 0;
+  let expPaise = 0;
+  let poCount = 0;
+  let poPaise = 0;
+  let salesRetRefundPaise = 0;
+  let refPayoutPaise = 0;
+  const outflowItems: NonNullable<OrgTodayBreakdownDto['outflows']['items']> = [];
+
+  const bdChannelMap = new Map<
+    NormalizedPaymentChannel,
+    { creditPaise: number; debitPaise: number; count: number }
+  >();
+  for (const ch of CHANNEL_ORDER) {
+    bdChannelMap.set(ch, { creditPaise: 0, debitPaise: 0, count: 0 });
+  }
+
+  for (const tx of allTransactions) {
+    if (!inBreakdownRange(tx.dateKey)) continue;
+    const amtP = toPaise(Number(tx.amount || 0));
+
+    if (tx.coverageType === 'Warranty') {
+      svcWarrantyCount += 1;
+      svcWarrantyValPaise += toPaise(Number(tx.coverageWaiverAmount || 0));
+    } else if (tx.coverageType === 'AMC') {
+      svcAmcCount += 1;
+      svcAmcValPaise += toPaise(Number(tx.coverageWaiverAmount || 0));
+    }
+
+    if (!tx.isRealized) continue;
+    const chBucket = bdChannelMap.get(tx.channel) ?? { creditPaise: 0, debitPaise: 0, count: 0 };
+    chBucket.count += 1;
+    if (tx.direction === 'Credit') {
+      chBucket.creditPaise += amtP;
+    } else {
+      chBucket.debitPaise += amtP;
+    }
+    bdChannelMap.set(tx.channel, chBucket);
+
+    if (tx.direction === 'Credit') {
+      bdInflowPaise += amtP;
+      if (tx.agentHandover && Number(tx.agentHandover.remainingAmount || 0) > 0) {
+        svcStaffHeldPaise += toPaise(Number(tx.agentHandover.remainingAmount || 0));
+      }
+      if (tx.sourceModule === 'credit_note') {
+        const noteType = tx.documentId ? cnNoteTypeMap.get(tx.documentId) : 'product';
+        if (noteType === 'direct') {
+          directAdvCount += 1;
+          directAdvPaise += amtP;
+        } else {
+          productCnCount += 1;
+          productCnPaise += amtP;
+        }
+      }
+      if (tx.isDueCleared) {
+        bdDueClearedCount += Math.max(1, Number(tx.clearedInvoicesCount || 0));
+        bdDueClearedPaise += amtP;
+      } else if (tx.category === 'Due Collection') {
+        bdDueCollectionCount += 1;
+        bdDueCollectionPaise += amtP;
+      }
+    } else {
+      bdOutflowPaise += amtP;
+      outflowItems.push({
+        id: tx.id,
+        code: tx.code,
+        category: tx.category,
+        partyName: tx.partyName || '—',
+        documentNumber: tx.documentNumber || tx.code,
+        paymentMode: tx.paymentMode || 'Cash',
+        amount: fromPaise(amtP),
+        remarks: tx.remarks || null,
+        transactionDate: tx.transactionDate,
+      });
+      if (tx.sourceModule === 'expense' || tx.category === 'Operating Expense') {
+        expCount += 1;
+        expPaise += amtP;
+      } else if (tx.sourceModule === 'purchase_order_payment' || tx.category === 'Supplier Purchase') {
+        poCount += 1;
+        poPaise += amtP;
+      } else if (tx.sourceModule === 'customer_refund' || tx.category === 'Customer Refund') {
+        refundCount += 1;
+        refundPaise += amtP;
+      } else if (tx.sourceModule === 'sales_return' || tx.category === 'Sales Return Refund') {
+        salesRetRefundPaise += amtP;
+      } else if (tx.sourceModule === 'referral_commission' || tx.category === 'Referral Payout') {
+        refPayoutPaise += amtP;
+      }
+    }
+  }
+
+  const bdChannels: OrgChannelSummaryDto[] = CHANNEL_ORDER.map((channel) => {
+    const b = bdChannelMap.get(channel)!;
+    return {
+      channel,
+      creditAmount: fromPaise(b.creditPaise),
+      debitAmount: fromPaise(b.debitPaise),
+      netAmount: fromPaise(b.creditPaise - b.debitPaise),
+      count: b.count,
+    };
+  });
+
+  const todayBreakdown: OrgTodayBreakdownDto = {
+    fromDateKey: bdFromKey,
+    toDateKey: bdToKey,
+    netToday: fromPaise(bdInflowPaise - bdOutflowPaise),
+    receivedToday: fromPaise(bdInflowPaise),
+    paidOutToday: fromPaise(bdOutflowPaise),
+    officeCollectedToday: fromPaise(Math.max(0, bdInflowPaise - svcStaffHeldPaise)),
+    channels: bdChannels,
+    services: {
+      completedCount: svcCompletedCount,
+      billedAmount: fromPaise(svcBilledPaise),
+      customerPaidAmount: fromPaise(svcPaidPaise),
+      customerDueAmount: fromPaise(svcDuePaise),
+      staffHeldAmount: fromPaise(svcStaffHeldPaise),
+      officeCollectedAmount: fromPaise(Math.max(0, svcPaidPaise - svcStaffHeldPaise)),
+      paidServiceCount: svcPaidCount,
+      zeroBillingCount: svcZeroCount,
+      warrantyCount: svcWarrantyCount,
+      warrantyValueGiven: fromPaise(svcWarrantyValPaise),
+      amcCount: svcAmcCount,
+      amcValueGiven: fromPaise(svcAmcValPaise),
+      openInvoiceCount: svcOpenCount,
+      openInvoiceDueAmount: fromPaise(svcOpenDuePaise),
+      complaintsCount: bdComplaintsCount,
+      remarksCount: bdRemarksCount,
+      byProductCategory: Array.from(svcByProdCatMap.entries())
+        .map(([category, v]) => ({
+          category,
+          callCount: v.callCount,
+          paidCount: v.paidCount,
+          zeroBillingCount: v.zeroBillingCount,
+          billedAmount: fromPaise(v.billedPaise),
+          collectedAmount: fromPaise(v.collectedPaise),
+          dueAmount: fromPaise(v.duePaise),
+          coveredValue: fromPaise(v.coveredPaise),
+        }))
+        .sort((a, b) => b.callCount - a.callCount || b.billedAmount - a.billedAmount),
+      byCategory: Array.from(svcByCatMap.entries())
+        .map(([category, v]) => ({
+          category,
+          callCount: v.callCount,
+          paidCount: v.paidCount,
+          zeroBillingCount: v.zeroBillingCount,
+          billedAmount: fromPaise(v.billedPaise),
+          collectedAmount: fromPaise(v.collectedPaise),
+          dueAmount: fromPaise(v.duePaise),
+          coveredValue: fromPaise(v.coveredPaise),
+        }))
+        .sort((a, b) => b.callCount - a.callCount || b.billedAmount - a.billedAmount),
+      items: svcItems.sort((a, b) => a.category.localeCompare(b.category)),
+    },
+    salesBySegment: {
+      b2b: {
+        count: b2b.count,
+        billedAmount: fromPaise(b2b.billedPaise),
+        collectedAmount: fromPaise(b2b.collectedPaise),
+        dueAmount: fromPaise(b2b.duePaise),
+      },
+      b2c: {
+        count: b2c.count,
+        billedAmount: fromPaise(b2c.billedPaise),
+        collectedAmount: fromPaise(b2c.collectedPaise),
+        dueAmount: fromPaise(b2c.duePaise),
+      },
+    },
+    salesByProductCategory: Array.from(salesProdCatMap.entries())
+      .map(([category, v]) => ({
+        category,
+        count: v.count,
+        billedAmount: fromPaise(v.billedPaise),
+        collectedAmount: fromPaise(v.collectedPaise),
+        dueAmount: fromPaise(v.duePaise),
+      }))
+      .sort((a, b) => b.billedAmount - a.billedAmount),
+    salesByCategory: Array.from(catMap.entries())
+      .map(([category, v]) => ({
+        category,
+        count: v.count,
+        billedAmount: fromPaise(v.billedPaise),
+        collectedAmount: fromPaise(v.collectedPaise),
+        dueAmount: fromPaise(v.duePaise),
+      }))
+      .sort((a, b) => b.billedAmount - a.billedAmount),
+    advancesAndDues: {
+      productCreditNoteCount: productCnCount,
+      productCreditNoteAmount: fromPaise(productCnPaise),
+      directAdvanceCount: directAdvCount,
+      directAdvanceAmount: fromPaise(directAdvPaise),
+      refundReturnCount: refundCount,
+      refundReturnAmount: fromPaise(refundPaise),
+      dueClearedCount: bdDueClearedCount,
+      dueClearedAmount: fromPaise(bdDueClearedPaise),
+      dueCollectionCount: bdDueCollectionCount,
+      dueCollectionAmount: fromPaise(bdDueCollectionPaise),
+    },
+    outflows: {
+      expenseCount: expCount,
+      expenseAmount: fromPaise(expPaise),
+      purchaseOrderCount: poCount,
+      purchaseOrderAmount: fromPaise(poPaise),
+      refundAmount: fromPaise(refundPaise),
+      salesReturnRefundAmount: fromPaise(salesRetRefundPaise),
+      referralPayoutAmount: fromPaise(refPayoutPaise),
+      totalOutflowAmount: fromPaise(bdOutflowPaise),
+      items: outflowItems.sort((a, b) => b.transactionDate - a.transactionDate),
+    },
+  };
+
   return {
     totalCredit: fromPaise(totalCreditPaise),
     totalDebit: fromPaise(totalDebitPaise),
@@ -1641,6 +2181,7 @@ export function computeOrgPaymentsSummary(
       staffCashHoldingList,
     },
     todayChannels,
+    todayBreakdown,
     channels,
   };
 }
@@ -1774,6 +2315,7 @@ export class PaymentsLedgerService {
       paymentModes,
       expenses,
       creditNotes,
+      creditNotePayments,
       customerRefunds,
       salesReturns,
       referralCommissions,
@@ -1811,6 +2353,11 @@ export class PaymentsLedgerService {
       dbConfig.getRepository(CreditNote).find({
         where: dateFilter
           ? { organizationId, isDeleted: false, issueDate: dateFilter }
+          : { organizationId, isDeleted: false },
+      }),
+      dbConfig.getRepository(CreditNotePayment).find({
+        where: dateFilter
+          ? { organizationId, isDeleted: false, paymentDate: dateFilter }
           : { organizationId, isDeleted: false },
       }),
       dbConfig.getRepository(CustomerRefund).find({
@@ -1982,26 +2529,87 @@ export class PaymentsLedgerService {
     const srIdsForComplaints = serviceRequests
       .map((sr) => sr.serviceRequestId)
       .filter((id): id is string => Boolean(id));
-    const complaints =
-      srIdsForComplaints.length > 0
-        ? ((await dbConfig
-            .query(
-              `SELECT complaint_id AS "complaintId",
-                      complaint_number AS "complaintNumber",
-                      service_request_id AS "serviceRequestId"
-               FROM complaints
-               WHERE organization_id = $1
-                 AND is_deleted = FALSE
-                 AND service_request_id = ANY($2::uuid[])
-               ORDER BY created_date DESC`,
-              [organizationId, srIdsForComplaints],
-            )
-            .catch(() => [])) as Array<{
-            complaintId: string;
-            complaintNumber: string;
-            serviceRequestId: string;
-          }>)
-        : [];
+    // Load all complaints linked to loaded SRs OR created within the selected date window
+    const complaints = (await dbConfig
+      .query(
+        srIdsForComplaints.length > 0
+          ? `SELECT complaint_id AS "complaintId",
+                    complaint_number AS "complaintNumber",
+                    service_request_id AS "serviceRequestId",
+                    COALESCE(is_remark, FALSE) AS "isRemark",
+                    created_date AS "createdDate"
+             FROM complaints
+             WHERE organization_id = $1
+               AND is_deleted = FALSE
+               AND (
+                 service_request_id = ANY($2::uuid[])
+                 OR ($3::bigint IS NOT NULL AND $4::bigint IS NOT NULL AND created_date BETWEEN $3 AND $4)
+                 OR ($3::bigint IS NULL AND $4::bigint IS NULL)
+               )
+             ORDER BY created_date DESC`
+          : `SELECT complaint_id AS "complaintId",
+                    complaint_number AS "complaintNumber",
+                    service_request_id AS "serviceRequestId",
+                    COALESCE(is_remark, FALSE) AS "isRemark",
+                    created_date AS "createdDate"
+             FROM complaints
+             WHERE organization_id = $1
+               AND is_deleted = FALSE
+               AND (
+                 ($2::bigint IS NOT NULL AND $3::bigint IS NOT NULL AND created_date BETWEEN $2 AND $3)
+                 OR ($2::bigint IS NULL AND $3::bigint IS NULL)
+               )
+             ORDER BY created_date DESC`,
+        srIdsForComplaints.length > 0
+          ? [organizationId, srIdsForComplaints, lowerEpoch ?? null, upperEpoch ?? null]
+          : [organizationId, lowerEpoch ?? null, upperEpoch ?? null],
+      )
+      .catch(() => [])) as Array<{
+      complaintId: string;
+      complaintNumber: string;
+      serviceRequestId: string;
+      isRemark?: boolean;
+      createdDate?: number;
+    }>;
+
+    const prodCatIds = Array.from(
+      new Set(
+        invoices
+          .map((inv) => inv.productCategoryId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const productCategoryNames: Record<string, string> = {};
+    if (prodCatIds.length > 0) {
+      const catRows = (await dbConfig
+        .query(
+          `SELECT product_category_id AS "id", name
+           FROM product_categories
+           WHERE organization_id = $1
+             AND product_category_id = ANY($2::uuid[])`,
+          [organizationId, prodCatIds],
+        )
+        .catch(() => [])) as Array<{ id: string; name: string }>;
+      for (const row of catRows) {
+        if (row.id && row.name) productCategoryNames[row.id] = row.name;
+      }
+    }
+
+    // Ensure parent CreditNote headers are loaded for all filtered CreditNotePayment installments
+    const loadedCnIds = new Set(creditNotes.map((cn) => cn.creditNoteId));
+    const missingCnIds = Array.from(
+      new Set(
+        creditNotePayments
+          .map((cnp) => cnp.creditNoteId)
+          .filter((id) => Boolean(id) && !loadedCnIds.has(id)),
+      ),
+    );
+    if (missingCnIds.length > 0) {
+      const extraCreditNotes = await dbConfig.getRepository(CreditNote).find({
+        where: { organizationId, isDeleted: false, creditNoteId: In(missingCnIds) },
+      });
+      creditNotes.push(...extraCreditNotes);
+    }
 
     return {
       paymentTransactions,
@@ -2015,11 +2623,13 @@ export class PaymentsLedgerService {
       paymentModes,
       expenses,
       creditNotes,
+      creditNotePayments,
       customerRefunds,
       salesReturns,
       customers,
       serviceRequests,
       complaints,
+      productCategoryNames,
       referralCommissions,
       referralPayouts,
       referrals,
@@ -2188,6 +2798,11 @@ export class PaymentsLedgerService {
       opts?.toDate,
       Math.floor(Date.now() / 1000),
       dataset.invoices,
+      dataset.creditNotes,
+      dataset.salesOrders,
+      dataset.serviceRequests ?? [],
+      dataset.complaints ?? [],
+      dataset.productCategoryNames ?? {},
     );
   }
 

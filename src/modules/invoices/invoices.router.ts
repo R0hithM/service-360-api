@@ -15,6 +15,7 @@ import { ReferralCommission } from '../../models/entities/referral-commission';
 import { SalesOrderItem } from '../../models/entities/sales-order-item';
 import { CustomerProduct } from '../../models/entities/customer-product';
 import { fromPaise, toPaise } from '../../utils/currency';
+import { consumeCustomerAdvanceFifo } from '../../utils/advance-balance';
 import { assertWithinEditWindow } from '../../utils/edit-window';
 import { computeProductCommissionPaise } from '../referrals/referrals.service';
 import { requireOrgId, resolveTenantCustomer } from '../../utils/tenant-context';
@@ -522,6 +523,7 @@ router.post('/', async (req: Request, res: Response) => {
       totalAmount,
       amountPaid,
       paidAmount,
+      advanceAppliedAmount,
       dueDate,
       dueNote,
       notes,
@@ -542,13 +544,28 @@ router.post('/', async (req: Request, res: Response) => {
       Number(exchangeAmount) || (exchangeDetails?.offerPrice ? Number(exchangeDetails.offerPrice) : 0);
 
     const effectivePaid = Number(amountPaid ?? paidAmount) || (initialPayment ? Number(initialPayment) : 0);
+    const effectiveAdvanceApplied = Math.max(0, Number(advanceAppliedAmount) || 0);
     const effectiveTotal = Number(grandTotal ?? totalAmount) || 0;
-    const balanceDue = Math.max(0, effectiveTotal - effectivePaid);
+    if (effectiveAdvanceApplied > 0 && !effCustId) {
+      res.status(400).json({
+        success: false,
+        message: 'Customer account is required to apply advance payment balance',
+      });
+      return;
+    }
+    if (toPaise(effectivePaid + effectiveAdvanceApplied) > toPaise(effectiveTotal)) {
+      res.status(400).json({
+        success: false,
+        message: 'Paid amount plus advance applied cannot exceed the invoice grand total',
+      });
+      return;
+    }
+    const balanceDue = Math.max(0, fromPaise(toPaise(effectiveTotal) - toPaise(effectivePaid) - toPaise(effectiveAdvanceApplied)));
 
     let status = 'Pending';
     if (balanceDue === 0 && effectiveTotal > 0) {
       status = 'Paid';
-    } else if (effectivePaid > 0 && balanceDue > 0) {
+    } else if (effectivePaid + effectiveAdvanceApplied > 0 && balanceDue > 0) {
       status = 'Partially Paid';
     }
 
@@ -596,6 +613,7 @@ router.post('/', async (req: Request, res: Response) => {
       });
     };
 
+    let consumedAdvanceNote: string | null = null;
     let txResult: { invoice: Invoice; isDuplicate: boolean; isSyncedEdit?: boolean };
     try {
       txResult = await dbConfig.transaction(async (manager) => {
@@ -668,6 +686,42 @@ router.post('/', async (req: Request, res: Response) => {
           }
         }
 
+        // Deduct customer advance balance FIFO unless a parent sales_order already consumed it
+        if (effectiveAdvanceApplied > 0 && effCustId) {
+          let alreadyConsumedBySalesOrder = false;
+          if ((sourceType || 'sales_order') === 'sales_order' && isUuid(sourceId)) {
+            const soRows = (await manager.query(
+              `SELECT advance_applied_amount AS "advanceAppliedAmount"
+               FROM sales_orders
+               WHERE organization_id = $1 AND sales_order_id = $2
+               LIMIT 1`,
+              [effOrgId, sourceId],
+            )) as Array<{ advanceAppliedAmount?: string | number | null }>;
+            if (soRows[0] && Number(soRows[0].advanceAppliedAmount || 0) > 0) {
+              alreadyConsumedBySalesOrder = true;
+            }
+          }
+          if (!alreadyConsumedBySalesOrder) {
+            const consumed = await consumeCustomerAdvanceFifo(
+              manager,
+              effOrgId,
+              effCustId,
+              effectiveAdvanceApplied,
+              nowEpoch,
+            );
+            const codeSuffix = consumed.creditNoteCodes.length > 0 ? ` (${consumed.creditNoteCodes.join(', ')})` : '';
+            consumedAdvanceNote =
+              effectivePaid > 0
+                ? `₹${effectiveAdvanceApplied} used from credit note${codeSuffix}, ₹${effectivePaid} paid`
+                : `₹${effectiveAdvanceApplied} used from credit note${codeSuffix}`;
+          } else {
+            consumedAdvanceNote =
+              effectivePaid > 0
+                ? `₹${effectiveAdvanceApplied} used from credit note, ₹${effectivePaid} paid`
+                : `₹${effectiveAdvanceApplied} used from credit note`;
+          }
+        }
+
         const newInvoice = txInvoiceRepo.create({
         organizationId: effOrgId,
         invoiceNumber: invoiceNumber || `INV-${Math.floor(10000 + Math.random() * 90000)}`,
@@ -691,6 +745,7 @@ router.post('/', async (req: Request, res: Response) => {
         exchangeAmount: effectiveExchangeAmount,
         grandTotal: effectiveTotal,
         amountPaid: effectivePaid,
+        advanceAppliedAmount: effectiveAdvanceApplied,
         balanceDue,
         status,
         notes: notes || null,
@@ -1035,7 +1090,7 @@ router.post('/', async (req: Request, res: Response) => {
         paymentDate: nowEpoch,
         paymentMode: paymentMode || 'Cash',
         paymentSource: 'initial_invoice',
-        notes: 'Initial invoice settlement',
+        notes: consumedAdvanceNote || 'Initial invoice settlement',
         createdDate: nowEpoch,
         updatedDate: nowEpoch,
         createdBy: isUuid(userId) ? userId : null,

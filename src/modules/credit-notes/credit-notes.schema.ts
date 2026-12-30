@@ -158,6 +158,28 @@ export interface CreditNoteItemDto {
   lineTotal: number;
 }
 
+export interface AddCreditNotePaymentInput {
+  amount: number;
+  paymentModeId?: string | null;
+  paymentMode?: string | null;
+  referenceNo?: string | null;
+  paymentDate?: number | string | null;
+  notes?: string | null;
+}
+
+export interface CreditNotePaymentDto {
+  paymentId: string;
+  creditNoteId: string;
+  receiptNumber: string;
+  amount: number;
+  paymentModeId: string | null;
+  paymentMode: string;
+  referenceNo: string | null;
+  paymentDate: number;
+  notes: string | null;
+  createdDate: number;
+}
+
 export interface CustomerRefundDto {
   refundId: string;
   code: string;
@@ -240,6 +262,7 @@ export interface CreditNoteDto {
   createdDate: number;
   updatedDate: number;
   items?: CreditNoteItemDto[];
+  payments?: CreditNotePaymentDto[];
   refundHistory?: CustomerRefundDto[];
 }
 
@@ -473,6 +496,14 @@ export const creditNotesSchemas = {
     additionalPaymentMode: z.string().trim().max(50).nullable().optional(),
     additionalPaymentDate: z.union([z.number(), z.string()]).nullable().optional(),
     additionalReferenceNo: z.string().trim().max(100).nullable().optional(),
+  }),
+  addPayment: z.object({
+    amount: z.coerce.number().positive('Deposit amount must be greater than 0'),
+    paymentModeId: optionalUuid,
+    paymentMode: z.string().trim().max(50).nullable().optional(),
+    referenceNo: z.string().trim().max(100).nullable().optional(),
+    paymentDate: z.union([z.number(), z.string()]).nullable().optional(),
+    notes: z.string().trim().max(1000).nullable().optional(),
   }),
   applyToInvoice: z.object({
     invoiceId: z.string().uuid('Valid invoice ID is required'),

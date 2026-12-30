@@ -111,6 +111,8 @@ export interface CreateSalesOrderInput {
   /** May be negative. */
   roundOff?: number;
   grandTotal?: number;
+  /** Optional non-cash advance wallet credit applied during checkout (existing customers only). */
+  advanceAppliedAmount?: number;
   /**
    * Defaults to Draft. Completed deducts product / spare part quantities from
    * stock and updates the linked customer's roll-ups immediately.
@@ -143,6 +145,8 @@ export interface UpdateSalesOrderInput {
   otherCharges?: number;
   roundOff?: number;
   grandTotal?: number;
+  /** Optional non-cash advance wallet credit applied during checkout (existing customers only). */
+  advanceAppliedAmount?: number;
   status?: SalesOrderStatus;
   notes?: string | null;
   items?: SalesOrderItemInput[];
@@ -241,6 +245,7 @@ export interface SalesOrderListDto {
   otherCharges: number;
   grandTotal: number;
   amountPaid: number;
+  advanceAppliedAmount?: number;
   balanceDue: number;
   status: SalesOrderStatus;
   completedAt: number | null;
@@ -444,6 +449,7 @@ export const createSalesOrderSchema: z.ZodType<CreateSalesOrderInput> = z
     otherCharges: money.default(0),
     roundOff: z.number().default(0),
     grandTotal: money.default(0),
+    advanceAppliedAmount: money.optional().default(0),
     status: statusEnum.default('Draft'),
     notes: optionalNullableText(),
     items: z

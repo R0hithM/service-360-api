@@ -162,6 +162,17 @@ export class SalesOrder {
   })
   amountPaid!: number;
 
+  /** Non-cash customer advance wallet credit applied during checkout (server-maintained). */
+  @Column({
+    type: 'numeric',
+    precision: 12,
+    scale: 2,
+    default: 0,
+    name: 'advance_applied_amount',
+    transformer: requiredNumericTransformer,
+  })
+  advanceAppliedAmount!: number;
+
   /** grandTotal - amountPaid (server-maintained). */
   @Column({
     type: 'numeric',

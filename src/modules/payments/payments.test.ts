@@ -338,6 +338,7 @@ describe('Payments Module - Unit Tests', () => {
         roundOff: 0,
         grandTotal: 1000,
         amountPaid: 1000,
+        advanceAppliedAmount: 0,
         balanceDue: 0,
         status: 'Completed',
         completedDate: day1,
@@ -386,6 +387,7 @@ describe('Payments Module - Unit Tests', () => {
         exchangeAmount: 0,
         grandTotal: 1000,
         amountPaid: 1000,
+        advanceAppliedAmount: 0,
         balanceDue: 0,
         status: 'Paid',
         paymentTerms: null,
@@ -441,6 +443,7 @@ describe('Payments Module - Unit Tests', () => {
         exchangeAmount: 0,
         grandTotal: 600,
         amountPaid: 600,
+        advanceAppliedAmount: 0,
         balanceDue: 0,
         status: 'Paid',
         paymentTerms: null,
@@ -829,6 +832,7 @@ describe('Payments Module - Unit Tests', () => {
         exchangeAmount: 0,
         grandTotal: 1000,
         amountPaid: 1000,
+        advanceAppliedAmount: 0,
         balanceDue: 0,
         status: 'Paid',
         paymentTerms: null,
@@ -918,6 +922,7 @@ describe('Payments Module - Unit Tests', () => {
         exchangeAmount: 0,
         grandTotal: 0,
         amountPaid: 0,
+        advanceAppliedAmount: 0,
         balanceDue: 0,
         status: 'Paid',
         paymentTerms: null,
@@ -954,6 +959,7 @@ describe('Payments Module - Unit Tests', () => {
         exchangeAmount: 0,
         grandTotal: 500,
         amountPaid: 0,
+        advanceAppliedAmount: 0,
         balanceDue: 500,
         status: 'Pending',
         paymentTerms: null,
@@ -1014,6 +1020,7 @@ describe('Payments Module - Unit Tests', () => {
         exchangeAmount: 0,
         grandTotal: 3333,
         amountPaid: 3333,
+        advanceAppliedAmount: 0,
         balanceDue: 0,
         status: 'Paid',
         paymentTerms: null,
@@ -1077,6 +1084,410 @@ describe('Payments Module - Unit Tests', () => {
       assert.equal(summary.todaySummary.staffCashHoldingList?.length, 1);
       assert.equal(summary.todaySummary.staffCashHoldingList?.[0].staffName, 'sai');
       assert.equal(summary.todaySummary.staffCashHoldingList?.[0].remainingAmount, 3333);
+    });
+
+    it('projects multi-installment credit note deposits without double-counting, enriches advance invoice remarks, and fixes UTC-midnight refund sorting', () => {
+      const ds = emptyDataset();
+      const dayMidnight = 1798588800; // UTC midnight
+      const cnId = 'cn-multi-1';
+      const legacyPtId = 'pt-cn-legacy-1';
+      const closePtId = 'pt-cn-close-1';
+
+      // Scenario A: ₹10,000 product CN with 10% + 10% installments and 80% closing payment
+      ds.creditNotes.push({
+        creditNoteId: cnId,
+        organizationId: 'org-1',
+        code: 'CN-00010',
+        noteType: 'product',
+        customerId: 'cust-1',
+        customerName: 'Multi Test',
+        customerPhone: '9999999999',
+        customerEmail: null,
+        customerCity: null,
+        customerGstin: null,
+        customerAddress: null,
+        customerProductId: null,
+        sourceSalesOrderId: null,
+        issueDate: dayMidnight,
+        reason: 'Booking advance',
+        description: null,
+        status: 'Invoiced',
+        refundStatus: 'None',
+        gstOption: 'Included',
+        subtotalAmount: 10000,
+        billDiscountType: 'amount',
+        billDiscountValue: 0,
+        discountAmount: 0,
+        taxableAmount: 10000,
+        taxAmount: 0,
+        grandTotal: 10000,
+        creditAmount: 2000,
+        adjustedAmount: 2000,
+        remainingCredit: 0,
+        refundedAmount: 0,
+        retainedAdvanceAmount: 0,
+        balancePayable: 0,
+        paymentModeId: null,
+        paymentMode: 'Cash',
+        referenceNo: null,
+        paymentTransactionId: legacyPtId,
+        convertedSalesOrderId: null,
+        convertedInvoiceId: 'inv-multi-1',
+        convertedInvoiceNumber: 'INV00110',
+        convertedDate: dayMidnight + 3600,
+        notes: null,
+        isDeleted: false,
+        createdDate: dayMidnight + 100,
+        updatedDate: dayMidnight + 3600,
+        createdBy: null,
+        updatedBy: null,
+      });
+
+      ds.creditNotePayments = [
+        {
+          paymentId: 'cnp-1',
+          organizationId: 'org-1',
+          creditNoteId: cnId,
+          receiptNumber: 'CNP-00001',
+          amount: 1000,
+          paymentModeId: null,
+          paymentMode: 'Cash',
+          referenceNo: null,
+          paymentDate: dayMidnight + 100,
+          notes: 'First 10% deposit',
+          isDeleted: false,
+          createdBy: null,
+          createdDate: dayMidnight + 100,
+          updatedBy: null,
+          updatedDate: dayMidnight + 100,
+        },
+        {
+          paymentId: 'cnp-2',
+          organizationId: 'org-1',
+          creditNoteId: cnId,
+          receiptNumber: 'CNP-00002',
+          amount: 1000,
+          paymentModeId: null,
+          paymentMode: 'UPI',
+          referenceNo: 'UTR-2',
+          paymentDate: dayMidnight + 200,
+          notes: 'Second 10% deposit',
+          isDeleted: false,
+          createdBy: null,
+          createdDate: dayMidnight + 200,
+          updatedBy: null,
+          updatedDate: dayMidnight + 200,
+        },
+      ];
+
+      // Legacy CN advance-adjustment PaymentTransaction (must be skipped to prevent double-counting)
+      ds.paymentTransactions.push({
+        paymentTransactionId: legacyPtId,
+        organizationId: 'org-1',
+        receiptNumber: 'REC-LEGACY',
+        customerId: 'cust-1',
+        customerName: 'Multi Test',
+        customerPhone: '9999999999',
+        paymentDate: dayMidnight + 300,
+        paymentMode: 'Cash',
+        transactionReference: 'CN-00010',
+        totalAmount: 2000,
+        allocatedAmount: 2000,
+        unallocatedAmount: 0,
+        nextPromisedDate: null,
+        notes: 'Credit Note CN-00010 converted',
+        status: 'Completed',
+        isDeleted: false,
+        createdDate: dayMidnight + 300,
+        updatedDate: dayMidnight + 300,
+        createdBy: null,
+        updatedBy: null,
+      } as never);
+
+      // Closing 80% payment (must be kept)
+      ds.paymentTransactions.push({
+        paymentTransactionId: closePtId,
+        organizationId: 'org-1',
+        receiptNumber: 'REC-CLOSE',
+        customerId: 'cust-1',
+        customerName: 'Multi Test',
+        customerPhone: '9999999999',
+        paymentDate: dayMidnight + 400,
+        paymentMode: 'Card',
+        transactionReference: null,
+        totalAmount: 8000,
+        allocatedAmount: 8000,
+        unallocatedAmount: 0,
+        nextPromisedDate: null,
+        notes: 'Closing payment',
+        status: 'Completed',
+        isDeleted: false,
+        createdDate: dayMidnight + 400,
+        updatedDate: dayMidnight + 400,
+        createdBy: null,
+        updatedBy: null,
+      } as never);
+
+      // Scenario E: ₹500 invoice with ₹400 advance applied + ₹100 cash paid (balanceDue = 0)
+      ds.invoices.push({
+        invoiceId: 'inv-adv-e',
+        organizationId: 'org-1',
+        invoiceNumber: 'INV00500',
+        customerId: 'cust-1',
+        customerName: 'Multi Test',
+        customerPhone: '9999999999',
+        customerEmail: null,
+        customerAddress: null,
+        invoiceCategory: 'Product Sale',
+        sourceType: 'sales_order',
+        sourceId: null,
+        salesSourceType: null,
+        salesLeadSourceId: null,
+        salesReferralId: null,
+        salesSourceName: null,
+        invoiceDate: dayMidnight + 500,
+        dueDate: null,
+        subtotal: 500,
+        taxAmount: 0,
+        discountAmount: 0,
+        exchangeAmount: 0,
+        grandTotal: 500,
+        amountPaid: 100,
+        advanceAppliedAmount: 400,
+        balanceDue: 0,
+        status: 'Paid',
+        paymentTerms: null,
+        notes: null,
+        isDeleted: false,
+        createdDate: dayMidnight + 500,
+        updatedDate: dayMidnight + 500,
+        createdBy: null,
+        updatedBy: null,
+      });
+      ds.invoicePayments.push({
+        paymentId: 'ip-adv-e',
+        organizationId: 'org-1',
+        invoiceId: 'inv-adv-e',
+        customerId: 'cust-1',
+        paymentMode: 'Cash',
+        amount: 100,
+        paymentDate: dayMidnight + 500,
+        referenceNo: null,
+        paymentTransactionId: null,
+        receiptNumber: null,
+        paymentSource: 'initial_invoice',
+        isReversed: false,
+        notes: 'Initial invoice settlement',
+        createdDate: dayMidnight + 500,
+        updatedDate: dayMidnight + 500,
+        createdBy: null,
+        updatedBy: null,
+      });
+
+      // Scenario D: UTC-midnight refund uses createdDate clock time
+      ds.customerRefunds.push({
+        refundId: 'rfd-1',
+        organizationId: 'org-1',
+        code: 'RFD-00001',
+        customerId: 'cust-1',
+        refundSource: 'credit_note',
+        creditNoteId: null,
+        sourceInvoiceId: null,
+        requestedAmount: 100,
+        refundAmount: 100,
+        retainedToAdvanceAmount: 0,
+        unsettledBalanceSnapshot: 0,
+        eligibleBefore: 500,
+        eligibleAfter: 400,
+        paymentModeId: null,
+        paymentMode: 'Cash',
+        referenceNo: null,
+        refundDate: dayMidnight, // UTC midnight
+        notes: 'Partial advance return',
+        status: 'Completed',
+        idempotencyKey: null,
+        isDeleted: false,
+        createdDate: dayMidnight + 999,
+        updatedDate: dayMidnight + 999,
+        createdBy: null,
+        updatedBy: null,
+      });
+
+      const { transactions } = projectOrgTransactions(ds, 330);
+      const cnRows = transactions.filter((t) => t.documentNumber === 'CN-00010');
+      assert.equal(cnRows.length, 2, 'Should emit exactly 2 individual deposit rows');
+      assert.equal(cnRows.reduce((s, r) => s + r.amount, 0), 2000);
+      assert.deepEqual(cnRows[0].allocatedInvoiceNumbers, ['INV00110']);
+
+      const legacyRow = transactions.find((t) => t.code === 'REC-LEGACY');
+      assert.equal(legacyRow, undefined, 'Legacy CN adjustment PT must be skipped');
+
+      const closeRow = transactions.find((t) => t.code === 'REC-CLOSE');
+      assert.ok(closeRow);
+      assert.equal(closeRow.amount, 8000);
+
+      const advInvRow = transactions.find((t) => t.documentNumber === 'INV00500');
+      assert.ok(advInvRow);
+      assert.equal(advInvRow.amount, 100);
+      assert.equal(advInvRow.remainingDue, 0);
+      assert.match(advInvRow.remarks || '', /400 used from credit note/i);
+
+      const rfdRow = transactions.find((t) => t.code === 'RFD-00001');
+      assert.ok(rfdRow);
+      assert.equal(rfdRow.transactionDate, dayMidnight + 999, 'Refund should fall back to createdDate clock time');
+    });
+
+    it('computes detailed todayBreakdown across services, coverage, B2B/B2C, categories, advances, dues, and outflows', () => {
+      const ds = emptyDataset();
+      const dayTs = 1798588800 + 3600; // 2026-12-30 IST
+      ds.invoices.push(
+        {
+          invoiceId: 'inv-bd-b2b',
+          organizationId: 'org-1',
+          invoiceNumber: 'INV-B2B-1',
+          customerId: 'c-1',
+          customerName: 'Biz Corp',
+          customerPhone: '9000000001',
+          customerEmail: null,
+          customerAddress: null,
+          invoiceCategory: 'Product Sale',
+          sourceType: 'sales_order',
+          sourceId: 'so-b2b-1',
+          salesSourceType: null,
+          salesLeadSourceId: null,
+          salesReferralId: null,
+          salesSourceName: null,
+          invoiceDate: dayTs,
+          dueDate: null,
+          subtotal: 10000,
+          taxAmount: 0,
+          discountAmount: 0,
+          exchangeAmount: 0,
+          grandTotal: 10000,
+          amountPaid: 6000,
+          advanceAppliedAmount: 0,
+          balanceDue: 4000,
+          status: 'Partially Paid',
+          paymentTerms: null,
+          notes: null,
+          isDeleted: false,
+          createdDate: dayTs,
+          updatedDate: dayTs,
+          createdBy: null,
+          updatedBy: null,
+        },
+        {
+          invoiceId: 'inv-bd-svc-paid',
+          organizationId: 'org-1',
+          invoiceNumber: 'INV-SVC-1',
+          customerId: 'c-2',
+          customerName: 'Home User',
+          customerPhone: '9000000002',
+          customerEmail: null,
+          customerAddress: null,
+          invoiceCategory: 'Service Booking',
+          sourceType: 'service_booking',
+          sourceId: 'sr-1',
+          salesSourceType: null,
+          salesLeadSourceId: null,
+          salesReferralId: null,
+          salesSourceName: null,
+          invoiceDate: dayTs,
+          dueDate: null,
+          subtotal: 1000,
+          taxAmount: 0,
+          discountAmount: 0,
+          exchangeAmount: 0,
+          grandTotal: 1000,
+          amountPaid: 1000,
+          advanceAppliedAmount: 0,
+          balanceDue: 0,
+          status: 'Paid',
+          paymentTerms: null,
+          notes: null,
+          isDeleted: false,
+          createdDate: dayTs,
+          updatedDate: dayTs,
+          createdBy: null,
+          updatedBy: null,
+        },
+        {
+          invoiceId: 'inv-bd-svc-zero',
+          organizationId: 'org-1',
+          invoiceNumber: 'INV-SVC-0',
+          customerId: 'c-2',
+          customerName: 'Home User',
+          customerPhone: '9000000002',
+          customerEmail: null,
+          customerAddress: null,
+          invoiceCategory: 'Service Booking',
+          sourceType: 'service_booking',
+          sourceId: 'sr-0',
+          salesSourceType: null,
+          salesLeadSourceId: null,
+          salesReferralId: null,
+          salesSourceName: null,
+          invoiceDate: dayTs,
+          dueDate: null,
+          subtotal: 0,
+          taxAmount: 0,
+          discountAmount: 0,
+          exchangeAmount: 0,
+          grandTotal: 0,
+          amountPaid: 0,
+          advanceAppliedAmount: 0,
+          balanceDue: 0,
+          status: 'Paid',
+          paymentTerms: null,
+          notes: null,
+          isDeleted: false,
+          createdDate: dayTs,
+          updatedDate: dayTs,
+          createdBy: null,
+          updatedBy: null,
+        },
+      );
+      ds.salesOrders.push({
+        salesOrderId: 'so-b2b-1',
+        customerSegment: 'B2B',
+      } as never);
+      ds.serviceRequests = [
+        {
+          serviceRequestId: 'sr-0',
+          organizationId: 'org-1',
+          serviceCategory: 'Warranty Service',
+          serviceType: 'warranty',
+          coverageWaiverAmount: 750,
+          approvalStatus: 'approved',
+        } as never,
+      ];
+
+      const { transactions } = projectOrgTransactions(ds, 330);
+      const summary = computeOrgPaymentsSummary(
+        transactions,
+        [],
+        330,
+        '2026-12-30',
+        '2026-12-30',
+        dayTs,
+        ds.invoices,
+        ds.creditNotes,
+        ds.salesOrders,
+      );
+
+      assert.ok(summary.todayBreakdown);
+      const bd = summary.todayBreakdown;
+      assert.equal(bd.services.completedCount, 2);
+      assert.equal(bd.services.billedAmount, 1000);
+      assert.equal(bd.services.customerPaidAmount, 1000);
+      assert.equal(bd.services.paidServiceCount, 1);
+      assert.equal(bd.services.zeroBillingCount, 1);
+      assert.equal(bd.services.warrantyCount, 1);
+      assert.equal(bd.services.warrantyValueGiven, 750);
+      assert.equal(bd.salesBySegment.b2b.count, 1);
+      assert.equal(bd.salesBySegment.b2b.billedAmount, 10000);
+      assert.equal(bd.salesBySegment.b2b.dueAmount, 4000);
+      assert.ok(bd.salesByCategory.some((c) => c.category === 'Product Sale' && c.billedAmount === 10000));
     });
   });
 });

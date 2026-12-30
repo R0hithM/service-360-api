@@ -11,6 +11,7 @@ import {
   MoreThanOrEqual,
 } from 'typeorm';
 import { dbConfig } from '../../config/db';
+import { consumeCustomerAdvanceFifo } from '../../utils/advance-balance';
 import { ApiError } from '../../models/api-error';
 import { Customer } from '../../models/entities/customer';
 import { CustomerProduct } from '../../models/entities/customer-product';
@@ -82,6 +83,7 @@ export interface CreateSalesOrderRow {
   otherCharges: number;
   roundOff: number;
   grandTotal: number;
+  advanceAppliedAmount?: number;
   status: SalesOrderStatus;
   notes: string | null;
   items: SalesOrderItemInput[];
@@ -485,6 +487,16 @@ export class SalesOrderRepository {
     const code = await this.allocateNextSalesOrderCode(manager, organizationId, now);
     const isCompleted = row.status === COMPLETED_STATUS;
     const amountPaid = toMoney(row.payments.reduce((sum, payment) => sum + payment.amount, 0));
+    const advanceApplied = toMoney(Math.max(0, Number(row.advanceAppliedAmount ?? 0)));
+
+    // Consume eligible customer advance sources FIFO inside this transaction
+    // (strictly excluding active product-linked credit notes).
+    if (advanceApplied > 0) {
+      if (!row.customerId) {
+        throw new Error('Customer ID is required to apply advance payment balance');
+      }
+      await consumeCustomerAdvanceFifo(manager, organizationId, row.customerId, advanceApplied, now);
+    }
 
     const salesOrder = await manager.getRepository(SalesOrder).save(
       manager.getRepository(SalesOrder).create({
@@ -507,7 +519,8 @@ export class SalesOrderRepository {
         roundOff: row.roundOff,
         grandTotal: row.grandTotal,
         amountPaid,
-        balanceDue: toMoney(row.grandTotal - amountPaid),
+        advanceAppliedAmount: advanceApplied,
+        balanceDue: Math.max(0, toMoney(row.grandTotal - amountPaid - advanceApplied)),
         status: row.status,
         completedDate: isCompleted ? now : null,
         notes: row.notes,
@@ -812,7 +825,8 @@ export class SalesOrderRepository {
               : Number(linkedInvoice.discountAmount);
           const nextGrand = Number(updatedHeader.grandTotal || 0);
           const nextAmountPaid = toMoney(Number(updatedHeader.amountPaid || 0));
-          const nextBalance = Math.max(0, toMoney(nextGrand - nextAmountPaid));
+          const nextAdvanceApplied = toMoney(Number(updatedHeader.advanceAppliedAmount || 0));
+          const nextBalance = Math.max(0, toMoney(nextGrand - nextAmountPaid - nextAdvanceApplied));
 
           await manager.getRepository(Invoice).update(
             { organizationId, invoiceId: linkedInvoice.invoiceId },
@@ -829,12 +843,13 @@ export class SalesOrderRepository {
               discountAmount: nextDiscount,
               grandTotal: nextGrand,
               amountPaid: nextAmountPaid,
+              advanceAppliedAmount: nextAdvanceApplied,
               balanceDue: nextBalance,
               notes: patch.notes !== undefined ? patch.notes : linkedInvoice.notes,
               status:
                 nextBalance <= 0
                   ? 'Paid'
-                  : nextAmountPaid > 0
+                  : nextAmountPaid + nextAdvanceApplied > 0
                     ? 'Partially Paid'
                     : 'Unpaid',
               updatedDate: now,
@@ -1788,10 +1803,11 @@ export class SalesOrderRepository {
     )) as Array<{ amountPaid?: string | number | null }>;
     const invPaid = invRows[0] ? toMoney(Number(invRows[0].amountPaid ?? 0)) : 0;
     const amountPaid = Math.max(sumPaid, invPaid);
+    const advanceApplied = toMoney(Number(header.advanceAppliedAmount ?? 0));
 
     await manager.getRepository(SalesOrder).update(
       { organizationId, salesOrderId },
-      { amountPaid, balanceDue: Math.max(0, toMoney(header.grandTotal - amountPaid)) },
+      { amountPaid, balanceDue: Math.max(0, toMoney(header.grandTotal - amountPaid - advanceApplied)) },
     );
   }
 

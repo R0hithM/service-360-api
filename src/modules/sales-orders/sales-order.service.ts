@@ -201,8 +201,15 @@ export class SalesOrderService {
     await this.requirePaymentModes(scope, organizationId, payments);
 
     const totalPayments = payments.reduce((sum, payment) => sum + payment.amount, 0);
-    if (Math.round(totalPayments * 100) > Math.round(grandTotal * 100)) {
-      throw new ApiError(scope, 'Total payments cannot exceed the sales order grand total');
+    const advanceAppliedAmount = Math.max(0, Number(input.advanceAppliedAmount ?? 0));
+    if (advanceAppliedAmount > 0 && !input.customerId) {
+      throw new ApiError(scope, 'Customer account is required to apply advance payment balance');
+    }
+    if (Math.round((totalPayments + advanceAppliedAmount) * 100) > Math.round(grandTotal * 100)) {
+      throw new ApiError(
+        scope,
+        'Total payments plus advance applied cannot exceed the sales order grand total',
+      );
     }
 
     const row: CreateSalesOrderRow = {
@@ -222,6 +229,7 @@ export class SalesOrderService {
       otherCharges: input.otherCharges ?? 0,
       roundOff: input.roundOff ?? 0,
       grandTotal,
+      advanceAppliedAmount,
       status: input.status ?? 'Draft',
       notes: input.notes ?? null,
       items: input.items,

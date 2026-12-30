@@ -193,6 +193,42 @@ creditNotesRouter.post(
 );
 
 creditNotesRouter.get(
+  '/:id/payments',
+  validate({ params: creditNotesSchemas.idParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const data = await controller.getPayments(req.params.id, organizationId);
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('CreditNotes.getPayments', error));
+    }
+  },
+);
+
+creditNotesRouter.post(
+  '/:id/payments',
+  validate({ params: creditNotesSchemas.idParams, body: creditNotesSchemas.addPayment }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await controller.addPayment(req.params.id, req.body, organizationId, userId);
+      res.status(201).json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('CreditNotes.addPayment', error));
+    }
+  },
+);
+
+creditNotesRouter.get(
   '/:id/refunds',
   validate({ params: creditNotesSchemas.idParams }),
   async (req, res, next) => {

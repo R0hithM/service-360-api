@@ -3,6 +3,7 @@ import { Service } from 'typedi';
 import { PAGINATION } from '../../config/constants';
 import { CreditNotesService } from './credit-notes.service';
 import {
+  AddCreditNotePaymentInput,
   ApplyCreditNoteInput,
   ApplyCreditNoteResult,
   ConvertToInvoiceInput,
@@ -10,6 +11,7 @@ import {
   CreateCreditNoteInput,
   CreditNoteDetailDto,
   CreditNoteListResult,
+  CreditNotePaymentDto,
   CreditNoteSortBy,
   CreditNoteSortOrder,
   CreditNoteStatsDto,
@@ -114,6 +116,24 @@ export class CreditNotesController {
     @Hidden() @Query() userId = '',
   ): Promise<CreditNoteDetailDto> {
     return this.creditNotesService.cancel(id, organizationId, userId || null);
+  }
+
+  @Get('/{id}/payments')
+  public async getPayments(
+    @Path() id: string,
+    @Hidden() @Query() organizationId = '',
+  ): Promise<CreditNotePaymentDto[]> {
+    return this.creditNotesService.getPayments(id, organizationId);
+  }
+
+  @Post('/{id}/payments')
+  public async addPayment(
+    @Path() id: string,
+    @Body() body: AddCreditNotePaymentInput,
+    @Hidden() @Query() organizationId = '',
+    @Hidden() @Query() userId = '',
+  ): Promise<{ creditNote: CreditNoteDetailDto; payment: CreditNotePaymentDto }> {
+    return this.creditNotesService.addPayment(id, body, organizationId, userId || null);
   }
 
   @Get('/{id}/refunds')
