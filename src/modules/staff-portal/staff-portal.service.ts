@@ -32,6 +32,7 @@ import type { CreateLeaveRequestInput, ShiftActionInput } from '../staff/staff-a
 import { StaffCashSubmissionsService } from '../staff/staff-cash-submissions.service';
 import { AdminNotificationService } from '../notifications/notifications.service';
 import { StaffPerformanceService } from '../staff/staff-performance.service';
+import { SessionTrackingService } from '../superadmin/sessions/sessions.service';
 import { StaffSparesService } from '../staff-spares/staff-spares.service';
 import type {
   CreateAllowanceClaimInput,
@@ -435,6 +436,7 @@ export class StaffPortalService {
     userId: string,
     currentPassword: string,
     newPassword: string,
+    currentSessionId?: string,
   ): Promise<{ success: boolean }> {
     const userRepo = dbConfig.getRepository(User);
     const user = await userRepo.findOne({ where: { organizationId, userId, isActive: true } });
@@ -450,6 +452,8 @@ export class StaffPortalService {
       { organizationId, userId },
       { passwordHash, mustChangePassword: false, updatedDate: unixSeconds(), updatedBy: userId },
     );
+    // Sign out other devices, but not the one the password was changed on.
+    await Container.get(SessionTrackingService).revokeUserSessions(userId, currentSessionId);
     return { success: true };
   }
 

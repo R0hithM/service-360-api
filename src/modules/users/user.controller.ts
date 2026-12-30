@@ -48,8 +48,9 @@ export class UserController {
     @Body() body: ResetUserPasswordInput,
     @Hidden() @Query() organizationId = '',
     @Hidden() @Query() userId = '',
+    @Hidden() @Query() sessionId?: string,
   ): Promise<{ success: boolean }> {
-    return this.userService.resetPassword(organizationId, id, userId, body.password);
+    return this.userService.resetPassword(organizationId, id, userId, body.password, sessionId);
   }
 
   @Delete('/{id}')

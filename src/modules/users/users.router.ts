@@ -67,12 +67,13 @@ userRouter.put(
   validate({ body: usersSchemas.resetPassword }),
   async (req, res, next) => {
     try {
-      const { organizationId, userId } = currentUser(res);
+      const { organizationId, userId, sessionId } = currentUser(res);
       const result = await userController.resetPassword(
         req.params.id,
         req.body,
         organizationId,
         userId,
+        sessionId,
       );
       res.json(result);
     } catch (error: unknown) {

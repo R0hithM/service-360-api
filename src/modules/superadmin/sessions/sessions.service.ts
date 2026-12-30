@@ -1,11 +1,23 @@
 import { randomUUID } from 'crypto';
 import { Service } from 'typedi';
-import { LessThan } from 'typeorm';
+import { EntityManager, LessThan, Not } from 'typeorm';
+import { SESSION } from '../../../config/constants';
 import { dbConfig } from '../../../config/db';
-import { LoginActivityLog } from '../../../models/entities/login-activity-log';
+import { LoginActivityLog, LoginEventType } from '../../../models/entities/login-activity-log';
 import { SuperAdminAuditLog } from '../../../models/entities/super-admin-audit-log';
+import { User } from '../../../models/entities/user';
 import { UserSession } from '../../../models/entities/user-session';
-import { unixSeconds } from '../../../utils/unix-time';
+import { ApiError } from '../../../models/api-error';
+import { hashRefreshToken, newRefreshToken, nextRefreshToken } from '../../../utils/jwt';
+import { logger } from '../../../utils/logger';
+import { startOfIstDay, unixSeconds } from '../../../utils/unix-time';
+
+const SESSION_IDLE_SECONDS = SESSION.SESSION_IDLE_DAYS * 24 * 60 * 60;
+
+/** Tells the client that it must log in again (HTTP 401). */
+function sessionEnded(): ApiError {
+  return new ApiError('Auth.refresh', 'Session expired, please log in again', 401);
+}
 
 export interface ClientRequestMeta {
   ipAddress?: string | null;
@@ -75,39 +87,38 @@ export class SessionTrackingService {
     }
   }
 
+  /** Starts a session for a fresh login. The raw refresh token is only ever returned here. */
   async startUserSession(params: {
     userId: string;
     organizationId: string;
     usernameOrEmail: string;
     roleName?: string | null;
-    ttlSeconds?: number;
     meta?: ClientRequestMeta;
-  }): Promise<{ sessionId: string; sessionIdentifier: string } | null> {
-    if (!dbConfig.isInitialized) return null;
+  }): Promise<{ sessionId: string; refreshToken: string }> {
+    const now = unixSeconds();
+    const refreshToken = newRefreshToken();
+    const { deviceType, browserInfo } = parseUserAgent(params.meta?.userAgent);
+
+    const session = await dbConfig.getRepository(UserSession).save(
+      dbConfig.getRepository(UserSession).create({
+        userId: params.userId,
+        organizationId: params.organizationId,
+        sessionIdentifier: randomUUID(),
+        loginAt: now,
+        logoutAt: null,
+        lastSeenAt: now,
+        expiresAt: now + SESSION_IDLE_SECONDS,
+        sessionStatus: 'active',
+        logoutType: null,
+        durationSeconds: null,
+        deviceType,
+        browserInfo,
+        ipAddress: params.meta?.ipAddress ?? null,
+        refreshTokenHash: hashRefreshToken(refreshToken),
+      }),
+    );
+
     try {
-      const now = unixSeconds();
-      const ttl = params.ttlSeconds ?? 24 * 60 * 60;
-      const sessionIdentifier = randomUUID();
-      const { deviceType, browserInfo } = parseUserAgent(params.meta?.userAgent);
-
-      const session = await dbConfig.getRepository(UserSession).save(
-        dbConfig.getRepository(UserSession).create({
-          userId: params.userId,
-          organizationId: params.organizationId,
-          sessionIdentifier,
-          loginAt: now,
-          logoutAt: null,
-          lastSeenAt: now,
-          expiresAt: now + ttl,
-          sessionStatus: 'active',
-          logoutType: null,
-          durationSeconds: null,
-          deviceType,
-          browserInfo,
-          ipAddress: params.meta?.ipAddress ?? null,
-        }),
-      );
-
       await dbConfig.getRepository(LoginActivityLog).save(
         dbConfig.getRepository(LoginActivityLog).create({
           userId: params.userId,
@@ -126,10 +137,170 @@ export class SessionTrackingService {
         }),
       );
 
-      return { sessionId: session.sessionId, sessionIdentifier };
-    } catch {
-      return null;
+    } catch (error) {
+      // The session is valid even if its activity row could not be written.
+      logger.warn('Login activity was not recorded', error instanceof Error ? error.message : error);
     }
+
+    return { sessionId: session.sessionId, refreshToken };
+  }
+
+  /**
+   * Exchanges a refresh token for the next one and moves the session
+   * `SESSION_IDLE_DAYS` ahead. The user's first refresh of an IST day is recorded
+   * as `session_active`, unless they already logged in that day.
+   *
+   * @throws {ApiError} 401 when the user must log in again
+   */
+  async rotateSession(
+    refreshToken: string,
+    meta?: ClientRequestMeta,
+  ): Promise<{ sessionId: string; userId: string; refreshToken: string }> {
+    const tokenHash = hashRefreshToken(refreshToken);
+
+    // Returns null instead of throwing, so that revoking a reused token is committed.
+    const rotated = await dbConfig.transaction(async (manager) => {
+      const now = unixSeconds();
+      const [session] = (await manager.query(
+        `SELECT s.session_id AS "sessionId",
+                s.user_id AS "userId",
+                s.organization_id AS "organizationId",
+                s.login_at::int AS "loginAt",
+                s.refresh_token_hash = $1 AS "isCurrent",
+                COALESCE(s.refresh_rotated_at, 0) >= $2 AS "inGrace",
+                s.session_status = 'active' AND s.expires_at > $3 AS "isLive",
+                u.is_active AND o.is_active AND COALESCE(o.status, 'active') = 'active' AS "isAllowed",
+                u.email AS email,
+                sr.name AS "roleName"
+         FROM user_sessions s
+         JOIN users u ON u.user_id = s.user_id
+         JOIN organizations o ON o.organization_id = s.organization_id
+         LEFT JOIN security_roles sr ON sr.security_role_id = u.security_role_id
+         WHERE s.refresh_token_hash = $1 OR s.prev_refresh_token_hash = $1
+         LIMIT 1
+         FOR UPDATE OF s`,
+        [tokenHash, now - SESSION.REFRESH_GRACE_SECONDS, now],
+      )) as Array<{
+        sessionId: string;
+        userId: string;
+        organizationId: string;
+        loginAt: number;
+        isCurrent: boolean;
+        inGrace: boolean;
+        isLive: boolean;
+        isAllowed: boolean;
+        email: string;
+        roleName: string | null;
+      }>;
+      if (!session || !session.isLive || !session.isAllowed) return null;
+
+      const activity = {
+        userId: session.userId,
+        organizationId: session.organizationId,
+        usernameOrEmail: session.email,
+        roleName: session.roleName,
+        sessionId: session.sessionId,
+        meta,
+        now,
+      };
+
+      if (!session.isCurrent && !session.inGrace) {
+        // An already replaced token came back: someone else may hold a copy of it.
+        await manager.getRepository(UserSession).update(
+          { sessionId: session.sessionId },
+          {
+            sessionStatus: 'revoked',
+            logoutType: 'revoked',
+            logoutAt: now,
+            durationSeconds: Math.max(0, now - session.loginAt),
+          },
+        );
+        await this.insertActivity(manager, {
+          ...activity,
+          eventType: 'session_revoked',
+          failureReasonCode: 'REFRESH_TOKEN_REUSED',
+        });
+        return null;
+      }
+
+      const next = nextRefreshToken(session.sessionId, refreshToken);
+      if (session.isCurrent) {
+        await manager.getRepository(UserSession).update(
+          { sessionId: session.sessionId },
+          {
+            refreshTokenHash: hashRefreshToken(next),
+            prevRefreshTokenHash: tokenHash,
+            refreshRotatedAt: now,
+            expiresAt: now + SESSION_IDLE_SECONDS,
+            lastSeenAt: now,
+          },
+        );
+        // Only one request can move last_login_date into today, so there is one row per user per day.
+        const firstToday = await manager
+          .createQueryBuilder()
+          .update(User)
+          .set({ lastLoginDate: now })
+          .where('user_id = :userId', { userId: session.userId })
+          .andWhere('(last_login_date IS NULL OR last_login_date < :dayStart)', {
+            dayStart: startOfIstDay(now),
+          })
+          .execute();
+        if (firstToday.affected) {
+          await this.insertActivity(manager, { ...activity, eventType: 'session_active' });
+        }
+      }
+      return { sessionId: session.sessionId, userId: session.userId, refreshToken: next };
+    });
+
+    if (!rotated) throw sessionEnded();
+    return rotated;
+  }
+
+  private async insertActivity(
+    manager: EntityManager,
+    entry: {
+      userId: string;
+      organizationId: string;
+      usernameOrEmail: string;
+      roleName: string | null;
+      sessionId: string;
+      eventType: LoginEventType;
+      failureReasonCode?: string;
+      meta?: ClientRequestMeta;
+      now: number;
+    },
+  ): Promise<void> {
+    const { meta, now, failureReasonCode, ...fields } = entry;
+    await manager.getRepository(LoginActivityLog).insert({
+      ...fields,
+      ...parseUserAgent(meta?.userAgent),
+      authenticationResult: 'success',
+      failureReasonCode: failureReasonCode ?? null,
+      ipAddress: meta?.ipAddress ?? null,
+      eventTimestamp: now,
+      createdAt: now,
+    });
+  }
+
+  /** The session this refresh token belongs to, whatever its status. */
+  async findSessionByRefreshToken(refreshToken: string): Promise<UserSession | null> {
+    const tokenHash = hashRefreshToken(refreshToken);
+    return dbConfig.getRepository(UserSession).findOne({
+      where: [{ refreshTokenHash: tokenHash }, { prevRefreshTokenHash: tokenHash }],
+    });
+  }
+
+  /** Signs the user out everywhere, e.g. after a password change. */
+  async revokeUserSessions(userId: string, exceptSessionId?: string): Promise<void> {
+    if (!dbConfig.isInitialized) return;
+    await dbConfig.getRepository(UserSession).update(
+      {
+        userId,
+        sessionStatus: 'active',
+        ...(exceptSessionId ? { sessionId: Not(exceptSessionId) } : {}),
+      },
+      { sessionStatus: 'revoked', logoutType: 'revoked', logoutAt: unixSeconds() },
+    );
   }
 
   async confirmUserLogout(params: {

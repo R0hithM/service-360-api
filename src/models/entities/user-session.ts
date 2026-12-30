@@ -50,4 +50,17 @@ export class UserSession {
 
   @Column({ type: 'varchar', length: 64, name: 'ip_address', nullable: true })
   ipAddress!: string | null;
+
+  /** SHA-256 of the current refresh token. Null for sessions older than refresh tokens. */
+  @Index('idx_user_sessions_refresh_hash', { unique: true })
+  @Column({ type: 'varchar', length: 64, name: 'refresh_token_hash', nullable: true, select: false })
+  refreshTokenHash!: string | null;
+
+  /** The token before the last rotation; accepted for a short grace period. */
+  @Index('idx_user_sessions_prev_refresh_hash')
+  @Column({ type: 'varchar', length: 64, name: 'prev_refresh_token_hash', nullable: true, select: false })
+  prevRefreshTokenHash!: string | null;
+
+  @Column({ type: 'bigint', name: 'refresh_rotated_at', nullable: true, transformer: unixTimestampTransformer })
+  refreshRotatedAt!: number | null;
 }

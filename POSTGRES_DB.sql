@@ -5526,3 +5526,27 @@ CREATE INDEX IF NOT EXISTS idx_email_otps_email_purpose_created
     ON email_otps (email, purpose, created_date DESC);
 CREATE INDEX IF NOT EXISTS idx_email_otps_created
     ON email_otps (created_date);
+
+-- ===========================================================================
+-- Refresh tokens and daily login activity
+-- One user_sessions row per signed-in device. Only the SHA-256 hash of the
+-- refresh token is stored. Each refresh moves expires_at 7 days ahead.
+-- Safe to run more than once.
+-- ===========================================================================
+
+ALTER TABLE user_sessions
+    ADD COLUMN IF NOT EXISTS refresh_token_hash      VARCHAR(64),
+    ADD COLUMN IF NOT EXISTS prev_refresh_token_hash VARCHAR(64),
+    ADD COLUMN IF NOT EXISTS refresh_rotated_at      BIGINT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_sessions_refresh_hash
+    ON user_sessions (refresh_token_hash);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_prev_refresh_hash
+    ON user_sessions (prev_refresh_token_hash);
+
+-- 'session_active' = first use of the day (IST) by a user who did not have to log in.
+ALTER TABLE login_activity_logs
+    DROP CONSTRAINT IF EXISTS login_activity_logs_event_type_check;
+ALTER TABLE login_activity_logs
+    ADD CONSTRAINT login_activity_logs_event_type_check
+        CHECK (event_type IN ('login_success', 'login_failed', 'logout', 'session_expired', 'session_revoked', 'session_active'));
