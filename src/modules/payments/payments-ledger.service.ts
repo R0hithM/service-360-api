@@ -77,6 +77,7 @@ export interface OrgLedgerDataset {
   salesReturns: SalesReturn[];
   customers: Customer[];
   serviceRequests?: CustomerServiceRequest[];
+  complaints?: Array<{ complaintId: string; complaintNumber: string; serviceRequestId: string }>;
   referralCommissions?: ReferralCommission[];
   referralPayouts?: ReferralPayout[];
   referrals?: Referral[];
@@ -325,6 +326,12 @@ export function projectOrgTransactions(
   );
   const serviceRequestMap = new Map<string, CustomerServiceRequest>(
     (dataset.serviceRequests ?? []).map((sr) => [sr.serviceRequestId, sr]),
+  );
+  const complaintBySrMap = new Map<string, { complaintId: string; complaintNumber: string }>(
+    (dataset.complaints ?? []).map((cmp) => [
+      cmp.serviceRequestId,
+      { complaintId: cmp.complaintId, complaintNumber: cmp.complaintNumber },
+    ]),
   );
   const buildAgentHandover = (
     serviceRequestId: string | null,
@@ -687,6 +694,8 @@ export function projectOrgTransactions(
       serviceRequestId,
       serviceScheduledDate: serviceRequestId ? (serviceRequestMap.get(serviceRequestId)?.scheduledDate ?? null) : null,
       serviceCompletedDate: serviceRequestId ? (serviceRequestMap.get(serviceRequestId)?.completedDate ?? null) : null,
+      complaintId: serviceRequestId ? (complaintBySrMap.get(serviceRequestId)?.complaintId ?? null) : null,
+      complaintNumber: serviceRequestId ? (complaintBySrMap.get(serviceRequestId)?.complaintNumber ?? null) : null,
       agentHandover: buildAgentHandover(serviceRequestId, effectiveMode),
       channelSplit: entry.channelSplit ?? null,
     });
@@ -807,6 +816,14 @@ export function projectOrgTransactions(
       serviceRequestId: isServiceBookingInvoice ? (zeroSr?.serviceRequestId ?? (inv.sourceId || null)) : null,
       serviceScheduledDate: zeroSr?.scheduledDate ?? null,
       serviceCompletedDate: zeroSr?.completedDate ?? null,
+      complaintId:
+        isServiceBookingInvoice && (zeroSr?.serviceRequestId ?? inv.sourceId)
+          ? (complaintBySrMap.get((zeroSr?.serviceRequestId ?? inv.sourceId)!)?.complaintId ?? null)
+          : null,
+      complaintNumber:
+        isServiceBookingInvoice && (zeroSr?.serviceRequestId ?? inv.sourceId)
+          ? (complaintBySrMap.get((zeroSr?.serviceRequestId ?? inv.sourceId)!)?.complaintNumber ?? null)
+          : null,
       coverageType,
       coverageWaiverAmount,
       isFullCoverage: isZeroCovered ? Boolean(zeroSr?.isFullCoverage || true) : false,
@@ -1962,6 +1979,30 @@ export class PaymentsLedgerService {
           })
         : [];
 
+    const srIdsForComplaints = serviceRequests
+      .map((sr) => sr.serviceRequestId)
+      .filter((id): id is string => Boolean(id));
+    const complaints =
+      srIdsForComplaints.length > 0
+        ? ((await dbConfig
+            .query(
+              `SELECT complaint_id AS "complaintId",
+                      complaint_number AS "complaintNumber",
+                      service_request_id AS "serviceRequestId"
+               FROM complaints
+               WHERE organization_id = $1
+                 AND is_deleted = FALSE
+                 AND service_request_id = ANY($2::uuid[])
+               ORDER BY created_date DESC`,
+              [organizationId, srIdsForComplaints],
+            )
+            .catch(() => [])) as Array<{
+            complaintId: string;
+            complaintNumber: string;
+            serviceRequestId: string;
+          }>)
+        : [];
+
     return {
       paymentTransactions,
       allocations,
@@ -1978,6 +2019,7 @@ export class PaymentsLedgerService {
       salesReturns,
       customers,
       serviceRequests,
+      complaints,
       referralCommissions,
       referralPayouts,
       referrals,

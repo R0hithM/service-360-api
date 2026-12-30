@@ -49,6 +49,9 @@ export class Organization {
   @Column({ type: 'boolean', default: true, name: 'is_active' })
   isActive!: boolean;
 
+  @Column({ type: 'integer', default: 10, name: 'remark_recycle_days' })
+  remarkRecycleDays!: number;
+
   @Column({ type: 'varchar', length: 20, default: 'active' })
   status!: 'active' | 'inactive' | 'suspended';
 

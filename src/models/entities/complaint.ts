@@ -7,6 +7,11 @@ export type ComplaintPriority = 'Low' | 'Medium' | 'High' | 'Critical';
 
 export type ComplaintStatus = 'Open' | 'Assigned' | 'In Progress' | 'Resolved' | 'Cancelled';
 
+export type RemarkResolutionType =
+  | 'general_inquiry'
+  | 'general_problem'
+  | 'previous_agent_work_fault';
+
 export interface ComplaintHistoryItem {
   status: ComplaintStatus;
   note: string;
@@ -76,6 +81,38 @@ export class Complaint {
 
   @Column({ type: 'uuid', name: 'service_request_id', nullable: true })
   serviceRequestId!: string | null;
+
+  @Column({ type: 'boolean', name: 'is_remark', default: false })
+  isRemark!: boolean;
+
+  @Column({ type: 'uuid', name: 'previous_service_request_id', nullable: true })
+  previousServiceRequestId!: string | null;
+
+  @Column({ type: 'uuid', name: 'previous_agent_id', nullable: true })
+  previousAgentId!: string | null;
+
+  @Column({ type: 'varchar', length: 150, name: 'previous_agent_name', nullable: true })
+  previousAgentName!: string | null;
+
+  @Column({ type: 'int', name: 'days_since_last_service', nullable: true })
+  daysSinceLastService!: number | null;
+
+  @Column({ type: 'varchar', length: 50, name: 'remark_resolution_type', nullable: true })
+  remarkResolutionType!: RemarkResolutionType | null;
+
+  @Column({
+    type: 'bigint',
+    name: 'remark_closed_at',
+    nullable: true,
+    transformer: unixTimestampTransformer,
+  })
+  remarkClosedAt!: number | null;
+
+  @Column({ type: 'varchar', length: 150, name: 'remark_closed_by', nullable: true })
+  remarkClosedBy!: string | null;
+
+  @Column({ type: 'text', name: 'remark_notes', nullable: true })
+  remarkNotes!: string | null;
 
   @Column({ type: 'jsonb', default: () => "'[]'::jsonb" })
   history!: ComplaintHistoryItem[];

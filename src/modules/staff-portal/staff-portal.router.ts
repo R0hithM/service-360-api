@@ -25,6 +25,7 @@ import {
 } from './staff-portal.schema';
 import { StaffPortalService } from './staff-portal.service';
 import { StaffNotificationService } from './staff-notifications.service';
+import { ComplaintService } from '../complaints/complaint.service';
 
 const service = Container.get(StaffPortalService);
 const staffPortalRouter = Router();
@@ -147,6 +148,32 @@ staffPortalRouter.get('/payroll', async (req, res, next) => {
     res.json({ success: true, data });
   } catch (err) {
     next(wrapError('StaffPortal.payroll', err));
+  }
+});
+
+staffPortalRouter.get('/remarks', async (req, res, next) => {
+  try {
+    const { organizationId, staffMemberId } = ctx(res);
+    const periodRaw = String(req.query.period || 'all');
+    const period =
+      periodRaw === 'day' || periodRaw === 'week' || periodRaw === 'month'
+        ? periodRaw
+        : 'all';
+    const complaintService = Container.get(ComplaintService);
+    const result = await complaintService.getStaffRemarks(
+      organizationId,
+      staffMemberId,
+      period,
+    );
+    res.json({
+      success: true,
+      data: result.items,
+      summary: result.summary,
+      remarkRecycleDays: result.remarkRecycleDays ?? 10,
+      pagination: result.pagination,
+    });
+  } catch (err) {
+    next(wrapError('StaffPortal.remarks', err));
   }
 });
 

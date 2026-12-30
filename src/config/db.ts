@@ -538,6 +538,35 @@ export async function initializeDatabase(): Promise<DataSource> {
       CREATE INDEX IF NOT EXISTS idx_complaints_cust_type ON complaints (organization_id, customer_type);
       CREATE INDEX IF NOT EXISTS idx_complaints_sr ON complaints (service_request_id);
       CREATE INDEX IF NOT EXISTS idx_complaints_created ON complaints (created_date DESC);
+      ALTER TABLE complaints
+        ADD COLUMN IF NOT EXISTS is_remark BOOLEAN NOT NULL DEFAULT FALSE,
+        ADD COLUMN IF NOT EXISTS previous_service_request_id UUID NULL
+          REFERENCES customer_service_requests(service_request_id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS previous_agent_id UUID NULL,
+        ADD COLUMN IF NOT EXISTS previous_agent_name VARCHAR(150) NULL,
+        ADD COLUMN IF NOT EXISTS days_since_last_service INTEGER NULL,
+        ADD COLUMN IF NOT EXISTS remark_resolution_type VARCHAR(50) NULL,
+        ADD COLUMN IF NOT EXISTS remark_closed_at BIGINT NULL,
+        ADD COLUMN IF NOT EXISTS remark_closed_by VARCHAR(150) NULL,
+        ADD COLUMN IF NOT EXISTS remark_notes TEXT NULL;
+      CREATE INDEX IF NOT EXISTS idx_complaints_is_remark
+        ON complaints (organization_id, is_remark, created_date);
+      CREATE INDEX IF NOT EXISTS idx_complaints_prev_agent
+        ON complaints (organization_id, previous_agent_id)
+        WHERE is_remark = TRUE;
+
+      ALTER TABLE organizations
+        ADD COLUMN IF NOT EXISTS remark_recycle_days INTEGER NOT NULL DEFAULT 10;
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint WHERE conname = 'chk_organizations_remark_recycle_days'
+        ) THEN
+          ALTER TABLE organizations
+            ADD CONSTRAINT chk_organizations_remark_recycle_days
+            CHECK (remark_recycle_days BETWEEN 1 AND 365);
+        END IF;
+      END $$;
 
       CREATE TABLE IF NOT EXISTS staff_spare_parts (
           staff_spare_part_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -876,6 +905,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'reports_category_stream_readiness.sql',
     'product_categories_tax_id.sql',
     'sales_orders_customer_segment.sql',
+    'complaints_ten_day_remarks.sql',
     'db_hardening_indexes_and_fks.sql',
     'expense_for_persons.sql',
     'migrate_manual_next_service_date.sql',

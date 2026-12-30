@@ -45,6 +45,8 @@ export interface CustomerServiceRequestDto {
   completionNotes?: string | null;
   cancellationReason?: string | null;
   customerType?: 'Existing' | 'Guest';
+  complaintId?: string | null;
+  complaintNumber?: string | null;
   invoiceId?: string | null;
   manualBillNumber?: string | null;
   billDate?: string | null;

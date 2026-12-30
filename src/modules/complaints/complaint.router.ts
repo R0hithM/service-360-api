@@ -2,10 +2,11 @@ import { NextFunction, Request, Response, Router } from 'express';
 import { Container } from 'typedi';
 import { dbConfig } from '../../config/db';
 import { JwtPayload } from '../../middlewares/auth';
+import { requirePermission } from '../../middlewares/permission';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { ComplaintController } from './complaint.controller';
-import { complaintSchemas, ListComplaintsQuery } from './complaint.schema';
+import { complaintSchemas, ListComplaintsQuery, ListRemarksQuery } from './complaint.schema';
 
 const controller = Container.get(ComplaintController);
 const complaintRouter = Router();
@@ -105,6 +106,134 @@ complaintRouter.get(
       next(wrapError('Complaints.listByCustomer', error));
     }
   }
+);
+
+// GET /api/complaints/remarks/settings - Get organization remark recycle days setting
+complaintRouter.get(
+  '/remarks/settings',
+  async (_req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const data = await controller.getRemarkSettings(organizationId);
+      res.json({
+        success: true,
+        data,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('Complaints.getRemarkSettings', error));
+    }
+  },
+);
+
+// PUT /api/complaints/remarks/settings - Update organization remark recycle days setting
+complaintRouter.put(
+  '/remarks/settings',
+  requirePermission('complaints:edit'),
+  validate({ body: complaintSchemas.updateRemarkSettings }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const data = await controller.updateRemarkSettings(
+        organizationId,
+        Number(req.body.remarkRecycleDays),
+      );
+      res.json({
+        success: true,
+        message: `Remark recycle window updated to ${data.remarkRecycleDays} days`,
+        data,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('Complaints.updateRemarkSettings', error));
+    }
+  },
+);
+
+// GET /api/complaints/remarks - List recall remarks with summary KPIs
+complaintRouter.get(
+  '/remarks',
+  validate({ query: complaintSchemas.remarksQuery }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const result = await controller.listRemarks(
+        organizationId,
+        req.query as unknown as ListRemarksQuery,
+      );
+      res.json({
+        success: true,
+        data: result.items,
+        summary: result.summary,
+        remarkRecycleDays: result.remarkRecycleDays ?? 10,
+        pagination: result.pagination,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('Complaints.listRemarks', error));
+    }
+  },
+);
+
+// GET /api/complaints/staff/:staffId/remarks - Staff profile remarks summary & history
+complaintRouter.get(
+  '/staff/:staffId/remarks',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const periodRaw = String(req.query.period || 'all');
+      const period =
+        periodRaw === 'day' || periodRaw === 'week' || periodRaw === 'month'
+          ? periodRaw
+          : 'all';
+      const result = await controller.getStaffRemarks(
+        organizationId,
+        req.params.staffId,
+        period,
+      );
+      res.json({
+        success: true,
+        data: result.items,
+        summary: result.summary,
+        remarkRecycleDays: result.remarkRecycleDays ?? 10,
+        pagination: result.pagination,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('Complaints.getStaffRemarks', error));
+    }
+  },
+);
+
+// POST /api/complaints/:id/close-remark - Close a 10-day remark with classification reason
+complaintRouter.post(
+  '/:id/close-remark',
+  requirePermission('complaints:edit'),
+  validate({ params: complaintSchemas.params, body: complaintSchemas.closeRemark }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const user = currentUser(res);
+      const actorName =
+        (user as JwtPayload & { name?: string; email?: string }).name ||
+        (user as JwtPayload & { email?: string }).email ||
+        'Office Admin';
+      const result = await controller.closeRemark(
+        user.organizationId,
+        req.params.id,
+        req.body,
+        user.userId,
+        actorName,
+      );
+      res.json({
+        success: true,
+        message: 'Remark closed successfully',
+        data: result,
+      });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('Complaints.closeRemark', error));
+    }
+  },
 );
 
 // GET /api/complaints/:id - Get complaint details
