@@ -209,21 +209,27 @@ CREATE TRIGGER trg_organization_code_sequences_ts BEFORE INSERT OR UPDATE ON org
 
 -- Reads the highest numeric suffix already stored on a master table for this
 -- org+prefix and upserts organization_code_sequences.last_number to match.
+-- p_code_column covers tables whose number is not in "code" (stock_adjustments).
+-- The old 3-argument version is dropped so calls without the column stay unambiguous.
+DROP FUNCTION IF EXISTS fn_upsert_org_code_sequence(UUID, TEXT, TEXT);
 CREATE OR REPLACE FUNCTION fn_upsert_org_code_sequence(
     p_organization_id UUID,
     p_master_table TEXT,
-    p_code_prefix TEXT
+    p_code_prefix TEXT,
+    p_code_column TEXT DEFAULT 'code'
 ) RETURNS VOID AS $$
 DECLARE
     v_max INTEGER;
     v_now BIGINT := EXTRACT(EPOCH FROM NOW())::BIGINT;
 BEGIN
     EXECUTE format(
-        'SELECT COALESCE(MAX(CAST(SUBSTRING(code FROM %s) AS INTEGER)), 0)
+        'SELECT COALESCE(MAX(CAST(SUBSTRING(%I FROM %s) AS INTEGER)), 0)
          FROM %I
-         WHERE organization_id = $1 AND code ~ $2',
+         WHERE organization_id = $1 AND %I ~ $2',
+        p_code_column,
         length(p_code_prefix) + 1,
-        p_master_table
+        p_master_table,
+        p_code_column
     )
     INTO v_max
     USING p_organization_id, '^' || p_code_prefix || '[0-9]+$';
@@ -5497,3 +5503,26 @@ CREATE TABLE IF NOT EXISTS super_admin_settings (
     updated_by              UUID
 );
 
+-- ===========================================================================
+-- Email one-time codes (OTP) (Parity with email_otps.sql)
+-- One row per code sent. Keyed by email + purpose, not by organization or user,
+-- because registration codes are sent before either exists.
+-- Rows are removed by the API 24 hours after they are created.
+-- ===========================================================================
+
+CREATE TABLE IF NOT EXISTS email_otps (
+    otp_id        UUID PRIMARY KEY,
+    email         VARCHAR(255) NOT NULL,
+    purpose       VARCHAR(50)  NOT NULL,
+    code_hash     VARCHAR(64)  NOT NULL, -- HMAC, never the code itself
+    attempt_count INTEGER      NOT NULL DEFAULT 0,
+    send_failed   BOOLEAN      NOT NULL DEFAULT FALSE,
+    expires_date  BIGINT       NOT NULL,
+    consumed_date BIGINT,
+    created_date  BIGINT       NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_otps_email_purpose_created
+    ON email_otps (email, purpose, created_date DESC);
+CREATE INDEX IF NOT EXISTS idx_email_otps_created
+    ON email_otps (created_date);

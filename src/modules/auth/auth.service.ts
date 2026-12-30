@@ -9,7 +9,16 @@ import { unixSeconds } from '../../utils/unix-time';
 import { ClientRequestMeta, SessionTrackingService } from '../superadmin/sessions/sessions.service';
 import { OrganizationActivityService } from '../superadmin/activity-logs/org-activity.service';
 import { AuthCredentialsError, AuthRepository } from './auth.repository';
-import { AuthResponse, AuthUser, LoginInput, RegisterInput } from './auth.schema';
+import { OtpSentResult, OtpService } from '../otp/otp.service';
+import {
+  AuthResponse,
+  AuthUser,
+  LoginInput,
+  RegisterInput,
+  RegistrationOtpInput,
+} from './auth.schema';
+
+const REGISTRATION_OTP = 'organization_registration' as const;
 
 function isEmailUniqueViolation(error: unknown): boolean {
   if (!(error instanceof QueryFailedError)) {
@@ -35,26 +44,45 @@ function isMobileUniqueViolation(error: unknown): boolean {
 
 @Service()
 export class AuthService {
-  constructor(private readonly authRepository: AuthRepository) {}
+  constructor(
+    private readonly authRepository: AuthRepository,
+    private readonly otpService: OtpService,
+  ) {}
 
   private get sessions(): SessionTrackingService {
     return Container.get(SessionTrackingService);
   }
 
-  async register(input: RegisterInput, meta?: ClientRequestMeta): Promise<AuthResponse> {
-    const email = input.email.toLowerCase();
-    const existing = await this.authRepository.findUserByEmail(email);
-    if (existing) {
+  private async assertCanRegister(email: string, mobileNumber: string | null): Promise<void> {
+    if (await this.authRepository.findUserByEmail(email)) {
       throw new ApiError('Auth.register', 'Email is already registered', 409);
     }
-
-    const cleanMobile = input.mobileNumber?.trim() || null;
-    if (cleanMobile) {
-      const existingMobile = await this.authRepository.findUserByMobileNumber(cleanMobile);
-      if (existingMobile) {
-        throw new ApiError('Auth.register', 'Mobile number is already registered', 409);
-      }
+    if (mobileNumber && (await this.authRepository.findUserByMobileNumber(mobileNumber))) {
+      throw new ApiError('Auth.register', 'Mobile number is already registered', 409);
     }
+  }
+
+  /** Step 1 of registration: emails a code. Nothing is created until it is verified. */
+  async requestRegistrationOtp(input: RegistrationOtpInput): Promise<OtpSentResult> {
+    const email = input.email.toLowerCase();
+    await this.assertCanRegister(email, input.mobileNumber?.trim() || null);
+    return this.otpService.request({
+      email,
+      purpose: REGISTRATION_OTP,
+      recipientName: input.fullName,
+    });
+  }
+
+  /** Step 2: checks the code, then creates the organization and its admin. */
+  async register(input: RegisterInput, meta?: ClientRequestMeta): Promise<AuthResponse> {
+    const email = input.email.toLowerCase();
+    const cleanMobile = input.mobileNumber?.trim() || null;
+    await this.assertCanRegister(email, cleanMobile);
+    const otpId = await this.otpService.verify({
+      email,
+      purpose: REGISTRATION_OTP,
+      otp: input.otp,
+    });
 
     const passwordHash = await hashPassword(input.password);
 
@@ -65,6 +93,7 @@ export class AuthService {
         passwordHash,
         organizationName: input.organizationName,
         mobileNumber: cleanMobile,
+        consumeOtp: (manager) => this.otpService.consume(otpId, manager),
       });
       return this.toAuthResponse(user, meta);
     } catch (error) {

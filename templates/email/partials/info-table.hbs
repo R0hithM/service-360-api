@@ -1,0 +1,24 @@
+{{!--
+  Details card. Usage:
+  {{> info-table title="Service request" rows=(rows "Ticket" ticketNumber "Technician" technicianName)}}
+  Rows with empty values are skipped by the `rows` helper.
+--}}
+<table role="presentation" class="card" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f8fafc">
+  {{#if title}}
+  <tr>
+    <td class="card-head" bgcolor="#eff6ff">{{title}}</td>
+  </tr>
+  {{/if}}
+  <tr>
+    <td class="card-rows">
+      <table role="presentation" class="card-data" width="100%" cellpadding="0" cellspacing="0" border="0">
+        {{#each rows}}
+        <tr>
+          <td class="row-label{{#if @last}} row-last{{/if}}">{{label}}</td>
+          <td class="row-value{{#if @last}} row-last{{/if}}">{{value}}</td>
+        </tr>
+        {{/each}}
+      </table>
+    </td>
+  </tr>
+</table>

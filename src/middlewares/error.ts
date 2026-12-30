@@ -64,6 +64,7 @@ export default class ErrorsMiddlewar {
           errors: {
             type: err.type,
             message: err.message,
+            ...(err.details ? { details: err.details } : {}),
           }
         });
       }

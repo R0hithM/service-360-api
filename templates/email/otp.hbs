@@ -1,0 +1,6 @@
+<h1>{{heading}}</h1>
+<p>Hello{{#if recipientName}} <strong>{{recipientName}}</strong>{{/if}},</p>
+<p>{{intro}}</p>
+{{> otp-code code=otp expiry=expiryLabel}}
+<p><strong>Never share this code.</strong> Our team will never ask you for it.</p>
+<p class="muted">{{ignoreNote}}</p>

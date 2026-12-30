@@ -3,6 +3,7 @@ import { Container } from 'typedi';
 import { authMiddleware, JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
+import { createOtpIpLimiter } from '../otp/otp-ip-limiter';
 import { AuthController } from './auth.controller';
 import { AuthCredentialsError } from './auth.repository';
 import { authSchemas } from './auth.schema';
@@ -11,6 +12,19 @@ import { AuthService } from './auth.service';
 const authController = Container.get(AuthController);
 const authService = Container.get(AuthService);
 const authRouter = Router();
+
+authRouter.post(
+  '/register/request-otp',
+  createOtpIpLimiter(),
+  validate({ body: authSchemas.registrationOtp }),
+  async (req, res, next) => {
+    try {
+      res.json(await authController.requestRegistrationOtp(req.body));
+    } catch (error: unknown) {
+      next(error);
+    }
+  },
+);
 
 authRouter.post('/register', validate({ body: authSchemas.register }), async (req, res, next) => {
   try {
