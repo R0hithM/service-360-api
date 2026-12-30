@@ -605,13 +605,22 @@ export class CustomerServiceRequestService {
         ? mediaService.list(organizationId, entityType, serviceRequestId).catch(() => [])
         : Promise.resolve([]);
 
-    const [customer, product, startImages, completeImages] = await Promise.all([
+    const [customer, product, startImages, completeImages, linkedComplaint] = await Promise.all([
       this.customerRepo.findOne({ where: { organizationId, customerId: item.customerId } }),
       item.customerProductId
         ? this.productRepo.findOne({ where: { organizationId, customerProductId: item.customerProductId } })
         : Promise.resolve(null),
       safeListMedia('service_request_start'),
       safeListMedia('service_request_complete'),
+      dbConfig.isInitialized
+        ? dbConfig
+            .getRepository(Complaint)
+            .findOne({
+              where: { organizationId, serviceRequestId: item.serviceRequestId, isDeleted: false },
+              order: { createdDate: 'DESC' },
+            })
+            .catch(() => null)
+        : Promise.resolve(null),
     ]);
 
     let catalogMeta: { brandName: string | null; categoryName: string | null } | null = null;
@@ -664,6 +673,8 @@ export class CustomerServiceRequestService {
       brand: baseDto.brand || catalogMeta?.brandName || null,
       serialNumber: baseDto.serialNumber || item.verifiedSerialCode || null,
       productCategoryName: resolvedCategoryName,
+      complaintId: linkedComplaint?.complaintId ?? null,
+      complaintNumber: linkedComplaint?.complaintNumber ?? null,
       nextServiceDate,
       startImages: startImages.map((m) => ({
         mediaId: m.mediaId,

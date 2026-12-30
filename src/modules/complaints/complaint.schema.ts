@@ -4,6 +4,7 @@ import {
   ComplaintPriority,
   ComplaintStatus,
   ComplaintHistoryItem,
+  RemarkResolutionType,
 } from '../../models/entities/complaint';
 
 const UUID_REGEX =
@@ -54,9 +55,60 @@ export interface ComplaintDto {
   serviceRequestId?: string | null;
   serviceRequestNumber?: string | null;
   productCategoryName?: string | null;
+  isRemark?: boolean;
+  previousServiceRequestId?: string | null;
+  previousAgentId?: string | null;
+  previousAgentName?: string | null;
+  daysSinceLastService?: number | null;
+  remarkResolutionType?: RemarkResolutionType | null;
+  remarkClosedAt?: number | null;
+  remarkClosedBy?: string | null;
+  remarkNotes?: string | null;
   history: ComplaintHistoryItem[];
   createdDate: number;
   updatedDate: number;
+}
+
+export interface CloseRemarkInput {
+  remarkResolutionType: RemarkResolutionType;
+  remarkNotes?: string | null;
+}
+
+export interface ListRemarksQuery {
+  period?: 'day' | 'week' | 'month' | 'all';
+  agentId?: string;
+  resolutionType?: string;
+  status?: string;
+  search?: string;
+  page?: number;
+  limit?: number;
+}
+
+export interface RemarksSummaryDto {
+  total: number;
+  openCount: number;
+  workFaults: number;
+  generalInquiry: number;
+  generalProblem: number;
+  dayCount: number;
+  weekCount: number;
+  monthCount: number;
+}
+
+export interface RemarkSettingsDto {
+  remarkRecycleDays: number;
+}
+
+export interface ListRemarksResponseDto {
+  items: ComplaintDto[];
+  summary: RemarksSummaryDto;
+  remarkRecycleDays?: number;
+  pagination: {
+    page: number;
+    limit: number;
+    totalCount: number;
+    totalPages: number;
+  };
 }
 
 export interface ListComplaintsResponseDto {
@@ -165,5 +217,25 @@ export const complaintSchemas = {
     customerId: z.string().uuid().optional(),
     sortBy: z.enum(['createdDate', 'complaintNumber', 'priority', 'status']).optional().default('createdDate'),
     sortOrder: z.enum(['ASC', 'DESC']).optional().default('DESC'),
+  }),
+  closeRemark: z.object({
+    remarkResolutionType: z.enum([
+      'general_inquiry',
+      'general_problem',
+      'previous_agent_work_fault',
+    ]),
+    remarkNotes: z.string().trim().max(2000).nullable().optional(),
+  }),
+  remarksQuery: z.object({
+    period: z.enum(['day', 'week', 'month', 'all']).optional().default('all'),
+    agentId: z.string().uuid().optional(),
+    resolutionType: z.string().optional(),
+    status: z.string().optional(),
+    search: z.string().optional(),
+    page: z.coerce.number().int().min(1).optional().default(1),
+    limit: z.coerce.number().int().min(1).max(100).optional().default(50),
+  }),
+  updateRemarkSettings: z.object({
+    remarkRecycleDays: z.coerce.number().int().min(1).max(365),
   }),
 };

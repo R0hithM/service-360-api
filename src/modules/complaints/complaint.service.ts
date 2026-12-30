@@ -9,10 +9,15 @@ import { StaffMember } from '../../models/entities/staff-member';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { unixSeconds } from '../../utils/unix-time';
 import {
+  CloseRemarkInput,
   CreateComplaintInput,
   ComplaintDto,
   ListComplaintsQuery,
   ListComplaintsResponseDto,
+  ListRemarksQuery,
+  ListRemarksResponseDto,
+  RemarkSettingsDto,
+  RemarksSummaryDto,
   UpdateComplaintInput,
   normalizePhoneNumber,
   isValidPhoneNumber,
@@ -187,7 +192,7 @@ export class ComplaintService {
 
       const hasAgent = Boolean(input.assignedAgentId && input.assignedAgentId.trim() !== '');
       if (hasAgent) {
-        if (effectiveCustomerType === 'Guest' || !effectiveCustomerId) {
+        if (!effectiveCustomerId) {
           // Find or provision shadow guest customer profile
           let guestCust: Customer | null = null;
           if (normalizedPhone) {
@@ -259,6 +264,68 @@ export class ComplaintService {
         });
       }
 
+      // 5b. 10-Day Remark / Recall Auto-Detection
+      let isRemark = false;
+      let previousServiceRequestId: string | null = null;
+      let previousAgentId: string | null = null;
+      let previousAgentName: string | null = null;
+      let daysSinceLastService: number | null = null;
+
+      if (effectiveCustomerId && dbConfig.isInitialized) {
+        const prevRows = (await manager
+          .query(
+            `SELECT service_request_id AS "serviceRequestId",
+                    technician_id AS "technicianId",
+                    technician_name AS "technicianName",
+                    completed_date AS "completedDate",
+                    scheduled_date AS "scheduledDate",
+                    request_number AS "requestNumber"
+             FROM customer_service_requests
+             WHERE organization_id = $1
+               AND customer_id = $2
+               AND is_deleted = FALSE
+               AND status = 'Completed'
+               AND COALESCE(approval_status, 'approved') = 'approved'
+               AND ($3::uuid IS NULL OR customer_product_id = $3::uuid)
+               AND COALESCE(completed_date, scheduled_date) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+             ORDER BY LEFT(COALESCE(completed_date, scheduled_date), 10) DESC, created_date DESC
+             LIMIT 1`,
+            [
+              organizationId,
+              effectiveCustomerId,
+              input.customerProductId?.trim() || null,
+            ],
+          )
+          .catch(() => [])) as Array<{
+          serviceRequestId: string;
+          technicianId: string | null;
+          technicianName: string | null;
+          completedDate: string | null;
+          scheduledDate: string | null;
+          requestNumber: string;
+        }>;
+
+        const prev = prevRows[0];
+        if (prev) {
+          const prevDateStr = (prev.completedDate || prev.scheduledDate || '').slice(0, 10);
+          const todayIso = new Date().toISOString().slice(0, 10);
+          const diffDays = computeDaysBetweenIso(prevDateStr, todayIso);
+          const recycleDays = await this.getRemarkRecycleDays(organizationId, manager);
+          if (diffDays !== null && diffDays >= 0 && diffDays <= recycleDays) {
+            isRemark = true;
+            previousServiceRequestId = prev.serviceRequestId;
+            previousAgentId = prev.technicianId ?? null;
+            previousAgentName = prev.technicianName ?? null;
+            daysSinceLastService = diffDays;
+            initialHistory.push({
+              status: hasAgent ? ('Assigned' as ComplaintStatus) : ('Open' as ComplaintStatus),
+              note: `Flagged as ${recycleDays}-Day Remark (${diffDays}d after ${prev.requestNumber}, prev agent: ${prev.technicianName || 'Unknown'})`,
+              date: nowDisplay,
+            });
+          }
+        }
+      }
+
       // 6. Create Complaint Record
       const complaintStatus: ComplaintStatus = hasAgent ? 'Assigned' : 'Open';
       const complaint = manager.getRepository(Complaint).create({
@@ -279,6 +346,11 @@ export class ComplaintService {
         timeSlot: input.timeSlot?.trim() || null,
         remarks: input.remarks.trim(),
         serviceRequestId,
+        isRemark,
+        previousServiceRequestId,
+        previousAgentId,
+        previousAgentName,
+        daysSinceLastService,
         history: initialHistory,
         isDeleted: false,
         createdBy: userId || null,
@@ -859,6 +931,253 @@ export class ComplaintService {
     });
   }
 
+  private async getRemarkRecycleDays(
+    organizationId: string,
+    manager?: EntityManager,
+  ): Promise<number> {
+    if (!dbConfig.isInitialized && !manager) return 10;
+    const runner = manager ?? dbConfig;
+    const rows = (await runner
+      .query(
+        `SELECT remark_recycle_days AS "remarkRecycleDays"
+         FROM organizations
+         WHERE organization_id = $1
+         LIMIT 1`,
+        [organizationId],
+      )
+      .catch(() => [])) as Array<{ remarkRecycleDays: number | string | null }>;
+    const val = Number(rows[0]?.remarkRecycleDays);
+    if (Number.isInteger(val) && val >= 1 && val <= 365) {
+      return val;
+    }
+    return 10;
+  }
+
+  async getRemarkSettings(organizationId: string): Promise<RemarkSettingsDto> {
+    const remarkRecycleDays = await this.getRemarkRecycleDays(organizationId);
+    return { remarkRecycleDays };
+  }
+
+  async updateRemarkSettings(
+    organizationId: string,
+    remarkRecycleDays: number,
+  ): Promise<RemarkSettingsDto> {
+    const days = Math.trunc(Number(remarkRecycleDays));
+    if (!Number.isInteger(days) || days < 1 || days > 365) {
+      throw new ApiError(
+        'Complaints.updateRemarkSettings',
+        'Remark recycle days must be an integer between 1 and 365',
+        400,
+      );
+    }
+    await dbConfig.query(
+      `UPDATE organizations
+       SET remark_recycle_days = $1,
+           updated_date = $2
+       WHERE organization_id = $3`,
+      [days, unixSeconds(), organizationId],
+    );
+    return { remarkRecycleDays: days };
+  }
+
+  async listRemarks(
+    organizationId: string,
+    query: ListRemarksQuery,
+  ): Promise<ListRemarksResponseDto> {
+    const repo = dbConfig.getRepository(Complaint);
+    const qb = repo
+      .createQueryBuilder('c')
+      .where('c.organizationId = :organizationId', { organizationId })
+      .andWhere('c.isDeleted = FALSE')
+      .andWhere('c.isRemark = TRUE');
+
+    if (query.agentId) {
+      qb.andWhere('c.previousAgentId = :agentId', {
+        agentId: query.agentId,
+      });
+    }
+    if (query.resolutionType && query.resolutionType !== 'all') {
+      if (query.resolutionType === 'pending') {
+        qb.andWhere('c.remarkResolutionType IS NULL');
+      } else {
+        qb.andWhere('c.remarkResolutionType = :resolutionType', {
+          resolutionType: query.resolutionType,
+        });
+      }
+    }
+    if (query.status && query.status !== 'all') {
+      qb.andWhere('c.status = :status', { status: query.status });
+    }
+    if (query.search?.trim()) {
+      const q = `%${query.search.trim()}%`;
+      qb.andWhere(
+        "(c.complaintNumber ILIKE :q OR c.customerName ILIKE :q OR c.customerPhone ILIKE :q OR c.subject ILIKE :q OR COALESCE(c.previousAgentName, '') ILIKE :q OR COALESCE(c.assignedAgentName, '') ILIKE :q)",
+        { q },
+      );
+    }
+
+    const now = unixSeconds();
+    const dayStart = startOfIstPeriodSec(now, 'day');
+    const weekStart = startOfIstPeriodSec(now, 'week');
+    const monthStart = startOfIstPeriodSec(now, 'month');
+
+    if (query.period === 'day') {
+      qb.andWhere('c.createdDate >= :periodStart', { periodStart: dayStart });
+    } else if (query.period === 'week') {
+      qb.andWhere('c.createdDate >= :periodStart', { periodStart: weekStart });
+    } else if (query.period === 'month') {
+      qb.andWhere('c.createdDate >= :periodStart', { periodStart: monthStart });
+    }
+
+    const page = query.page || 1;
+    const limit = query.limit || 50;
+    const [entities, totalCount] = await qb
+      .orderBy('c.createdDate', 'DESC')
+      .skip((page - 1) * limit)
+      .take(limit)
+      .getManyAndCount();
+
+    const summary = await this.computeRemarksSummary(
+      organizationId,
+      query.agentId,
+      now,
+    );
+
+    const srIds = entities
+      .map((e) => e.serviceRequestId)
+      .filter((id): id is string => Boolean(id));
+    const srMap = new Map<string, string>();
+    if (srIds.length > 0 && dbConfig.isInitialized) {
+      const srRows = (await dbConfig
+        .query(
+          `SELECT service_request_id AS "serviceRequestId", request_number AS "requestNumber"
+           FROM customer_service_requests
+           WHERE organization_id = $1 AND service_request_id = ANY($2::uuid[])`,
+          [organizationId, srIds],
+        )
+        .catch(() => [])) as Array<{ serviceRequestId: string; requestNumber: string }>;
+      for (const r of srRows) {
+        srMap.set(r.serviceRequestId, r.requestNumber);
+      }
+    }
+
+    const remarkRecycleDays = await this.getRemarkRecycleDays(organizationId);
+
+    return {
+      items: entities.map((e) =>
+        this.toDto(e, e.serviceRequestId ? (srMap.get(e.serviceRequestId) ?? null) : null),
+      ),
+      summary,
+      remarkRecycleDays,
+      pagination: {
+        page,
+        limit,
+        totalCount,
+        totalPages: Math.ceil(totalCount / limit) || 1,
+      },
+    };
+  }
+
+  async getStaffRemarks(
+    organizationId: string,
+    staffId: string,
+    period: 'day' | 'week' | 'month' | 'all' = 'all',
+  ): Promise<ListRemarksResponseDto> {
+    if (!staffId || !UUID_REGEX.test(staffId.trim())) {
+      throw new ApiError('Complaints.getStaffRemarks', 'Valid staff member UUID is required', 400);
+    }
+    return this.listRemarks(organizationId, {
+      period,
+      agentId: staffId.trim(),
+      page: 1,
+      limit: 100,
+    });
+  }
+
+  async closeRemark(
+    organizationId: string,
+    complaintId: string,
+    input: CloseRemarkInput,
+    userId?: string | null,
+    actorName?: string | null,
+  ): Promise<ComplaintDto> {
+    return dbConfig.transaction(async (manager) => {
+      const repo = manager.getRepository(Complaint);
+      const ident = parseComplaintIdentifier(complaintId);
+      const complaint = await repo.findOne({
+        where: ident.isUuid
+          ? { organizationId, complaintId: ident.value, isDeleted: false }
+          : { organizationId, complaintNumber: ident.value, isDeleted: false },
+      });
+      if (!complaint) {
+        throw new ApiError('Complaints.closeRemark', 'Complaint / Remark not found', 404);
+      }
+      const now = unixSeconds();
+      const labelMap: Record<string, string> = {
+        general_inquiry: 'General Inquiry',
+        general_problem: 'General Problem',
+        previous_agent_work_fault: 'Previous Agent Work Fault',
+      };
+      complaint.remarkResolutionType = input.remarkResolutionType;
+      complaint.remarkNotes = input.remarkNotes?.trim() || null;
+      complaint.remarkClosedAt = now;
+      complaint.remarkClosedBy = actorName || 'Office Admin';
+      complaint.status = 'Resolved';
+      complaint.updatedBy = userId || null;
+      complaint.updatedDate = now;
+      const history = Array.isArray(complaint.history) ? complaint.history : [];
+      complaint.history = [
+        ...history,
+        {
+          status: 'Resolved',
+          note: `Remark closed as ${labelMap[input.remarkResolutionType] || input.remarkResolutionType}${input.remarkNotes?.trim() ? ` — ${input.remarkNotes.trim()}` : ''}`,
+          date: new Date().toISOString(),
+        },
+      ];
+      const saved = await repo.save(complaint);
+      return this.toDto(saved, null);
+    });
+  }
+
+  private async computeRemarksSummary(
+    organizationId: string,
+    agentId: string | undefined,
+    now: number,
+  ): Promise<RemarksSummaryDto> {
+    const dayStart = startOfIstPeriodSec(now, 'day');
+    const weekStart = startOfIstPeriodSec(now, 'week');
+    const monthStart = startOfIstPeriodSec(now, 'month');
+    const rows = (await dbConfig.query(
+      `SELECT
+         COUNT(*)::int AS total,
+         COUNT(*) FILTER (WHERE remark_resolution_type IS NULL AND status NOT IN ('Cancelled'))::int AS "openCount",
+         COUNT(*) FILTER (WHERE remark_resolution_type = 'previous_agent_work_fault')::int AS "workFaults",
+         COUNT(*) FILTER (WHERE remark_resolution_type = 'general_inquiry')::int AS "generalInquiry",
+         COUNT(*) FILTER (WHERE remark_resolution_type = 'general_problem')::int AS "generalProblem",
+         COUNT(*) FILTER (WHERE created_date >= $2)::int AS "dayCount",
+         COUNT(*) FILTER (WHERE created_date >= $3)::int AS "weekCount",
+         COUNT(*) FILTER (WHERE created_date >= $4)::int AS "monthCount"
+       FROM complaints
+       WHERE organization_id = $1
+         AND is_deleted = FALSE
+         AND is_remark = TRUE
+         AND ($5::uuid IS NULL OR previous_agent_id = $5::uuid)`,
+      [organizationId, dayStart, weekStart, monthStart, agentId || null],
+    )) as RemarksSummaryDto[];
+    return (
+      rows[0] ?? {
+        total: 0,
+        openCount: 0,
+        workFaults: 0,
+        generalInquiry: 0,
+        generalProblem: 0,
+        dayCount: 0,
+        weekCount: 0,
+        monthCount: 0,
+      }
+    );
+  }
+
   private toDto(c: Complaint, serviceRequestNumber?: string | null): ComplaintDto {
     return {
       complaintId: c.complaintId,
@@ -880,9 +1199,45 @@ export class ComplaintService {
       remarks: c.remarks,
       serviceRequestId: c.serviceRequestId,
       serviceRequestNumber: serviceRequestNumber || null,
+      isRemark: Boolean(c.isRemark),
+      previousServiceRequestId: c.previousServiceRequestId ?? null,
+      previousAgentId: c.previousAgentId ?? null,
+      previousAgentName: c.previousAgentName ?? null,
+      daysSinceLastService: c.daysSinceLastService ?? null,
+      remarkResolutionType: c.remarkResolutionType ?? null,
+      remarkClosedAt: c.remarkClosedAt !== null && c.remarkClosedAt !== undefined ? Number(c.remarkClosedAt) : null,
+      remarkClosedBy: c.remarkClosedBy ?? null,
+      remarkNotes: c.remarkNotes ?? null,
       history: c.history || [],
       createdDate: Number(c.createdDate),
       updatedDate: Number(c.updatedDate),
     };
   }
+}
+
+export function computeDaysBetweenIso(fromIso: string, toIso: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fromIso) || !/^\d{4}-\d{2}-\d{2}$/.test(toIso)) {
+    return null;
+  }
+  const fromMs = Date.parse(`${fromIso}T00:00:00Z`);
+  const toMs = Date.parse(`${toIso}T00:00:00Z`);
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return null;
+  return Math.round((toMs - fromMs) / 86_400_000);
+}
+
+function startOfIstPeriodSec(nowSec: number, period: 'day' | 'week' | 'month'): number {
+  const istOffsetMs = 5.5 * 3600 * 1000;
+  const istDate = new Date(nowSec * 1000 + istOffsetMs);
+  const y = istDate.getUTCFullYear();
+  const m = istDate.getUTCMonth();
+  const d = istDate.getUTCDate();
+  if (period === 'day') {
+    return Math.floor((Date.UTC(y, m, d) - istOffsetMs) / 1000);
+  }
+  if (period === 'week') {
+    const dow = istDate.getUTCDay();
+    const diffToMon = (dow + 6) % 7;
+    return Math.floor((Date.UTC(y, m, d - diffToMon) - istOffsetMs) / 1000);
+  }
+  return Math.floor((Date.UTC(y, m, 1) - istOffsetMs) / 1000);
 }

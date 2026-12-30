@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS organizations (
     state VARCHAR(100),
     zip_code VARCHAR(20),
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    remark_recycle_days INTEGER NOT NULL DEFAULT 10 CHECK (remark_recycle_days BETWEEN 1 AND 365),
     created_date BIGINT NOT NULL,
     updated_date BIGINT NOT NULL
 );
@@ -3879,6 +3880,25 @@ CREATE INDEX IF NOT EXISTS idx_complaints_priority ON complaints (organization_i
 CREATE INDEX IF NOT EXISTS idx_complaints_cust_type ON complaints (organization_id, customer_type);
 CREATE INDEX IF NOT EXISTS idx_complaints_sr ON complaints (service_request_id);
 CREATE INDEX IF NOT EXISTS idx_complaints_created ON complaints (created_date DESC);
+
+-- Phase 2: 10-Day Remarks / Recall Tracking
+ALTER TABLE complaints
+  ADD COLUMN IF NOT EXISTS is_remark BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS previous_service_request_id UUID NULL
+    REFERENCES customer_service_requests(service_request_id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS previous_agent_id UUID NULL,
+  ADD COLUMN IF NOT EXISTS previous_agent_name VARCHAR(150) NULL,
+  ADD COLUMN IF NOT EXISTS days_since_last_service INTEGER NULL,
+  ADD COLUMN IF NOT EXISTS remark_resolution_type VARCHAR(50) NULL,
+  ADD COLUMN IF NOT EXISTS remark_closed_at BIGINT NULL,
+  ADD COLUMN IF NOT EXISTS remark_closed_by VARCHAR(150) NULL,
+  ADD COLUMN IF NOT EXISTS remark_notes TEXT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_complaints_is_remark
+  ON complaints (organization_id, is_remark, created_date);
+CREATE INDEX IF NOT EXISTS idx_complaints_prev_agent
+  ON complaints (organization_id, previous_agent_id)
+  WHERE is_remark = TRUE;
 
 
 -- ===========================================================================

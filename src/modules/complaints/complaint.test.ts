@@ -10,6 +10,7 @@ import {
   parseComplaintIdentifier,
   VALID_STATUS_TRANSITIONS,
   ComplaintService,
+  computeDaysBetweenIso,
 } from './complaint.service';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
@@ -937,6 +938,62 @@ describe('Complaints Module Test Suite (PR #48 Review)', () => {
           assert.ok(err instanceof ApiError);
           assert.strictEqual(err.type, 'Complaint.identifier');
           assert.ok(err.message.includes('Invalid complaint identifier'));
+          return true;
+        }
+      );
+    });
+  });
+
+  describe('9. Phase 2 Ten-Day Remarks — Recall Detection & Zod Validation', () => {
+    it('should compute exact calendar-day gaps for 10-day remark window (days 0, 10, 11)', () => {
+      assert.strictEqual(computeDaysBetweenIso('2026-12-20', '2026-12-20'), 0);
+      assert.strictEqual(computeDaysBetweenIso('2026-12-20', '2026-12-30'), 10);
+      assert.strictEqual(computeDaysBetweenIso('2026-12-20', '2026-12-31'), 11);
+      const day10 = computeDaysBetweenIso('2026-12-20', '2026-12-30');
+      const day11 = computeDaysBetweenIso('2026-12-20', '2026-12-31');
+      assert.ok(day10 !== null && day10 <= 10);
+      assert.ok(day11 !== null && day11 > 10);
+    });
+
+    it('should validate closeRemark schema resolution types and reject invalid values', () => {
+      assert.strictEqual(
+        complaintSchemas.closeRemark.safeParse({ remarkResolutionType: 'general_inquiry', remarkNotes: 'Customer asked about usage' }).success,
+        true
+      );
+      assert.strictEqual(
+        complaintSchemas.closeRemark.safeParse({ remarkResolutionType: 'general_problem' }).success,
+        true
+      );
+      assert.strictEqual(
+        complaintSchemas.closeRemark.safeParse({ remarkResolutionType: 'previous_agent_work_fault', remarkNotes: 'Leak not sealed' }).success,
+        true
+      );
+      assert.strictEqual(
+        complaintSchemas.closeRemark.safeParse({ remarkResolutionType: 'invalid_reason' }).success,
+        false
+      );
+    });
+
+    it('should validate dynamic remarkRecycleDays setting bounds (1..365)', () => {
+      assert.strictEqual(complaintSchemas.updateRemarkSettings.safeParse({ remarkRecycleDays: 1 }).success, true);
+      assert.strictEqual(complaintSchemas.updateRemarkSettings.safeParse({ remarkRecycleDays: 10 }).success, true);
+      assert.strictEqual(complaintSchemas.updateRemarkSettings.safeParse({ remarkRecycleDays: '30' }).success, true);
+      assert.strictEqual(complaintSchemas.updateRemarkSettings.safeParse({ remarkRecycleDays: 365 }).success, true);
+      assert.strictEqual(complaintSchemas.updateRemarkSettings.safeParse({ remarkRecycleDays: 0 }).success, false);
+      assert.strictEqual(complaintSchemas.updateRemarkSettings.safeParse({ remarkRecycleDays: -5 }).success, false);
+      assert.strictEqual(complaintSchemas.updateRemarkSettings.safeParse({ remarkRecycleDays: 366 }).success, false);
+      assert.strictEqual(complaintSchemas.updateRemarkSettings.safeParse({ remarkRecycleDays: 10.5 }).success, false);
+    });
+
+    it('should reject non-UUID staffId in getStaffRemarks before hitting the database', async () => {
+      const service = new ComplaintService();
+      await assert.rejects(
+        async () => {
+          await service.getStaffRemarks(validOrgId, 'not-a-uuid', 'all');
+        },
+        (err: unknown) => {
+          assert.ok(err instanceof ApiError);
+          assert.strictEqual(err.statusCode, 400);
           return true;
         }
       );

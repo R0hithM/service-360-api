@@ -13,6 +13,7 @@ import { CustomerProduct } from '../../models/entities/customer-product';
 import { CustomerAmcContract } from '../../models/entities/customer-amc-contract';
 import { AmcServiceVisit } from '../../models/entities/amc-service-visit';
 import { CustomerWarrantyService } from '../../models/entities/customer-warranty-service';
+import { Complaint } from '../../models/entities/complaint';
 import {
   NextServiceDateHistory,
   type NextServiceDateChangeSource,
@@ -43,6 +44,8 @@ export interface WorkQueueItemDto {
   customerName: string;
   customerPhone: string | null;
   isGuest: boolean;
+  complaintId?: string | null;
+  complaintNumber?: string | null;
   serviceCategory: string;
   warrantyType: string;
   equipment: string | null;
@@ -122,6 +125,8 @@ interface RawCsrRow {
   customerName: string;
   customerPhone: string | null;
   isGuest?: boolean | null;
+  complaintId?: string | null;
+  complaintNumber?: string | null;
   serviceCategory: string;
   warrantyType: string;
   equipment: string | null;
@@ -358,6 +363,8 @@ export function enrichWorkQueueRow(
     customerName: row.customerName,
     customerPhone: row.customerPhone,
     isGuest: Boolean(row.isGuest),
+    complaintId: row.complaintId ?? null,
+    complaintNumber: row.complaintNumber ?? null,
     serviceCategory: row.serviceCategory,
     warrantyType: row.warrantyType,
     equipment: row.equipment,
@@ -511,6 +518,8 @@ export class ServiceWorkQueueService {
          pc.product_category_id AS "productCategoryId",
          pc.name AS "productCategoryName",
          COALESCE(cmp.remarks, csr.complaint_remarks) AS "complaintRemarks",
+         cmp.complaint_id AS "complaintId",
+         cmp.complaint_number AS "complaintNumber",
          COALESCE(NULLIF(TRIM(csr.priority), ''), 'Medium') AS priority,
          csr.scheduled_date AS "scheduledDate",
          COALESCE(NULLIF(TRIM(csr.time_slot), ''), '09:00 - 18:00') AS "scheduledSlot",
@@ -549,7 +558,7 @@ export class ServiceWorkQueueService {
        LEFT JOIN products p ON p.product_id = cp.product_id
        LEFT JOIN product_categories pc ON pc.product_category_id = COALESCE(csr.product_category_id, cp.category_id, p.category_id)
        LEFT JOIN LATERAL (
-         SELECT remarks
+         SELECT complaint_id, complaint_number, remarks
          FROM complaints
          WHERE organization_id = csr.organization_id
            AND service_request_id = csr.service_request_id
@@ -658,10 +667,11 @@ export class ServiceWorkQueueService {
 
     // 2. Common filters (7)
     if (query.search) {
-      const q = query.search.toLowerCase();
+      const q = query.search.trim().toLowerCase();
       items = items.filter((item) =>
         [
           item.srNumber,
+          item.complaintNumber ?? '',
           item.customerName,
           item.customerPhone ?? '',
           item.technicianName ?? '',
@@ -1199,6 +1209,14 @@ export class ServiceWorkQueueService {
                 now,
               });
             }
+            await ServiceWorkQueueService.autoResolveLinkedComplaint(
+              manager,
+              organizationId,
+              row,
+              actorUserId ?? null,
+              now,
+              'Bulk Office Approval',
+            );
             if (rowNextDate) {
               const prevNext = cp.nextServiceDate ?? null;
               cp.nextServiceDate = rowNextDate;
@@ -1579,6 +1597,14 @@ export class ServiceWorkQueueService {
               now,
             });
           }
+          await ServiceWorkQueueService.autoResolveLinkedComplaint(
+            manager,
+            organizationId,
+            row,
+            actorUserId ?? null,
+            now,
+            'Office Approval',
+          );
 
           await manager.getRepository(NextServiceDateHistory).save(
             manager.getRepository(NextServiceDateHistory).create({
@@ -2093,6 +2119,43 @@ export class ServiceWorkQueueService {
         updatedDate: now,
       });
       await cwsRepo.save(newVisit);
+    }
+  }
+
+  static async autoResolveLinkedComplaint(
+    manager: EntityManager,
+    organizationId: string,
+    row: CustomerServiceRequest,
+    actorUserId: string | null,
+    now: number,
+    sourceLabel: string,
+  ): Promise<void> {
+    const complaintRepo = manager.getRepository(Complaint);
+    const linkedComplaint = await complaintRepo.findOne({
+      where: {
+        organizationId,
+        serviceRequestId: row.serviceRequestId,
+        isDeleted: false,
+      },
+    });
+    if (
+      linkedComplaint &&
+      linkedComplaint.status !== 'Resolved' &&
+      linkedComplaint.status !== 'Cancelled'
+    ) {
+      linkedComplaint.status = 'Resolved';
+      linkedComplaint.updatedBy = actorUserId;
+      linkedComplaint.updatedDate = now;
+      const history = Array.isArray(linkedComplaint.history) ? linkedComplaint.history : [];
+      linkedComplaint.history = [
+        ...history,
+        {
+          status: 'Resolved',
+          note: `Auto-resolved via ${sourceLabel} (${row.requestNumber})`,
+          date: new Date().toISOString(),
+        },
+      ];
+      await complaintRepo.save(linkedComplaint);
     }
   }
 
