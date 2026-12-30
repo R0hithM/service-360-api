@@ -143,6 +143,14 @@ npm run email:preview                    # render samples to .email-previews/ (s
 npm run email:test -- you@example.com    # check the SMTP login and send one sample OTP
 ```
 
+### Registration codes
+
+An organization is created only after its email is verified. `POST /api/auth/register/request-otp`
+emails a 6-digit code and `POST /api/auth/register` requires it as `otp`. Codes live in
+`email_otps` (`email_otps.sql`) as an HMAC. Limits are in `OTP_RULES` (`src/modules/otp`): valid for
+10 minutes, 5 attempts per code, 3 emails per address and purpose per hour, 60 seconds between
+sends. **Registration needs working email**: with `EMAIL_ENABLED=false` it returns 503.
+
 In a Docker `--env-file`, write values without quotes. The server must allow outbound SMTP.
 
 ## Push notifications (Web Push)

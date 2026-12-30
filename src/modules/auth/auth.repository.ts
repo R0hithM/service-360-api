@@ -1,6 +1,6 @@
 import { randomBytes } from 'crypto';
 import { Service } from 'typedi';
-import { QueryFailedError } from 'typeorm';
+import { EntityManager, QueryFailedError } from 'typeorm';
 import { AUTH, ROLES } from '../../config/constants';
 import { dbConfig } from '../../config/db';
 import { Organization } from '../../models/entities/organization';
@@ -140,7 +140,8 @@ export class AuthRepository {
 
   /**
    * Creates organization, default Admin role (all catalog permissions), and first user
-   * in a single transaction.
+   * in a single transaction. The email must already be verified; `consumeOtp` runs
+   * inside that transaction so a failed registration leaves the code usable.
    */
   async registerOrganizationAdmin(input: {
     fullName: string;
@@ -148,12 +149,15 @@ export class AuthRepository {
     passwordHash: string;
     organizationName: string;
     mobileNumber: string | null;
+    consumeOtp: (manager: EntityManager) => Promise<void>;
   }): Promise<User> {
     const now = unixSeconds();
     const baseSlug = slugify(input.organizationName);
 
     const saveWithSlug = (slug: string) =>
       dbConfig.transaction(async (manager) => {
+        await input.consumeOtp(manager);
+
         const organization = manager.create(Organization, {
           name: input.organizationName,
           slug,
@@ -221,6 +225,7 @@ export class AuthRepository {
           email: input.email,
           mobileNumber: input.mobileNumber,
           passwordHash: input.passwordHash,
+          emailVerifiedDate: now,
           isActive: true,
           createdDate: now,
           updatedDate: now,

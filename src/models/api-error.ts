@@ -6,15 +6,18 @@
 export class ApiError extends Error {
   public type: string;
   public statusCode: number;
+  public details?: Record<string, unknown>;
   /**
    * Constructor method for the ApiError class.
    * @param {string} type Error type
    * @param {string} message Error message details
    * @param {number} statusCode Optional HTTP status code (defaults to 400)
+   * @param {object} details Optional machine-readable extras returned to the client
    */
-  constructor(type: string, message: string, statusCode = 400) {
+  constructor(type: string, message: string, statusCode = 400, details?: Record<string, unknown>) {
     super(message);
     this.type = type;
     this.statusCode = statusCode;
+    this.details = details;
   }
 }

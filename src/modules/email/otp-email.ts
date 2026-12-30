@@ -17,6 +17,13 @@ export const OTP_PURPOSES = {
     intro: 'Enter this code to confirm that this email address belongs to you.',
     ignoreNote: "If you didn't ask to verify this address, you can ignore this email.",
   },
+  organization_registration: {
+    subject: 'Verify your email to create your organization',
+    heading: 'Verify your email address',
+    intro: 'Enter this code to finish creating your organization on VYAVAST.',
+    ignoreNote:
+      "If you didn't try to register, you can ignore this email. No organization will be created.",
+  },
   password_reset: {
     subject: 'Reset your password',
     heading: 'Reset your password',

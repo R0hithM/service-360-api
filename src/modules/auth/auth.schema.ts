@@ -13,6 +13,18 @@ export interface RegisterInput {
   organizationName: string;
   /** Optional mobile number (E.164, max 20). */
   mobileNumber?: string;
+  /** 6-digit code emailed by `POST /api/auth/register/request-otp`. */
+  otp: string;
+}
+
+/** Request body for emailing a registration code. */
+export interface RegistrationOtpInput {
+  /** The email address that will own the organization. */
+  email: string;
+  /** Used to greet the recipient. */
+  fullName: string;
+  /** Checked early so the user is not sent a code they cannot use. */
+  mobileNumber?: string;
 }
 
 /** Request body for email/password login. */
@@ -67,8 +79,20 @@ export const registerSchema: z.ZodType<RegisterInput> = z
     password: z.string().min(8, 'Password must be at least 8 characters').max(128),
     organizationName: z.string().min(1, 'Organization name is required').max(255),
     mobileNumber: optionalTenDigitPhoneSchema('Mobile number'),
+    otp: z
+      .string({ required_error: 'Verification code is required' })
+      .trim()
+      .regex(/^\d{6}$/, 'Enter the 6-digit code'),
   })
   .strict() as z.ZodType<RegisterInput>;
+
+export const registrationOtpSchema: z.ZodType<RegistrationOtpInput> = z
+  .object({
+    email: z.string().email('A valid email is required').max(255),
+    fullName: z.string().min(1, 'Full name is required').max(200),
+    mobileNumber: optionalTenDigitPhoneSchema('Mobile number'),
+  })
+  .strict() as z.ZodType<RegistrationOtpInput>;
 
 export const loginSchema: z.ZodType<LoginInput> = z
   .object({
@@ -79,5 +103,6 @@ export const loginSchema: z.ZodType<LoginInput> = z
 
 export const authSchemas = {
   register: registerSchema,
+  registrationOtp: registrationOtpSchema,
   login: loginSchema,
 } as const;
