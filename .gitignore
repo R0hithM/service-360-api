@@ -27,5 +27,8 @@ Thumbs.db
 !.cursor/scripts/**
 .cursorignore
 
+# rendered email previews (npm run email:preview)
+.email-previews/
+
 # temporary PDF cache
 .cache/

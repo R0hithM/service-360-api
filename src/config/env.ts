@@ -98,7 +98,52 @@ const envSchema = z.object({
       })
       .optional(),
   ),
+
+  // Outgoing email (Zoho SMTP). Off by default so local/dev never emails real people.
+  /** Only `true` sends; when off, emails are logged (subject + masked recipient) and skipped. */
+  EMAIL_ENABLED: z
+    .preprocess(
+      (v) => (typeof v === 'string' ? blankToUndefined(v.trim().toLowerCase()) : v),
+      z.enum(['true', 'false']).default('false'),
+    )
+    .transform((v) => v === 'true'),
+  SMTP_HOST: z.preprocess(blankToUndefined, z.string().trim().default('smtppro.zoho.in')),
+  /** 465 = TLS from the start; any other port (587) requires STARTTLS. */
+  SMTP_PORT: z.preprocess(blankToUndefined, z.coerce.number().int().positive().default(465)),
+  SMTP_USER: optionalString,
+  SMTP_PASS: optionalString,
+  /** Sender address; defaults to SMTP_USER. Zoho rejects anything but the mailbox or its aliases. */
+  SMTP_FROM_EMAIL: z.preprocess(blankToUndefined, z.string().trim().email().optional()),
+  SMTP_FROM_NAME: z.preprocess(blankToUndefined, z.string().trim().default('VYAVAST')),
+  /** Public folder holding the logo images used in emails, no trailing slash. */
+  EMAIL_ASSETS_BASE_URL: z.preprocess(
+    blankToUndefined,
+    z
+      .string()
+      .trim()
+      .url()
+      .default('https://www.vyavast.in/brand')
+      .transform((v) => v.replace(/\/+$/, '')),
+  ),
 }).superRefine((v, ctx) => {
+  if (v.EMAIL_ENABLED) {
+    for (const key of ['SMTP_USER', 'SMTP_PASS'] as const) {
+      if (!v[key]) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: `${key} is required when EMAIL_ENABLED=true.`,
+        });
+      }
+    }
+    if (v.SMTP_USER && !v.SMTP_FROM_EMAIL && !z.string().email().safeParse(v.SMTP_USER).success) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['SMTP_FROM_EMAIL'],
+        message: 'Set SMTP_FROM_EMAIL when SMTP_USER is not an email address.',
+      });
+    }
+  }
   const vapid = [v.VAPID_PUBLIC_KEY, v.VAPID_PRIVATE_KEY, v.VAPID_SUBJECT];
   const set = vapid.filter(Boolean).length;
   if (set > 0 && set < vapid.length) {

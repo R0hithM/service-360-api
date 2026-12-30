@@ -1,0 +1,9 @@
+{{!-- Usage: {{> otp-code code=otp expiry="10 minutes"}} --}}
+<table role="presentation" class="otp" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#eff6ff">
+  <tr>
+    <td class="otp-cell" align="center">
+      <div class="otp-code">{{code}}</div>
+      {{#if expiry}}<div class="otp-expiry">Expires in {{expiry}}</div>{{/if}}
+    </td>
+  </tr>
+</table>

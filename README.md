@@ -109,6 +109,41 @@ src/
 | `VAPID_PUBLIC_KEY` | *(optional)* | Web Push VAPID public key |
 | `VAPID_PRIVATE_KEY` | *(optional)* | Web Push VAPID private key (keep secret) |
 | `VAPID_SUBJECT` | *(optional)* | Contact for push services: `mailto:you@example.com` or an `https://` URL |
+| `EMAIL_ENABLED` | `false` | Only `true` sends email; otherwise emails are logged and skipped |
+| `SMTP_HOST` | `smtppro.zoho.in` | Zoho SMTP host (`smtp.zoho.in` for free/personal accounts) |
+| `SMTP_PORT` | `465` | `465` = TLS, `587` = STARTTLS |
+| `SMTP_USER` / `SMTP_PASS` | *(required when enabled)* | Zoho mailbox and its app-specific password |
+| `SMTP_FROM_EMAIL` | `SMTP_USER` | Sender address; must be the mailbox or one of its aliases |
+| `SMTP_FROM_NAME` | `VYAVAST` | Sender display name |
+| `EMAIL_ASSETS_BASE_URL` | `https://www.vyavast.in/brand` | Public folder with the logo images |
+
+## Email (Zoho SMTP)
+
+Code lives in `src/modules/email`, templates in `templates/email` (Handlebars, read at runtime):
+`layouts/main.hbs` is the branded shell, `partials/` holds reusable blocks, and each
+`<name>.hbs` is one email body.
+
+```ts
+await Container.get(EmailService).sendOtp({
+  to: user.email,
+  recipientName: user.fullName,
+  otp,
+  purpose: 'password_reset', // email_verification | password_reset | login | generic
+  expiresInMinutes: 10,
+});
+```
+
+The result is `{ sent, messageId }`; `sent` is `false` when email is disabled, and SMTP failures throw.
+This only sends the code: generating, hashing, storing and checking it belongs to the calling feature.
+For a new OTP purpose add an entry to `OTP_PURPOSES` in `otp-email.ts`. For any other email add a
+template and call `sendTemplate()`.
+
+```bash
+npm run email:preview                    # render samples to .email-previews/ (sends nothing)
+npm run email:test -- you@example.com    # check the SMTP login and send one sample OTP
+```
+
+In a Docker `--env-file`, write values without quotes. The server must allow outbound SMTP.
 
 ## Push notifications (Web Push)
 
