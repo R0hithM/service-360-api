@@ -1,6 +1,7 @@
 import { Service } from 'typedi';
 import { ApiError } from '../../models/api-error';
 import { LeadSource } from '../../models/entities/lead-source';
+import { Referral } from '../../models/entities/referral';
 import { Quotation } from '../../models/entities/quotation';
 import { QuotationItem } from '../../models/entities/quotation-item';
 import { QuotationStatus } from '../../models/entities/simple-masters';
@@ -37,10 +38,14 @@ export class QuotationService {
     const { rows, total } = await this.quotationRepository.list(filter);
 
     // Batched lookups (one query each) so list rows carry resolved refs with no N+1.
-    const [sourcesById, itemCountsById] = await Promise.all([
+    const [sourcesById, referralsById, itemCountsById] = await Promise.all([
       this.quotationRepository.findSources(
         filter.organizationId,
         rows.map((quotation) => quotation.leadSourceId),
+      ),
+      this.quotationRepository.findReferrals(
+        filter.organizationId,
+        rows.map((quotation) => quotation.referralId),
       ),
       this.quotationRepository.countItemsByQuotationIds(
         filter.organizationId,
@@ -56,7 +61,8 @@ export class QuotationService {
       data: rows.map((quotation) =>
         this.toListDto(
           quotation,
-          sourcesById.get(quotation.leadSourceId) ?? null,
+          quotation.leadSourceId ? (sourcesById.get(quotation.leadSourceId) ?? null) : null,
+          quotation.referralId ? (referralsById.get(quotation.referralId) ?? null) : null,
           itemCountsById.get(quotation.quotationId) ?? 0,
         ),
       ),
@@ -94,10 +100,32 @@ export class QuotationService {
     userId: string,
   ): Promise<QuotationDetailDto> {
     const scope = 'Quotations.create';
+    const sourceType: 'lead_source' | 'referral' =
+      input.sourceType ?? (input.referralId ? 'referral' : 'lead_source');
+    let leadSourceId: string | null = null;
+    let referralId: string | null = null;
 
-    const source = await this.quotationRepository.findSource(organizationId, input.leadSourceId);
-    if (!source || !source.isActive) {
-      throw new ApiError(scope, 'Lead source not found for this organization');
+    if (sourceType === 'referral') {
+      if (!input.referralId) {
+        throw new ApiError(scope, 'Referral is required when sourceType is referral');
+      }
+      const referral = await this.quotationRepository.findReferral(
+        organizationId,
+        input.referralId,
+      );
+      if (!referral || referral.status !== 'Active') {
+        throw new ApiError(scope, 'Active referral not found for this organization');
+      }
+      referralId = referral.referralId;
+    } else {
+      if (!input.leadSourceId) {
+        throw new ApiError(scope, 'Lead source is required');
+      }
+      const source = await this.quotationRepository.findSource(organizationId, input.leadSourceId);
+      if (!source || !source.isActive) {
+        throw new ApiError(scope, 'Lead source not found for this organization');
+      }
+      leadSourceId = source.leadSourceId;
     }
 
     const nowSec = unixSeconds();
@@ -146,7 +174,9 @@ export class QuotationService {
       customerName: input.customerName,
       customerPhone: input.customerPhone,
       address: input.address ?? null,
-      leadSourceId: input.leadSourceId,
+      sourceType,
+      leadSourceId,
+      referralId,
       referrerName: input.referrerName ?? null,
       referrerPhone: input.referrerPhone ?? null,
       leadId: input.leadId ?? null,
@@ -228,12 +258,48 @@ export class QuotationService {
     if (input.roundOff !== undefined) patch.roundOff = input.roundOff;
     if (input.grandTotal !== undefined) patch.grandTotal = input.grandTotal;
 
-    if (input.leadSourceId !== undefined) {
-      const source = await this.quotationRepository.findSource(organizationId, input.leadSourceId);
-      if (!source || !source.isActive) {
-        throw new ApiError(scope, 'Lead source not found for this organization');
+    if (
+      input.sourceType !== undefined ||
+      input.leadSourceId !== undefined ||
+      input.referralId !== undefined
+    ) {
+      const nextSourceType: 'lead_source' | 'referral' =
+        input.sourceType ??
+        (input.referralId
+          ? 'referral'
+          : input.leadSourceId
+            ? 'lead_source'
+            : quotation.sourceType || 'lead_source');
+      if (nextSourceType === 'referral') {
+        const nextReferralId =
+          input.referralId !== undefined ? input.referralId : quotation.referralId;
+        if (!nextReferralId) {
+          throw new ApiError(scope, 'Referral is required when sourceType is referral');
+        }
+        const referral = await this.quotationRepository.findReferral(
+          organizationId,
+          nextReferralId,
+        );
+        if (!referral || referral.status !== 'Active') {
+          throw new ApiError(scope, 'Active referral not found for this organization');
+        }
+        patch.sourceType = 'referral';
+        patch.referralId = referral.referralId;
+        patch.leadSourceId = null;
+      } else {
+        const nextLeadSourceId =
+          input.leadSourceId !== undefined ? input.leadSourceId : quotation.leadSourceId;
+        if (!nextLeadSourceId) {
+          throw new ApiError(scope, 'Lead source is required');
+        }
+        const source = await this.quotationRepository.findSource(organizationId, nextLeadSourceId);
+        if (!source || !source.isActive) {
+          throw new ApiError(scope, 'Lead source not found for this organization');
+        }
+        patch.sourceType = 'lead_source';
+        patch.leadSourceId = source.leadSourceId;
+        patch.referralId = null;
       }
-      patch.leadSourceId = input.leadSourceId;
     }
     if (input.quotationStatusId !== undefined) {
       await this.requireStatus(scope, organizationId, input.quotationStatusId);
@@ -378,12 +444,18 @@ export class QuotationService {
       throw new ApiError('Quotations.detail', 'Quotation not found for this organization');
     }
 
-    const [items, sources] = await Promise.all([
+    const [items, sources, referrals] = await Promise.all([
       this.quotationRepository.findItems(quotationId),
       this.quotationRepository.findSources(organizationId, [quotation.leadSourceId]),
+      this.quotationRepository.findReferrals(organizationId, [quotation.referralId]),
     ]);
 
-    return this.toDetailDto(quotation, items, sources.get(quotation.leadSourceId) ?? null);
+    return this.toDetailDto(
+      quotation,
+      items,
+      quotation.leadSourceId ? (sources.get(quotation.leadSourceId) ?? null) : null,
+      quotation.referralId ? (referrals.get(quotation.referralId) ?? null) : null,
+    );
   }
 
   // ------------------------------------------------------------------ mappers
@@ -428,6 +500,7 @@ export class QuotationService {
     quotation: Quotation,
     items: QuotationItem[],
     source: LeadSource | null,
+    referral: Referral | null,
   ): QuotationDetailDto {
     return {
       id: quotation.quotationId,
@@ -436,9 +509,17 @@ export class QuotationService {
       customerName: quotation.customerName,
       customerPhone: quotation.customerPhone,
       address: quotation.address,
+      sourceType: quotation.sourceType ?? (quotation.referralId ? 'referral' : 'lead_source'),
       leadSource: source
         ? this.toSourceRef(source)
-        : { id: quotation.leadSourceId, name: '', color: null },
+        : quotation.leadSourceId
+          ? { id: quotation.leadSourceId, name: '', color: null }
+          : null,
+      referral: referral
+        ? { id: referral.referralId, code: referral.code, name: referral.name }
+        : quotation.referralId
+          ? { id: quotation.referralId, code: '', name: '' }
+          : null,
       referrerName: quotation.referrerName,
       referrerPhone: quotation.referrerPhone,
       leadId: quotation.leadId,
@@ -469,6 +550,7 @@ export class QuotationService {
   private toListDto(
     quotation: Quotation,
     source: LeadSource | null,
+    referral: Referral | null,
     itemsCount: number,
   ): QuotationListDto {
     return {
@@ -477,9 +559,17 @@ export class QuotationService {
       customerId: quotation.customerId,
       customerName: quotation.customerName,
       customerPhone: quotation.customerPhone,
+      sourceType: quotation.sourceType ?? (quotation.referralId ? 'referral' : 'lead_source'),
       leadSource: source
         ? this.toSourceRef(source)
-        : { id: quotation.leadSourceId, name: '', color: null },
+        : quotation.leadSourceId
+          ? { id: quotation.leadSourceId, name: '', color: null }
+          : null,
+      referral: referral
+        ? { id: referral.referralId, code: referral.code, name: referral.name }
+        : quotation.referralId
+          ? { id: quotation.referralId, code: '', name: '' }
+          : null,
       quoteDate: quotation.quoteDate,
       validUntil: quotation.validUntil,
       gstOption: quotation.gstOption as GstOption,

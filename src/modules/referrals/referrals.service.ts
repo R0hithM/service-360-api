@@ -4,13 +4,14 @@ import { Customer } from '../../models/entities/customer';
 import { Invoice } from '../../models/entities/invoice';
 import { Lead } from '../../models/entities/lead';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
+import { Quotation } from '../../models/entities/quotation';
 import { Referral } from '../../models/entities/referral';
 import {
   ReferralCommission,
   type ReferralCommissionStatus,
 } from '../../models/entities/referral-commission';
 import { ReferralPayout } from '../../models/entities/referral-payout';
-import { LeadStatus } from '../../models/entities/simple-masters';
+import { LeadStatus, QuotationStatus } from '../../models/entities/simple-masters';
 import { StaffMember } from '../../models/entities/staff-member';
 import { unixSeconds } from '../../utils/unix-time';
 import type {
@@ -93,6 +94,34 @@ async function allocateReferralCode(
   return `${codePrefix}${String(nextNumber).padStart(5, '0')}`;
 }
 
+function summarizeInvoiceBilling(invoices: Invoice[]): {
+  billed: number;
+  paid: number;
+  due: number;
+  paymentStatus: 'Cleared' | 'Partial' | 'Due' | 'No Billing';
+} {
+  if (invoices.length === 0) {
+    return { billed: 0, paid: 0, due: 0, paymentStatus: 'No Billing' };
+  }
+  const billedPaise = invoices.reduce(
+    (sum, inv) => sum + toPaise(Number(inv.grandTotal || inv.subtotal || 0)),
+    0,
+  );
+  const duePaise = invoices.reduce(
+    (sum, inv) => sum + Math.max(0, toPaise(Number(inv.balanceDue || 0))),
+    0,
+  );
+  const paidPaise = Math.max(0, billedPaise - duePaise);
+  const paymentStatus: 'Cleared' | 'Partial' | 'Due' | 'No Billing' =
+    duePaise <= 0 ? 'Cleared' : paidPaise > 0 ? 'Partial' : 'Due';
+  return {
+    billed: fromPaise(billedPaise),
+    paid: fromPaise(paidPaise),
+    due: fromPaise(duePaise),
+    paymentStatus,
+  };
+}
+
 function toReferralDto(row: Referral): ReferralDto {
   return {
     id: row.referralId,
@@ -161,7 +190,7 @@ export class ReferralsService {
     if (filtered.length === 0) return [];
     const referralIds = filtered.map((r) => r.referralId);
 
-    const [leads, customers, commissions, payouts, attributedInvoices] = await Promise.all([
+    const [leads, customers, commissions, payouts, attributedInvoices, quotations] = await Promise.all([
       dbConfig.getRepository(Lead).find({
         where: { organizationId, referralId: In(referralIds), isDeleted: false },
       }),
@@ -177,10 +206,14 @@ export class ReferralsService {
       dbConfig.getRepository(Invoice).find({
         where: { organizationId, salesReferralId: In(referralIds), isDeleted: false },
       }),
+      dbConfig.getRepository(Quotation).find({
+        where: { organizationId, referralId: In(referralIds), isDeleted: false },
+      }),
     ]);
 
     return filtered.map((r) => {
       const refLeads = leads.filter((l) => l.referralId === r.referralId);
+      const refQuotes = quotations.filter((q) => q.referralId === r.referralId);
       const refCusts = customers.filter((c) => c.referralId === r.referralId);
       const refComms = commissions.filter((c) => c.referralId === r.referralId);
       const refPayouts = payouts.filter((p) => p.referralId === r.referralId);
@@ -210,7 +243,7 @@ export class ReferralsService {
       const redeemablePaise = Math.max(0, earnedPaise - totalPaidPaise);
 
       const invPaise = refInvs.reduce(
-        (sum, inv) => sum + toPaise(Number(inv.subtotal || inv.grandTotal || 0)),
+        (sum, inv) => sum + toPaise(Number(inv.grandTotal || inv.subtotal || 0)),
         0,
       );
 
@@ -220,6 +253,7 @@ export class ReferralsService {
         convertedLeadsCount: refLeads.filter(
           (l) => Boolean(l.convertedCustomerId || l.convertedAt),
         ).length,
+        quotationsCount: refQuotes.length,
         acquiredCustomersCount: refCusts.length,
         productSalesCount: refComms.filter((c) => c.status !== 'Reversed').length,
         totalBusinessGenerated: fromPaise(invPaise),
@@ -318,7 +352,7 @@ export class ReferralsService {
       throw new Error('Referral profile not found');
     }
 
-    const [leads, acquiredCustomers, commissions, payouts, txInvoices, leadStatuses, staffMembers] =
+    const [leads, acquiredCustomers, commissions, payouts, txInvoices, leadStatuses, staffMembers, refQuotations, quotationStatuses] =
       await Promise.all([
         dbConfig.getRepository(Lead).find({
           where: { organizationId, referralId, isDeleted: false },
@@ -342,9 +376,17 @@ export class ReferralsService {
         }),
         dbConfig.getRepository(LeadStatus).find({ where: { organizationId } }),
         dbConfig.getRepository(StaffMember).find({ where: { organizationId } }),
+        dbConfig.getRepository(Quotation).find({
+          where: { organizationId, referralId, isDeleted: false },
+          order: { quoteDate: 'DESC', createdDate: 'DESC' },
+        }),
+        dbConfig.getRepository(QuotationStatus).find({ where: { organizationId } }),
       ]);
 
     const statusNameById = new Map(leadStatuses.map((s) => [s.leadStatusId, s.name]));
+    const quotationStatusNameById = new Map(
+      quotationStatuses.map((s) => [s.quotationStatusId, s.name]),
+    );
     const staffNameById = new Map(staffMembers.map((s) => [s.staffMemberId, s.name]));
 
     const acquiredCustomerIds = acquiredCustomers.map((c) => c.customerId);
@@ -363,12 +405,25 @@ export class ReferralsService {
     const leadCustomerIds = leads
       .map((l) => l.convertedCustomerId)
       .filter((id): id is string => Boolean(id));
-    const leadCustomers =
+    const missingLeadCustomerIds = leadCustomerIds.filter(
+      (cid) => !acquiredCustomerIds.includes(cid),
+    );
+    const [leadCustomers, extraLeadCustInvoices] = await Promise.all([
       leadCustomerIds.length > 0
-        ? await dbConfig.getRepository(Customer).find({
+        ? dbConfig.getRepository(Customer).find({
             where: { organizationId, customerId: In(leadCustomerIds) },
           })
-        : [];
+        : Promise.resolve([]),
+      missingLeadCustomerIds.length > 0
+        ? dbConfig.getRepository(Invoice).find({
+            where: {
+              organizationId,
+              customerId: In(missingLeadCustomerIds),
+              isDeleted: false,
+            },
+          })
+        : Promise.resolve([]),
+    ]);
     const customerMap = new Map<string, Customer>();
     for (const c of acquiredCustomers) customerMap.set(c.customerId, c);
     for (const c of leadCustomers) customerMap.set(c.customerId, c);
@@ -384,7 +439,17 @@ export class ReferralsService {
       for (const c of extraCustomers) customerMap.set(c.customerId, c);
     }
 
+    const leadById = new Map(leads.map((l) => [l.leadId, l]));
     const leadCodeById = new Map(leads.map((l) => [l.leadId, l.code]));
+    const missingQuoteLeadIds = refQuotations
+      .map((q) => q.leadId)
+      .filter((id): id is string => Boolean(id && !leadById.has(id)));
+    if (missingQuoteLeadIds.length > 0) {
+      const extraLeads = await dbConfig.getRepository(Lead).find({
+        where: { organizationId, leadId: In(missingQuoteLeadIds) },
+      });
+      for (const el of extraLeads) leadById.set(el.leadId, el);
+    }
 
     // Deduplicate invoices by invoiceId for total business generated (never double-count!)
     const distinctInvoiceMap = new Map<string, Invoice>();
@@ -394,10 +459,19 @@ export class ReferralsService {
     for (const inv of acqInvoices) {
       if (inv.status !== 'Cancelled') distinctInvoiceMap.set(inv.invoiceId, inv);
     }
-    let totalBusinessPaise = 0;
-    for (const inv of distinctInvoiceMap.values()) {
-      totalBusinessPaise += toPaise(Number(inv.subtotal || inv.grandTotal || 0));
+    for (const inv of extraLeadCustInvoices) {
+      if (inv.status !== 'Cancelled') distinctInvoiceMap.set(inv.invoiceId, inv);
     }
+    const distinctInvoices = Array.from(distinctInvoiceMap.values());
+    const invoicesByCustomerId = new Map<string, Invoice[]>();
+    for (const inv of distinctInvoices) {
+      if (!inv.customerId) continue;
+      const list = invoicesByCustomerId.get(inv.customerId) ?? [];
+      list.push(inv);
+      invoicesByCustomerId.set(inv.customerId, list);
+    }
+    const overviewBilling = summarizeInvoiceBilling(distinctInvoices);
+    const totalBusinessPaise = toPaise(overviewBilling.billed);
 
     let totalCommissionPaise = 0;
     let pendingCommissionPaise = 0;
@@ -432,11 +506,10 @@ export class ReferralsService {
       else pendingLeads++;
 
       const cust = l.convertedCustomerId ? customerMap.get(l.convertedCustomerId) : undefined;
-      const actualClosedPaise = l.convertedCustomerId
-        ? acqInvoices
-            .filter((inv) => inv.customerId === l.convertedCustomerId && inv.status !== 'Cancelled')
-            .reduce((sum, inv) => sum + toPaise(Number(inv.subtotal || inv.grandTotal || 0)), 0)
-        : 0;
+      const leadInvs = l.convertedCustomerId
+        ? invoicesByCustomerId.get(l.convertedCustomerId) ?? []
+        : [];
+      const leadBilling = summarizeInvoiceBilling(leadInvs);
 
       return {
         leadId: l.leadId,
@@ -450,18 +523,17 @@ export class ReferralsService {
         conversionDate: l.convertedAt ? Number(l.convertedAt) : null,
         convertedCustomerId: l.convertedCustomerId,
         convertedCustomerName: cust?.name || null,
-        actualClosedSalesValue: fromPaise(actualClosedPaise),
+        actualClosedSalesValue: leadBilling.billed,
+        paidAmount: leadBilling.paid,
+        balanceDue: leadBilling.due,
+        paymentStatus: leadBilling.paymentStatus,
+        invoiceCount: leadInvs.length,
       };
     });
 
     const mappedAcquiredCustomers = acquiredCustomers.map((c) => {
-      const custInvs = acqInvoices.filter(
-        (inv) => inv.customerId === c.customerId && inv.status !== 'Cancelled',
-      );
-      const custBusinessPaise = custInvs.reduce(
-        (sum, inv) => sum + toPaise(Number(inv.subtotal || inv.grandTotal || 0)),
-        0,
-      );
+      const custInvs = invoicesByCustomerId.get(c.customerId) ?? [];
+      const custBilling = summarizeInvoiceBilling(custInvs);
       const lastPurchaseDate =
         custInvs.length > 0
           ? Math.max(...custInvs.map((inv) => Number(inv.invoiceDate)))
@@ -476,7 +548,10 @@ export class ReferralsService {
         sourceLeadId: c.sourceLeadId,
         sourceLeadCode: c.sourceLeadId ? leadCodeById.get(c.sourceLeadId) || null : null,
         totalPurchases: custInvs.length,
-        totalBusinessGenerated: fromPaise(custBusinessPaise),
+        totalBusinessGenerated: custBilling.billed,
+        totalPaidAmount: custBilling.paid,
+        totalBalanceDue: custBilling.due,
+        paymentStatus: custBilling.paymentStatus,
         lastPurchaseDate,
       };
     });
@@ -485,6 +560,16 @@ export class ReferralsService {
 
     const productSales = commissions.map((c) => {
       const inv = c.invoiceId ? distinctInvoiceMap.get(c.invoiceId) : undefined;
+      const invGrand = inv ? Number(inv.grandTotal || inv.subtotal || 0) : 0;
+      const invDue = inv ? Math.max(0, Number(inv.balanceDue || 0)) : 0;
+      const invPaid = Math.max(0, invGrand - invDue);
+      const invoicePaymentStatus: 'Cleared' | 'Partial' | 'Due' | 'No Billing' = !inv
+        ? 'No Billing'
+        : invDue <= 0
+          ? 'Cleared'
+          : invPaid > 0
+            ? 'Partial'
+            : 'Due';
       return {
         referralCommissionId: c.referralCommissionId,
         saleDate: c.saleDate,
@@ -502,8 +587,9 @@ export class ReferralsService {
         commissionRateOrAmount: Number(c.commissionRateOrAmount),
         commissionAmount: Number(c.commissionAmount),
         status: c.status,
-        invoiceBalanceDue: inv ? Number(inv.balanceDue || 0) : 0,
-        invoiceGrandTotal: inv ? Number(inv.grandTotal || 0) : 0,
+        invoiceBalanceDue: invDue,
+        invoiceGrandTotal: invGrand,
+        invoicePaymentStatus,
       };
     });
 
@@ -528,6 +614,10 @@ export class ReferralsService {
       reversalReason: c.reversalReason,
     }));
 
+    const totalQuotedValue = fromPaise(
+      refQuotations.reduce((sum, q) => sum + toPaise(Number(q.grandTotal || 0)), 0),
+    );
+
     return {
       profile: toReferralDto(referral),
       overview: {
@@ -535,9 +625,13 @@ export class ReferralsService {
         convertedLeads,
         pendingLeads,
         lostLeads,
+        totalQuotations: refQuotations.length,
+        totalQuotedValue,
         directCustomersAcquired,
         totalProductSales: commissions.filter((c) => c.status !== 'Reversed').length,
         totalBusinessGenerated: fromPaise(totalBusinessPaise),
+        totalPaidAmount: overviewBilling.paid,
+        totalBalanceDue: overviewBilling.due,
         totalCommissionEarned: fromPaise(totalCommissionPaise),
         pendingCommission: fromPaise(pendingCommissionPaise),
         approvedCommission: fromPaise(approvedCommissionPaise),
@@ -559,6 +653,25 @@ export class ReferralsService {
         paidAt: Number(p.paidAt),
         status: p.status,
       })),
+      quotations: refQuotations.map((q) => {
+        const linkedLead = q.leadId ? leadById.get(q.leadId) : undefined;
+        return {
+          quotationId: q.quotationId,
+          code: q.code,
+          customerName: q.customerName,
+          customerPhone: q.customerPhone,
+          customerId: q.customerId,
+          leadId: q.leadId,
+          leadCode: linkedLead?.code ?? null,
+          leadStatus: linkedLead
+            ? statusNameById.get(linkedLead.leadStatusId) ?? null
+            : null,
+          quoteDate: Number(q.quoteDate),
+          validUntil: Number(q.validUntil),
+          grandTotal: Number(q.grandTotal || 0),
+          status: quotationStatusNameById.get(q.quotationStatusId) || 'Sent',
+        };
+      }),
     };
   }
 
@@ -649,7 +762,8 @@ export class ReferralsService {
         0,
       );
       const redeemablePaise = Math.max(0, earnedPaise - (legacyPaidPaise + walletPaidPaise));
-      if (redeemPaise > redeemablePaise) {
+      const isManualPayout = redeemPaise > redeemablePaise;
+      if (isManualPayout && !input.allowManualPayout) {
         throw new Error(
           `Redeem amount (₹${fromPaise(redeemPaise)}) exceeds available balance (₹${fromPaise(redeemablePaise)})`,
         );
@@ -696,7 +810,9 @@ export class ReferralsService {
           amount: fromPaise(redeemPaise),
           paymentMode: input.paymentMode?.trim() || 'Bank Transfer',
           paymentReference: input.paymentReference?.trim() || null,
-          notes: input.notes?.trim() || null,
+          notes:
+            input.notes?.trim() ||
+            (isManualPayout ? 'Manual payout issued against referral sales' : null),
           paidAt: now,
           status: 'Completed',
           createdBy: userId,

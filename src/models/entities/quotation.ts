@@ -22,6 +22,9 @@ import { unixTimestampTransformer } from '../../utils/unix-time';
 @Index('idx_quotations_org_phone', ['organizationId', 'customerPhone'])
 @Index('idx_quotations_customer', ['customerId'])
 @Index('idx_quotations_lead', ['leadId'])
+@Index('idx_quotations_referral', ['organizationId', 'referralId'], {
+  where: 'referral_id IS NOT NULL',
+})
 export class Quotation {
   @PrimaryGeneratedColumn('uuid', { name: 'quotation_id' })
   quotationId!: string;
@@ -45,8 +48,14 @@ export class Quotation {
   @Column({ type: 'text', nullable: true })
   address!: string | null;
 
-  @Column({ type: 'uuid', name: 'lead_source_id' })
-  leadSourceId!: string;
+  @Column({ type: 'varchar', length: 20, name: 'source_type', default: 'lead_source' })
+  sourceType!: 'lead_source' | 'referral';
+
+  @Column({ type: 'uuid', name: 'lead_source_id', nullable: true })
+  leadSourceId!: string | null;
+
+  @Column({ type: 'uuid', name: 'referral_id', nullable: true })
+  referralId!: string | null;
 
   /** Required by the API when the source is a reference person. */
   @Column({ type: 'varchar', length: 255, name: 'referrer_name', nullable: true })

@@ -13,7 +13,13 @@ import { Quotation } from '../../models/entities/quotation';
 import { Referral } from '../../models/entities/referral';
 import { FollowUpResult, FollowUpType, LeadStatus, LostReason, Priority, QuotationStatus } from '../../models/entities/simple-masters';
 import { User } from '../../models/entities/user';
-import { unixSeconds } from '../../utils/unix-time';
+import { normalizeUnixSeconds, unixSeconds } from '../../utils/unix-time';
+import {
+  closeLinkedFollowUp,
+  softDeleteOpenFollowUpsForLead,
+  syncLeadContactToOpenFollowUps,
+  upsertFollowUpFromLeadFollowUp,
+} from '../follow-ups/follow-up-sync.helper';
 import { LeadListFilter, LeadReferralRef, LeadSourceRef, LeadStatusRef } from './leads.schema';
 
 /** Lead codes are allocated per organization from organization_code_sequences. */
@@ -695,14 +701,27 @@ export class LeadRepository {
         .save(logs.map((log) => manager.getRepository(LeadLog).create(log)));
 
       if (row.nextFollowUpAt !== null) {
-        await manager.getRepository(LeadFollowup).insert({
+        const normalizedScheduledAt = normalizeUnixSeconds(row.nextFollowUpAt);
+        const insertedLf = await manager.getRepository(LeadFollowup).save(
+          manager.getRepository(LeadFollowup).create({
+            organizationId,
+            leadId: lead.leadId,
+            scheduledAt: normalizedScheduledAt,
+            status: 'Scheduled',
+            createdBy: userId,
+            createdDate: now,
+            updatedDate: now,
+          }),
+        );
+        await upsertFollowUpFromLeadFollowUp(manager, {
           organizationId,
-          leadId: lead.leadId,
-          scheduledAt: row.nextFollowUpAt,
+          userId,
+          now,
+          lead,
+          leadFollowupId: insertedLf.leadFollowupId,
+          followUpTypeId: null,
+          scheduledAt: normalizedScheduledAt,
           status: 'Scheduled',
-          createdBy: userId,
-          createdDate: now,
-          updatedDate: now,
         });
       }
 
@@ -773,6 +792,25 @@ export class LeadRepository {
         .getRepository(Lead)
         .update({ organizationId, leadId }, { ...patch, updatedBy: userId });
 
+      if (
+        patch.customerName !== undefined ||
+        patch.phone !== undefined ||
+        patch.address !== undefined
+      ) {
+        await syncLeadContactToOpenFollowUps(
+          manager,
+          organizationId,
+          leadId,
+          {
+            customerName: patch.customerName,
+            phone: patch.phone,
+            address: patch.address,
+          },
+          userId,
+          now,
+        );
+      }
+
       if (valueAdjustment) {
         await manager.getRepository(LeadValueAdjustment).insert({
           organizationId,
@@ -820,6 +858,7 @@ export class LeadRepository {
       await manager
         .getRepository(Lead)
         .update({ organizationId, leadId }, { isDeleted: true, updatedBy: userId });
+      await softDeleteOpenFollowUpsForLead(manager, organizationId, leadId, userId, now);
       await manager.getRepository(LeadLog).insert({
         organizationId,
         leadId,
@@ -985,25 +1024,42 @@ export class LeadRepository {
     followUpTypeId: string | null,
   ): Promise<void> {
     await dbConfig.transaction(async (manager) => {
-      await manager.getRepository(LeadFollowup).insert({
-        organizationId,
-        leadId: lead.leadId,
-        followUpTypeId,
-        scheduledAt,
-        status: 'Scheduled',
-        createdBy: userId,
-        createdDate: now,
-        updatedDate: now,
-      });
+      const normalizedScheduledAt = normalizeUnixSeconds(scheduledAt);
+      const insertedLf = await manager.getRepository(LeadFollowup).save(
+        manager.getRepository(LeadFollowup).create({
+          organizationId,
+          leadId: lead.leadId,
+          followUpTypeId,
+          scheduledAt: normalizedScheduledAt,
+          status: 'Scheduled',
+          createdBy: userId,
+          createdDate: now,
+          updatedDate: now,
+        }),
+      );
 
       await manager
         .getRepository(Lead)
-        .update({ organizationId, leadId: lead.leadId }, { nextFollowUpAt: scheduledAt, updatedBy: userId });
+        .update(
+          { organizationId, leadId: lead.leadId },
+          { nextFollowUpAt: normalizedScheduledAt, updatedBy: userId },
+        );
+
+      await upsertFollowUpFromLeadFollowUp(manager, {
+        organizationId,
+        userId,
+        now,
+        lead,
+        leadFollowupId: insertedLf.leadFollowupId,
+        followUpTypeId,
+        scheduledAt: normalizedScheduledAt,
+        status: 'Scheduled',
+      });
 
       await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
         logType: 'follow_up',
         message: `Follow-up scheduled for lead ${lead.code}`,
-        metadata: { scheduledAt, followUpTypeId },
+        metadata: { scheduledAt: normalizedScheduledAt, followUpTypeId },
       });
     });
   }
@@ -1018,14 +1074,29 @@ export class LeadRepository {
     scheduledAt: number,
   ): Promise<void> {
     await dbConfig.transaction(async (manager) => {
+      const normalizedScheduledAt = normalizeUnixSeconds(scheduledAt);
       await manager.getRepository(LeadFollowup).update(
         { organizationId, leadFollowupId: followUp.leadFollowupId },
-        { scheduledAt, updatedDate: now },
+        { scheduledAt: normalizedScheduledAt, updatedDate: now },
       );
 
       await manager
         .getRepository(Lead)
-        .update({ organizationId, leadId: lead.leadId }, { nextFollowUpAt: scheduledAt, updatedBy: userId });
+        .update(
+          { organizationId, leadId: lead.leadId },
+          { nextFollowUpAt: normalizedScheduledAt, updatedBy: userId },
+        );
+
+      await upsertFollowUpFromLeadFollowUp(manager, {
+        organizationId,
+        userId,
+        now,
+        lead,
+        leadFollowupId: followUp.leadFollowupId,
+        followUpTypeId: followUp.followUpTypeId,
+        scheduledAt: normalizedScheduledAt,
+        status: 'Scheduled',
+      });
 
       await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
         logType: 'follow_up',
@@ -1033,7 +1104,7 @@ export class LeadRepository {
         metadata: {
           followUpId: followUp.leadFollowupId,
           scheduledBefore: followUp.scheduledAt,
-          scheduledAt,
+          scheduledAt: normalizedScheduledAt,
         },
       });
     });
@@ -1077,6 +1148,16 @@ export class LeadRepository {
       }
       await manager.getRepository(Lead).update({ organizationId, leadId: lead.leadId }, leadPatch);
 
+      await closeLinkedFollowUp(
+        manager,
+        organizationId,
+        followUp.leadFollowupId,
+        'Completed',
+        fields.outcomeNotes,
+        userId,
+        now,
+      );
+
       await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
         logType: 'follow_up',
         message: `Follow-up completed on lead ${lead.code}`,
@@ -1084,6 +1165,7 @@ export class LeadRepository {
           followUpId: followUp.leadFollowupId,
           callHappened: fields.callHappened,
           followUpResultId: fields.followUpResultId,
+          ...(fields.outcomeNotes ? { outcomeRemarks: fields.outcomeNotes } : {}),
           completedAt: now,
         },
       });
@@ -1120,6 +1202,16 @@ export class LeadRepository {
       await manager
         .getRepository(Lead)
         .update({ organizationId, leadId: lead.leadId }, { nextFollowUpAt: null, updatedBy: userId });
+
+      await closeLinkedFollowUp(
+        manager,
+        organizationId,
+        followUp.leadFollowupId,
+        status,
+        undefined,
+        userId,
+        now,
+      );
 
       await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
         logType: 'follow_up',
@@ -1176,6 +1268,17 @@ export class LeadRepository {
         patch.leadStatusId = statusId;
       }
       await manager.getRepository(Lead).update({ organizationId, leadId: lead.leadId }, patch);
+
+      if (convertedCustomerId) {
+        await syncLeadContactToOpenFollowUps(
+          manager,
+          organizationId,
+          lead.leadId,
+          { convertedCustomerId },
+          userId,
+          now,
+        );
+      }
 
       await this.insertLog(manager, organizationId, lead.leadId, userId, now, {
         logType: 'conversion',

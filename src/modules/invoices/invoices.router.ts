@@ -837,15 +837,22 @@ router.post('/', async (req: Request, res: Response) => {
           }
 
           const product = productsById.get(rawItem.productId);
-          if (
-            !product ||
-            !product.referralCommissionEnabled ||
-            !product.referralRewardType ||
-            product.referralRewardValue === null ||
-            Number(product.referralRewardValue) <= 0
-          ) {
+          if (!product) {
             continue;
           }
+
+          const hasAutoRule = Boolean(
+            product.referralCommissionEnabled &&
+              product.referralRewardType &&
+              product.referralRewardValue !== null &&
+              Number(product.referralRewardValue) > 0,
+          );
+          const commissionType: 'Fixed Amount' | 'Percentage' = hasAutoRule
+            ? product.referralRewardType!
+            : 'Fixed Amount';
+          const commissionRateOrAmount = hasAutoRule
+            ? Number(product.referralRewardValue)
+            : 0;
 
           const qty = Math.max(1, Math.floor(Number(rawItem.quantity) || 1));
           if (orderProductQtyMap.size > 0) {
@@ -872,13 +879,14 @@ router.post('/', async (req: Request, res: Response) => {
             );
           }
 
-          const commissionPaise = computeProductCommissionPaise(
-            taxableValue,
-            qty,
-            product.referralRewardType,
-            Number(product.referralRewardValue),
-          );
-          if (commissionPaise <= 0) continue;
+          const commissionPaise = hasAutoRule
+            ? computeProductCommissionPaise(
+                taxableValue,
+                qty,
+                commissionType,
+                commissionRateOrAmount,
+              )
+            : 0;
 
           await commRepo.save(
             commRepo.create({
@@ -898,8 +906,8 @@ router.post('/', async (req: Request, res: Response) => {
               quantity: qty,
               unitSellingPrice,
               taxableValue,
-              commissionType: product.referralRewardType,
-              commissionRateOrAmount: Number(product.referralRewardValue),
+              commissionType,
+              commissionRateOrAmount,
               commissionAmount: fromPaise(commissionPaise),
               status: 'Pending',
               saleDate: saleDateStr,

@@ -21,6 +21,10 @@ export type ReportKey =
   | 'gst-filing'
   | 'monthly-profit-loss'
   | 'payments-collection'
+  | 'payment-mode-ledger'
+  | 'service-billing-coverage'
+  | 'sales-segment-category-report'
+  | 'credit-note-advance-ledger'
   | 'receivables-aging'
   | 'credit-notes-returns'
   | 'expense-summary'
@@ -123,6 +127,10 @@ export const reportKeySchema = z.enum([
   'gst-filing',
   'monthly-profit-loss',
   'payments-collection',
+  'payment-mode-ledger',
+  'service-billing-coverage',
+  'sales-segment-category-report',
+  'credit-note-advance-ledger',
   'receivables-aging',
   'credit-notes-returns',
   'expense-summary',

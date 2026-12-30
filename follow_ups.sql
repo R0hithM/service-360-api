@@ -51,3 +51,5 @@ CREATE INDEX IF NOT EXISTS idx_follow_ups_lead
     ON follow_ups (organization_id, lead_id) WHERE lead_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_follow_ups_customer
     ON follow_ups (organization_id, customer_id) WHERE customer_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_follow_ups_lead_followup
+    ON follow_ups (lead_followup_id) WHERE lead_followup_id IS NOT NULL AND is_deleted = FALSE;

@@ -452,11 +452,11 @@ describe('Referrals & Combined Lead Source - Live PostgreSQL Integration Tests',
     assert.equal(perf1.data.overview.totalLeadsGenerated, 1);
     assert.equal(perf1.data.overview.directCustomersAcquired, 0);
     assert.equal(perf1.data.acquiredCustomers.length, 1);
-    assert.equal(perf1.data.overview.totalProductSales, 2);
-    assert.equal(perf1.data.overview.totalBusinessGenerated, 43000);
+    assert.equal(perf1.data.overview.totalProductSales, 3);
+    assert.equal(perf1.data.overview.totalBusinessGenerated, 50740);
     assert.equal(perf1.data.overview.totalCommissionEarned, 2000);
     assert.equal(perf1.data.overview.pendingCommission, 2000);
-    assert.equal(perf1.data.commissionHistory.length, 2);
+    assert.equal(perf1.data.commissionHistory.length, 3);
 
     // 6. Commission status workflow: Approve -> Pay, and Cancel Invoice -> Reversed
     const comm1 = perf1.data.commissionHistory[0];
