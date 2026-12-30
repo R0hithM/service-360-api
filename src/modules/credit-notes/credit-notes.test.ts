@@ -172,28 +172,17 @@ describe('Credit Notes Module - Unit Tests', () => {
     assert.equal(zeroRefund.success, false);
   });
 
-  it('keeps canonical SQL files and runtime db.ts bootstrap in sync without duplicate inline DDL', () => {
+  it('defines the credit note and refund rules in POSTGRES_DB.sql and no schema in db.ts', () => {
     const repoRoot = path.resolve(__dirname, '../../../');
-    const cnSql = fs.readFileSync(path.join(repoRoot, 'credit_notes.sql'), 'utf8');
-    const rfdSql = fs.readFileSync(path.join(repoRoot, 'customer_refunds.sql'), 'utf8');
     const pgSql = fs.readFileSync(path.join(repoRoot, 'POSTGRES_DB.sql'), 'utf8');
-    const dbSql = fs.readFileSync(path.join(repoRoot, 'db.sql'), 'utf8');
     const dbTs = fs.readFileSync(path.join(repoRoot, 'src/config/db.ts'), 'utf8');
 
-    for (const content of [cnSql, pgSql, dbSql]) {
-      assert.match(content, /chk_cn_remaining_invariant/);
-      assert.match(content, /'Refund Issued'/);
-      assert.match(content, /IF NOT \(has_current_status AND has_remaining_inv\)/);
-    }
+    assert.match(pgSql, /chk_cn_remaining_invariant/);
+    assert.match(pgSql, /'Refund Issued'/);
+    assert.match(pgSql, /IF NOT \(has_current_status AND has_remaining_inv\)/);
+    assert.match(pgSql, /fk_customer_refunds_customer FOREIGN KEY \(customer_id\)\s+REFERENCES customers \(customer_id\) ON DELETE SET NULL/);
+    assert.match(pgSql, /uq_customer_refunds_idempotency/);
 
-    for (const content of [rfdSql, pgSql, dbSql]) {
-      assert.match(content, /fk_customer_refunds_customer FOREIGN KEY \(customer_id\)\s+REFERENCES customers \(customer_id\) ON DELETE SET NULL/);
-      assert.match(content, /uq_customer_refunds_idempotency/);
-    }
-
-    assert.doesNotMatch(dbTs, /CREATE TABLE IF NOT EXISTS credit_notes/);
-    assert.doesNotMatch(dbTs, /CREATE TABLE IF NOT EXISTS customer_refunds/);
-    assert.match(dbTs, /'credit_notes\.sql'/);
-    assert.match(dbTs, /'customer_refunds\.sql'/);
+    assert.doesNotMatch(dbTs, /CREATE TABLE|ALTER TABLE|\.sql'/);
   });
 });

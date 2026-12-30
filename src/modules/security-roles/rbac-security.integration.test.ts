@@ -291,7 +291,7 @@ describe('RBAC Security Enforcement - Live PostgreSQL Integration', () => {
       return;
     }
 
-    // Run the exact least-privilege admin backfill from security_roles_and_rbac.sql
+    // Run the exact least-privilege admin backfill from POSTGRES_DB.sql
     await dbConfig.query(
       `
       UPDATE users u

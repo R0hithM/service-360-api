@@ -24,17 +24,27 @@ npm install
 # 2. Copy the environment template and edit
 cp .env.example .env
 
-# 3. Make sure PostgreSQL is running, then
+# 3. Make sure PostgreSQL 15+ is running, then create the database
+createdb service_360
+psql -v ON_ERROR_STOP=1 --single-transaction -d service_360 -f POSTGRES_DB.sql
+
+# 4. Start the API
 npm run dev
 # → http://localhost:3000
 # → http://localhost:3000/api-docs (Swagger UI)
 
-# 4. (Re)generate the OpenAPI spec when you change controllers
+# 5. (Re)generate the OpenAPI spec when you change controllers
 npm run generate:swagger
 
-# 5. Build for production
+# 6. Build for production
 npm run build && npm start
 ```
+
+## Database schema
+
+`POSTGRES_DB.sql` is the only schema file. It builds a complete new database, and it can be run
+again on an existing one to add whatever is missing. The API does **not** create or update tables at
+startup, so apply this file before deploying a version that changes it.
 
 ## Project structure
 
@@ -147,7 +157,7 @@ npm run email:test -- you@example.com    # check the SMTP login and send one sam
 
 An organization is created only after its email is verified. `POST /api/auth/register/request-otp`
 emails a 6-digit code and `POST /api/auth/register` requires it as `otp`. Codes live in
-`email_otps` (`email_otps.sql`) as an HMAC. Limits are in `OTP_RULES` (`src/modules/otp`): valid for
+`email_otps` as an HMAC. Limits are in `OTP_RULES` (`src/modules/otp`): valid for
 10 minutes, 5 attempts per code, 3 emails per address and purpose per hour, 60 seconds between
 sends. **Registration needs working email**: with `EMAIL_ENABLED=false` it returns 503.
 
@@ -157,7 +167,7 @@ In a Docker `--env-file`, write values without quotes. The server must allow out
 
 Admins get a push when staff punch in or out, and a technician gets one when a service call is
 assigned to them (`PUT /api/customer-service-requests/:id/assign` or the work-queue bulk assign).
-Pushes arrive even when the app is closed. Tables live in `push_notifications.sql`.
+Pushes arrive even when the app is closed. Tables: `push_subscriptions` and `staff_notifications`.
 
 Generate keys once per environment and set all three `VAPID_*` variables:
 
@@ -180,7 +190,7 @@ on their next visit.
 ## Media storage (Cloudflare R2)
 
 Images are stored in a **public** R2 bucket and tracked in the `media_assets`
-table (`media_assets.sql`). The API boots without the `R2_*` keys; the media
+table. The API boots without the `R2_*` keys; the media
 endpoints then answer `Media.notConfigured` until all five are set.
 
 | Endpoint | Purpose |

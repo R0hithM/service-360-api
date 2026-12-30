@@ -749,13 +749,9 @@ describe('Payments Module - Unit Tests', () => {
       assert.ok(csv.includes("'=SUM(A1:A2)"), 'CSV export must escape formula injection prefix');
     });
 
-    it('keeps POSTGRES_DB.sql, db.sql, modular SQL DDLs, TypeORM entities, and db.ts aligned on ledger indexes', () => {
+    it('keeps POSTGRES_DB.sql and TypeORM entities aligned on ledger indexes', () => {
       const repoRoot = path.resolve(__dirname, '../../../');
       const pgSql = fs.readFileSync(path.join(repoRoot, 'POSTGRES_DB.sql'), 'utf8');
-      const dbSql = fs.readFileSync(path.join(repoRoot, 'db.sql'), 'utf8');
-      const invSql = fs.readFileSync(path.join(repoRoot, 'invoices_and_due_payments.sql'), 'utf8');
-      const rfdSql = fs.readFileSync(path.join(repoRoot, 'customer_refunds.sql'), 'utf8');
-      const dbTs = fs.readFileSync(path.join(repoRoot, 'src/config/db.ts'), 'utf8');
 
       const requiredIndexes = [
         'idx_payment_transactions_org_date',
@@ -767,20 +763,6 @@ describe('Payments Module - Unit Tests', () => {
 
       for (const idxName of requiredIndexes) {
         assert.ok(pgSql.includes(idxName), `POSTGRES_DB.sql must define ${idxName}`);
-        assert.ok(dbSql.includes(idxName), `db.sql must define ${idxName}`);
-      }
-
-      assert.ok(invSql.includes('idx_payment_transactions_org_date'));
-      assert.ok(invSql.includes('idx_invoice_payments_org_date'));
-      assert.ok(rfdSql.includes('idx_customer_refunds_org_date'));
-
-      for (const idxName of [
-        'idx_payment_transactions_org_date',
-        'idx_invoice_payments_org_date',
-        'idx_purchase_order_payments_org_date',
-        'idx_sales_order_payments_org_date',
-      ]) {
-        assert.ok(dbTs.includes(idxName), `src/config/db.ts must ensure ${idxName} at startup`);
       }
 
       const entityChecks: Array<[string, string]> = [
@@ -800,9 +782,7 @@ describe('Payments Module - Unit Tests', () => {
         'utf8',
       );
       assert.ok(ipEntity.includes("name: 'payment_source'"));
-      for (const content of [pgSql, dbSql, invSql, dbTs]) {
-        assert.ok(content.includes('payment_source'));
-      }
+      assert.ok(pgSql.includes('payment_source'));
     });
 
     it('should classify explicit paymentSource deterministically even when custom user notes mention settlement', () => {

@@ -8,7 +8,7 @@ import { unixTimestampTransformer } from '../../utils/unix-time';
  * media without schema changes. `entityId === null` means the file was uploaded
  * but not yet attached to a saved record (pending); see MediaService.purgeOrphans.
  *
- * Schema: media_assets.sql (also in POSTGRES_DB.sql / db.sql).
+ * Schema: POSTGRES_DB.sql.
  */
 @Entity({ name: 'media_assets' })
 @Index('uq_media_assets_storage_key', ['storageKey'], { unique: true })
