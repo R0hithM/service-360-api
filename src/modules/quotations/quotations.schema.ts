@@ -73,6 +73,12 @@ export interface QuotationItemInput {
   lineTotal: number;
 }
 
+export interface QuotationReferralRef {
+  id: string;
+  code: string;
+  name: string;
+}
+
 /** Request body for creating a quotation. Code (QT00001 style) is system-allocated. */
 export interface CreateQuotationInput {
   /** Existing customer link, when the quote is raised for a known customer. */
@@ -80,7 +86,9 @@ export interface CreateQuotationInput {
   customerName: string;
   customerPhone: string;
   address?: string | null;
-  leadSourceId: string;
+  sourceType?: 'lead_source' | 'referral';
+  leadSourceId?: string | null;
+  referralId?: string | null;
   /** Required by the API when the source is a reference person. */
   referrerName?: string | null;
   referrerPhone?: string | null;
@@ -121,7 +129,9 @@ export interface UpdateQuotationInput {
   customerName?: string;
   customerPhone?: string;
   address?: string | null;
-  leadSourceId?: string;
+  sourceType?: 'lead_source' | 'referral';
+  leadSourceId?: string | null;
+  referralId?: string | null;
   referrerName?: string | null;
   referrerPhone?: string | null;
   leadId?: string | null;
@@ -192,7 +202,9 @@ export interface QuotationDetailDto {
   customerName: string;
   customerPhone: string;
   address: string | null;
-  leadSource: QuotationSourceRef;
+  sourceType: 'lead_source' | 'referral';
+  leadSource: QuotationSourceRef | null;
+  referral: QuotationReferralRef | null;
   referrerName: string | null;
   referrerPhone: string | null;
   leadId: string | null;
@@ -228,7 +240,9 @@ export interface QuotationListDto {
   customerId: string | null;
   customerName: string;
   customerPhone: string;
-  leadSource: QuotationSourceRef;
+  sourceType: 'lead_source' | 'referral';
+  leadSource: QuotationSourceRef | null;
+  referral: QuotationReferralRef | null;
   quoteDate: number;
   validUntil: number;
   gstOption: GstOption;
@@ -342,7 +356,9 @@ export const createQuotationSchema: z.ZodType<CreateQuotationInput> = z
     customerName: z.string().min(1, 'Customer name is required').max(255),
     customerPhone: requiredTenDigitPhoneSchema('Customer phone'),
     address: optionalNullableText(),
-    leadSourceId: z.string().uuid('A valid lead source id is required'),
+    sourceType: z.enum(['lead_source', 'referral']).optional(),
+    leadSourceId: optionalNullableUuid,
+    referralId: optionalNullableUuid,
     referrerName: optionalNullableText(255),
     referrerPhone: optionalTenDigitPhoneSchema('Referrer phone'),
     leadId: optionalNullableUuid,
@@ -373,6 +389,21 @@ export const createQuotationSchema: z.ZodType<CreateQuotationInput> = z
         message: 'validUntil must not be before quoteDate',
       });
     }
+    const effType = value.sourceType ?? (value.referralId ? 'referral' : 'lead_source');
+    if (effType === 'referral' && !value.referralId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['referralId'],
+        message: 'A valid referral id is required when sourceType is referral',
+      });
+    }
+    if (effType === 'lead_source' && !value.leadSourceId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['leadSourceId'],
+        message: 'A valid lead source id is required',
+      });
+    }
   }) as z.ZodType<CreateQuotationInput>;
 
 export const updateQuotationSchema: z.ZodType<UpdateQuotationInput> = z
@@ -381,7 +412,9 @@ export const updateQuotationSchema: z.ZodType<UpdateQuotationInput> = z
     customerName: z.string().min(1).max(255).optional(),
     customerPhone: requiredTenDigitPhoneSchema('Customer phone').optional(),
     address: optionalNullableText(),
-    leadSourceId: z.string().uuid().optional(),
+    sourceType: z.enum(['lead_source', 'referral']).optional(),
+    leadSourceId: optionalNullableUuid,
+    referralId: optionalNullableUuid,
     referrerName: optionalNullableText(255),
     referrerPhone: optionalTenDigitPhoneSchema('Referrer phone'),
     leadId: optionalNullableUuid,

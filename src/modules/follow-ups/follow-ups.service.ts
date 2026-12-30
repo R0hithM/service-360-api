@@ -8,7 +8,8 @@ import { LeadLog } from '../../models/entities/lead-log';
 import { LeadSource } from '../../models/entities/lead-source';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { FollowUpType, LeadStatus } from '../../models/entities/simple-masters';
-import { unixSeconds } from '../../utils/unix-time';
+import { normalizeUnixSeconds, unixSeconds } from '../../utils/unix-time';
+import { allocateFollowUpCode } from './follow-up-sync.helper';
 import type {
   ConvertFollowUpToLeadResultDto,
   CreateFollowUpInput,
@@ -191,6 +192,7 @@ export class FollowUpsService {
     input: CreateFollowUpInput,
   ): Promise<FollowUpDto> {
     const now = unixSeconds();
+    const normalizedScheduledAt = normalizeUnixSeconds(input.scheduledAt);
 
     const targetStatus = input.status ?? 'Scheduled';
     const isCompletedOrMissed = targetStatus === 'Completed' || targetStatus === 'Missed';
@@ -199,6 +201,7 @@ export class FollowUpsService {
       let leadId: string | null = null;
       let customerId: string | null = null;
       let leadFollowupId: string | null = null;
+      let existingLinkedFollowUp: FollowUp | null = null;
 
       if (input.sourceType === 'lead' && input.sourceId) {
         const lead = await manager
@@ -240,7 +243,7 @@ export class FollowUpsService {
                 organizationId,
                 leadId: lead.leadId,
                 followUpTypeId,
-                scheduledAt: input.scheduledAt,
+                scheduledAt: normalizedScheduledAt,
                 status: targetStatus,
                 callHappened: targetStatus === 'Completed',
                 outcomeNotes: input.outcome || null,
@@ -259,7 +262,7 @@ export class FollowUpsService {
           );
         } else if (targetStatus === 'Scheduled') {
           if (openLeadFollowUp) {
-            openLeadFollowUp.scheduledAt = input.scheduledAt;
+            openLeadFollowUp.scheduledAt = normalizedScheduledAt;
             openLeadFollowUp.followUpTypeId = followUpTypeId ?? openLeadFollowUp.followUpTypeId;
             openLeadFollowUp.updatedDate = now;
             await manager.getRepository(LeadFollowup).save(openLeadFollowUp);
@@ -270,7 +273,7 @@ export class FollowUpsService {
                 organizationId,
                 leadId: lead.leadId,
                 followUpTypeId,
-                scheduledAt: input.scheduledAt,
+                scheduledAt: normalizedScheduledAt,
                 status: 'Scheduled',
                 createdBy: userId,
                 createdDate: now,
@@ -282,8 +285,14 @@ export class FollowUpsService {
 
           await manager.getRepository(Lead).update(
             { organizationId, leadId: lead.leadId },
-            { nextFollowUpAt: input.scheduledAt, updatedBy: userId, updatedDate: now },
+            { nextFollowUpAt: normalizedScheduledAt, updatedBy: userId, updatedDate: now },
           );
+        }
+
+        if (leadFollowupId) {
+          existingLinkedFollowUp = await manager.getRepository(FollowUp).findOne({
+            where: { organizationId, leadFollowupId, isDeleted: false },
+          });
         }
 
         await manager.getRepository(LeadLog).insert({
@@ -292,7 +301,7 @@ export class FollowUpsService {
           logType: 'follow_up',
           message: `Follow-up (${input.channel}) ${targetStatus.toLowerCase()} for lead ${lead.code}`,
           metadata: {
-            scheduledAt: input.scheduledAt,
+            scheduledAt: normalizedScheduledAt,
             status: targetStatus,
             channel: input.channel,
             productInterest: input.productInterest || '',
@@ -313,7 +322,25 @@ export class FollowUpsService {
         customerId = customer.customerId;
       }
 
-      const code = await allocateOrgCode(manager, organizationId, 'follow_ups', 'FU', now);
+      if (existingLinkedFollowUp) {
+        existingLinkedFollowUp.contactName = input.contactName;
+        existingLinkedFollowUp.phone = input.phone;
+        existingLinkedFollowUp.productInterest =
+          input.productInterest || existingLinkedFollowUp.productInterest || null;
+        existingLinkedFollowUp.address = input.address || existingLinkedFollowUp.address || null;
+        existingLinkedFollowUp.channel = input.channel;
+        existingLinkedFollowUp.scheduledAt = normalizedScheduledAt;
+        existingLinkedFollowUp.status = targetStatus;
+        existingLinkedFollowUp.notes = input.notes || existingLinkedFollowUp.notes || null;
+        existingLinkedFollowUp.outcome = input.outcome || existingLinkedFollowUp.outcome || null;
+        existingLinkedFollowUp.completedAt =
+          targetStatus === 'Completed' ? now : targetStatus === 'Scheduled' ? null : existingLinkedFollowUp.completedAt;
+        existingLinkedFollowUp.updatedBy = userId;
+        existingLinkedFollowUp.updatedDate = now;
+        return manager.getRepository(FollowUp).save(existingLinkedFollowUp);
+      }
+
+      const code = await allocateFollowUpCode(manager, organizationId, now);
 
       return manager.getRepository(FollowUp).save(
         manager.getRepository(FollowUp).create({
@@ -329,7 +356,7 @@ export class FollowUpsService {
           productInterest: input.productInterest || null,
           address: input.address || null,
           channel: input.channel,
-          scheduledAt: input.scheduledAt,
+          scheduledAt: normalizedScheduledAt,
           status: targetStatus,
           notes: input.notes || null,
           outcome: input.outcome || null,
@@ -363,9 +390,12 @@ export class FollowUpsService {
       }
 
       const isRescheduled = input.outcomeType === 'Rescheduled';
-      if (isRescheduled && input.rescheduledAt) {
+      const normalizedRescheduledAt = input.rescheduledAt
+        ? normalizeUnixSeconds(input.rescheduledAt)
+        : null;
+      if (isRescheduled && normalizedRescheduledAt) {
         followUp.status = 'Scheduled';
-        followUp.scheduledAt = input.rescheduledAt;
+        followUp.scheduledAt = normalizedRescheduledAt;
         followUp.outcome = `Rescheduled: ${input.outcomeRemarks}`;
         followUp.completedAt = null;
       } else {
@@ -398,9 +428,9 @@ export class FollowUpsService {
                 where: { organizationId, leadId: lead.leadId, status: 'Scheduled' },
               });
 
-          if (isRescheduled && input.rescheduledAt) {
+          if (isRescheduled && normalizedRescheduledAt) {
             if (targetLf && targetLf.status === 'Scheduled') {
-              targetLf.scheduledAt = input.rescheduledAt;
+              targetLf.scheduledAt = normalizedRescheduledAt;
               targetLf.updatedDate = now;
               await lfRepo.save(targetLf);
             } else {
@@ -413,7 +443,7 @@ export class FollowUpsService {
                     organizationId,
                     followUp.channel,
                   ),
-                  scheduledAt: input.rescheduledAt,
+                  scheduledAt: normalizedRescheduledAt,
                   status: 'Scheduled',
                   createdBy: userId,
                   createdDate: now,
@@ -425,7 +455,7 @@ export class FollowUpsService {
             }
             await manager.getRepository(Lead).update(
               { organizationId, leadId: lead.leadId },
-              { nextFollowUpAt: input.rescheduledAt, updatedBy: userId, updatedDate: now },
+              { nextFollowUpAt: normalizedRescheduledAt, updatedBy: userId, updatedDate: now },
             );
           } else if (
             input.outcomeType === 'Completed' ||
@@ -509,6 +539,7 @@ export class FollowUpsService {
 
       const leadCode = await allocateOrgCode(manager, organizationId, 'leads', 'LD', now);
       const isStillScheduled = followUp.status === 'Scheduled';
+      const normalizedFollowUpScheduledAt = normalizeUnixSeconds(followUp.scheduledAt);
 
       const lead = await manager.getRepository(Lead).save(
         manager.getRepository(Lead).create({
@@ -526,7 +557,7 @@ export class FollowUpsService {
           catalogMrp: 0,
           estimatedValue: 0,
           initialNote: followUp.notes || followUp.productInterest || null,
-          nextFollowUpAt: isStillScheduled ? followUp.scheduledAt : null,
+          nextFollowUpAt: isStillScheduled ? normalizedFollowUpScheduledAt : null,
           origin: 'manual',
           isDeleted: false,
           createdDate: now,
@@ -547,7 +578,7 @@ export class FollowUpsService {
               organizationId,
               followUp.channel,
             ),
-            scheduledAt: followUp.scheduledAt,
+            scheduledAt: normalizedFollowUpScheduledAt,
             status: 'Scheduled',
             createdBy: userId,
             createdDate: now,

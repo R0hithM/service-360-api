@@ -6,13 +6,29 @@ import { reportsSchemas } from './reports.schema';
 import { escapeCsvCell, ReportsService } from './reports.service';
 
 describe('Reports Module', () => {
-  it('registers all 26 ERP reports across 6 categories', () => {
-    assert.equal(REPORT_CATALOG.length, 26);
+  it('registers all 30 ERP reports across 6 categories including segregated payment reports', () => {
+    assert.equal(REPORT_CATALOG.length, 30);
     const categories = new Set(REPORT_CATALOG.map((r) => r.category));
     assert.deepEqual(
       Array.from(categories).sort(),
       ['customers', 'finance', 'inventory', 'sales', 'service', 'staff'],
     );
+    const keys = new Set(REPORT_CATALOG.map((r) => r.key));
+    for (const k of [
+      'payment-mode-ledger',
+      'service-billing-coverage',
+      'sales-segment-category-report',
+      'credit-note-advance-ledger',
+      'payments-collection',
+      'expense-summary',
+    ] as const) {
+      assert.equal(keys.has(k), true, `Missing report key: ${k}`);
+    }
+    const payCol = REPORT_CATALOG.find((r) => r.key === 'payments-collection')!;
+    assert.deepEqual(payCol.segmentOptions, ['Cleared', 'Partial']);
+    const expSum = REPORT_CATALOG.find((r) => r.key === 'expense-summary')!;
+    assert.ok(expSum.segmentOptions?.includes('Supplier Purchase'));
+    assert.ok(expSum.segmentOptions?.includes('Customer Refund'));
   });
 
   it('validates report query params including granularity, segment, and inverted date ranges', () => {

@@ -5,6 +5,11 @@ import { OrganizationCodeSequence } from '../../models/entities/organization-cod
 import { Role } from '../../models/entities/role';
 import { StaffMember } from '../../models/entities/staff-member';
 import { User } from '../../models/entities/user';
+import { unixSeconds } from '../../utils/unix-time';
+import {
+  deactivateReferralForStaffMember,
+  upsertReferralFromStaffMember,
+} from '../referrals/staff-referral-sync.helper';
 import { StaffListFilter, StaffOptionsFilter } from './staff.schema';
 
 /** Staff codes (STF00001 style) are allocated per organization. */
@@ -356,27 +361,47 @@ export class StaffRepository {
         savedStaff.userId = createdUser.userId;
       }
 
+      await upsertReferralFromStaffMember(manager, savedStaff, userId, now, {
+        updateCategory: true,
+      });
+
       return { staff: savedStaff, portalEmail };
     });
   }
 
-  /** Applies a partial profile patch (updated_date is set by the DB trigger). */
+  /** Applies a partial profile patch and keeps linked referral profile synced. */
   async update(
     organizationId: string,
     userId: string,
     staffMemberId: string,
     patch: Partial<StaffMember>,
   ): Promise<void> {
-    await dbConfig
-      .getRepository(StaffMember)
-      .update({ organizationId, staffMemberId }, { ...patch, updatedBy: userId });
+    const now = unixSeconds();
+    await dbConfig.transaction(async (manager) => {
+      await manager
+        .getRepository(StaffMember)
+        .update({ organizationId, staffMemberId }, { ...patch, updatedBy: userId });
+
+      const updatedStaff = await manager.getRepository(StaffMember).findOne({
+        where: { organizationId, staffMemberId, isDeleted: false },
+      });
+      if (updatedStaff) {
+        await upsertReferralFromStaffMember(manager, updatedStaff, userId, now, {
+          updateCategory: patch.staffType !== undefined,
+        });
+      }
+    });
   }
 
-  /** Soft delete (sets is_deleted so list/detail endpoints hide the row). */
+  /** Soft delete (sets is_deleted and marks linked referral Inactive). */
   async softDelete(organizationId: string, userId: string, staffMemberId: string): Promise<void> {
-    await dbConfig
-      .getRepository(StaffMember)
-      .update({ organizationId, staffMemberId }, { isDeleted: true, updatedBy: userId });
+    const now = unixSeconds();
+    await dbConfig.transaction(async (manager) => {
+      await manager
+        .getRepository(StaffMember)
+        .update({ organizationId, staffMemberId }, { isDeleted: true, updatedBy: userId });
+      await deactivateReferralForStaffMember(manager, organizationId, staffMemberId, userId, now);
+    });
   }
 
   /**

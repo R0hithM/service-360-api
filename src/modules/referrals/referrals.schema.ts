@@ -52,6 +52,7 @@ export const RedeemCommissionSchema = z.object({
   paymentMode: z.string().trim().min(1, 'Payment mode is required').max(50).default('Bank Transfer'),
   paymentReference: z.string().trim().max(150).optional().nullable(),
   notes: z.string().trim().max(1000).optional().nullable(),
+  allowManualPayout: z.boolean().optional(),
 });
 
 export const EditCommissionSchema = z.object({
@@ -65,6 +66,7 @@ export interface RedeemCommissionInput {
   paymentMode?: string;
   paymentReference?: string | null;
   notes?: string | null;
+  allowManualPayout?: boolean;
 }
 
 export interface EditCommissionInput {
@@ -172,6 +174,7 @@ export interface ReferralDto {
   updatedDate: number;
   referredLeadsCount?: number;
   convertedLeadsCount?: number;
+  quotationsCount?: number;
   acquiredCustomersCount?: number;
   productSalesCount?: number;
   totalBusinessGenerated?: number;
@@ -198,9 +201,13 @@ export interface ReferralPerformanceDto {
     convertedLeads: number;
     pendingLeads: number;
     lostLeads: number;
+    totalQuotations: number;
+    totalQuotedValue: number;
     directCustomersAcquired: number;
     totalProductSales: number;
     totalBusinessGenerated: number;
+    totalPaidAmount: number;
+    totalBalanceDue: number;
     totalCommissionEarned: number;
     pendingCommission: number;
     approvedCommission: number;
@@ -220,6 +227,10 @@ export interface ReferralPerformanceDto {
     convertedCustomerId: string | null;
     convertedCustomerName: string | null;
     actualClosedSalesValue: number;
+    paidAmount: number;
+    balanceDue: number;
+    paymentStatus: 'Cleared' | 'Partial' | 'Due' | 'No Billing';
+    invoiceCount: number;
   }>;
   acquiredCustomers: Array<{
     customerId: string;
@@ -231,6 +242,9 @@ export interface ReferralPerformanceDto {
     sourceLeadCode: string | null;
     totalPurchases: number;
     totalBusinessGenerated: number;
+    totalPaidAmount: number;
+    totalBalanceDue: number;
+    paymentStatus: 'Cleared' | 'Partial' | 'Due' | 'No Billing';
     lastPurchaseDate: number | null;
   }>;
   productSales: Array<{
@@ -252,6 +266,7 @@ export interface ReferralPerformanceDto {
     status: string;
     invoiceBalanceDue: number;
     invoiceGrandTotal: number;
+    invoicePaymentStatus: 'Cleared' | 'Partial' | 'Due' | 'No Billing';
   }>;
   commissionHistory: Array<{
     referralCommissionId: string;
@@ -274,4 +289,18 @@ export interface ReferralPerformanceDto {
     reversalReason: string | null;
   }>;
   payoutHistory: ReferralPayoutDto[];
+  quotations: Array<{
+    quotationId: string;
+    code: string;
+    customerName: string;
+    customerPhone: string;
+    customerId: string | null;
+    leadId: string | null;
+    leadCode: string | null;
+    leadStatus: string | null;
+    quoteDate: number;
+    validUntil: number;
+    grandTotal: number;
+    status: string;
+  }>;
 }

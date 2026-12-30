@@ -16,6 +16,7 @@ import { Lead } from '../../models/entities/lead';
 import { LeadLog } from '../../models/entities/lead-log';
 import { LeadProduct } from '../../models/entities/lead-product';
 import { LeadSource } from '../../models/entities/lead-source';
+import { Referral } from '../../models/entities/referral';
 import { OrganizationCodeSequence } from '../../models/entities/organization-code-sequence';
 import { Product } from '../../models/entities/product';
 import { Quotation } from '../../models/entities/quotation';
@@ -65,7 +66,9 @@ export interface CreateQuotationRow {
   customerName: string;
   customerPhone: string;
   address: string | null;
-  leadSourceId: string;
+  sourceType: 'lead_source' | 'referral';
+  leadSourceId: string | null;
+  referralId: string | null;
   referrerName: string | null;
   referrerPhone: string | null;
   leadId: string | null;
@@ -368,9 +371,9 @@ export class QuotationRepository {
   /** Lead sources for a batch of ids (used to resolve list/detail refs). */
   async findSources(
     organizationId: string,
-    leadSourceIds: string[],
+    leadSourceIds: Array<string | null>,
   ): Promise<Map<string, LeadSource>> {
-    const unique = [...new Set(leadSourceIds)];
+    const unique = [...new Set(leadSourceIds.filter((id): id is string => Boolean(id)))];
     if (unique.length === 0) {
       return new Map();
     }
@@ -378,6 +381,26 @@ export class QuotationRepository {
       where: { organizationId, leadSourceId: In(unique) },
     });
     return new Map(rows.map((row) => [row.leadSourceId, row]));
+  }
+
+  async findReferral(organizationId: string, referralId: string): Promise<Referral | null> {
+    return dbConfig
+      .getRepository(Referral)
+      .findOne({ where: { organizationId, referralId, isDeleted: false } });
+  }
+
+  async findReferrals(
+    organizationId: string,
+    referralIds: Array<string | null>,
+  ): Promise<Map<string, Referral>> {
+    const unique = [...new Set(referralIds.filter((id): id is string => Boolean(id)))];
+    if (unique.length === 0) {
+      return new Map();
+    }
+    const rows = await dbConfig.getRepository(Referral).find({
+      where: { organizationId, referralId: In(unique) },
+    });
+    return new Map(rows.map((row) => [row.referralId, row]));
   }
 
   /** Customer referenced by the optional header customer_id. */
@@ -435,7 +458,9 @@ export class QuotationRepository {
           customerName: row.customerName,
           customerPhone: row.customerPhone,
           address: row.address,
+          sourceType: row.sourceType,
           leadSourceId: row.leadSourceId,
+          referralId: row.referralId,
           referrerName: row.referrerName,
           referrerPhone: row.referrerPhone,
           leadId: row.leadId,
@@ -616,9 +641,9 @@ export class QuotationRepository {
         phone: row.customerPhone,
         email: null,
         address: row.address ?? '',
-        sourceType: 'lead_source',
-        leadSourceId: row.leadSourceId,
-        referralId: null,
+        sourceType: row.sourceType,
+        leadSourceId: row.sourceType === 'referral' ? null : row.leadSourceId,
+        referralId: row.sourceType === 'referral' ? row.referralId : null,
         referrerName: row.referrerName,
         referrerPhone: row.referrerPhone,
         leadStatusId: quotationSharedStatus.leadStatusId,

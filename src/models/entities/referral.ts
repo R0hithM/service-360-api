@@ -11,6 +11,10 @@ export type ReferralStatus = 'Active' | 'Inactive';
 @Index('idx_referrals_org_phone', ['organizationId', 'phone'], {
   where: 'is_deleted = FALSE',
 })
+@Index('uq_referrals_org_staff', ['organizationId', 'staffMemberId'], {
+  unique: true,
+  where: 'staff_member_id IS NOT NULL AND is_deleted = FALSE',
+})
 export class Referral {
   @PrimaryGeneratedColumn('uuid', { name: 'referral_id' })
   referralId!: string;
@@ -50,6 +54,9 @@ export class Referral {
 
   @Column({ type: 'text', nullable: true })
   remarks!: string | null;
+
+  @Column({ type: 'uuid', name: 'staff_member_id', nullable: true })
+  staffMemberId!: string | null;
 
   @Column({ type: 'boolean', name: 'is_deleted', default: false })
   isDeleted!: boolean;

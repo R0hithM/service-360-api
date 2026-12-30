@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS referrals (
     state              VARCHAR(100),
     status             VARCHAR(20)   NOT NULL DEFAULT 'Active',
     remarks            TEXT,
+    staff_member_id    UUID,
     is_deleted         BOOLEAN       NOT NULL DEFAULT FALSE,
     created_by         UUID,
     updated_by         UUID,
@@ -35,3 +36,5 @@ CREATE INDEX IF NOT EXISTS idx_referrals_org_status
     ON referrals (organization_id, status) WHERE is_deleted = FALSE;
 CREATE INDEX IF NOT EXISTS idx_referrals_org_phone
     ON referrals (organization_id, phone) WHERE is_deleted = FALSE;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_referrals_org_staff
+    ON referrals (organization_id, staff_member_id) WHERE staff_member_id IS NOT NULL AND is_deleted = FALSE;

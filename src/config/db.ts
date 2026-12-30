@@ -913,6 +913,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'db_hardening_indexes_and_fks.sql',
     'expense_for_persons.sql',
     'migrate_manual_next_service_date.sql',
+    'staff_referrals_and_quotation_source.sql',
   ]) {
     try {
       const candidates = [

@@ -12,6 +12,10 @@ import { unixTimestampTransformer } from '../../utils/unix-time';
 @Index('idx_follow_ups_customer', ['organizationId', 'customerId'], {
   where: 'customer_id IS NOT NULL',
 })
+@Index('uq_follow_ups_lead_followup', ['leadFollowupId'], {
+  unique: true,
+  where: 'lead_followup_id IS NOT NULL AND is_deleted = FALSE',
+})
 export class FollowUp {
   @PrimaryGeneratedColumn('uuid', { name: 'follow_up_id' })
   followUpId!: string;

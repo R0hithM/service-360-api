@@ -2296,7 +2296,7 @@ export class PaymentsLedgerService {
     return qb.getMany();
   }
 
-  private static async loadOrgDataset(
+  public static async loadOrgDataset(
     organizationId: string,
     opts?: { fromDate?: string; toDate?: string; tzOffsetMinutes?: number; includePreRange?: boolean },
   ): Promise<OrgLedgerDataset> {

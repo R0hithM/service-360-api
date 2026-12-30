@@ -1,6 +1,11 @@
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
+import { fromPaise, toPaise } from '../../utils/currency';
 import { unixSeconds } from '../../utils/unix-time';
+import {
+  PaymentsLedgerService,
+  projectOrgTransactions,
+} from '../payments/payments-ledger.service';
 import { REPORT_CATALOG, REPORT_CATALOG_MAP } from './reports.catalog';
 import {
   ReportCatalogItemDto,
@@ -793,119 +798,741 @@ export class ReportsService {
       }
 
       case 'payments-collection': {
-        const where = `sop.organization_id = $1 AND so.is_deleted = FALSE
-          AND sop.payment_date >= $2 AND sop.payment_date <= $3
-          AND ($4::text IS NULL OR so.code ILIKE $4 OR so.customer_name ILIKE $4 OR COALESCE(sop.reference_no,'') ILIKE $4)`;
-        const params = [organizationId, p.fromDate, p.toDate, p.search];
+        const fromIso = toIstIsoDate(p.fromDate);
+        const toIso = toIstIsoDate(p.toDate);
+        const ds = await PaymentsLedgerService.loadOrgDataset(organizationId, {
+          fromDate: fromIso,
+          toDate: toIso,
+          tzOffsetMinutes: 330,
+        });
+        const { transactions } = projectOrgTransactions(ds, 330);
+        const q = p.search ? p.search.replace(/%/g, '').toLowerCase() : '';
+        const invByNum = new Map(ds.invoices.map((i) => [i.invoiceNumber, i]));
+        const invById = new Map(ds.invoices.map((i) => [i.invoiceId, i]));
 
-        if (p.granularity === 'month') {
-          const rawRows = (await dbConfig.query(
-            `SELECT TO_CHAR(TO_TIMESTAMP(sop.payment_date) AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM') AS month,
-                    sop.payment_date AS "paymentDate",
-                    so.code AS "invoiceCode",
-                    so.customer_name AS "customerName",
-                    COALESCE(pm.name,'Cash') AS "paymentMode",
-                    COALESCE(NULLIF(TRIM(sop.reference_no), ''), '—') AS "referenceNo",
-                    sop.amount::numeric AS amount
-             FROM sales_order_payments sop
-             INNER JOIN sales_orders so ON so.sales_order_id = sop.sales_order_id
-             LEFT JOIN payment_modes pm ON pm.payment_mode_id = sop.payment_mode_id
-             WHERE ${where}
-             ORDER BY sop.payment_date DESC`,
-            params,
-          )) as Array<Record<string, ReportCellValue>>;
+        const flat = transactions
+          .filter((tx) => tx.isRealized && tx.direction === 'Credit')
+          .map((tx) => {
+            const inv =
+              (tx.documentId ? invById.get(tx.documentId) : undefined) ||
+              (tx.documentNumber ? invByNum.get(tx.documentNumber) : undefined);
+            const advApplied = Number(inv?.advanceAppliedAmount || 0);
+            const remDue = Math.max(0, Number(tx.remainingDue ?? inv?.balanceDue ?? 0));
+            const clearanceStatus = tx.isDueCleared || remDue <= 0 ? 'Cleared' : 'Partial';
+            return {
+              paymentDate: tx.transactionDate,
+              receiptNumber: tx.receiptNumber || tx.code || '—',
+              invoiceCode: tx.documentNumber || '—',
+              customerName: tx.partyName || 'Customer',
+              paymentMode: tx.paymentMode || 'Cash',
+              referenceNo: tx.referenceNo || '—',
+              amount: Number(tx.amount || 0),
+              advanceApplied: advApplied,
+              remainingDue: remDue,
+              clearanceStatus,
+              dateKey: tx.dateKey,
+              month: tx.dateKey.slice(0, 7),
+            };
+          })
+          .filter((r) => {
+            if (p.segment === 'Cleared' && r.clearanceStatus !== 'Cleared') return false;
+            if (p.segment === 'Partial' && r.clearanceStatus !== 'Partial') return false;
+            if (!q) return true;
+            return (
+              String(r.invoiceCode).toLowerCase().includes(q) ||
+              String(r.customerName).toLowerCase().includes(q) ||
+              String(r.receiptNumber).toLowerCase().includes(q) ||
+              String(r.referenceNo).toLowerCase().includes(q)
+            );
+          })
+          .sort((a, b) => Number(b.paymentDate) - Number(a.paymentDate));
 
-          const monthMap = new Map<
+        const totalPaidPaise = flat.reduce((s, r) => s + toPaise(r.amount), 0);
+        const totalAdvPaise = flat.reduce((s, r) => s + toPaise(r.advanceApplied), 0);
+        const clearedCount = flat.filter((r) => r.clearanceStatus === 'Cleared').length;
+
+        if (p.granularity === 'day' || p.granularity === 'month') {
+          const isDay = p.granularity === 'day';
+          const bucketMap = new Map<
             string,
-            {
-              month: string;
-              paymentsCount: number;
-              totalCollected: number;
-              children: Array<Record<string, ReportCellValue>>;
-            }
+            { period: string; paymentsCount: number; totalCollectedPaise: number; totalAdvPaise: number; children: Array<Record<string, ReportCellValue>> }
           >();
-          let totalCollected = 0;
-
-          for (const r of rawRows) {
-            const month = String(r.month || 'Unknown');
-            const amt = Number(r.amount || 0);
-            totalCollected += amt;
-            const entry = monthMap.get(month) ?? {
-              month,
+          for (const r of flat) {
+            const key = isDay ? r.dateKey : r.month;
+            const entry = bucketMap.get(key) ?? {
+              period: key,
               paymentsCount: 0,
-              totalCollected: 0,
+              totalCollectedPaise: 0,
+              totalAdvPaise: 0,
               children: [],
             };
             entry.paymentsCount += 1;
-            entry.totalCollected += amt;
+            entry.totalCollectedPaise += toPaise(r.amount);
+            entry.totalAdvPaise += toPaise(r.advanceApplied);
             entry.children.push({
-              paymentDate: r.paymentDate ?? null,
-              invoiceCode: r.invoiceCode ?? '—',
-              customerName: r.customerName ?? 'Customer',
-              paymentMode: r.paymentMode ?? 'Cash',
-              referenceNo: r.referenceNo ?? '—',
-              amount: amt,
+              paymentDate: r.paymentDate,
+              receiptNumber: r.receiptNumber,
+              invoiceCode: r.invoiceCode,
+              customerName: r.customerName,
+              paymentMode: r.paymentMode,
+              referenceNo: r.referenceNo,
+              amount: r.amount,
+              advanceApplied: r.advanceApplied,
+              remainingDue: r.remainingDue,
+              clearanceStatus: r.clearanceStatus,
             });
-            monthMap.set(month, entry);
+            bucketMap.set(key, entry);
           }
-
-          const monthRows: ReportRow[] = Array.from(monthMap.values()).sort((a, b) =>
-            b.month.localeCompare(a.month),
-          );
+          const groupedRows: ReportRow[] = Array.from(bucketMap.values())
+            .sort((a, b) => b.period.localeCompare(a.period))
+            .map((g) => ({
+              period: g.period,
+              paymentsCount: g.paymentsCount,
+              totalCollected: fromPaise(g.totalCollectedPaise),
+              totalAdvanceApplied: fromPaise(g.totalAdvPaise),
+              children: g.children,
+            }));
 
           return {
-            rows: monthRows.slice(p.offset, p.offset + p.limit),
-            totalElements: monthRows.length,
+            rows: groupedRows.slice(p.offset, p.offset + p.limit),
+            totalElements: groupedRows.length,
             summary: [
-              { label: 'Months', value: monthRows.length, format: 'number' },
-              { label: 'Payment Entries', value: rawRows.length, format: 'number' },
-              { label: 'Total Collected', value: totalCollected, format: 'currency' },
+              { label: isDay ? 'Days' : 'Months', value: groupedRows.length, format: 'number' },
+              { label: 'Payments', value: flat.length, format: 'number' },
+              { label: 'Cleared', value: clearedCount, format: 'number' },
+              { label: 'Total Collected', value: fromPaise(totalPaidPaise), format: 'currency' },
+              { label: 'Advance Applied', value: fromPaise(totalAdvPaise), format: 'currency' },
             ],
             columns: [
-              { key: 'month', label: 'Month', format: 'text' },
+              { key: 'period', label: isDay ? 'Date' : 'Month', format: 'text' },
               { key: 'paymentsCount', label: 'Payments', align: 'right', format: 'number' },
-              { key: 'totalCollected', label: 'Total Collected', align: 'right', format: 'currency' },
+              { key: 'totalCollected', label: 'Collected', align: 'right', format: 'currency' },
+              { key: 'totalAdvanceApplied', label: 'Advance Applied', align: 'right', format: 'currency' },
             ],
-            childColumns: [
-              { key: 'paymentDate', label: 'Payment Date', format: 'date' },
-              { key: 'invoiceCode', label: 'Invoice #', format: 'text' },
-              { key: 'customerName', label: 'Customer', format: 'text' },
-              { key: 'paymentMode', label: 'Mode', format: 'text' },
-              { key: 'referenceNo', label: 'Reference #', format: 'text' },
-              { key: 'amount', label: 'Amount Paid', align: 'right', format: 'currency' },
-            ],
+            childColumns: REPORT_CATALOG_MAP.get('payments-collection')!.columns,
           };
         }
 
-        const [rows, agg] = await Promise.all([
-          dbConfig.query(
-            `SELECT sop.payment_date AS "paymentDate", so.code AS "invoiceCode",
-                    so.customer_name AS "customerName", COALESCE(pm.name,'Cash') AS "paymentMode",
-                    COALESCE(sop.reference_no,'—') AS "referenceNo", sop.amount::numeric AS amount
-             FROM sales_order_payments sop
-             INNER JOIN sales_orders so ON so.sales_order_id = sop.sales_order_id
-             LEFT JOIN payment_modes pm ON pm.payment_mode_id = sop.payment_mode_id
-             WHERE ${where}
-             ORDER BY sop.payment_date DESC
-             LIMIT $5 OFFSET $6`,
-            [...params, p.limit, p.offset],
-          ) as Promise<ReportRow[]>,
-          dbConfig.query(
-            `SELECT COUNT(*)::int AS total, COALESCE(SUM(sop.amount),0)::numeric AS "totalCollected"
-             FROM sales_order_payments sop
-             INNER JOIN sales_orders so ON so.sales_order_id = sop.sales_order_id
-             WHERE ${where}`,
-            params,
-          ) as Promise<Array<Record<string, number | string>>>,
-        ]);
-        const a = agg[0] ?? {};
         return {
-          rows,
-          totalElements: Number(a.total || 0),
+          rows: flat.slice(p.offset, p.offset + p.limit).map(({ dateKey: _d, month: _m, ...rest }) => rest),
+          totalElements: flat.length,
           summary: [
-            { label: 'Payment Entries', value: Number(a.total || 0), format: 'number' },
-            { label: 'Total Collected', value: Number(a.totalCollected || 0), format: 'currency' },
+            { label: 'Payments', value: flat.length, format: 'number' },
+            { label: 'Cleared', value: clearedCount, format: 'number' },
+            { label: 'Total Collected', value: fromPaise(totalPaidPaise), format: 'currency' },
+            { label: 'Advance Applied', value: fromPaise(totalAdvPaise), format: 'currency' },
           ],
+        };
+      }
+
+      case 'payment-mode-ledger': {
+        const fromIso = toIstIsoDate(p.fromDate);
+        const toIso = toIstIsoDate(p.toDate);
+        const ds = await PaymentsLedgerService.loadOrgDataset(organizationId, {
+          fromDate: fromIso,
+          toDate: toIso,
+          tzOffsetMinutes: 330,
+        });
+        const { transactions } = projectOrgTransactions(ds, 330);
+        const q = p.search ? p.search.replace(/%/g, '').toLowerCase() : '';
+
+        const flat = transactions
+          .filter((tx) => tx.isRealized)
+          .filter((tx) => !p.segment || tx.channel === p.segment)
+          .filter((tx) => !p.status || tx.direction === p.status)
+          .filter((tx) => {
+            if (!q) return true;
+            return (
+              String(tx.code || '').toLowerCase().includes(q) ||
+              String(tx.documentNumber || '').toLowerCase().includes(q) ||
+              String(tx.partyName || '').toLowerCase().includes(q) ||
+              String(tx.category || '').toLowerCase().includes(q)
+            );
+          })
+          .map((tx) => ({
+            transactionDate: tx.transactionDate,
+            code: tx.receiptNumber || tx.code || '—',
+            documentNumber: tx.documentNumber || '—',
+            partyName: tx.partyName || '—',
+            category: tx.category,
+            paymentMode: tx.paymentMode || tx.channel || 'Cash',
+            creditAmount: tx.direction === 'Credit' ? Number(tx.amount || 0) : 0,
+            debitAmount: tx.direction === 'Debit' ? Number(tx.amount || 0) : 0,
+            status: tx.direction,
+            dateKey: tx.dateKey,
+            month: tx.dateKey.slice(0, 7),
+            staffHeld: tx.agentHandover ? Math.max(0, Number(tx.agentHandover.remainingAmount || 0)) : 0,
+          }))
+          .sort((a, b) => Number(b.transactionDate) - Number(a.transactionDate));
+
+        const totCrP = flat.reduce((s, r) => s + toPaise(r.creditAmount), 0);
+        const totDrP = flat.reduce((s, r) => s + toPaise(r.debitAmount), 0);
+        const totStaffP = flat.reduce((s, r) => s + toPaise(r.staffHeld), 0);
+
+        const summary: ReportSummaryCard[] = [
+          { label: 'Received (+)', value: fromPaise(totCrP), format: 'currency' },
+          { label: 'Paid Out (-)', value: fromPaise(totDrP), format: 'currency' },
+          { label: 'Net Cashflow', value: fromPaise(totCrP - totDrP), format: 'currency' },
+          { label: 'Staff Held', value: fromPaise(totStaffP), format: 'currency' },
+          { label: 'Office Collected', value: fromPaise(Math.max(0, totCrP - totStaffP)), format: 'currency' },
+        ];
+
+        if (p.granularity === 'day' || p.granularity === 'month') {
+          const isDay = p.granularity === 'day';
+          const bucketMap = new Map<
+            string,
+            { period: string; count: number; crP: number; drP: number; children: Array<Record<string, ReportCellValue>> }
+          >();
+          for (const r of flat) {
+            const key = isDay ? r.dateKey : r.month;
+            const entry = bucketMap.get(key) ?? { period: key, count: 0, crP: 0, drP: 0, children: [] };
+            entry.count += 1;
+            entry.crP += toPaise(r.creditAmount);
+            entry.drP += toPaise(r.debitAmount);
+            entry.children.push({
+              transactionDate: r.transactionDate,
+              code: r.code,
+              documentNumber: r.documentNumber,
+              partyName: r.partyName,
+              category: r.category,
+              paymentMode: r.paymentMode,
+              creditAmount: r.creditAmount,
+              debitAmount: r.debitAmount,
+              status: r.status,
+            });
+            bucketMap.set(key, entry);
+          }
+          const groupedRows: ReportRow[] = Array.from(bucketMap.values())
+            .sort((a, b) => b.period.localeCompare(a.period))
+            .map((g) => ({
+              period: g.period,
+              txCount: g.count,
+              creditAmount: fromPaise(g.crP),
+              debitAmount: fromPaise(g.drP),
+              netAmount: fromPaise(g.crP - g.drP),
+              children: g.children,
+            }));
+
+          return {
+            rows: groupedRows.slice(p.offset, p.offset + p.limit),
+            totalElements: groupedRows.length,
+            summary,
+            columns: [
+              { key: 'period', label: isDay ? 'Date' : 'Month', format: 'text' },
+              { key: 'txCount', label: 'Transactions', align: 'right', format: 'number' },
+              { key: 'creditAmount', label: 'Received (+)', align: 'right', format: 'currency' },
+              { key: 'debitAmount', label: 'Paid Out (-)', align: 'right', format: 'currency' },
+              { key: 'netAmount', label: 'Net', align: 'right', format: 'currency' },
+            ],
+            childColumns: REPORT_CATALOG_MAP.get('payment-mode-ledger')!.columns,
+          };
+        }
+
+        return {
+          rows: flat.slice(p.offset, p.offset + p.limit).map(({ dateKey: _d, month: _m, staffHeld: _sh, ...rest }) => rest),
+          totalElements: flat.length,
+          summary,
+        };
+      }
+
+      case 'service-billing-coverage': {
+        const fromIso = toIstIsoDate(p.fromDate);
+        const toIso = toIstIsoDate(p.toDate);
+        const ds = await PaymentsLedgerService.loadOrgDataset(organizationId, {
+          fromDate: fromIso,
+          toDate: toIso,
+          tzOffsetMinutes: 330,
+        });
+        const { transactions } = projectOrgTransactions(ds, 330);
+        const srMap = new Map((ds.serviceRequests ?? []).map((sr) => [sr.serviceRequestId, sr]));
+        const prodCatNames = ds.productCategoryNames ?? {};
+        const complaintBySr = new Map<string, { complaintNumber: string; isRemark: boolean }>();
+        for (const cmp of ds.complaints ?? []) {
+          if (!cmp.serviceRequestId) continue;
+          const prev = complaintBySr.get(cmp.serviceRequestId);
+          complaintBySr.set(cmp.serviceRequestId, {
+            complaintNumber: cmp.complaintNumber || prev?.complaintNumber || '',
+            isRemark: Boolean(prev?.isRemark || cmp.isRemark),
+          });
+        }
+        const staffHeldBySr = new Map<string, number>();
+        for (const tx of transactions) {
+          if (tx.serviceRequestId && tx.agentHandover && tx.agentHandover.remainingAmount > 0) {
+            staffHeldBySr.set(
+              tx.serviceRequestId,
+              (staffHeldBySr.get(tx.serviceRequestId) ?? 0) + toPaise(tx.agentHandover.remainingAmount),
+            );
+          }
+        }
+        const q = p.search ? p.search.replace(/%/g, '').toLowerCase() : '';
+
+        const flat = ds.invoices
+          .filter((inv) => !inv.isDeleted && inv.status !== 'Cancelled' && inv.status !== 'Void')
+          .filter((inv) => {
+            const cat = (inv.invoiceCategory || '').trim().toLowerCase();
+            const src = (inv.sourceType || '').trim().toLowerCase();
+            return (
+              cat === 'service booking' ||
+              cat === 'amc' ||
+              cat === 'amc subscription' ||
+              cat === 'amc renewal' ||
+              src === 'service_booking' ||
+              src === 'service_request' ||
+              src === 'service_closure' ||
+              src === 'amc_contract'
+            );
+          })
+          .map((inv) => {
+            const invEpoch = inv.invoiceDate || inv.createdDate;
+            const dateKey = toIstIsoDate(invEpoch);
+            const sr = inv.sourceId ? srMap.get(inv.sourceId) : undefined;
+            const srCat = (sr?.serviceCategory || '').trim();
+            const srType = (sr?.serviceType || '').toLowerCase();
+            const serviceCategory = srCat || inv.invoiceCategory || 'Service Booking';
+            const productCategory = (inv.productCategoryId && prodCatNames[inv.productCategoryId]) || 'Uncategorized';
+            const totalP = toPaise(Number(inv.grandTotal || 0));
+            const paidP = toPaise(Number(inv.amountPaid || 0));
+            const dueP = Math.max(0, toPaise(Number(inv.balanceDue || 0)));
+            const waiverP = toPaise(Math.max(0, Number(sr?.coverageWaiverAmount ?? 0)));
+            const staffHeldP = inv.sourceId ? (staffHeldBySr.get(inv.sourceId) ?? 0) : 0;
+            const officeP = Math.max(0, paidP - staffHeldP);
+            const isAmc = srType === 'amc' || serviceCategory.toLowerCase().includes('amc');
+            const isWarranty = !isAmc && (srType === 'warranty' || serviceCategory.toLowerCase().includes('warranty'));
+            const coverageType = isAmc ? 'AMC' : isWarranty ? 'Warranty' : dueP > 0 ? 'Open' : 'Paid';
+            const cmp = inv.sourceId ? complaintBySr.get(inv.sourceId) : undefined;
+            const complaintFlag = cmp
+              ? cmp.isRemark
+                ? `${cmp.complaintNumber} (Remark)`
+                : cmp.complaintNumber
+              : '—';
+
+            return {
+              invoiceDate: invEpoch,
+              dateKey,
+              month: dateKey.slice(0, 7),
+              requestNumber: sr?.requestNumber || '—',
+              invoiceNumber: inv.invoiceNumber,
+              customerName: inv.customerName || 'Customer',
+              productCategory,
+              serviceCategory,
+              coverageType,
+              complaintFlag,
+              billedAmount: fromPaise(totalP),
+              paidAmount: fromPaise(paidP),
+              dueAmount: fromPaise(dueP),
+              coveredValue: fromPaise(waiverP),
+              staffHeld: fromPaise(staffHeldP),
+              officeCollected: fromPaise(officeP),
+              isRemark: Boolean(cmp?.isRemark),
+              hasComplaint: Boolean(cmp),
+            };
+          })
+          .filter((r) => r.dateKey >= fromIso && r.dateKey <= toIso)
+          .filter((r) => !p.segment || r.coverageType === p.segment)
+          .filter((r) => {
+            if (!q) return true;
+            return (
+              r.invoiceNumber.toLowerCase().includes(q) ||
+              r.requestNumber.toLowerCase().includes(q) ||
+              r.customerName.toLowerCase().includes(q) ||
+              r.productCategory.toLowerCase().includes(q) ||
+              r.serviceCategory.toLowerCase().includes(q)
+            );
+          })
+          .sort((a, b) => Number(b.invoiceDate) - Number(a.invoiceDate));
+
+        const billedP = flat.reduce((s, r) => s + toPaise(r.billedAmount), 0);
+        const paidP = flat.reduce((s, r) => s + toPaise(r.paidAmount), 0);
+        const dueP = flat.reduce((s, r) => s + toPaise(r.dueAmount), 0);
+        const staffP = flat.reduce((s, r) => s + toPaise(r.staffHeld), 0);
+        const covP = flat.reduce((s, r) => s + toPaise(r.coveredValue), 0);
+
+        const summary: ReportSummaryCard[] = [
+          { label: 'Service Calls', value: flat.length, format: 'number' },
+          { label: 'Actual Billing', value: fromPaise(billedP), format: 'currency' },
+          { label: 'Office Collected', value: fromPaise(Math.max(0, paidP - staffP)), format: 'currency' },
+          { label: 'Staff Held', value: fromPaise(staffP), format: 'currency' },
+          { label: 'Customer Due', value: fromPaise(dueP), format: 'currency' },
+          { label: 'Covered Value', value: fromPaise(covP), format: 'currency' },
+        ];
+
+        if (p.granularity === 'day' || p.granularity === 'month') {
+          const isDay = p.granularity === 'day';
+          const bucketMap = new Map<
+            string,
+            { period: string; calls: number; billedP: number; paidP: number; dueP: number; covP: number; children: Array<Record<string, ReportCellValue>> }
+          >();
+          for (const r of flat) {
+            const key = isDay ? r.dateKey : r.month;
+            const entry = bucketMap.get(key) ?? { period: key, calls: 0, billedP: 0, paidP: 0, dueP: 0, covP: 0, children: [] };
+            entry.calls += 1;
+            entry.billedP += toPaise(r.billedAmount);
+            entry.paidP += toPaise(r.paidAmount);
+            entry.dueP += toPaise(r.dueAmount);
+            entry.covP += toPaise(r.coveredValue);
+            entry.children.push({
+              invoiceDate: r.invoiceDate,
+              requestNumber: r.requestNumber,
+              invoiceNumber: r.invoiceNumber,
+              customerName: r.customerName,
+              productCategory: r.productCategory,
+              serviceCategory: r.serviceCategory,
+              coverageType: r.coverageType,
+              complaintFlag: r.complaintFlag,
+              billedAmount: r.billedAmount,
+              paidAmount: r.paidAmount,
+              dueAmount: r.dueAmount,
+              coveredValue: r.coveredValue,
+              staffHeld: r.staffHeld,
+              officeCollected: r.officeCollected,
+            });
+            bucketMap.set(key, entry);
+          }
+          const groupedRows: ReportRow[] = Array.from(bucketMap.values())
+            .sort((a, b) => b.period.localeCompare(a.period))
+            .map((g) => ({
+              period: g.period,
+              callsCount: g.calls,
+              billedAmount: fromPaise(g.billedP),
+              paidAmount: fromPaise(g.paidP),
+              dueAmount: fromPaise(g.dueP),
+              coveredValue: fromPaise(g.covP),
+              children: g.children,
+            }));
+
+          return {
+            rows: groupedRows.slice(p.offset, p.offset + p.limit),
+            totalElements: groupedRows.length,
+            summary,
+            columns: [
+              { key: 'period', label: isDay ? 'Date' : 'Month', format: 'text' },
+              { key: 'callsCount', label: 'Calls', align: 'right', format: 'number' },
+              { key: 'billedAmount', label: 'Actual Billing', align: 'right', format: 'currency' },
+              { key: 'paidAmount', label: 'Paid', align: 'right', format: 'currency' },
+              { key: 'dueAmount', label: 'Due', align: 'right', format: 'currency' },
+              { key: 'coveredValue', label: 'Covered Value', align: 'right', format: 'currency' },
+            ],
+            childColumns: REPORT_CATALOG_MAP.get('service-billing-coverage')!.columns,
+          };
+        }
+
+        return {
+          rows: flat.slice(p.offset, p.offset + p.limit).map(({ dateKey: _d, month: _m, isRemark: _r, hasComplaint: _h, ...rest }) => rest),
+          totalElements: flat.length,
+          summary,
+        };
+      }
+
+      case 'sales-segment-category-report': {
+        const fromIso = toIstIsoDate(p.fromDate);
+        const toIso = toIstIsoDate(p.toDate);
+        const ds = await PaymentsLedgerService.loadOrgDataset(organizationId, {
+          fromDate: fromIso,
+          toDate: toIso,
+          tzOffsetMinutes: 330,
+        });
+        const soSegMap = new Map<string, 'B2B' | 'B2C'>(
+          ds.salesOrders.map((so) => [so.salesOrderId, so.customerSegment === 'B2B' ? 'B2B' : 'B2C']),
+        );
+        const prodCatNames = ds.productCategoryNames ?? {};
+        const q = p.search ? p.search.replace(/%/g, '').toLowerCase() : '';
+
+        const flat = ds.invoices
+          .filter((inv) => !inv.isDeleted && inv.status !== 'Cancelled' && inv.status !== 'Void')
+          .filter((inv) => {
+            const cat = (inv.invoiceCategory || '').trim().toLowerCase();
+            const src = (inv.sourceType || '').trim().toLowerCase();
+            return !(
+              cat === 'service booking' ||
+              cat === 'amc' ||
+              cat === 'amc subscription' ||
+              cat === 'amc renewal' ||
+              src === 'service_booking' ||
+              src === 'service_request' ||
+              src === 'service_closure' ||
+              src === 'amc_contract'
+            );
+          })
+          .map((inv) => {
+            const invEpoch = inv.invoiceDate || inv.createdDate;
+            const dateKey = toIstIsoDate(invEpoch);
+            const seg: 'B2B' | 'B2C' = inv.sourceId && soSegMap.has(inv.sourceId) ? soSegMap.get(inv.sourceId)! : 'B2C';
+            const productCategory = (inv.productCategoryId && prodCatNames[inv.productCategoryId]) || 'Uncategorized';
+            const due = Math.max(0, Number(inv.balanceDue || 0));
+            const status = due <= 0 ? 'Paid' : Number(inv.amountPaid || 0) + Number(inv.advanceAppliedAmount || 0) > 0 ? 'Partially Paid' : 'Pending';
+            return {
+              invoiceDate: invEpoch,
+              dateKey,
+              month: dateKey.slice(0, 7),
+              invoiceNumber: inv.invoiceNumber,
+              customerName: inv.customerName || 'Customer',
+              segment: seg,
+              invoiceCategory: inv.invoiceCategory || 'General',
+              productCategory,
+              grandTotal: Number(inv.grandTotal || 0),
+              amountPaid: Number(inv.amountPaid || 0),
+              advanceApplied: Number(inv.advanceAppliedAmount || 0),
+              balanceDue: due,
+              status,
+            };
+          })
+          .filter((r) => r.dateKey >= fromIso && r.dateKey <= toIso)
+          .filter((r) => !p.segment || r.segment === p.segment)
+          .filter((r) => !p.status || r.status === p.status)
+          .filter((r) => {
+            if (!q) return true;
+            return (
+              r.invoiceNumber.toLowerCase().includes(q) ||
+              r.customerName.toLowerCase().includes(q) ||
+              r.invoiceCategory.toLowerCase().includes(q) ||
+              r.productCategory.toLowerCase().includes(q)
+            );
+          })
+          .sort((a, b) => Number(b.invoiceDate) - Number(a.invoiceDate));
+
+        const b2bP = flat.filter((r) => r.segment === 'B2B').reduce((s, r) => s + toPaise(r.grandTotal), 0);
+        const b2cP = flat.filter((r) => r.segment === 'B2C').reduce((s, r) => s + toPaise(r.grandTotal), 0);
+        const paidP = flat.reduce((s, r) => s + toPaise(r.amountPaid), 0);
+        const advP = flat.reduce((s, r) => s + toPaise(r.advanceApplied), 0);
+        const dueP = flat.reduce((s, r) => s + toPaise(r.balanceDue), 0);
+
+        const summary: ReportSummaryCard[] = [
+          { label: 'Invoices', value: flat.length, format: 'number' },
+          { label: 'B2B Sales', value: fromPaise(b2bP), format: 'currency' },
+          { label: 'B2C Sales', value: fromPaise(b2cP), format: 'currency' },
+          { label: 'Collected', value: fromPaise(paidP), format: 'currency' },
+          { label: 'Advance Applied', value: fromPaise(advP), format: 'currency' },
+          { label: 'Total Due', value: fromPaise(dueP), format: 'currency' },
+        ];
+
+        if (p.granularity === 'day' || p.granularity === 'month') {
+          const isDay = p.granularity === 'day';
+          const bucketMap = new Map<
+            string,
+            { period: string; count: number; totalP: number; paidP: number; advP: number; dueP: number; children: Array<Record<string, ReportCellValue>> }
+          >();
+          for (const r of flat) {
+            const key = isDay ? r.dateKey : r.month;
+            const entry = bucketMap.get(key) ?? { period: key, count: 0, totalP: 0, paidP: 0, advP: 0, dueP: 0, children: [] };
+            entry.count += 1;
+            entry.totalP += toPaise(r.grandTotal);
+            entry.paidP += toPaise(r.amountPaid);
+            entry.advP += toPaise(r.advanceApplied);
+            entry.dueP += toPaise(r.balanceDue);
+            entry.children.push({
+              invoiceDate: r.invoiceDate,
+              invoiceNumber: r.invoiceNumber,
+              customerName: r.customerName,
+              segment: r.segment,
+              invoiceCategory: r.invoiceCategory,
+              productCategory: r.productCategory,
+              grandTotal: r.grandTotal,
+              amountPaid: r.amountPaid,
+              advanceApplied: r.advanceApplied,
+              balanceDue: r.balanceDue,
+              status: r.status,
+            });
+            bucketMap.set(key, entry);
+          }
+          const groupedRows: ReportRow[] = Array.from(bucketMap.values())
+            .sort((a, b) => b.period.localeCompare(a.period))
+            .map((g) => ({
+              period: g.period,
+              invoicesCount: g.count,
+              grandTotal: fromPaise(g.totalP),
+              amountPaid: fromPaise(g.paidP),
+              advanceApplied: fromPaise(g.advP),
+              balanceDue: fromPaise(g.dueP),
+              children: g.children,
+            }));
+
+          return {
+            rows: groupedRows.slice(p.offset, p.offset + p.limit),
+            totalElements: groupedRows.length,
+            summary,
+            columns: [
+              { key: 'period', label: isDay ? 'Date' : 'Month', format: 'text' },
+              { key: 'invoicesCount', label: 'Invoices', align: 'right', format: 'number' },
+              { key: 'grandTotal', label: 'Total Billed', align: 'right', format: 'currency' },
+              { key: 'amountPaid', label: 'Paid', align: 'right', format: 'currency' },
+              { key: 'advanceApplied', label: 'Advance Applied', align: 'right', format: 'currency' },
+              { key: 'balanceDue', label: 'Due', align: 'right', format: 'currency' },
+            ],
+            childColumns: REPORT_CATALOG_MAP.get('sales-segment-category-report')!.columns,
+          };
+        }
+
+        return {
+          rows: flat.slice(p.offset, p.offset + p.limit).map(({ dateKey: _d, month: _m, ...rest }) => rest),
+          totalElements: flat.length,
+          summary,
+        };
+      }
+
+      case 'credit-note-advance-ledger': {
+        const fromIso = toIstIsoDate(p.fromDate);
+        const toIso = toIstIsoDate(p.toDate);
+        const ds = await PaymentsLedgerService.loadOrgDataset(organizationId, {
+          fromDate: fromIso,
+          toDate: toIso,
+          tzOffsetMinutes: 330,
+        });
+        const { transactions } = projectOrgTransactions(ds, 330);
+        const cnTypeMap = new Map(ds.creditNotes.map((cn) => [cn.creditNoteId, cn.noteType || 'product']));
+        const q = p.search ? p.search.replace(/%/g, '').toLowerCase() : '';
+
+        type AdvEntry = {
+          transactionDate: number;
+          dateKey: string;
+          month: string;
+          entryType: string;
+          receiptNumber: string;
+          documentNumber: string;
+          customerName: string;
+          paymentMode: string;
+          inflowAmount: number;
+          outflowAmount: number;
+          remarks: string;
+        };
+
+        const flat: AdvEntry[] = [];
+        for (const tx of transactions) {
+          if (!tx.isRealized) continue;
+          if (tx.sourceModule === 'credit_note') {
+            const nt = tx.documentId ? cnTypeMap.get(tx.documentId) : 'product';
+            flat.push({
+              transactionDate: tx.transactionDate,
+              dateKey: tx.dateKey,
+              month: tx.dateKey.slice(0, 7),
+              entryType: nt === 'direct' ? 'Direct Advance' : 'Product CN',
+              receiptNumber: tx.receiptNumber || tx.code || '—',
+              documentNumber: tx.documentNumber || '—',
+              customerName: tx.partyName || 'Customer',
+              paymentMode: tx.paymentMode || 'Cash',
+              inflowAmount: Number(tx.amount || 0),
+              outflowAmount: 0,
+              remarks: tx.remarks || '—',
+            });
+          } else if (tx.sourceModule === 'customer_refund') {
+            flat.push({
+              transactionDate: tx.transactionDate,
+              dateKey: tx.dateKey,
+              month: tx.dateKey.slice(0, 7),
+              entryType: 'Refund Returned',
+              receiptNumber: tx.receiptNumber || tx.code || '—',
+              documentNumber: tx.documentNumber || '—',
+              customerName: tx.partyName || 'Customer',
+              paymentMode: tx.paymentMode || 'Cash',
+              inflowAmount: 0,
+              outflowAmount: Number(tx.amount || 0),
+              remarks: tx.remarks || '—',
+            });
+          }
+        }
+
+        for (const inv of ds.invoices) {
+          if (inv.isDeleted || inv.status === 'Cancelled' || inv.status === 'Void') continue;
+          const adv = Number(inv.advanceAppliedAmount || 0);
+          if (adv <= 0) continue;
+          const epoch = inv.invoiceDate || inv.createdDate;
+          const dKey = toIstIsoDate(epoch);
+          if (dKey < fromIso || dKey > toIso) continue;
+          flat.push({
+            transactionDate: epoch,
+            dateKey: dKey,
+            month: dKey.slice(0, 7),
+            entryType: 'Advance Applied',
+            receiptNumber: '—',
+            documentNumber: inv.invoiceNumber,
+            customerName: inv.customerName || 'Customer',
+            paymentMode: 'Credit Note',
+            inflowAmount: 0,
+            outflowAmount: adv,
+            remarks: `Applied to invoice ${inv.invoiceNumber}`,
+          });
+        }
+
+        const filtered = flat
+          .filter((r) => !p.segment || r.entryType === p.segment)
+          .filter((r) => {
+            if (!q) return true;
+            return (
+              r.receiptNumber.toLowerCase().includes(q) ||
+              r.documentNumber.toLowerCase().includes(q) ||
+              r.customerName.toLowerCase().includes(q) ||
+              r.remarks.toLowerCase().includes(q)
+            );
+          })
+          .sort((a, b) => Number(b.transactionDate) - Number(a.transactionDate));
+
+        const prodCnP = filtered.filter((r) => r.entryType === 'Product CN').reduce((s, r) => s + toPaise(r.inflowAmount), 0);
+        const dirAdvP = filtered.filter((r) => r.entryType === 'Direct Advance').reduce((s, r) => s + toPaise(r.inflowAmount), 0);
+        const usedP = filtered.filter((r) => r.entryType === 'Advance Applied').reduce((s, r) => s + toPaise(r.outflowAmount), 0);
+        const rfdP = filtered.filter((r) => r.entryType === 'Refund Returned').reduce((s, r) => s + toPaise(r.outflowAmount), 0);
+
+        const summary: ReportSummaryCard[] = [
+          { label: 'Product CN Deposits', value: fromPaise(prodCnP), format: 'currency' },
+          { label: 'Direct Advances', value: fromPaise(dirAdvP), format: 'currency' },
+          { label: 'Advance Applied', value: fromPaise(usedP), format: 'currency' },
+          { label: 'Refunds Returned', value: fromPaise(rfdP), format: 'currency' },
+          { label: 'Net Advance Held', value: fromPaise(prodCnP + dirAdvP - usedP - rfdP), format: 'currency' },
+        ];
+
+        if (p.granularity === 'day' || p.granularity === 'month') {
+          const isDay = p.granularity === 'day';
+          const bucketMap = new Map<
+            string,
+            { period: string; count: number; inP: number; outP: number; children: Array<Record<string, ReportCellValue>> }
+          >();
+          for (const r of filtered) {
+            const key = isDay ? r.dateKey : r.month;
+            const entry = bucketMap.get(key) ?? { period: key, count: 0, inP: 0, outP: 0, children: [] };
+            entry.count += 1;
+            entry.inP += toPaise(r.inflowAmount);
+            entry.outP += toPaise(r.outflowAmount);
+            entry.children.push({
+              transactionDate: r.transactionDate,
+              entryType: r.entryType,
+              receiptNumber: r.receiptNumber,
+              documentNumber: r.documentNumber,
+              customerName: r.customerName,
+              paymentMode: r.paymentMode,
+              inflowAmount: r.inflowAmount,
+              outflowAmount: r.outflowAmount,
+              remarks: r.remarks,
+            });
+            bucketMap.set(key, entry);
+          }
+          const groupedRows: ReportRow[] = Array.from(bucketMap.values())
+            .sort((a, b) => b.period.localeCompare(a.period))
+            .map((g) => ({
+              period: g.period,
+              entriesCount: g.count,
+              inflowAmount: fromPaise(g.inP),
+              outflowAmount: fromPaise(g.outP),
+              netAmount: fromPaise(g.inP - g.outP),
+              children: g.children,
+            }));
+
+          return {
+            rows: groupedRows.slice(p.offset, p.offset + p.limit),
+            totalElements: groupedRows.length,
+            summary,
+            columns: [
+              { key: 'period', label: isDay ? 'Date' : 'Month', format: 'text' },
+              { key: 'entriesCount', label: 'Entries', align: 'right', format: 'number' },
+              { key: 'inflowAmount', label: 'Received (+)', align: 'right', format: 'currency' },
+              { key: 'outflowAmount', label: 'Used / Refunded (-)', align: 'right', format: 'currency' },
+              { key: 'netAmount', label: 'Net', align: 'right', format: 'currency' },
+            ],
+            childColumns: REPORT_CATALOG_MAP.get('credit-note-advance-ledger')!.columns,
+          };
+        }
+
+        return {
+          rows: filtered.slice(p.offset, p.offset + p.limit).map(({ dateKey: _d, month: _m, ...rest }) => rest),
+          totalElements: filtered.length,
+          summary,
         };
       }
 
@@ -1178,6 +1805,101 @@ export class ReportsService {
       case 'expense-summary': {
         const fromIso = toIstIsoDate(p.fromDate);
         const toIso = toIstIsoDate(p.toDate);
+        const unifiedOutflowSegments = new Set([
+          'Supplier Purchase',
+          'Customer Refund',
+          'Sales Return Refund',
+          'Referral Payout',
+        ]);
+        if (!p.segment || unifiedOutflowSegments.has(p.segment)) {
+          const ds = await PaymentsLedgerService.loadOrgDataset(organizationId, {
+            fromDate: fromIso,
+            toDate: toIso,
+            tzOffsetMinutes: 330,
+          });
+          const { transactions } = projectOrgTransactions(ds, 330);
+          const q = p.search ? p.search.replace(/%/g, '').toLowerCase() : '';
+          const totalLabel = p.segment ? `Total ${p.segment}` : 'Total Outflows';
+          const flat = transactions
+            .filter((tx) => tx.isRealized && tx.direction === 'Debit')
+            .filter((tx) => !p.segment || tx.category === p.segment)
+            .filter((tx) => !p.itemName || tx.category === p.itemName)
+            .filter((tx) => !p.paidTo || (tx.partyName || '—') === p.paidTo)
+            .filter((tx) => {
+              if (!q) return true;
+              return (
+                String(tx.code || '').toLowerCase().includes(q) ||
+                String(tx.documentNumber || '').toLowerCase().includes(q) ||
+                String(tx.partyName || '').toLowerCase().includes(q) ||
+                String(tx.remarks || '').toLowerCase().includes(q)
+              );
+            })
+            .map((tx) => ({
+              code: tx.documentNumber || tx.code || '—',
+              expenseDate: tx.dateKey,
+              expenseCategory: tx.category,
+              expenseFor: tx.partyType || 'Other',
+              paidTo: tx.partyName || '—',
+              paymentMode: tx.paymentMode || 'Cash',
+              amount: Number(tx.amount || 0),
+              dateKey: tx.dateKey,
+              month: tx.dateKey.slice(0, 7),
+            }))
+            .sort((a, b) => b.expenseDate.localeCompare(a.expenseDate));
+
+          const catOpts = Array.from(new Set(flat.map((r) => r.expenseCategory))).sort();
+          const paidToOpts = Array.from(new Set(flat.map((r) => r.paidTo).filter((v) => v && v !== '—'))).sort();
+          const totP = flat.reduce((s, r) => s + toPaise(r.amount), 0);
+          if (p.granularity === 'day' || p.granularity === 'month') {
+            const isDay = p.granularity === 'day';
+            const bucketMap = new Map<string, { period: string; count: number; totalP: number; children: Array<Record<string, ReportCellValue>> }>();
+            for (const r of flat) {
+              const key = isDay ? r.dateKey : r.month;
+              const entry = bucketMap.get(key) ?? { period: key, count: 0, totalP: 0, children: [] };
+              entry.count += 1;
+              entry.totalP += toPaise(r.amount);
+              entry.children.push({
+                code: r.code,
+                expenseDate: r.expenseDate,
+                expenseCategory: r.expenseCategory,
+                expenseFor: r.expenseFor,
+                paidTo: r.paidTo,
+                paymentMode: r.paymentMode,
+                amount: r.amount,
+              });
+              bucketMap.set(key, entry);
+            }
+            const grouped: ReportRow[] = Array.from(bucketMap.values())
+              .sort((a, b) => b.period.localeCompare(a.period))
+              .map((g) => ({ period: g.period, vouchersCount: g.count, totalAmount: fromPaise(g.totalP), children: g.children }));
+            return {
+              rows: grouped.slice(p.offset, p.offset + p.limit),
+              totalElements: grouped.length,
+              summary: [
+                { label: isDay ? 'Days' : 'Months', value: grouped.length, format: 'number' },
+                { label: 'Entries', value: flat.length, format: 'number' },
+                { label: totalLabel, value: fromPaise(totP), format: 'currency' },
+              ],
+              filterOptions: { itemNames: catOpts, paidToOptions: paidToOpts },
+              columns: [
+                { key: 'period', label: isDay ? 'Date' : 'Month', format: 'text' },
+                { key: 'vouchersCount', label: 'Entries', align: 'right', format: 'number' },
+                { key: 'totalAmount', label: 'Total Amount', align: 'right', format: 'currency' },
+              ],
+              childColumns: REPORT_CATALOG_MAP.get('expense-summary')!.columns,
+            };
+          }
+
+          return {
+            rows: flat.slice(p.offset, p.offset + p.limit).map(({ dateKey: _d, month: _m, ...rest }) => rest),
+            totalElements: flat.length,
+            summary: [
+              { label: 'Entries', value: flat.length, format: 'number' },
+              { label: totalLabel, value: fromPaise(totP), format: 'currency' },
+            ],
+            filterOptions: { itemNames: catOpts, paidToOptions: paidToOpts },
+          };
+        }
         const payeeExpr = `COALESCE(NULLIF(TRIM(paid_to), ''), NULLIF(TRIM(technician_name), ''))`;
         const where = `organization_id = $1
           AND expense_date >= $2 AND expense_date <= $3
@@ -1209,12 +1931,14 @@ export class ReportsService {
           [organizationId, fromIso, toIso, p.segment],
         ) as Promise<Array<{ paidTo: string }>>;
 
-        if (p.granularity === 'month') {
+        if (p.granularity === 'day' || p.granularity === 'month') {
+          const isDay = p.granularity === 'day';
+          const periodExpr = isDay ? 'expense_date' : 'SUBSTRING(expense_date, 1, 7)';
           const [catRows, paidToRows, rawRows] = await Promise.all([
             categoryOptionsPromise,
             paidToOptionsPromise,
             dbConfig.query(
-              `SELECT SUBSTRING(expense_date, 1, 7) AS month,
+              `SELECT ${periodExpr} AS month,
                       code,
                       expense_date AS "expenseDate",
                       expense_category AS "expenseCategory",
@@ -1285,7 +2009,7 @@ export class ReportsService {
             rows: monthRows.slice(p.offset, p.offset + p.limit),
             totalElements: monthRows.length,
             summary: [
-              { label: 'Months', value: monthRows.length, format: 'number' },
+              { label: isDay ? 'Days' : 'Months', value: monthRows.length, format: 'number' },
               { label: 'Expense Vouchers', value: rawRows.length, format: 'number' },
               { label: 'Total Expenses', value: totalExpense, format: 'currency' },
             ],
