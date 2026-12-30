@@ -53,6 +53,10 @@ describe('Referrals & Combined Lead Source - Live PostgreSQL Integration Tests',
     await dbConfig.getRepository(LeadFollowup).delete({ organizationId: orgId });
     await dbConfig.getRepository(LeadLog).delete({ organizationId: orgId });
     await dbConfig.getRepository(LeadProduct).delete({ organizationId: orgId });
+    // Leads and customers reference each other, so unlink them before deleting either.
+    await dbConfig
+      .getRepository(Customer)
+      .update({ organizationId: orgId }, { sourceLeadId: null });
     await dbConfig.getRepository(Lead).delete({ organizationId: orgId });
     await dbConfig.getRepository(Customer).delete({ organizationId: orgId });
     await dbConfig.getRepository(Referral).delete({ organizationId: orgId });
