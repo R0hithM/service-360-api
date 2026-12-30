@@ -234,10 +234,10 @@ mainRouter.use(
 mainRouter.use(
   '/complaints',
   requireMethodPermissions({
-    GET: ['complaints:view'],
-    POST: ['complaints:create'],
-    PUT: ['complaints:edit'],
-    PATCH: ['complaints:edit'],
+    GET: ['complaints:view', 'remarks:view'],
+    POST: ['complaints:create', 'remarks:edit'],
+    PUT: ['complaints:edit', 'remarks:edit'],
+    PATCH: ['complaints:edit', 'remarks:edit'],
     DELETE: ['complaints:edit'],
   }),
   complaintRouter,
