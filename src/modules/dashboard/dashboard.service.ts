@@ -579,6 +579,93 @@ export class DashboardService {
       revenue: m.revenue,
     }));
 
+    const [
+      complaintsPulseRows,
+      remarksPulseRows,
+      quotesPulseRows,
+      overdueFuRows,
+      staffCashRows,
+      topRefRows,
+    ] = await Promise.all([
+      dbConfig
+        .query(
+          `SELECT COUNT(*)::int AS cnt
+           FROM complaints
+           WHERE organization_id = $1
+             AND is_deleted = FALSE
+             AND LOWER(COALESCE(status, '')) NOT IN ('resolved', 'closed', 'cancelled')`,
+          [organizationId],
+        )
+        .catch(() => [{ cnt: 0 }]),
+      dbConfig
+        .query(
+          `SELECT COUNT(*)::int AS cnt
+           FROM complaints
+           WHERE organization_id = $1
+             AND is_deleted = FALSE
+             AND COALESCE(is_remark, FALSE) = TRUE
+             AND LOWER(COALESCE(status, '')) NOT IN ('resolved', 'closed', 'cancelled')`,
+          [organizationId],
+        )
+        .catch(() => [{ cnt: 0 }]),
+      dbConfig
+        .query(
+          `SELECT COUNT(*)::int AS cnt, COALESCE(SUM(q.grand_total), 0)::numeric AS val
+           FROM quotations q
+           LEFT JOIN quotation_statuses qs ON qs.quotation_status_id = q.quotation_status_id
+           WHERE q.organization_id = $1
+             AND q.is_deleted = FALSE
+             AND LOWER(COALESCE(qs.name, '')) NOT IN ('accepted', 'rejected', 'expired', 'cancelled')`,
+          [organizationId],
+        )
+        .catch(() => [{ cnt: 0, val: 0 }]),
+      dbConfig
+        .query(
+          `SELECT COUNT(*)::int AS cnt
+           FROM follow_ups
+           WHERE organization_id = $1
+             AND is_deleted = FALSE
+             AND status = 'Scheduled'
+             AND scheduled_at < $2`,
+          [organizationId, todayStartSec],
+        )
+        .catch(() => [{ cnt: 0 }]),
+      dbConfig
+        .query(
+          `SELECT COALESCE(SUM(GREATEST(0, COALESCE(customer_paid_amount, 0) - COALESCE(cash_handed_over, 0))), 0)::numeric AS amt
+           FROM customer_service_requests
+           WHERE organization_id = $1
+             AND is_deleted = FALSE
+             AND LOWER(COALESCE(status, '')) IN ('completed', 'closed', 'pending verification')`,
+          [organizationId],
+        )
+        .catch(() => [{ amt: 0 }]),
+      dbConfig
+        .query(
+          `SELECT
+             r.referral_id AS "referralId",
+             r.code,
+             r.name,
+             r.referral_category AS "referralCategory",
+             (SELECT COUNT(*)::int FROM leads l WHERE l.organization_id = r.organization_id AND l.referral_id = r.referral_id AND l.is_deleted = FALSE) AS "leadsCount",
+             (SELECT COUNT(*)::int FROM quotations q WHERE q.organization_id = r.organization_id AND q.referral_id = r.referral_id AND q.is_deleted = FALSE) AS "quotesCount",
+             COALESCE((
+               SELECT SUM(i.grand_total)::numeric
+               FROM invoices i
+               WHERE i.organization_id = r.organization_id
+                 AND i.sales_referral_id = r.referral_id
+                 AND i.is_deleted = FALSE
+                 AND i.status <> 'Cancelled'
+             ), 0) AS "businessGenerated"
+           FROM referrals r
+           WHERE r.organization_id = $1 AND r.is_deleted = FALSE AND r.status = 'Active'
+           ORDER BY "businessGenerated" DESC, "leadsCount" DESC, "quotesCount" DESC
+           LIMIT 5`,
+          [organizationId],
+        )
+        .catch(() => []),
+    ]);
+
     return {
       period: win.period,
       periodLabel: win.periodLabel,
@@ -618,6 +705,23 @@ export class DashboardService {
         amcExpiring30d: amcDueCnt,
         lowStockCount: Number(inv.low_stock || 0),
         pendingFollowUpsToday,
+      },
+      pulse: {
+        openComplaintsCount: Number(complaintsPulseRows?.[0]?.cnt || 0),
+        pendingRemarksCount: Number(remarksPulseRows?.[0]?.cnt || 0),
+        openQuotationsCount: Number(quotesPulseRows?.[0]?.cnt || 0),
+        openQuotationsValue: Math.round(Number(quotesPulseRows?.[0]?.val || 0)),
+        overdueFollowUpsCount: Number(overdueFuRows?.[0]?.cnt || 0),
+        staffCashInHandAmount: Math.round(Number(staffCashRows?.[0]?.amt || 0)),
+        topReferrals: (topRefRows as Array<Record<string, unknown>>).map((r) => ({
+          referralId: String(r.referralId),
+          code: String(r.code || ''),
+          name: String(r.name || ''),
+          referralCategory: String(r.referralCategory || ''),
+          leadsCount: Number(r.leadsCount || 0),
+          quotesCount: Number(r.quotesCount || 0),
+          businessGenerated: Math.round(Number(r.businessGenerated || 0)),
+        })),
       },
     };
   }

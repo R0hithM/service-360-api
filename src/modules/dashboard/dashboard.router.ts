@@ -1,7 +1,9 @@
 import { Router, Response } from 'express';
 import { JwtPayload } from '../../middlewares/auth';
+import { resolveUserPermissions } from '../../middlewares/permission';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
+import { scopeDashboardByPermissions } from './dashboard-scope.helper';
 import { DashboardQuery, dashboardSchemas } from './dashboard.schema';
 import { DashboardService } from './dashboard.service';
 
@@ -13,9 +15,13 @@ function currentUser(res: Response): JwtPayload {
 
 dashboardRouter.get('/', validate({ query: dashboardSchemas.query }), async (req, res, next) => {
   try {
-    const { organizationId } = currentUser(res);
+    const user = currentUser(res);
     const query = req.query as unknown as DashboardQuery;
-    const data = await DashboardService.getExecutiveDashboard(organizationId, query);
+    const rawData = await DashboardService.getExecutiveDashboard(user.organizationId, query);
+    const rbac = await resolveUserPermissions(res, user);
+    const data = rbac
+      ? scopeDashboardByPermissions(rawData, rbac.roleCode, rbac.granted)
+      : scopeDashboardByPermissions(rawData, null, new Set());
     res.json({ success: true, data });
   } catch (error: unknown) {
     if (error instanceof ApiError) {
