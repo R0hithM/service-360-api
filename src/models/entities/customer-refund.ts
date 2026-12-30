@@ -33,6 +33,9 @@ export class CustomerRefund {
   @Column({ type: 'uuid', name: 'credit_note_id', nullable: true })
   creditNoteId!: string | null;
 
+  @Column({ type: 'uuid', name: 'source_invoice_id', nullable: true })
+  sourceInvoiceId!: string | null;
+
   @Column({
     type: 'numeric',
     precision: 12,

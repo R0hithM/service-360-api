@@ -75,6 +75,9 @@ export class Invoice {
   @Column({ type: 'numeric', precision: 12, scale: 2, name: 'amount_paid', default: 0, transformer: requiredNumericTransformer })
   amountPaid!: number;
 
+  @Column({ type: 'numeric', precision: 12, scale: 2, name: 'advance_applied_amount', default: 0, transformer: requiredNumericTransformer })
+  advanceAppliedAmount!: number;
+
   @Column({ type: 'numeric', precision: 12, scale: 2, name: 'balance_due', default: 0, transformer: requiredNumericTransformer })
   balanceDue!: number;
 

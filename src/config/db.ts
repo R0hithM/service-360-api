@@ -94,6 +94,7 @@ import { StaffSparePart } from '../models/entities/staff-spare-part';
 import { StaffSpareTransfer } from '../models/entities/staff-spare-transfer';
 import { CreditNote } from '../models/entities/credit-note';
 import { CreditNoteItem } from '../models/entities/credit-note-item';
+import { CreditNotePayment } from '../models/entities/credit-note-payment';
 import { CustomerRefund } from '../models/entities/customer-refund';
 import { CustomerRefundAllocation } from '../models/entities/customer-refund-allocation';
 import { MediaAsset } from '../models/entities/media-asset';
@@ -244,6 +245,7 @@ export const dbConfig = new DataSource({
     StaffSpareTransfer,
     CreditNote,
     CreditNoteItem,
+    CreditNotePayment,
     CustomerRefund,
     CustomerRefundAllocation,
     MediaAsset,
@@ -906,6 +908,8 @@ export async function initializeDatabase(): Promise<DataSource> {
     'product_categories_tax_id.sql',
     'sales_orders_customer_segment.sql',
     'complaints_ten_day_remarks.sql',
+    'credit_note_advance_invoice_trace.sql',
+    'credit_note_payments.sql',
     'db_hardening_indexes_and_fks.sql',
     'expense_for_persons.sql',
     'migrate_manual_next_service_date.sql',

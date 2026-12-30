@@ -2080,6 +2080,7 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
     round_off             NUMERIC(12,2) NOT NULL DEFAULT 0,
     grand_total           NUMERIC(12,2) NOT NULL DEFAULT 0,
     amount_paid           NUMERIC(12,2) NOT NULL DEFAULT 0,
+    advance_applied_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
     balance_due           NUMERIC(12,2) NOT NULL DEFAULT 0,
     status                VARCHAR(20)   NOT NULL DEFAULT 'Draft',
     completed_date        BIGINT,
@@ -2275,6 +2276,7 @@ CREATE TABLE IF NOT EXISTS sales_orders (
     round_off             NUMERIC(12,2) NOT NULL DEFAULT 0,
     grand_total           NUMERIC(12,2) NOT NULL DEFAULT 0,
     amount_paid           NUMERIC(12,2) NOT NULL DEFAULT 0,
+    advance_applied_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
     balance_due           NUMERIC(12,2) NOT NULL DEFAULT 0,
     status                VARCHAR(20)   NOT NULL DEFAULT 'Draft',
     completed_date        BIGINT,
@@ -3225,6 +3227,7 @@ CREATE TABLE IF NOT EXISTS invoices (
     exchange_amount         NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     grand_total             NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     amount_paid             NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    advance_applied_amount  NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     balance_due             NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
     status                  VARCHAR(50) NOT NULL DEFAULT 'Pending',
     payment_terms           VARCHAR(100),
@@ -4137,6 +4140,33 @@ BEGIN
     END IF;
 END $$;
 
+CREATE TABLE IF NOT EXISTS credit_note_payments (
+    payment_id      UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID          NOT NULL,
+    credit_note_id  UUID          NOT NULL REFERENCES credit_notes (credit_note_id) ON DELETE CASCADE,
+    receipt_number  VARCHAR(50)   NOT NULL,
+    amount          NUMERIC(12,2) NOT NULL CHECK (amount > 0),
+    payment_mode_id UUID          NULL,
+    payment_mode    VARCHAR(50)   NOT NULL,
+    reference_no    VARCHAR(100)  NULL,
+    payment_date    BIGINT        NOT NULL,
+    notes           TEXT          NULL,
+    is_deleted      BOOLEAN       NOT NULL DEFAULT FALSE,
+    created_by      UUID          NULL,
+    created_date    BIGINT        NOT NULL,
+    updated_by      UUID          NULL,
+    updated_date    BIGINT        NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_cnp_org_receipt
+    ON credit_note_payments (organization_id, receipt_number);
+CREATE INDEX IF NOT EXISTS idx_cnp_org_cn
+    ON credit_note_payments (organization_id, credit_note_id)
+    WHERE is_deleted = FALSE;
+CREATE INDEX IF NOT EXISTS idx_cnp_org_date
+    ON credit_note_payments (organization_id, payment_date DESC)
+    WHERE is_deleted = FALSE;
+
 ALTER TABLE credit_notes
     ADD COLUMN IF NOT EXISTS customer_city VARCHAR(100),
     ADD COLUMN IF NOT EXISTS customer_gstin VARCHAR(15),
@@ -4223,6 +4253,7 @@ CREATE TABLE IF NOT EXISTS customer_refunds (
     customer_id                UUID,
     refund_source              VARCHAR(30)   NOT NULL,
     credit_note_id             UUID,
+    source_invoice_id          UUID REFERENCES invoices(invoice_id) ON DELETE SET NULL,
     requested_amount           NUMERIC(12,2) NOT NULL DEFAULT 0,
     refund_amount              NUMERIC(12,2) NOT NULL DEFAULT 0,
     retained_to_advance_amount NUMERIC(12,2) NOT NULL DEFAULT 0,

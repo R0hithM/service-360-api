@@ -15,23 +15,44 @@ export const PaymentAllocationItemSchema = z.object({
   notes: z.string().optional().nullable(),
 });
 
-export const CollectPaymentSchema = z.object({
-  customerId: z.string().nullable().optional(),
-  paymentDate: z.union([z.number(), z.string()]).optional(),
-  paymentMode: z.enum(['Cash', 'UPI', 'Bank Transfer', 'Cheque', 'Card', 'Online']).default('Cash'),
-  transactionReference: z.string().optional().nullable(),
-  totalAmount: twoDecimalNumber('Total amount must be greater than 0'),
-  allowUnallocatedAdvance: z.boolean().default(false),
-  allocations: z.array(PaymentAllocationItemSchema).min(1, 'At least one invoice allocation is required'),
-  nextPromisedDate: z.union([z.number(), z.string()]).optional().nullable(),
-  collectedBy: z.string().optional().nullable(),
-  collectedByName: z.string().optional().nullable(),
-  cashHandedOver: z.number().optional().nullable(),
-  officeVerifiedCash: z.number().optional().nullable(),
-  cashShortfall: z.number().optional().nullable(),
-  shortfallReason: z.string().optional().nullable(),
-  notes: z.string().optional().nullable(),
-});
+const nonNegativeTwoDecimalNumber = (message: string) =>
+  z
+    .number()
+    .finite(message)
+    .min(0, message)
+    .refine((val) => Math.abs(Math.round(val * 100) - val * 100) < 1e-6, {
+      message: 'Amount can have at most 2 decimal places',
+    });
+
+export const CollectPaymentSchema = z
+  .object({
+    customerId: z.string().nullable().optional(),
+    paymentDate: z.union([z.number(), z.string()]).optional(),
+    paymentMode: z.enum(['Cash', 'UPI', 'Bank Transfer', 'Cheque', 'Card', 'Online']).default('Cash'),
+    transactionReference: z.string().optional().nullable(),
+    totalAmount: nonNegativeTwoDecimalNumber('Total amount cannot be negative'),
+    advanceAppliedAmount: nonNegativeTwoDecimalNumber('Advance applied amount cannot be negative').optional(),
+    allowUnallocatedAdvance: z.boolean().default(false),
+    allocations: z.array(PaymentAllocationItemSchema).min(1, 'At least one invoice allocation is required'),
+    nextPromisedDate: z.union([z.number(), z.string()]).optional().nullable(),
+    collectedBy: z.string().optional().nullable(),
+    collectedByName: z.string().optional().nullable(),
+    cashHandedOver: z.number().optional().nullable(),
+    officeVerifiedCash: z.number().optional().nullable(),
+    cashShortfall: z.number().optional().nullable(),
+    shortfallReason: z.string().optional().nullable(),
+    notes: z.string().optional().nullable(),
+  })
+  .superRefine((val, ctx) => {
+    const combined = Number(val.totalAmount || 0) + Number(val.advanceAppliedAmount || 0);
+    if (combined <= 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['totalAmount'],
+        message: 'Total amount must be greater than 0',
+      });
+    }
+  });
 
 export const ReversePaymentSchema = z.object({
   reason: z.string().trim().min(3, 'Reversal reason must be at least 3 characters').max(500),
@@ -153,6 +174,117 @@ export interface OrgChannelSummaryDto {
   count: number;
 }
 
+export interface OrgTodayBreakdownDto {
+  fromDateKey: string;
+  toDateKey: string;
+  netToday: number;
+  receivedToday: number;
+  paidOutToday: number;
+  officeCollectedToday: number;
+  channels: OrgChannelSummaryDto[];
+  services: {
+    completedCount: number;
+    billedAmount: number;
+    customerPaidAmount: number;
+    customerDueAmount: number;
+    staffHeldAmount: number;
+    officeCollectedAmount: number;
+    paidServiceCount: number;
+    zeroBillingCount: number;
+    warrantyCount: number;
+    warrantyValueGiven: number;
+    amcCount: number;
+    amcValueGiven: number;
+    openInvoiceCount?: number;
+    openInvoiceDueAmount?: number;
+    complaintsCount?: number;
+    remarksCount?: number;
+    byProductCategory?: Array<{
+      category: string;
+      callCount: number;
+      paidCount: number;
+      zeroBillingCount: number;
+      billedAmount: number;
+      collectedAmount: number;
+      dueAmount: number;
+      coveredValue: number;
+    }>;
+    byCategory?: Array<{
+      category: string;
+      callCount: number;
+      paidCount: number;
+      zeroBillingCount: number;
+      billedAmount: number;
+      collectedAmount: number;
+      dueAmount: number;
+      coveredValue: number;
+    }>;
+    items?: Array<{
+      id: string;
+      requestNumber: string | null;
+      invoiceNumber: string;
+      customerName: string;
+      category: string;
+      serviceType: 'Warranty' | 'AMC' | 'Paid' | 'Open';
+      billedAmount: number;
+      paidAmount: number;
+      dueAmount: number;
+      coveredValue: number;
+    }>;
+  };
+  salesBySegment: {
+    b2b: { count: number; billedAmount: number; collectedAmount: number; dueAmount: number };
+    b2c: { count: number; billedAmount: number; collectedAmount: number; dueAmount: number };
+  };
+  salesByProductCategory?: Array<{
+    category: string;
+    count: number;
+    billedAmount: number;
+    collectedAmount: number;
+    dueAmount: number;
+  }>;
+  salesByCategory: Array<{
+    category: string;
+    count: number;
+    billedAmount: number;
+    collectedAmount: number;
+    dueAmount: number;
+  }>;
+  advancesAndDues: {
+    productCreditNoteCount: number;
+    productCreditNoteAmount: number;
+    directAdvanceCount: number;
+    directAdvanceAmount: number;
+    refundReturnCount: number;
+    refundReturnAmount: number;
+    dueClearedCount: number;
+    dueClearedAmount: number;
+    dueCollectionCount: number;
+    dueCollectionAmount: number;
+  };
+  outflows: {
+    expenseCount: number;
+    expenseAmount: number;
+    purchaseOrderCount: number;
+    purchaseOrderAmount: number;
+    refundAmount: number;
+    salesReturnRefundAmount: number;
+    referralPayoutAmount: number;
+    totalOutflowAmount: number;
+    items?: Array<{
+      id: string;
+      code: string;
+      category: string;
+      partyName: string;
+      documentNumber: string;
+      paymentMode: string;
+      amount: number;
+      remarks: string | null;
+      transactionDate: number;
+    }>;
+  };
+}
+
 export interface OrgPaymentsSummaryDto {
   totalCredit: number;
   totalDebit: number;
@@ -190,6 +322,7 @@ export interface OrgPaymentsSummaryDto {
     staffCashHoldingList?: StaffCashHoldingSummaryDto[];
   };
   todayChannels?: OrgChannelSummaryDto[];
+  todayBreakdown?: OrgTodayBreakdownDto;
   channels: OrgChannelSummaryDto[];
 }
 

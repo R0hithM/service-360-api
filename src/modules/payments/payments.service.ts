@@ -11,6 +11,7 @@ import { CreditNote } from '../../models/entities/credit-note';
 import { CustomerRefund } from '../../models/entities/customer-refund';
 import { CustomerRefundAllocation } from '../../models/entities/customer-refund-allocation';
 import { fromPaise, sumPaise, toPaise } from '../../utils/currency';
+import { consumeCustomerAdvanceFifo } from '../../utils/advance-balance';
 import { unixSeconds } from '../../utils/unix-time';
 import { CreditNotesService } from '../credit-notes/credit-notes.service';
 import { CollectPaymentInput, RefundCustomerAdvanceInput } from './payments.schema';
@@ -380,9 +381,15 @@ export class PaymentsService {
         seenInvoiceIds.add(alloc.invoiceId);
       }
 
-      const totalAmountPaise = toPaise(Number(input.totalAmount));
-      if (totalAmountPaise <= 0) {
+      const totalAmountPaise = toPaise(Number(input.totalAmount || 0));
+      const advanceAppliedPaise = toPaise(Number(input.advanceAppliedAmount || 0));
+      const combinedSettlementPaise = totalAmountPaise + advanceAppliedPaise;
+
+      if (combinedSettlementPaise <= 0) {
         throw new Error('Total payment amount must be greater than zero');
+      }
+      if (advanceAppliedPaise > 0 && (isWalkInCollection || !targetCustId)) {
+        throw new Error('A registered customer account is required to apply advance payment balance');
       }
 
       const totalAllocatedPaise = sumPaise(input.allocations.map((a) => Number(a.amount)));
@@ -390,20 +397,21 @@ export class PaymentsService {
         throw new Error('Total allocated amount must be greater than zero');
       }
 
-      if (totalAllocatedPaise > totalAmountPaise) {
+      if (totalAllocatedPaise > combinedSettlementPaise) {
         throw new Error(
-          `Sum of allocations (₹${fromPaise(totalAllocatedPaise).toFixed(2)}) cannot exceed total payment amount (₹${fromPaise(totalAmountPaise).toFixed(2)})`
+          `Sum of allocations (₹${fromPaise(totalAllocatedPaise).toFixed(2)}) cannot exceed total payment + advance applied (₹${fromPaise(combinedSettlementPaise).toFixed(2)})`
         );
       }
 
-      const unallocatedPaise = totalAmountPaise - totalAllocatedPaise;
+      const unallocatedPaise = combinedSettlementPaise - totalAllocatedPaise;
       if (unallocatedPaise > 0 && !input.allowUnallocatedAdvance) {
         throw new Error(
-          `Allocated amount (₹${fromPaise(totalAllocatedPaise).toFixed(2)}) must match collected amount (₹${fromPaise(totalAmountPaise).toFixed(2)}) unless allowUnallocatedAdvance is explicitly enabled`
+          `Allocated amount (₹${fromPaise(totalAllocatedPaise).toFixed(2)}) must match collected amount (₹${fromPaise(combinedSettlementPaise).toFixed(2)}) unless allowUnallocatedAdvance is explicitly enabled`
         );
       }
 
       const totalAmount = fromPaise(totalAmountPaise);
+      const advanceAppliedAmount = fromPaise(advanceAppliedPaise);
       const allocatedAmount = fromPaise(totalAllocatedPaise);
       const unallocatedAmount = fromPaise(unallocatedPaise);
 
@@ -478,6 +486,23 @@ export class PaymentsService {
       const txCustomerName = customer?.name || firstLockedInvoice?.customerName || 'Walk-in Customer';
       const txCustomerPhone = customer?.phone || firstLockedInvoice?.customerPhone || null;
 
+      // Consume customer advance FIFO atomically if requested
+      let advanceNote: string | null = null;
+      if (advanceAppliedPaise > 0 && targetCustId) {
+        const consumed = await consumeCustomerAdvanceFifo(
+          manager,
+          effectiveOrgId,
+          targetCustId,
+          advanceAppliedAmount,
+          nowEpoch,
+        );
+        const codeSuffix = consumed.creditNoteCodes.length > 0 ? ` (${consumed.creditNoteCodes.join(', ')})` : '';
+        advanceNote =
+          totalAmountPaise > 0
+            ? `₹${advanceAppliedAmount} used from credit note${codeSuffix}, ₹${totalAmount} paid`
+            : `₹${advanceAppliedAmount} used from credit note${codeSuffix}`;
+      }
+
       // 4. Generate receipt number atomically only after all validations pass
       const receiptNumber = await PaymentsService.getNextReceiptNumber(manager, effectiveOrgId);
 
@@ -490,9 +515,9 @@ export class PaymentsService {
         customerName: txCustomerName,
         customerPhone: txCustomerPhone,
         paymentDate,
-        paymentMode: input.paymentMode,
+        paymentMode: totalAmountPaise === 0 && advanceAppliedPaise > 0 ? 'Credit Note' : input.paymentMode,
         transactionReference: input.transactionReference || null,
-        totalAmount,
+        totalAmount: totalAmountPaise === 0 && advanceAppliedPaise > 0 ? advanceAppliedAmount : totalAmount,
         allocatedAmount,
         unallocatedAmount,
         nextPromisedDate: nextPromisedEpoch,
@@ -502,7 +527,7 @@ export class PaymentsService {
         officeVerifiedCash: input.officeVerifiedCash !== undefined ? input.officeVerifiedCash : null,
         cashShortfall: input.cashShortfall !== undefined ? input.cashShortfall : null,
         shortfallReason: input.shortfallReason || null,
-        notes: input.notes || null,
+        notes: advanceNote ? (input.notes ? `${advanceNote} | ${input.notes}` : advanceNote) : (input.notes || null),
         status: 'Completed',
         isDeleted: false,
         createdBy: isUuid(userId) ? userId : null,
@@ -513,6 +538,7 @@ export class PaymentsService {
 
       const savedTx = await txRepo.save(newTx);
       const savedAllocations: PaymentAllocation[] = [];
+      let remainingAdvancePaise = advanceAppliedPaise;
 
       // 6. Apply invoice balance updates, DuePayment sync, PaymentAllocation, and InvoicePayment
       for (const alloc of sortedAllocations) {
@@ -524,9 +550,15 @@ export class PaymentsService {
           throw new Error(`Locked invoice '${alloc.invoiceId}' missing`);
         }
 
+        const advanceForInvPaise = Math.min(allocPaise, remainingAdvancePaise);
+        remainingAdvancePaise -= advanceForInvPaise;
+        const cashForInvPaise = allocPaise - advanceForInvPaise;
+
         const prevBalancePaise = toPaise(Number(invoice.balanceDue));
         const prevPaidPaise = toPaise(Number(invoice.amountPaid) || 0);
-        const newPaidPaise = prevPaidPaise + allocPaise;
+        const prevAdvPaise = toPaise(Number(invoice.advanceAppliedAmount) || 0);
+        const newPaidPaise = prevPaidPaise + cashForInvPaise;
+        const newAdvPaise = prevAdvPaise + advanceForInvPaise;
         const newBalancePaise = Math.max(0, prevBalancePaise - allocPaise);
 
         const allocAmt = fromPaise(allocPaise);
@@ -536,6 +568,7 @@ export class PaymentsService {
 
         // Update Invoice
         invoice.amountPaid = newPaid;
+        invoice.advanceAppliedAmount = fromPaise(newAdvPaise);
         invoice.balanceDue = newBalance;
         invoice.status = newBalancePaise <= 0 ? 'Paid' : 'Partially Paid';
         if (nextPromisedEpoch && newBalancePaise > 0) {
