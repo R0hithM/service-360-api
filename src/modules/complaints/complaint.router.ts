@@ -111,6 +111,7 @@ complaintRouter.get(
 // GET /api/complaints/remarks/settings - Get organization remark recycle days setting
 complaintRouter.get(
   '/remarks/settings',
+  requirePermission('remarks:view', 'complaints:view'),
   async (_req: Request, res: Response, next: NextFunction) => {
     try {
       const { organizationId } = currentUser(res);
@@ -129,7 +130,7 @@ complaintRouter.get(
 // PUT /api/complaints/remarks/settings - Update organization remark recycle days setting
 complaintRouter.put(
   '/remarks/settings',
-  requirePermission('complaints:edit'),
+  requirePermission('remarks:edit', 'complaints:edit'),
   validate({ body: complaintSchemas.updateRemarkSettings }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -153,6 +154,7 @@ complaintRouter.put(
 // GET /api/complaints/remarks - List recall remarks with summary KPIs
 complaintRouter.get(
   '/remarks',
+  requirePermission('remarks:view', 'complaints:view'),
   validate({ query: complaintSchemas.remarksQuery }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -178,6 +180,7 @@ complaintRouter.get(
 // GET /api/complaints/staff/:staffId/remarks - Staff profile remarks summary & history
 complaintRouter.get(
   '/staff/:staffId/remarks',
+  requirePermission('remarks:view', 'complaints:view'),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { organizationId } = currentUser(res);
@@ -208,7 +211,7 @@ complaintRouter.get(
 // POST /api/complaints/:id/close-remark - Close a 10-day remark with classification reason
 complaintRouter.post(
   '/:id/close-remark',
-  requirePermission('complaints:edit'),
+  requirePermission('remarks:edit', 'complaints:edit'),
   validate({ params: complaintSchemas.params, body: complaintSchemas.closeRemark }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
