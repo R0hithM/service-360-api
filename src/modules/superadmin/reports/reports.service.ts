@@ -56,13 +56,13 @@ export class SuperAdminReportsService {
       case 'daily-logins':
       case 'logouts':
       case 'failed-logins': {
-        const eventType =
+        const eventTypes =
           reportType === 'daily-logins'
-            ? 'login_success'
+            ? ['login_success', 'session_active']
             : reportType === 'logouts'
-              ? 'logout'
-              : 'login_failed';
-        const params: unknown[] = [eventType];
+              ? ['logout']
+              : ['login_failed'];
+        const params: unknown[] = [eventTypes];
         let dateFilter = '';
         if (fromTs) {
           params.push(fromTs);
@@ -78,7 +78,7 @@ export class SuperAdminReportsService {
                   l.device_type, l.browser_info, l.ip_address, l.event_timestamp
            FROM login_activity_logs l
            LEFT JOIN organizations o ON o.organization_id = l.organization_id
-           WHERE l.event_type = $1 ${dateFilter}
+           WHERE l.event_type = ANY($1::text[]) ${dateFilter}
            ORDER BY l.event_timestamp DESC
            LIMIT 5000`,
           params,

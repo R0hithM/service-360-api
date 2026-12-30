@@ -97,7 +97,6 @@ src/
 | `DB_SYNCHRONIZE` | `false` | Auto-sync schema (dev only!) |
 | `DB_LOGGING` | `false` | Enable SQL logging |
 | `JWT_SECRET` | *(required)* | 32+ char secret for token signing |
-| `JWT_EXPIRES_IN` | `1d` | Token expiry |
 | `CORS_ORIGIN` | `*` | Allowed origin |
 | `API_PREFIX` | `/api/v1` | Global URL prefix |
 | `R2_ACCOUNT_ID` | *(optional)* | Cloudflare account ID (R2 media storage) |

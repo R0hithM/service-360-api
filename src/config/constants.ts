@@ -9,6 +9,18 @@ export const AUTH = {
   DEFAULT_ADMIN_ROLE_NAME: 'Admin',
 } as const;
 
+/**
+ * A session is a short-lived access JWT plus an opaque refresh token. Each
+ * refresh moves the session `SESSION_IDLE_DAYS` ahead, so only users who stay
+ * away longer than that have to log in again.
+ */
+export const SESSION = {
+  ACCESS_TOKEN_TTL: '1h',
+  SESSION_IDLE_DAYS: 7,
+  /** How long the previous refresh token still works (two tabs refreshing at once). */
+  REFRESH_GRACE_SECONDS: 60,
+} as const;
+
 export const ROLES = {
   /**
    * Additional system roles seeded for every new organization (alongside the

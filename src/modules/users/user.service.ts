@@ -1,8 +1,9 @@
-import { Service } from 'typedi';
+import { Container, Service } from 'typedi';
 import { ApiError } from '../../models/api-error';
 import { SecurityRole } from '../../models/entities/security-role';
 import { hashPassword } from '../../utils/password';
 import { UserRepository } from './user.repository';
+import { SessionTrackingService } from '../superadmin/sessions/sessions.service';
 import { OrganizationUsageLimitsService } from '../superadmin/usage/usage-limits.service';
 import { CreateUserInput, UpdateUserInput, UserDto } from './users.schema';
 
@@ -214,6 +215,7 @@ export class UserService {
     userId: string,
     actorUserId: string,
     password: string,
+    actorSessionId?: string,
   ): Promise<{ success: boolean }> {
     const existing = await this.userRepository.getUserById(organizationId, userId);
     if (!existing) {
@@ -231,6 +233,10 @@ export class UserService {
     }
     const passwordHash = await hashPassword(password);
     await this.userRepository.updateUser(organizationId, userId, actorUserId, { passwordHash });
+    await Container.get(SessionTrackingService).revokeUserSessions(
+      userId,
+      userId === actorUserId ? actorSessionId : undefined,
+    );
     return { success: true };
   }
 

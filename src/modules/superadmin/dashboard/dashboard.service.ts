@@ -85,8 +85,8 @@ export class SuperAdminDashboardService {
       dbConfig.query(
         `SELECT
           COUNT(*) FILTER (WHERE event_type = 'login_success' AND event_timestamp >= $1)::int AS logins_today,
-          COUNT(DISTINCT user_id) FILTER (WHERE event_type = 'login_success' AND event_timestamp >= $1)::int AS users_logged_in_today,
-          COUNT(DISTINCT organization_id) FILTER (WHERE event_type = 'login_success' AND event_timestamp >= $1 AND organization_id IS NOT NULL)::int AS orgs_logged_in_today,
+          COUNT(DISTINCT user_id) FILTER (WHERE event_type IN ('login_success', 'session_active') AND event_timestamp >= $1)::int AS users_logged_in_today,
+          COUNT(DISTINCT organization_id) FILTER (WHERE event_type IN ('login_success', 'session_active') AND event_timestamp >= $1 AND organization_id IS NOT NULL)::int AS orgs_logged_in_today,
           COUNT(*) FILTER (WHERE event_type = 'logout' AND event_timestamp >= $1)::int AS logouts_today,
           COUNT(*) FILTER (WHERE event_type = 'login_failed' AND event_timestamp >= $1)::int AS failed_today
         FROM login_activity_logs`,
@@ -211,12 +211,12 @@ export class SuperAdminDashboardService {
            o.organization_id AS "organizationId",
            o.name AS "organizationName",
            o.slug AS "organizationCode",
-           COUNT(*)::int AS "loginCount",
+           COUNT(*) FILTER (WHERE l.event_type = 'login_success')::int AS "loginCount",
            COUNT(DISTINCT l.user_id)::int AS "uniqueUsers",
            MAX(l.event_timestamp) AS "lastLoginAt"
          FROM login_activity_logs l
          JOIN organizations o ON o.organization_id = l.organization_id
-         WHERE l.event_type = 'login_success'
+         WHERE l.event_type IN ('login_success', 'session_active')
            AND l.event_timestamp >= $1
          GROUP BY o.organization_id, o.name, o.slug
          ORDER BY "lastLoginAt" DESC`,
@@ -424,12 +424,12 @@ export class SuperAdminDashboardService {
            o.organization_id AS id,
            o.organization_id AS "organizationId",
            o.name AS title,
-           o.slug || ' · ' || COUNT(DISTINCT l.user_id)::int || ' user(s) · ' || COUNT(*)::int || ' login(s)' AS subtitle,
+           o.slug || ' · ' || COUNT(DISTINCT l.user_id)::int || ' user(s) · ' || COUNT(*) FILTER (WHERE l.event_type = 'login_success')::int || ' login(s)' AS subtitle,
            'Logged In' AS badge,
            MAX(l.event_timestamp) AS timestamp
          FROM login_activity_logs l
          JOIN organizations o ON o.organization_id = l.organization_id
-         WHERE l.event_type = 'login_success' AND l.event_timestamp >= $1
+         WHERE l.event_type IN ('login_success', 'session_active') AND l.event_timestamp >= $1
          GROUP BY o.organization_id, o.name, o.slug
          ORDER BY timestamp DESC`,
         [todayStart],

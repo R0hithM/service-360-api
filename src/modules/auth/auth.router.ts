@@ -64,6 +64,19 @@ authRouter.post('/login', validate({ body: authSchemas.login }), async (req, res
   }
 });
 
+// 401 means "log in again"; any other error leaves the session usable, so clients can retry.
+authRouter.post('/refresh', validate({ body: authSchemas.refresh }), async (req, res, next) => {
+  try {
+    const result = await authService.refresh(req.body.refreshToken, {
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+    res.json(result);
+  } catch (error: unknown) {
+    next(error);
+  }
+});
+
 authRouter.get('/me', authMiddleware, async (_req, res, next) => {
   try {
     const { userId } = res.locals.user as JwtPayload;
@@ -71,6 +84,24 @@ authRouter.get('/me', authMiddleware, async (_req, res, next) => {
     res.json({ success: true, data: user });
   } catch (error: unknown) {
     next(new ApiError('Auth.me', error instanceof Error ? error.message : String(error)));
+  }
+});
+
+// With a refresh token, logout also works after the access token has expired.
+authRouter.post('/logout', async (req, res, next) => {
+  const refreshToken: unknown = req.body?.refreshToken;
+  if (typeof refreshToken !== 'string' || !refreshToken) {
+    next();
+    return;
+  }
+  try {
+    const data = await authService.logoutByRefreshToken(refreshToken, {
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+    res.json({ success: true, data });
+  } catch (error: unknown) {
+    next(new ApiError('Auth.logout', error instanceof Error ? error.message : String(error)));
   }
 });
 

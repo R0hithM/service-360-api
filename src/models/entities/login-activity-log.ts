@@ -1,12 +1,14 @@
 import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 import { unixTimestampTransformer } from '../../utils/unix-time';
 
+/** `session_active` = first use of an IST day by a user who did not have to log in. */
 export type LoginEventType =
   | 'login_success'
   | 'login_failed'
   | 'logout'
   | 'session_expired'
-  | 'session_revoked';
+  | 'session_revoked'
+  | 'session_active';
 
 export type AuthResultType = 'success' | 'failure';
 

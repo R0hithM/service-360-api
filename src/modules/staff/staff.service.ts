@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { Service } from 'typedi';
+import { Container, Service } from 'typedi';
 import { In, IsNull, QueryFailedError } from 'typeorm';
 import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
@@ -11,6 +11,7 @@ import { StaffSalaryStructure } from '../../models/entities/staff-salary-structu
 import { User } from '../../models/entities/user';
 import { hashPassword } from '../../utils/password';
 import { unixSeconds } from '../../utils/unix-time';
+import { SessionTrackingService } from '../superadmin/sessions/sessions.service';
 import { CreateStaffRow, StaffRepository } from './staff.repository';
 import {
   CreateStaffInput,
@@ -354,6 +355,7 @@ export class StaffService {
         { organizationId, userId: member.userId },
         { passwordHash, updatedDate: now, updatedBy: actorUserId || null },
       );
+      await Container.get(SessionTrackingService).revokeUserSessions(member.userId);
       const updatedUser = await dbConfig
         .getRepository(User)
         .findOne({ where: { organizationId, userId: member.userId } });

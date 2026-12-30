@@ -35,6 +35,18 @@ export interface LoginInput {
   password: string;
 }
 
+/** Request body for `POST /api/auth/refresh`. */
+export interface RefreshInput {
+  /** The latest refresh token returned by login, register or refresh. */
+  refreshToken: string;
+}
+
+/** Request body for `POST /api/auth/logout`. */
+export interface LogoutInput {
+  /** Lets a client log out after its access token expired. Without it, the Bearer token is used. */
+  refreshToken?: string;
+}
+
 export interface AuthSecurityRole {
   id: string;
   code: string;
@@ -68,7 +80,10 @@ export interface AuthUser {
 
 /** Successful register or login payload. */
 export interface AuthResponse {
+  /** Access token (JWT, Bearer). Valid 1 hour; renew it with `POST /api/auth/refresh`. */
   token: string;
+  /** Opaque. Works once: every refresh returns a new one. Expires after 7 days without use. */
+  refreshToken: string;
   user: AuthUser;
 }
 
@@ -101,7 +116,14 @@ export const loginSchema: z.ZodType<LoginInput> = z
   })
   .strict() as z.ZodType<LoginInput>;
 
+export const refreshSchema: z.ZodType<RefreshInput> = z
+  .object({
+    refreshToken: z.string().min(1, 'refreshToken is required').max(256),
+  })
+  .strict() as z.ZodType<RefreshInput>;
+
 export const authSchemas = {
+  refresh: refreshSchema,
   register: registerSchema,
   registrationOtp: registrationOtpSchema,
   login: loginSchema,

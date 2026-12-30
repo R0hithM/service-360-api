@@ -8,6 +8,7 @@ import {
   requireStaffPortalAccess,
   StaffPortalContext,
 } from '../../middlewares/staff-portal';
+import type { JwtPayload } from '../../middlewares/auth';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { customerServiceRequestSchemas } from '../customer-service-requests/customer-service-request.schema';
@@ -213,6 +214,7 @@ staffPortalRouter.post(
         userId,
         req.body.currentPassword,
         req.body.newPassword,
+        (res.locals.user as JwtPayload).sessionId,
       );
       res.json({ success: true, data });
     } catch (err) {

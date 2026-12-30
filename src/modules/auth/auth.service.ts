@@ -18,6 +18,8 @@ import {
   RegistrationOtpInput,
 } from './auth.schema';
 
+type SecurityContext = Awaited<ReturnType<AuthRepository['findUserSecurityContext']>>;
+
 const REGISTRATION_OTP = 'organization_registration' as const;
 
 function isEmailUniqueViolation(error: unknown): boolean {
@@ -146,9 +148,6 @@ export class AuthService {
       throw new AuthCredentialsError();
     }
 
-    const now = unixSeconds();
-    await this.authRepository.updateLastLogin(user.userId, now);
-
     return this.toAuthResponse(user, meta);
   }
 
@@ -160,6 +159,25 @@ export class AuthService {
       email: payload.email,
       meta,
     });
+    return { loggedOut: true };
+  }
+
+  /** Unknown tokens are ignored: there is nothing left to log out of. */
+  async logoutByRefreshToken(
+    refreshToken: string,
+    meta?: ClientRequestMeta,
+  ): Promise<{ loggedOut: true }> {
+    const session = await this.sessions.findSessionByRefreshToken(refreshToken);
+    const user = session && (await this.authRepository.findUserById(session.userId));
+    if (session?.sessionStatus === 'active' && user) {
+      await this.sessions.confirmUserLogout({
+        sessionId: session.sessionId,
+        userId: user.userId,
+        organizationId: user.organizationId,
+        email: user.email,
+        meta,
+      });
+    }
     return { loggedOut: true };
   }
 
@@ -178,24 +196,29 @@ export class AuthService {
     if (!org || !org.isActive || orgStatus !== 'active') {
       throw new ApiError('Auth.me', 'Organization is deactivated or suspended', 401);
     }
+    return this.toAuthUser(user, await this.authRepository.findUserSecurityContext(user));
+  }
+
+  /** New access and refresh tokens. Role claims are read again, so role changes apply. */
+  async refresh(refreshToken: string, meta?: ClientRequestMeta): Promise<AuthResponse> {
+    const session = await this.sessions.rotateSession(refreshToken, meta);
+    const user = await this.authRepository.findUserById(session.userId);
+    if (!user) {
+      throw new ApiError('Auth.refresh', 'Session expired, please log in again', 401);
+    }
     const ctx = await this.authRepository.findUserSecurityContext(user);
     return {
-      userId: user.userId,
-      fullName: user.fullName,
-      email: user.email,
-      organizationId: user.organizationId,
-      organizationName: ctx.organizationName,
-      roleId: user.roleId,
-      securityRole: ctx.securityRole,
-      permissions: ctx.permissions,
-      staffContext: ctx.staffContext,
-      portalAccess: ctx.portalAccess,
-      mustChangePassword: user.mustChangePassword,
+      token: this.signAccessToken(user, ctx, session.sessionId),
+      refreshToken: session.refreshToken,
+      user: this.toAuthUser(user, ctx),
     };
   }
 
+  /** First sign-in on a device: starts a session and issues its tokens. */
   private async toAuthResponse(user: User, meta?: ClientRequestMeta): Promise<AuthResponse> {
     const ctx = await this.authRepository.findUserSecurityContext(user);
+    // Marks today as recorded, so the first refresh does not add a second activity row.
+    await this.authRepository.updateLastLogin(user.userId, unixSeconds());
     const session = await this.sessions.startUserSession({
       userId: user.userId,
       organizationId: user.organizationId,
@@ -209,9 +232,29 @@ export class AuthService {
       actorName: user.fullName,
       activityType: 'user.login',
       description: `${user.fullName} signed in`,
-      referenceId: session?.sessionId ?? null,
+      referenceId: session.sessionId,
     });
-    const publicUser: AuthUser = {
+    return {
+      token: this.signAccessToken(user, ctx, session.sessionId),
+      refreshToken: session.refreshToken,
+      user: this.toAuthUser(user, ctx),
+    };
+  }
+
+  private signAccessToken(user: User, ctx: SecurityContext, sessionId: string): string {
+    return signToken({
+      userId: user.userId,
+      email: user.email,
+      roleId: user.roleId,
+      organizationId: user.organizationId,
+      securityRoleId: ctx.securityRole?.id,
+      securityRoleCode: ctx.securityRole?.code,
+      sessionId,
+    });
+  }
+
+  private toAuthUser(user: User, ctx: SecurityContext): AuthUser {
+    return {
       userId: user.userId,
       fullName: user.fullName,
       email: user.email,
@@ -223,19 +266,6 @@ export class AuthService {
       staffContext: ctx.staffContext,
       portalAccess: ctx.portalAccess,
       mustChangePassword: user.mustChangePassword,
-    };
-
-    return {
-      token: signToken({
-        userId: user.userId,
-        email: user.email,
-        roleId: user.roleId,
-        organizationId: user.organizationId,
-        securityRoleId: ctx.securityRole?.id,
-        securityRoleCode: ctx.securityRole?.code,
-        sessionId: session?.sessionId,
-      }),
-      user: publicUser,
     };
   }
 }
