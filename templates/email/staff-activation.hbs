@@ -1,0 +1,6 @@
+<h1>Set up your VYAVAST account</h1>
+<p>Hello{{#if recipientName}} <strong>{{recipientName}}</strong>{{/if}},</p>
+<p>Your staff account has been created on <strong>{{organizationName}}</strong>. Click the button below to set your password and activate your login.</p>
+{{> info-table rows=(rows "Organization" organizationName "Login Email" email "Role" roleName)}}
+{{> button text="Set Password & Activate" url=resetUrl}}
+<p class="muted">This link expires in {{expiryHours}} hours and can only be used once. If you weren't expecting this email, please contact your administrator.</p>

@@ -623,6 +623,32 @@ staffRouter.put(
   },
 );
 
+// POST /api/staff/:id/send-activation — send activation email with Set Password link.
+staffRouter.post(
+  '/:id/send-activation',
+  requirePermission('staff:create', 'staff:edit'),
+  validate({ params: staffSchemas.idParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+      const data = await staffService.sendActivationEmail(
+        req.params.id,
+        organizationId,
+        userId,
+        origin,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Staff.sendActivationEmail', error));
+    }
+  },
+);
+
 // POST /api/staff/:id/portal-password — change or initialize Staff Portal password.
 staffRouter.post(
   '/:id/portal-password',

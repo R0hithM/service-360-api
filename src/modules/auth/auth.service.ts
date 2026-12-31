@@ -1,7 +1,10 @@
+import { createHash } from 'node:crypto';
 import { Container, Service } from 'typedi';
 import { QueryFailedError } from 'typeorm';
+import { dbConfig } from '../../config/db';
 import type { JwtPayload } from '../../middlewares/auth';
 import { ApiError } from '../../models/api-error';
+import { PasswordResetToken } from '../../models/entities/password-reset-token';
 import { User } from '../../models/entities/user';
 import { signToken } from '../../utils/jwt';
 import { hashPassword, verifyPassword } from '../../utils/password';
@@ -11,8 +14,11 @@ import { OrganizationActivityService } from '../superadmin/activity-logs/org-act
 import { AuthCredentialsError, AuthRepository } from './auth.repository';
 import { OtpSentResult, OtpService } from '../otp/otp.service';
 import {
+  ActivatePasswordInput,
   AuthResponse,
   AuthUser,
+  ForgotPasswordOtpInput,
+  ForgotPasswordResetInput,
   LoginInput,
   RegisterInput,
   RegistrationOtpInput,
@@ -215,6 +221,110 @@ export class AuthService {
   }
 
   /** First sign-in on a device: starts a session and issues its tokens. */
+  async requestForgotPasswordOtp(
+    input: ForgotPasswordOtpInput,
+  ): Promise<{ message: string; resendAfterSeconds: number }> {
+    const email = input.email.trim().toLowerCase();
+    const user = await dbConfig.getRepository(User).findOne({
+      where: { email, isActive: true },
+    });
+    if (user) {
+      await this.otpService.request({
+        email,
+        purpose: 'password_reset',
+        recipientName: user.fullName,
+      });
+    }
+    return {
+      message: 'If an active account exists for this email, a 6-digit reset code has been sent.',
+      resendAfterSeconds: 60,
+    };
+  }
+
+  async resetPasswordWithOtp(
+    input: ForgotPasswordResetInput,
+  ): Promise<{ message: string }> {
+    const email = input.email.trim().toLowerCase();
+    const otpId = await this.otpService.verify({
+      email,
+      purpose: 'password_reset',
+      otp: input.otp.trim(),
+    });
+    const newHash = await hashPassword(input.newPassword);
+    const now = unixSeconds();
+
+    await dbConfig.transaction(async (manager) => {
+      await this.otpService.consume(otpId, manager);
+      const user = await manager.getRepository(User).findOne({
+        where: { email, isActive: true },
+      });
+      if (!user) {
+        throw new ApiError('Auth.resetPassword', 'Account not found or inactive.', 404);
+      }
+      await manager.getRepository(User).update(
+        { userId: user.userId },
+        { passwordHash: newHash, mustChangePassword: false, updatedDate: now },
+      );
+      await manager
+        .query(
+          `UPDATE user_sessions SET session_status = 'revoked', logout_reason = 'password_reset'
+           WHERE user_id = $1 AND session_status = 'active'`,
+          [user.userId],
+        )
+        .catch(() => undefined);
+    });
+
+    return { message: 'Password updated successfully. You can now sign in.' };
+  }
+
+  async activatePasswordWithToken(
+    input: ActivatePasswordInput,
+    meta?: ClientRequestMeta,
+  ): Promise<AuthResponse> {
+    const tokenHash = createHash('sha256').update(input.token.trim()).digest('hex');
+    const now = unixSeconds();
+    const newHash = await hashPassword(input.newPassword);
+
+    const activatedUser = await dbConfig.transaction(async (manager) => {
+      const tokenRepo = manager.getRepository(PasswordResetToken);
+      const row = await tokenRepo.findOne({
+        where: { tokenHash },
+        lock: { mode: 'pessimistic_write' },
+      });
+      if (!row || row.consumedDate !== null || Number(row.expiresDate) <= now) {
+        throw new ApiError(
+          'Auth.activatePassword',
+          'This activation link has expired or was already used. Ask your administrator to resend it.',
+          400,
+        );
+      }
+
+      const user = await manager.getRepository(User).findOne({
+        where: { userId: row.userId, organizationId: row.organizationId, isActive: true },
+      });
+      if (!user) {
+        throw new ApiError('Auth.activatePassword', 'Account not found or inactive.', 404);
+      }
+
+      await tokenRepo.update({ tokenId: row.tokenId }, { consumedDate: now });
+      await manager.getRepository(User).update(
+        { userId: user.userId },
+        { passwordHash: newHash, mustChangePassword: false, updatedDate: now },
+      );
+      await manager
+        .query(
+          `UPDATE user_sessions SET session_status = 'revoked', logout_reason = 'password_activated'
+           WHERE user_id = $1 AND session_status = 'active'`,
+          [user.userId],
+        )
+        .catch(() => undefined);
+
+      return manager.getRepository(User).findOneOrFail({ where: { userId: user.userId } });
+    });
+
+    return this.toAuthResponse(activatedUser, meta);
+  }
+
   private async toAuthResponse(user: User, meta?: ClientRequestMeta): Promise<AuthResponse> {
     const ctx = await this.authRepository.findUserSecurityContext(user);
     // Marks today as recorded, so the first refresh does not add a second activity row.
