@@ -117,6 +117,9 @@ export class CustomerProduct {
   @Column({ type: 'boolean', name: 'installation_required', default: false })
   installationRequired!: boolean;
 
+  @Column({ type: 'boolean', name: 'service_required', default: true })
+  serviceRequired!: boolean;
+
   @Column({ type: 'varchar', length: 30, name: 'installation_date', nullable: true })
   installationDate!: string | null;
 

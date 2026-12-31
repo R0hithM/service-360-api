@@ -89,6 +89,12 @@ export class Product extends TenantMaster {
   @Column({ type: 'int', name: 'service_interval_months', nullable: true })
   serviceIntervalMonths!: number | null;
 
+  @Column({ type: 'boolean', name: 'installation_required', default: true })
+  installationRequired!: boolean;
+
+  @Column({ type: 'boolean', name: 'service_required', default: true })
+  serviceRequired!: boolean;
+
   @Column({ type: 'uuid', name: 'warranty_type_id', nullable: true })
   warrantyTypeId!: string | null;
 

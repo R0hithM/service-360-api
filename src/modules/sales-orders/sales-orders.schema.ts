@@ -73,6 +73,8 @@ export interface SalesOrderItemInput {
   taxableAmount: number;
   taxAmount: number;
   lineTotal: number;
+  /** Whether this product line creates/updates a customer_products profile record. */
+  addToCustomerProfile?: boolean;
   returnedQuantity?: number;
   availableReturnQuantity?: number;
 }
@@ -185,6 +187,8 @@ export interface SalesOrderItemDto {
   taxableAmount: number;
   taxAmount: number;
   lineTotal: number;
+  /** Whether this product line creates/updates a customer_products profile record. */
+  addToCustomerProfile?: boolean;
   returnedQuantity?: number;
   availableReturnQuantity?: number;
 }
@@ -399,6 +403,7 @@ const salesOrderItemSchema = z
     taxableAmount: money,
     taxAmount: money,
     lineTotal: money,
+    addToCustomerProfile: z.boolean().optional(),
   })
   .strict()
   .superRefine((item, ctx) => {

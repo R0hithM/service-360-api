@@ -101,6 +101,8 @@ function toProductOption(row: ProductSearchRow): ItemSearchProductOption {
     isSparePart: false,
     warrantyMonths: months,
     warrantyName,
+    installationRequired: row.installationRequired !== false,
+    serviceRequired: row.serviceRequired !== false,
   };
 }
 

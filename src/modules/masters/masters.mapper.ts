@@ -48,6 +48,8 @@ export const AUDIT_FIELDS: { prop: keyof MasterEntity | string; col: string }[] 
   { prop: 'specs', col: 'specs' },
   { prop: 'spares', col: 'spares' },
   { prop: 'warrantyMonths', col: 'warranty_months' },
+  { prop: 'installationRequired', col: 'installation_required' },
+  { prop: 'serviceRequired', col: 'service_required' },
   { prop: 'warrantyTypeId', col: 'warranty_type_id' },
   { prop: 'warrantyId', col: 'warranty_id' },
   { prop: 'barcodeOption', col: 'barcode_option' },
@@ -124,6 +126,8 @@ function applyCreateExtras(
       row.specs = input.specs ?? null;
       row.spares = input.spares ?? null;
       row.warrantyMonths = input.warrantyMonths ?? null;
+      row.installationRequired = input.installationRequired ?? true;
+      row.serviceRequired = input.serviceRequired ?? true;
       row.warrantyTypeId = input.warrantyTypeId ?? null;
       row.warrantyId = input.warrantyId ?? null;
       row.barcodeOption = input.barcodeOption ?? 'auto';
@@ -246,6 +250,8 @@ function applyUpdateExtras(
       setIfDefined(patch, 'specs', input.specs);
       setIfDefined(patch, 'spares', input.spares);
       setIfDefined(patch, 'warrantyMonths', input.warrantyMonths);
+      setIfDefined(patch, 'installationRequired', input.installationRequired);
+      setIfDefined(patch, 'serviceRequired', input.serviceRequired);
       setIfDefined(patch, 'warrantyTypeId', input.warrantyTypeId);
       setIfDefined(patch, 'warrantyId', input.warrantyId);
       setIfDefined(patch, 'barcodeOption', input.barcodeOption);

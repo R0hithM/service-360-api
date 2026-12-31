@@ -33,6 +33,7 @@ export interface CustomerProductDto {
   firstServiceDate: string | null;
   serviceIntervalMonths: number | null;
   installationRequired: boolean;
+  serviceRequired: boolean;
   installationDate: string | null;
   installationTimeSlot: string | null;
   installationTechnicianId: string | null;
@@ -77,6 +78,7 @@ export interface CreateCustomerProductInput {
   firstServiceDate?: string | null;
   serviceIntervalMonths?: number | null;
   installationRequired?: boolean;
+  serviceRequired?: boolean;
   installationDate?: string | null;
   installationTimeSlot?: string | null;
   installationTechnicianId?: string | null;
@@ -118,6 +120,7 @@ export interface UpdateCustomerProductInput {
   firstServiceDate?: string | null;
   serviceIntervalMonths?: number | null;
   installationRequired?: boolean;
+  serviceRequired?: boolean;
   installationDate?: string | null;
   installationTimeSlot?: string | null;
   installationTechnicianId?: string | null;
@@ -178,6 +181,7 @@ export const customerProductSchemas = {
     firstServiceDate: z.string().nullable().optional(),
     serviceIntervalMonths: z.coerce.number().int().min(1).max(60).nullable().optional(),
     installationRequired: z.boolean().optional().default(false),
+    serviceRequired: z.boolean().optional(),
     installationDate: z.string().nullable().optional(),
     installationTimeSlot: z.string().nullable().optional(),
     installationTechnicianId: z.string().uuid().nullable().optional(),
@@ -219,6 +223,7 @@ export const customerProductSchemas = {
     firstServiceDate: z.string().nullable().optional(),
     serviceIntervalMonths: z.coerce.number().int().min(1).max(60).nullable().optional(),
     installationRequired: z.boolean().optional(),
+    serviceRequired: z.boolean().optional(),
     installationDate: z.string().nullable().optional(),
     installationTimeSlot: z.string().nullable().optional(),
     installationTechnicianId: z.string().uuid().nullable().optional(),

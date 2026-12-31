@@ -46,6 +46,9 @@ export class SalesOrderItem {
   @Column({ type: 'uuid', name: 'product_category_id', nullable: true })
   productCategoryId?: string | null;
 
+  @Column({ type: 'boolean', name: 'add_to_customer_profile', default: true })
+  addToCustomerProfile!: boolean;
+
   @Column({ type: 'varchar', length: 255, name: 'item_name' })
   itemName!: string;
 

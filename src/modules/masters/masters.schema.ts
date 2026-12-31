@@ -76,6 +76,8 @@ export interface CreateMasterInput extends CreateSimpleMasterInput {
   specs?: unknown[] | null;
   spares?: unknown[] | null;
   warrantyMonths?: number | null;
+  installationRequired?: boolean;
+  serviceRequired?: boolean;
   warrantyTypeId?: string | null;
   warrantyId?: string | null;
   barcodeOption?: BarcodeOption;
@@ -137,6 +139,8 @@ export interface UpdateMasterInput extends UpdateSimpleMasterInput {
   specs?: unknown[] | null;
   spares?: unknown[] | null;
   warrantyMonths?: number | null;
+  installationRequired?: boolean;
+  serviceRequired?: boolean;
   warrantyTypeId?: string | null;
   warrantyId?: string | null;
   barcodeOption?: BarcodeOption;
@@ -280,6 +284,8 @@ export interface MasterRecord {
   specs?: unknown[] | null;
   spares?: unknown[] | null;
   warrantyMonths?: number | null;
+  installationRequired?: boolean;
+  serviceRequired?: boolean;
   barcodeOption?: BarcodeOption;
   barcode?: string | null;
   referralCommissionEnabled?: boolean;
@@ -575,18 +581,18 @@ const productFields = {
   colorId: optionalUuid,
   mrp: z
     .number({
-      required_error: 'MRP is required',
       invalid_type_error: 'Invalid MRP',
     })
     .finite('Invalid MRP')
-    .positive('Must be > 0'),
+    .min(0, 'Must be 0 or greater')
+    .optional(),
   sellPrice: z
     .number({
-      required_error: 'Price is required',
       invalid_type_error: 'Invalid price',
     })
     .finite('Invalid price')
-    .positive('Must be > 0'),
+    .min(0, 'Must be 0 or greater')
+    .optional(),
   cost: z.number().min(0).optional(),
   taxId: optionalUuid,
   hsn: z.string().max(15).nullable().optional(),
@@ -597,6 +603,8 @@ const productFields = {
   specs: z.array(z.unknown()).nullable().optional(),
   spares: z.array(z.unknown()).nullable().optional(),
   warrantyMonths: z.number().int().min(0).nullable().optional(),
+  installationRequired: z.boolean().optional(),
+  serviceRequired: z.boolean().optional(),
   warrantyTypeId: optionalUuid,
   warrantyId: optionalUuid,
   barcodeOption: z.enum(['auto', 'manual']).optional(),
@@ -628,8 +636,8 @@ export const updateProductSchema: z.ZodType<UpdateMasterInput> = z
     brandId: optionalUuid,
     categoryId: optionalUuid,
     colorId: optionalUuid,
-    mrp: z.number().finite('Invalid MRP').positive('Must be > 0').optional(),
-    sellPrice: z.number().finite('Invalid price').positive('Must be > 0').optional(),
+    mrp: z.number().finite('Invalid MRP').min(0, 'Must be 0 or greater').optional(),
+    sellPrice: z.number().finite('Invalid price').min(0, 'Must be 0 or greater').optional(),
     cost: z.number().min(0).optional(),
     taxId: optionalUuid,
     hsn: z.string().max(15).nullable().optional(),
@@ -640,6 +648,8 @@ export const updateProductSchema: z.ZodType<UpdateMasterInput> = z
     specs: z.array(z.unknown()).nullable().optional(),
     spares: z.array(z.unknown()).nullable().optional(),
     warrantyMonths: z.number().int().min(0).nullable().optional(),
+    installationRequired: z.boolean().optional(),
+    serviceRequired: z.boolean().optional(),
     warrantyTypeId: optionalUuid,
     warrantyId: optionalUuid,
     barcodeOption: z.enum(['auto', 'manual']).optional(),
@@ -659,18 +669,18 @@ export const createSparePartSchema: z.ZodType<CreateMasterInput> = z
     colorId: optionalUuid,
     mrp: z
       .number({
-        required_error: 'MRP is required',
         invalid_type_error: 'Invalid MRP',
       })
       .finite('Invalid MRP')
-      .positive('Must be > 0'),
+      .min(0, 'Must be 0 or greater')
+      .optional(),
     sellPrice: z
       .number({
-        required_error: 'Price is required',
         invalid_type_error: 'Invalid price',
       })
       .finite('Invalid price')
-      .positive('Must be > 0'),
+      .min(0, 'Must be 0 or greater')
+      .optional(),
     cost: z.number().min(0).optional(),
     stock: z.number().int().min(0).optional(),
     reorderLevel: z.number().int().min(0).optional(),
@@ -701,8 +711,8 @@ export const updateSparePartSchema: z.ZodType<UpdateMasterInput> = z
     brandId: optionalUuid,
     categoryId: optionalUuid,
     colorId: optionalUuid,
-    mrp: z.number().finite('Invalid MRP').positive('Must be > 0').optional(),
-    sellPrice: z.number().finite('Invalid price').positive('Must be > 0').optional(),
+    mrp: z.number().finite('Invalid MRP').min(0, 'Must be 0 or greater').optional(),
+    sellPrice: z.number().finite('Invalid price').min(0, 'Must be 0 or greater').optional(),
     cost: z.number().min(0).optional(),
     stock: z.number().int().min(0).optional(),
     reorderLevel: z.number().int().min(0).optional(),
