@@ -210,6 +210,28 @@ staffRouter.post(
   },
 );
 
+// GET /api/staff/attendance/logs — global paginated attendance log with GPS & override audit.
+staffRouter.get(
+  '/attendance/logs',
+  validate({ query: staffAttendanceSchemas.globalLogsQuery }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const data = await StaffAttendanceService.getGlobalAttendanceLogs(
+        organizationId,
+        req.query as Record<string, unknown>,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('StaffAttendance.getGlobalLogs', error));
+    }
+  },
+);
+
 // GET /api/staff/attendance/team — organization-wide monthly attendance, week-off & leave roster.
 staffRouter.get(
   '/attendance/team',
@@ -434,9 +456,10 @@ staffRouter.get(
   },
 );
 
-// POST /api/staff/:id/attendance/shift — login, break request, break start, break end, logout.
+// POST /api/staff/:id/attendance/shift — admin override login, break request, break start, break end, logout.
 staffRouter.post(
   '/:id/attendance/shift',
+  requirePermission('staff:edit', 'staff:create'),
   validate({ params: staffSchemas.idParams, body: staffAttendanceSchemas.shiftAction }),
   async (req, res, next) => {
     try {
@@ -446,6 +469,7 @@ staffRouter.post(
         req.params.id,
         req.body,
         userId,
+        { isAdminOverride: true },
       );
       res.json({ success: true, data });
     } catch (error: unknown) {

@@ -9,6 +9,8 @@ import { PasswordResetToken } from '../../models/entities/password-reset-token';
 import { Role } from '../../models/entities/role';
 import { StaffAttendanceBreak } from '../../models/entities/staff-attendance-break';
 import { StaffAttendanceLog } from '../../models/entities/staff-attendance-log';
+import { GeofenceLocation } from '../../models/entities/geofence-location';
+import { StaffGeofenceLocation } from '../../models/entities/staff-geofence-location';
 import { StaffMember } from '../../models/entities/staff-member';
 import { StaffSalaryStructure } from '../../models/entities/staff-salary-structure';
 import { User } from '../../models/entities/user';
@@ -165,7 +167,89 @@ export class StaffService {
   /** One non-deleted staff member, or an error when missing. */
   async getById(staffMemberId: string, organizationId: string): Promise<StaffDetailDto> {
     const member = await this.requireStaff('Staff.getById', organizationId, staffMemberId);
-    return this.toDetailDto(member);
+    const dto = this.toDetailDto(member);
+    dto.geofenceLocations = await this.loadStaffGeofences(organizationId, staffMemberId);
+    return dto;
+  }
+
+  private async loadStaffGeofences(
+    organizationId: string,
+    staffMemberId: string,
+  ): Promise<NonNullable<StaffDetailDto['geofenceLocations']>> {
+    if (!dbConfig.isInitialized) return [];
+    const links = await dbConfig.getRepository(StaffGeofenceLocation).find({
+      where: { organizationId, staffMemberId },
+    });
+    if (links.length === 0) return [];
+    const locs = await dbConfig.getRepository(GeofenceLocation).find({
+      where: {
+        organizationId,
+        geofenceLocationId: In(links.map((l) => l.geofenceLocationId)),
+        isDeleted: false,
+      },
+      order: { name: 'ASC' },
+    });
+    return locs.map((l) => ({
+      id: l.geofenceLocationId,
+      code: l.code,
+      name: l.name,
+      radiusMeters: Number(l.radiusMeters || 0),
+      isEverywhere: Boolean(l.isEverywhere),
+    }));
+  }
+
+  private async syncStaffGeofences(
+    scope: string,
+    organizationId: string,
+    staffMemberId: string,
+    mode: 'everywhere' | 'restricted',
+    locationIds: string[],
+  ): Promise<void> {
+    const uniqueIds = [...new Set(locationIds.filter(Boolean))];
+    if (mode === 'restricted') {
+      if (uniqueIds.length === 0) {
+        throw new ApiError(
+          scope,
+          'Select at least one geofence location when restricted mode is enabled.',
+          400,
+        );
+      }
+      const validLocs = await dbConfig.getRepository(GeofenceLocation).find({
+        where: {
+          organizationId,
+          geofenceLocationId: In(uniqueIds),
+          isDeleted: false,
+          isActive: true,
+          isEverywhere: false,
+        },
+      });
+      if (validLocs.length !== uniqueIds.length) {
+        throw new ApiError(
+          scope,
+          'One or more selected geofence locations are invalid, inactive, or belong to another organization.',
+          400,
+        );
+      }
+    }
+
+    await dbConfig.getRepository(StaffMember).update(
+      { organizationId, staffMemberId },
+      { geofenceMode: mode },
+    );
+    await dbConfig.getRepository(StaffGeofenceLocation).delete({ organizationId, staffMemberId });
+
+    if (mode === 'restricted' && uniqueIds.length > 0) {
+      const linkRepo = dbConfig.getRepository(StaffGeofenceLocation);
+      await linkRepo.save(
+        uniqueIds.map((id) =>
+          linkRepo.create({
+            organizationId,
+            staffMemberId,
+            geofenceLocationId: id,
+          }),
+        ),
+      );
+    }
   }
 
   /** Creates a staff member after validating the role. */
@@ -220,11 +304,22 @@ export class StaffService {
       throw error;
     }
 
+    const geofenceMode = input.geofenceMode ?? 'everywhere';
+    const geofenceLocationIds = input.geofenceLocationIds ?? [];
+    await this.syncStaffGeofences(
+      scope,
+      organizationId,
+      created.staff.staffMemberId,
+      geofenceMode,
+      geofenceLocationIds,
+    );
+
     const saved = await this.staffRepository.findById(organizationId, created.staff.staffMemberId);
     if (!saved) {
       throw new ApiError(scope, 'Staff member not found');
     }
     const dto = this.toDetailDto(saved);
+    dto.geofenceLocations = await this.loadStaffGeofences(organizationId, created.staff.staffMemberId);
     if (created.portalEmail) {
       dto.portalCredentials = {
         email: created.portalEmail,
@@ -290,11 +385,23 @@ export class StaffService {
       }
     }
 
+    if (input.geofenceMode !== undefined || input.geofenceLocationIds !== undefined) {
+      const existing = await this.requireStaff(scope, organizationId, staffMemberId);
+      const nextMode = (input.geofenceMode ?? existing.geofenceMode ?? 'everywhere') as 'everywhere' | 'restricted';
+      const nextIds =
+        input.geofenceLocationIds !== undefined
+          ? input.geofenceLocationIds
+          : (await this.loadStaffGeofences(organizationId, staffMemberId)).map((l) => l.id);
+      await this.syncStaffGeofences(scope, organizationId, staffMemberId, nextMode, nextIds);
+    }
+
     const updated = await this.staffRepository.findById(organizationId, staffMemberId);
     if (!updated) {
       throw new ApiError(scope, 'Staff member not found');
     }
-    return this.toDetailDto(updated);
+    const dto = this.toDetailDto(updated);
+    dto.geofenceLocations = await this.loadStaffGeofences(organizationId, staffMemberId);
+    return dto;
   }
 
   /** Soft delete - hides the staff member from all list endpoints. */
@@ -708,6 +815,7 @@ export class StaffService {
       bloodGroup: member.bloodGroup ?? null,
       skills: Array.isArray(member.skills) ? member.skills : [],
       isActive: member.isActive,
+      geofenceMode: (member.geofenceMode === 'restricted' ? 'restricted' : 'everywhere'),
       createdAt: member.createdDate,
       updatedAt: member.updatedDate,
     };

@@ -1,4 +1,5 @@
 import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
+import { numericTransformer } from '../../utils/numeric';
 import { unixTimestampTransformer } from '../../utils/unix-time';
 
 @Entity({ name: 'staff_attendance_logs' })
@@ -37,6 +38,116 @@ export class StaffAttendanceLog {
 
   @Column({ type: 'text', nullable: true })
   location!: string | null;
+
+  @Column({
+    type: 'numeric',
+    precision: 10,
+    scale: 7,
+    name: 'login_latitude',
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  loginLatitude!: number | null;
+
+  @Column({
+    type: 'numeric',
+    precision: 10,
+    scale: 7,
+    name: 'login_longitude',
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  loginLongitude!: number | null;
+
+  @Column({
+    type: 'numeric',
+    precision: 8,
+    scale: 2,
+    name: 'login_accuracy_meters',
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  loginAccuracyMeters!: number | null;
+
+  @Column({ type: 'uuid', name: 'login_geofence_id', nullable: true })
+  loginGeofenceId!: string | null;
+
+  @Column({ type: 'varchar', length: 150, name: 'login_geofence_name', nullable: true })
+  loginGeofenceName!: string | null;
+
+  @Column({
+    type: 'numeric',
+    precision: 10,
+    scale: 2,
+    name: 'login_distance_meters',
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  loginDistanceMeters!: number | null;
+
+  @Column({ type: 'varchar', length: 24, name: 'login_source', default: 'staff_portal' })
+  loginSource!: string;
+
+  @Column({ type: 'uuid', name: 'login_override_by', nullable: true })
+  loginOverrideBy!: string | null;
+
+  @Column({ type: 'text', name: 'login_override_reason', nullable: true })
+  loginOverrideReason!: string | null;
+
+  @Column({
+    type: 'numeric',
+    precision: 10,
+    scale: 7,
+    name: 'logout_latitude',
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  logoutLatitude!: number | null;
+
+  @Column({
+    type: 'numeric',
+    precision: 10,
+    scale: 7,
+    name: 'logout_longitude',
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  logoutLongitude!: number | null;
+
+  @Column({
+    type: 'numeric',
+    precision: 8,
+    scale: 2,
+    name: 'logout_accuracy_meters',
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  logoutAccuracyMeters!: number | null;
+
+  @Column({ type: 'uuid', name: 'logout_geofence_id', nullable: true })
+  logoutGeofenceId!: string | null;
+
+  @Column({ type: 'varchar', length: 150, name: 'logout_geofence_name', nullable: true })
+  logoutGeofenceName!: string | null;
+
+  @Column({
+    type: 'numeric',
+    precision: 10,
+    scale: 2,
+    name: 'logout_distance_meters',
+    nullable: true,
+    transformer: numericTransformer,
+  })
+  logoutDistanceMeters!: number | null;
+
+  @Column({ type: 'varchar', length: 24, name: 'logout_source', nullable: true })
+  logoutSource!: string | null;
+
+  @Column({ type: 'uuid', name: 'logout_override_by', nullable: true })
+  logoutOverrideBy!: string | null;
+
+  @Column({ type: 'text', name: 'logout_override_reason', nullable: true })
+  logoutOverrideReason!: string | null;
 
   @Column({ type: 'int', name: 'gross_minutes', default: 0 })
   grossMinutes!: number;

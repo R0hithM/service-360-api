@@ -112,6 +112,9 @@ export class StaffMember {
   @Column({ type: 'int', name: 'weekly_off_weekday', default: 6 })
   weeklyOffWeekday!: number;
 
+  @Column({ type: 'varchar', length: 20, name: 'geofence_mode', default: 'everywhere' })
+  geofenceMode!: string;
+
   @Column({ type: 'text', nullable: true })
   notes!: string | null;
 
