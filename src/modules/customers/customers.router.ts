@@ -7,6 +7,7 @@ import { ApiError } from '../../models/api-error';
 import { z } from 'zod';
 import { CustomerController } from './customer.controller';
 import { CustomerProfileService } from './customer-profile.service';
+import { CustomerFullReportService } from './customer-full-report.service';
 import { CustomerOptionsQuery, ListCustomersQuery, customersSchemas } from './customers.schema';
 
 const customerController = Container.get(CustomerController);
@@ -191,6 +192,27 @@ customersRouter.post('/', validate({ body: customersSchemas.create }), async (re
 });
 
 // GET /api/customers/:id/overview — aggregated 4-card overview for Customer Profile.
+customersRouter.get(
+  '/:id/full-report',
+  validate({ params: customersSchemas.idParams }),
+  async (req, res, next) => {
+    try {
+      const { organizationId } = currentUser(res);
+      const data = await CustomerFullReportService.getFullReport(
+        organizationId,
+        String(req.params.id),
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Customers.fullReport', error));
+    }
+  },
+);
+
 customersRouter.get(
   '/:id/overview',
   validate({ params: customersSchemas.idParams }),
