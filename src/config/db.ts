@@ -102,6 +102,8 @@ import { MediaAsset } from '../models/entities/media-asset';
 import { CustomerNote } from '../models/entities/customer-note';
 import { CustomerActivityLog } from '../models/entities/customer-activity-log';
 import { StaffAttendanceLog } from '../models/entities/staff-attendance-log';
+import { GeofenceLocation } from '../models/entities/geofence-location';
+import { StaffGeofenceLocation } from '../models/entities/staff-geofence-location';
 import { StaffAttendanceBreak } from '../models/entities/staff-attendance-break';
 import { StaffLeaveRequest } from '../models/entities/staff-leave-request';
 import { StaffSalaryStructure } from '../models/entities/staff-salary-structure';
@@ -212,6 +214,8 @@ export const dbConfig = new DataSource({
     StaffMember,
     StaffTarget,
     StaffAttendanceLog,
+    GeofenceLocation,
+    StaffGeofenceLocation,
     StaffAttendanceBreak,
     StaffLeaveRequest,
     StaffSalaryStructure,
@@ -917,6 +921,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'migrate_manual_next_service_date.sql',
     'staff_referrals_and_quotation_source.sql',
     'password_reset_tokens.sql',
+    'geofencing_attendance.sql',
   ]) {
     try {
       const candidates = [

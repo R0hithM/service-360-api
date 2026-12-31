@@ -6,9 +6,17 @@ import { OrganizationCodeSequence } from '../../models/entities/organization-cod
 import { Role } from '../../models/entities/role';
 import { StaffAttendanceBreak } from '../../models/entities/staff-attendance-break';
 import { StaffAttendanceLog } from '../../models/entities/staff-attendance-log';
+import { GeofenceLocation } from '../../models/entities/geofence-location';
+import { StaffGeofenceLocation } from '../../models/entities/staff-geofence-location';
 import { StaffLeaveRequest } from '../../models/entities/staff-leave-request';
 import { StaffMember } from '../../models/entities/staff-member';
 import { User } from '../../models/entities/user';
+import {
+  evaluateGeofenceMatch,
+  formatDistanceLabel,
+  isValidCoords,
+  type GeofenceCandidate,
+} from '../../utils/geofence.utils';
 import { unixSeconds } from '../../utils/unix-time';
 import {
   AdminNotificationService,
@@ -57,6 +65,21 @@ export interface AttendanceDayDto {
   loginTime?: string;
   logoutTime?: string;
   location?: string;
+  loginLatitude?: number | null;
+  loginLongitude?: number | null;
+  loginAccuracyMeters?: number | null;
+  loginGeofenceName?: string | null;
+  loginDistanceMeters?: number | null;
+  loginSource?: string;
+  loginOverrideReason?: string | null;
+  logoutLatitude?: number | null;
+  logoutLongitude?: number | null;
+  logoutAccuracyMeters?: number | null;
+  logoutGeofenceName?: string | null;
+  logoutDistanceMeters?: number | null;
+  logoutSource?: string | null;
+  logoutOverrideReason?: string | null;
+  isMissedPunchOut?: boolean;
   breaks: AttendanceBreakDto[];
   totalBreakMinutes: number;
   grossMinutes: number;
@@ -317,6 +340,21 @@ export class StaffAttendanceService {
           loginTime: formatEpochClock(log.loginAt),
           logoutTime: formatEpochClock(log.logoutAt),
           location: log.location || undefined,
+          loginLatitude: log.loginLatitude ?? null,
+          loginLongitude: log.loginLongitude ?? null,
+          loginAccuracyMeters: log.loginAccuracyMeters ?? null,
+          loginGeofenceName: log.loginGeofenceName ?? null,
+          loginDistanceMeters: log.loginDistanceMeters ?? null,
+          loginSource: log.loginSource || 'staff_portal',
+          loginOverrideReason: log.loginOverrideReason ?? null,
+          logoutLatitude: log.logoutLatitude ?? null,
+          logoutLongitude: log.logoutLongitude ?? null,
+          logoutAccuracyMeters: log.logoutAccuracyMeters ?? null,
+          logoutGeofenceName: log.logoutGeofenceName ?? null,
+          logoutDistanceMeters: log.logoutDistanceMeters ?? null,
+          logoutSource: log.logoutSource ?? null,
+          logoutOverrideReason: log.logoutOverrideReason ?? null,
+          isMissedPunchOut: Boolean(log.loginAt && !log.logoutAt && date < todayIso),
           breaks: logBreaks,
           totalBreakMinutes: log.totalBreakMinutes || 0,
           grossMinutes: log.grossMinutes || 0,
@@ -592,15 +630,189 @@ export class StaffAttendanceService {
     });
   }
 
+  static async getStaffGeofenceStatus(
+    organizationId: string,
+    staffId: string,
+  ): Promise<{
+    geofenceMode: 'everywhere' | 'restricted';
+    locations: Array<{
+      id: string;
+      code: string;
+      name: string;
+      address: string | null;
+      latitude: number | null;
+      longitude: number | null;
+      radiusMeters: number;
+      isEverywhere: boolean;
+    }>;
+  }> {
+    const staff = await this.assertStaffExists(organizationId, staffId);
+    const mode = staff.geofenceMode === 'restricted' ? 'restricted' : 'everywhere';
+    if (mode === 'everywhere' || !dbConfig.isInitialized) {
+      return { geofenceMode: mode, locations: [] };
+    }
+    const links = await dbConfig.getRepository(StaffGeofenceLocation).find({
+      where: { organizationId, staffMemberId: staffId },
+    });
+    if (links.length === 0) {
+      return { geofenceMode: mode, locations: [] };
+    }
+    const locs = await dbConfig.getRepository(GeofenceLocation).find({
+      where: {
+        organizationId,
+        geofenceLocationId: In(links.map((l) => l.geofenceLocationId)),
+        isDeleted: false,
+        isActive: true,
+      },
+      order: { name: 'ASC' },
+    });
+    return {
+      geofenceMode: mode,
+      locations: locs.map((l) => ({
+        id: l.geofenceLocationId,
+        code: l.code,
+        name: l.name,
+        address: l.address,
+        latitude: l.latitude === null ? null : Number(l.latitude),
+        longitude: l.longitude === null ? null : Number(l.longitude),
+        radiusMeters: Number(l.radiusMeters || 0),
+        isEverywhere: Boolean(l.isEverywhere),
+      })),
+    };
+  }
+
+  private static async resolvePunchGeofence(
+    organizationId: string,
+    staff: StaffMember,
+    input: ShiftActionInput,
+    isAdminOverride: boolean,
+  ): Promise<{
+    latitude: number | null;
+    longitude: number | null;
+    accuracyMeters: number | null;
+    geofenceId: string | null;
+    geofenceName: string | null;
+    distanceMeters: number | null;
+    source: 'staff_portal' | 'admin_override';
+    overrideReason: string | null;
+  }> {
+    const hasCoords = isValidCoords({
+      latitude: input.latitude ?? undefined,
+      longitude: input.longitude ?? undefined,
+    });
+    const lat = hasCoords ? Number(input.latitude) : null;
+    const lng = hasCoords ? Number(input.longitude) : null;
+    const accuracy =
+      typeof input.accuracyMeters === 'number' && Number.isFinite(input.accuracyMeters)
+        ? input.accuracyMeters
+        : null;
+
+    if (isAdminOverride) {
+      const reason = input.overrideReason?.trim() || '';
+      if (reason.length < 3) {
+        throw new ApiError(
+          'StaffAttendance.overrideReasonRequired',
+          'Please enter a reason (at least 3 characters) for the administrator punch override.',
+          400,
+        );
+      }
+      return {
+        latitude: lat,
+        longitude: lng,
+        accuracyMeters: accuracy,
+        geofenceId: null,
+        geofenceName: 'Admin Override',
+        distanceMeters: null,
+        source: 'admin_override',
+        overrideReason: reason,
+      };
+    }
+
+    const mode = staff.geofenceMode === 'restricted' ? 'restricted' : 'everywhere';
+    if (mode === 'everywhere') {
+      return {
+        latitude: lat,
+        longitude: lng,
+        accuracyMeters: accuracy,
+        geofenceId: null,
+        geofenceName: 'Everywhere',
+        distanceMeters: null,
+        source: 'staff_portal',
+        overrideReason: null,
+      };
+    }
+
+    // Restricted mode: MUST provide valid GPS coordinates and fall within an assigned radius
+    if (!hasCoords) {
+      throw new ApiError(
+        'StaffAttendance.gpsRequired',
+        'Location permission is required to punch in/out. Please enable GPS on your device and try again.',
+        403,
+      );
+    }
+
+    const status = await this.getStaffGeofenceStatus(organizationId, staff.staffMemberId);
+    const candidates: GeofenceCandidate[] = status.locations.map((l) => ({
+      id: l.id,
+      name: l.name,
+      latitude: l.latitude,
+      longitude: l.longitude,
+      radiusMeters: l.radiusMeters,
+      isEverywhere: l.isEverywhere,
+    }));
+
+    if (candidates.length === 0) {
+      throw new ApiError(
+        'StaffAttendance.noGeofenceAssigned',
+        'No active geofence location is assigned to your account. Please contact your administrator.',
+        403,
+      );
+    }
+
+    const match = evaluateGeofenceMatch({ latitude: lat!, longitude: lng! }, accuracy, candidates);
+    if (!match.allowed || !match.matchedFence) {
+      const distText = formatDistanceLabel(match.distanceMeters);
+      const nearestName = match.nearestFence?.name ?? 'assigned location';
+      const allowedRadius = match.nearestFence?.radiusMeters ?? 0;
+      throw new ApiError(
+        'StaffAttendance.outsideGeofence',
+        `You are outside the allowed punch area (${distText} from ${nearestName}; allowed radius: ${allowedRadius} m). Contact your administrator for an emergency override.`,
+        403,
+        {
+          distanceMeters: match.distanceMeters,
+          nearestLocationName: nearestName,
+          allowedRadiusMeters: allowedRadius,
+        },
+      );
+    }
+
+    return {
+      latitude: lat,
+      longitude: lng,
+      accuracyMeters: accuracy,
+      geofenceId: match.matchedFence.id,
+      geofenceName: match.matchedFence.name,
+      distanceMeters: match.distanceMeters,
+      source: 'staff_portal',
+      overrideReason: null,
+    };
+  }
+
   static async recordShiftAction(
     organizationId: string,
     staffId: string,
     input: ShiftActionInput,
     userId?: string,
+    options?: { isAdminOverride?: boolean },
   ): Promise<{ workDate: string; status: string }> {
     const staff = await this.assertStaffExists(organizationId, staffId);
     const now = unixSeconds();
     const workDate = input.workDate || toIsoDateLocal(new Date());
+    const isAdminOverride = Boolean(options?.isAdminOverride);
+    const punchGeo =
+      input.action === 'login' || input.action === 'logout'
+        ? await this.resolvePunchGeofence(organizationId, staff, input, isAdminOverride)
+        : null;
     // Punch notifications are sent only after the transaction commits, so a rolled-back
     // punch never alerts anyone.
     let punchNotification: CreateAdminNotificationInput | null = null;
@@ -629,7 +841,16 @@ export class StaffAttendanceService {
             status: 'Present',
             loginAt: now,
             logoutAt: null,
-            location: input.location?.trim() || 'Main Hub',
+            location: input.location?.trim() || punchGeo?.geofenceName || 'Main Hub',
+            loginLatitude: punchGeo?.latitude ?? null,
+            loginLongitude: punchGeo?.longitude ?? null,
+            loginAccuracyMeters: punchGeo?.accuracyMeters ?? null,
+            loginGeofenceId: punchGeo?.geofenceId ?? null,
+            loginGeofenceName: punchGeo?.geofenceName ?? null,
+            loginDistanceMeters: punchGeo?.distanceMeters ?? null,
+            loginSource: punchGeo?.source ?? 'staff_portal',
+            loginOverrideBy: punchGeo?.source === 'admin_override' ? userId || null : null,
+            loginOverrideReason: punchGeo?.overrideReason ?? null,
             grossMinutes: 0,
             totalBreakMinutes: 0,
             netMinutes: 0,
@@ -644,6 +865,18 @@ export class StaffAttendanceService {
           if (!log.loginAt) log.loginAt = now;
           log.logoutAt = null;
           if (input.location?.trim()) log.location = input.location.trim();
+          else if (punchGeo?.geofenceName) log.location = punchGeo.geofenceName;
+          if (punchGeo) {
+            log.loginLatitude = punchGeo.latitude;
+            log.loginLongitude = punchGeo.longitude;
+            log.loginAccuracyMeters = punchGeo.accuracyMeters;
+            log.loginGeofenceId = punchGeo.geofenceId;
+            log.loginGeofenceName = punchGeo.geofenceName;
+            log.loginDistanceMeters = punchGeo.distanceMeters;
+            log.loginSource = punchGeo.source;
+            log.loginOverrideBy = punchGeo.source === 'admin_override' ? userId || null : null;
+            log.loginOverrideReason = punchGeo.overrideReason;
+          }
           log.updatedBy = userId || null;
           log.updatedDate = now;
         }
@@ -807,6 +1040,17 @@ export class StaffAttendanceService {
       );
       const grossMins = Math.max(0, Math.round((now - log.loginAt) / 60));
       log.logoutAt = now;
+      if (punchGeo) {
+        log.logoutLatitude = punchGeo.latitude;
+        log.logoutLongitude = punchGeo.longitude;
+        log.logoutAccuracyMeters = punchGeo.accuracyMeters;
+        log.logoutGeofenceId = punchGeo.geofenceId;
+        log.logoutGeofenceName = punchGeo.geofenceName;
+        log.logoutDistanceMeters = punchGeo.distanceMeters;
+        log.logoutSource = punchGeo.source;
+        log.logoutOverrideBy = punchGeo.source === 'admin_override' ? userId || null : null;
+        log.logoutOverrideReason = punchGeo.overrideReason;
+      }
       log.totalBreakMinutes = totalBreakMins;
       log.grossMinutes = grossMins;
       log.netMinutes = Math.max(0, grossMins - totalBreakMins);
@@ -1521,6 +1765,181 @@ export class StaffAttendanceService {
         leaveEntries,
         pendingLeaveRequests,
       },
+    };
+  }
+
+  static async getGlobalAttendanceLogs(
+    organizationId: string,
+    query: {
+      page?: number;
+      limit?: number;
+      fromDate?: string;
+      toDate?: string;
+      staffId?: string;
+      staffType?: string;
+      geofenceId?: string;
+      source?: 'all' | 'staff_portal' | 'admin_override';
+      missedPunchOutOnly?: boolean;
+      search?: string;
+    },
+  ) {
+    const page = Math.max(1, Number(query.page || 1));
+    const limit = Math.min(200, Math.max(1, Number(query.limit || 25)));
+    const todayIst = new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+    const conditions: string[] = ['l.organization_id = $1', 'l.is_deleted = FALSE', 'l.login_at IS NOT NULL'];
+    const params: unknown[] = [organizationId];
+    let idx = 2;
+
+    if (query.fromDate) {
+      conditions.push(`l.work_date >= $${idx++}`);
+      params.push(query.fromDate);
+    }
+    if (query.toDate) {
+      conditions.push(`l.work_date <= $${idx++}`);
+      params.push(query.toDate);
+    }
+    if (query.staffId) {
+      conditions.push(`l.staff_member_id = $${idx++}`);
+      params.push(query.staffId);
+    }
+    if (query.staffType && query.staffType !== 'all') {
+      conditions.push(`s.staff_type = $${idx++}`);
+      params.push(query.staffType);
+    }
+    if (query.geofenceId) {
+      conditions.push(`(l.login_geofence_id = $${idx} OR l.logout_geofence_id = $${idx})`);
+      params.push(query.geofenceId);
+      idx += 1;
+    }
+    if (query.source === 'admin_override') {
+      conditions.push(`(l.login_source = 'admin_override' OR l.logout_source = 'admin_override')`);
+    } else if (query.source === 'staff_portal') {
+      conditions.push(`l.login_source = 'staff_portal' AND (l.logout_source IS NULL OR l.logout_source = 'staff_portal')`);
+    }
+    if (query.missedPunchOutOnly) {
+      conditions.push(`l.logout_at IS NULL AND l.work_date < $${idx++}`);
+      params.push(todayIst);
+    }
+    if (query.search?.trim()) {
+      conditions.push(`(LOWER(s.name) LIKE $${idx} OR LOWER(s.code) LIKE $${idx} OR LOWER(COALESCE(l.login_geofence_name, '')) LIKE $${idx} OR LOWER(COALESCE(l.logout_geofence_name, '')) LIKE $${idx})`);
+      params.push(`%${query.search.trim().toLowerCase()}%`);
+      idx += 1;
+    }
+
+    const whereSql = conditions.join(' AND ');
+
+    const [summaryRow] = (await dbConfig.query(
+      `SELECT
+         COUNT(*)::int AS "totalLogs",
+         COUNT(*) FILTER (WHERE l.logout_at IS NULL AND l.work_date = $${idx})::int AS "activeOnShift",
+         COUNT(*) FILTER (WHERE l.logout_at IS NULL AND l.work_date < $${idx})::int AS "missedPunchOuts",
+         COUNT(*) FILTER (WHERE l.login_source = 'admin_override' OR l.logout_source = 'admin_override')::int AS "adminOverrides"
+       FROM staff_attendance_logs l
+       INNER JOIN staff_members s ON s.staff_member_id = l.staff_member_id AND s.is_deleted = FALSE
+       WHERE ${whereSql}`,
+      [...params, todayIst],
+    )) as Array<{
+      totalLogs: number;
+      activeOnShift: number;
+      missedPunchOuts: number;
+      adminOverrides: number;
+    }>;
+
+    const total = Number(summaryRow?.totalLogs ?? 0);
+    const offset = (page - 1) * limit;
+
+    const rows = (await dbConfig.query(
+      `SELECT
+         l.attendance_log_id AS id,
+         l.staff_member_id AS "staffId",
+         s.code AS "staffCode",
+         s.name AS "staffName",
+         s.staff_type AS "staffType",
+         s.geofence_mode AS "geofenceMode",
+         l.work_date AS "workDate",
+         l.status,
+         l.login_at AS "loginAt",
+         l.logout_at AS "logoutAt",
+         l.location,
+         l.gross_minutes AS "grossMinutes",
+         l.total_break_minutes AS "totalBreakMinutes",
+         l.net_minutes AS "netMinutes",
+         l.login_latitude AS "loginLatitude",
+         l.login_longitude AS "loginLongitude",
+         l.login_accuracy_meters AS "loginAccuracyMeters",
+         l.login_geofence_id AS "loginGeofenceId",
+         l.login_geofence_name AS "loginGeofenceName",
+         l.login_distance_meters AS "loginDistanceMeters",
+         l.login_source AS "loginSource",
+         l.login_override_reason AS "loginOverrideReason",
+         l.logout_latitude AS "logoutLatitude",
+         l.logout_longitude AS "logoutLongitude",
+         l.logout_accuracy_meters AS "logoutAccuracyMeters",
+         l.logout_geofence_id AS "logoutGeofenceId",
+         l.logout_geofence_name AS "logoutGeofenceName",
+         l.logout_distance_meters AS "logoutDistanceMeters",
+         l.logout_source AS "logoutSource",
+         l.logout_override_reason AS "logoutOverrideReason"
+       FROM staff_attendance_logs l
+       INNER JOIN staff_members s ON s.staff_member_id = l.staff_member_id AND s.is_deleted = FALSE
+       WHERE ${whereSql}
+       ORDER BY l.work_date DESC, l.login_at DESC NULLS LAST
+       LIMIT $${idx} OFFSET $${idx + 1}`,
+      [...params, limit, offset],
+    )) as Array<Record<string, unknown>>;
+
+    const data = rows.map((r) => {
+      const loginAtNum = r.loginAt ? Number(r.loginAt) : null;
+      const logoutAtNum = r.logoutAt ? Number(r.logoutAt) : null;
+      const workDateStr = String(r.workDate || '');
+      return {
+        id: String(r.id),
+        staffId: String(r.staffId),
+        staffCode: String(r.staffCode),
+        staffName: String(r.staffName),
+        staffType: String(r.staffType),
+        geofenceMode: r.geofenceMode === 'restricted' ? 'restricted' : 'everywhere',
+        workDate: workDateStr,
+        status: String(r.status || 'Present'),
+        loginTime: loginAtNum ? formatEpochClock(loginAtNum) ?? null : null,
+        logoutTime: logoutAtNum ? formatEpochClock(logoutAtNum) ?? null : null,
+        location: r.location ? String(r.location) : null,
+        grossMinutes: Number(r.grossMinutes || 0),
+        totalBreakMinutes: Number(r.totalBreakMinutes || 0),
+        netMinutes: Number(r.netMinutes || 0),
+        loginLatitude: r.loginLatitude === null || r.loginLatitude === undefined ? null : Number(r.loginLatitude),
+        loginLongitude: r.loginLongitude === null || r.loginLongitude === undefined ? null : Number(r.loginLongitude),
+        loginAccuracyMeters: r.loginAccuracyMeters === null || r.loginAccuracyMeters === undefined ? null : Number(r.loginAccuracyMeters),
+        loginGeofenceId: r.loginGeofenceId ? String(r.loginGeofenceId) : null,
+        loginGeofenceName: r.loginGeofenceName ? String(r.loginGeofenceName) : null,
+        loginDistanceMeters: r.loginDistanceMeters === null || r.loginDistanceMeters === undefined ? null : Number(r.loginDistanceMeters),
+        loginSource: String(r.loginSource || 'staff_portal'),
+        loginOverrideReason: r.loginOverrideReason ? String(r.loginOverrideReason) : null,
+        logoutLatitude: r.logoutLatitude === null || r.logoutLatitude === undefined ? null : Number(r.logoutLatitude),
+        logoutLongitude: r.logoutLongitude === null || r.logoutLongitude === undefined ? null : Number(r.logoutLongitude),
+        logoutAccuracyMeters: r.logoutAccuracyMeters === null || r.logoutAccuracyMeters === undefined ? null : Number(r.logoutAccuracyMeters),
+        logoutGeofenceId: r.logoutGeofenceId ? String(r.logoutGeofenceId) : null,
+        logoutGeofenceName: r.logoutGeofenceName ? String(r.logoutGeofenceName) : null,
+        logoutDistanceMeters: r.logoutDistanceMeters === null || r.logoutDistanceMeters === undefined ? null : Number(r.logoutDistanceMeters),
+        logoutSource: r.logoutSource ? String(r.logoutSource) : null,
+        logoutOverrideReason: r.logoutOverrideReason ? String(r.logoutOverrideReason) : null,
+        isMissedPunchOut: Boolean(loginAtNum && !logoutAtNum && workDateStr < todayIst),
+      };
+    });
+
+    return {
+      page,
+      limit,
+      total,
+      totalPages: total === 0 ? 0 : Math.ceil(total / limit),
+      summary: {
+        totalLogs: total,
+        activeOnShift: Number(summaryRow?.activeOnShift ?? 0),
+        missedPunchOuts: Number(summaryRow?.missedPunchOuts ?? 0),
+        adminOverrides: Number(summaryRow?.adminOverrides ?? 0),
+      },
+      data,
     };
   }
 }

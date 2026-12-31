@@ -9,6 +9,7 @@ import referralsRouter from './referrals/referrals.router';
 import customersRouter from './customers/customers.router';
 import quotationsRouter from './quotations/quotations.router';
 import rolesRouter from './roles/roles.router';
+import geofencesRouter from './geofences/geofences.router';
 import securityRolesRouter from './security-roles/security-roles.router';
 import staffRouter from './staff/staff.router';
 import staffPortalRouter from './staff-portal/staff-portal.router';
@@ -405,6 +406,18 @@ mainRouter.use(
     ],
   }),
   mastersRouter,
+);
+mainRouter.use(
+  '/geofences',
+  requireMethodPermissions({
+    GET: ['masters:view', 'staff:view', 'staff:create', 'staff:edit'],
+    POST: ['masters:create', 'masters:edit', 'staff:create', 'staff:edit'],
+    PUT: ['masters:edit', 'staff:edit'],
+    PATCH: ['masters:edit', 'staff:edit'],
+    DELETE: ['masters:edit', 'staff:edit'],
+    optionsPermissions: ['masters:view', 'staff:view', 'staff:create', 'staff:edit'],
+  }),
+  geofencesRouter,
 );
 mainRouter.use(
   '/roles',

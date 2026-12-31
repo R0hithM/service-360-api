@@ -11,6 +11,23 @@ import { User } from '../../models/entities/user';
 import { staffAttendanceSchemas } from './staff-attendance.schema';
 import { StaffAttendanceService, toIsoDateLocal } from './staff-attendance.service';
 
+const _now = new Date();
+const FUTURE_YEAR = _now.getMonth() === 11 ? _now.getFullYear() + 1 : _now.getFullYear();
+const FUTURE_MONTH = _now.getMonth() === 11 ? 1 : _now.getMonth() + 2;
+const futureDate = (day: number) =>
+  `${FUTURE_YEAR}-${String(FUTURE_MONTH).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+const futureSundays = (() => {
+  const out: string[] = [];
+  const days = new Date(FUTURE_YEAR, FUTURE_MONTH, 0).getDate();
+  for (let d = 1; d <= days; d += 1) {
+    if (new Date(FUTURE_YEAR, FUTURE_MONTH - 1, d).getDay() === 0) out.push(futureDate(d));
+  }
+  return out;
+})();
+const FUTURE_SUN_1 = futureSundays[1];
+const FUTURE_SUN_1_PREV = futureDate(Number(FUTURE_SUN_1.slice(8)) - 1);
+const FUTURE_SUN_2 = futureSundays[2];
+
 const ORG = '11111111-1111-4111-8111-111111111111';
 const STAFF = '22222222-2222-4222-8222-222222222222';
 const USER = '33333333-3333-4333-8333-333333333333';
@@ -36,6 +53,7 @@ function setupAttendanceHarness() {
     monthlyWeekOffs: 4,
     weeklyOffEnabled: false,
     weeklyOffWeekday: 6,
+    geofenceMode: 'everywhere',
     notes: null,
     reportsTo: null,
     bloodGroup: null,
@@ -238,7 +256,7 @@ describe('Staff Attendance & Leave Service', () => {
       await StaffAttendanceService.updateWeekOffs(
         ORG,
         STAFF,
-        { action: 'mark', date: '2026-12-15' },
+        { action: 'mark', date: futureDate(15) },
         USER,
       );
 
@@ -247,14 +265,14 @@ describe('Staff Attendance & Leave Service', () => {
         STAFF,
         {
           leaveType: 'Full Day Leave',
-          fromDate: '2026-12-14',
-          toDate: '2026-12-16',
+          fromDate: futureDate(14),
+          toDate: futureDate(16),
           reason: 'Family event',
         },
         USER,
       );
       assert.equal(created.status, 'Pending');
-      assert.equal(created.days, 2); // Excludes 2026-12-15 Week Off
+      assert.equal(created.days, 2); // Excludes day 15 Week Off
 
       const approved = await StaffAttendanceService.updateLeave(
         ORG,
@@ -269,7 +287,7 @@ describe('Staff Attendance & Leave Service', () => {
         ORG,
         STAFF,
         created.id,
-        { action: 'edit', fromDate: '2026-12-14', toDate: '2026-12-14', reason: 'Single day only' },
+        { action: 'edit', fromDate: futureDate(14), toDate: futureDate(14), reason: 'Single day only' },
         USER,
       );
       assert.equal(edited.status, 'Approved');
@@ -294,7 +312,7 @@ describe('Staff Attendance & Leave Service', () => {
       await StaffAttendanceService.updateWeekOffs(
         ORG,
         STAFF,
-        { action: 'mark', date: '2026-12-15' },
+        { action: 'mark', date: futureDate(15) },
         USER,
       );
       await StaffAttendanceService.applyLeave(
@@ -302,14 +320,14 @@ describe('Staff Attendance & Leave Service', () => {
         STAFF,
         {
           leaveType: 'Full Day Leave',
-          fromDate: '2026-12-18',
-          toDate: '2026-12-18',
+          fromDate: futureDate(18),
+          toDate: futureDate(18),
           reason: 'Personal work',
         },
         USER,
       );
 
-      const roster = await StaffAttendanceService.getTeamMonthlyRoster(ORG, 2026, 12, {
+      const roster = await StaffAttendanceService.getTeamMonthlyRoster(ORG, FUTURE_YEAR, FUTURE_MONTH, {
         staffType: 'Field Agent',
         staffId: STAFF,
       });
@@ -318,11 +336,11 @@ describe('Staff Attendance & Leave Service', () => {
       assert.equal(roster.summary.weekOffEntries, 1);
       assert.equal(roster.summary.leaveEntries, 1);
       assert.equal(
-        roster.days.find((d) => d.date === '2026-12-15')?.entries[0]?.kind,
+        roster.days.find((d) => d.date === futureDate(15))?.entries[0]?.kind,
         'week_off',
       );
       assert.equal(
-        roster.days.find((d) => d.date === '2026-12-18')?.entries[0]?.kind,
+        roster.days.find((d) => d.date === futureDate(18))?.entries[0]?.kind,
         'leave',
       );
     } finally {
@@ -336,37 +354,37 @@ describe('Staff Attendance & Leave Service', () => {
       await StaffAttendanceService.updateWeekOffs(
         ORG,
         STAFF,
-        { action: 'toggle_weekday', enabled: true, weekdayIndex: 6, year: 2026, month: 12 },
+        { action: 'toggle_weekday', enabled: true, weekdayIndex: 6, year: FUTURE_YEAR, month: FUTURE_MONTH },
         USER,
       );
 
-      // Move auto-Sunday 2026-12-20 -> 2026-12-19
+      // Move auto-Sunday -> previous day
       await StaffAttendanceService.updateWeekOffs(
         ORG,
         STAFF,
-        { action: 'move', fromDate: '2026-12-20', toDate: '2026-12-19' },
+        { action: 'move', fromDate: FUTURE_SUN_1, toDate: FUTURE_SUN_1_PREV },
         USER,
       );
 
-      // Remove auto-Sunday 2026-12-27
+      // Remove second auto-Sunday
       await StaffAttendanceService.updateWeekOffs(
         ORG,
         STAFF,
-        { action: 'remove', date: '2026-12-27' },
+        { action: 'remove', date: FUTURE_SUN_2 },
         USER,
       );
 
-      const monthly = await StaffAttendanceService.getMonthlyAttendance(ORG, STAFF, 2026, 12);
-      assert.equal(monthly.days.find((d) => d.date === '2026-12-19')?.status, 'Week Off');
-      assert.equal(monthly.days.find((d) => d.date === '2026-12-20')?.status, 'Upcoming');
-      assert.equal(monthly.days.find((d) => d.date === '2026-12-27')?.status, 'Upcoming');
+      const monthly = await StaffAttendanceService.getMonthlyAttendance(ORG, STAFF, FUTURE_YEAR, FUTURE_MONTH);
+      assert.equal(monthly.days.find((d) => d.date === FUTURE_SUN_1_PREV)?.status, 'Week Off');
+      assert.equal(monthly.days.find((d) => d.date === FUTURE_SUN_1)?.status, 'Upcoming');
+      assert.equal(monthly.days.find((d) => d.date === FUTURE_SUN_2)?.status, 'Upcoming');
 
-      const roster = await StaffAttendanceService.getTeamMonthlyRoster(ORG, 2026, 12, {
+      const roster = await StaffAttendanceService.getTeamMonthlyRoster(ORG, FUTURE_YEAR, FUTURE_MONTH, {
         staffId: STAFF,
       });
-      assert.equal(roster.days.find((d) => d.date === '2026-12-20')?.presentCount, 0);
-      assert.equal(roster.days.find((d) => d.date === '2026-12-20')?.entries.length, 0);
-      assert.equal(roster.days.find((d) => d.date === '2026-12-27')?.entries.length, 0);
+      assert.equal(roster.days.find((d) => d.date === FUTURE_SUN_1)?.presentCount, 0);
+      assert.equal(roster.days.find((d) => d.date === FUTURE_SUN_1)?.entries.length, 0);
+      assert.equal(roster.days.find((d) => d.date === FUTURE_SUN_2)?.entries.length, 0);
     } finally {
       harness.restore();
     }
@@ -379,7 +397,7 @@ describe('Staff Attendance & Leave Service', () => {
       await StaffAttendanceService.recordShiftAction(
         ORG,
         STAFF,
-        { action: 'login', workDate: '2026-12-09' },
+        { action: 'login', workDate: futureDate(9) },
         USER,
       );
       await assert.rejects(
@@ -387,7 +405,7 @@ describe('Staff Attendance & Leave Service', () => {
           StaffAttendanceService.recordShiftAction(
             ORG,
             STAFF,
-            { action: 'login', workDate: '2026-12-09' },
+            { action: 'login', workDate: futureDate(9) },
             USER,
           ),
         /already logged in/,
@@ -397,7 +415,7 @@ describe('Staff Attendance & Leave Service', () => {
           StaffAttendanceService.recordShiftAction(
             ORG,
             STAFF,
-            { action: 'break_end', workDate: '2026-12-09' },
+            { action: 'break_end', workDate: futureDate(9) },
             USER,
           ),
         /No active break/,
@@ -405,7 +423,7 @@ describe('Staff Attendance & Leave Service', () => {
       await StaffAttendanceService.recordShiftAction(
         ORG,
         STAFF,
-        { action: 'break_start', workDate: '2026-12-09' },
+        { action: 'break_start', workDate: futureDate(9) },
         USER,
       );
       await assert.rejects(
@@ -413,7 +431,7 @@ describe('Staff Attendance & Leave Service', () => {
           StaffAttendanceService.recordShiftAction(
             ORG,
             STAFF,
-            { action: 'break_start', workDate: '2026-12-09' },
+            { action: 'break_start', workDate: futureDate(9) },
             USER,
           ),
         /already in progress/,
@@ -425,7 +443,7 @@ describe('Staff Attendance & Leave Service', () => {
           StaffAttendanceService.updateWeekOffs(
             ORG,
             STAFF,
-            { action: 'mark', date: '2026-12-09' },
+            { action: 'mark', date: futureDate(9) },
             USER,
           ),
         /Cannot overwrite existing Present/,
@@ -437,8 +455,8 @@ describe('Staff Attendance & Leave Service', () => {
         STAFF,
         {
           leaveType: 'Full Day Leave',
-          fromDate: '2026-12-22',
-          toDate: '2026-12-23',
+          fromDate: futureDate(22),
+          toDate: futureDate(23),
           reason: 'Travel',
         },
         USER,
@@ -450,8 +468,8 @@ describe('Staff Attendance & Leave Service', () => {
             STAFF,
             {
               leaveType: 'Full Day Leave',
-              fromDate: '2026-12-23',
-              toDate: '2026-12-24',
+              fromDate: futureDate(23),
+              toDate: futureDate(24),
               reason: 'Overlap',
             },
             USER,

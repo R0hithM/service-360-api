@@ -33,6 +33,10 @@ export const shiftActionSchema = z
     ]),
     workDate: isoDateString.optional(),
     location: z.string().trim().max(255).optional().nullable(),
+    latitude: z.coerce.number().finite().min(-90).max(90).optional().nullable(),
+    longitude: z.coerce.number().finite().min(-180).max(180).optional().nullable(),
+    accuracyMeters: z.coerce.number().finite().min(0).max(10000).optional().nullable(),
+    overrideReason: z.string().trim().max(500).optional().nullable(),
     breakType: z.enum(['Lunch', 'Short Break', 'Personal']).optional(),
     plannedMinutes: z.coerce.number().int().min(5).max(180).optional(),
     breakId: z.string().uuid().optional().nullable(),
@@ -77,10 +81,27 @@ export const leaveIdParamsSchema = z.object({
   leaveId: z.string().uuid(),
 });
 
+export const globalAttendanceLogsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(200).default(25),
+  fromDate: isoDateString.optional(),
+  toDate: isoDateString.optional(),
+  staffId: z.string().uuid().optional(),
+  staffType: z.string().trim().optional(),
+  geofenceId: z.string().uuid().optional(),
+  source: z.enum(['all', 'staff_portal', 'admin_override']).optional().default('all'),
+  missedPunchOutOnly: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => v === 'true'),
+  search: z.string().trim().max(255).optional(),
+});
+
 export const staffAttendanceSchemas = {
   monthQuery: attendanceMonthQuerySchema,
   yearQuery: attendanceYearQuerySchema,
   teamQuery: teamAttendanceQuerySchema,
+  globalLogsQuery: globalAttendanceLogsQuerySchema,
   shiftAction: shiftActionSchema,
   weekOffMutation: weekOffMutationSchema,
   createLeave: createLeaveRequestSchema,

@@ -75,6 +75,10 @@ export interface CreateStaffInput {
   isActive?: boolean;
   /** Optional initial Staff Portal password (auto-generated if omitted). */
   portalPassword?: string | null;
+  /** Attendance geofencing policy: 'everywhere' (default) or 'restricted'. */
+  geofenceMode?: 'everywhere' | 'restricted';
+  /** Assigned geofence location IDs when geofenceMode === 'restricted'. */
+  geofenceLocationIds?: string[];
 }
 
 /** Request body for editing a staff member (all fields optional; null clears). */
@@ -98,6 +102,8 @@ export interface UpdateStaffInput {
   bloodGroup?: string | null;
   skills?: string[] | null;
   isActive?: boolean;
+  geofenceMode?: 'everywhere' | 'restricted';
+  geofenceLocationIds?: string[];
 }
 
 /** Role reference resolved from the roles table. */
@@ -148,6 +154,14 @@ export interface StaffDetailDto {
   bloodGroup: string | null;
   skills: string[];
   isActive: boolean;
+  geofenceMode?: 'everywhere' | 'restricted';
+  geofenceLocations?: Array<{
+    id: string;
+    code: string;
+    name: string;
+    radiusMeters: number;
+    isEverywhere: boolean;
+  }>;
   portalCredentials?: { email: string; password: string } | null;
   createdAt: number;
   updatedAt: number;
@@ -297,8 +311,19 @@ export const createStaffSchema: z.ZodType<CreateStaffInput> = z
     skills: z.array(z.string().trim().min(1).max(100)).max(50).nullable().optional(),
     isActive: z.boolean().optional(),
     portalPassword: z.string().min(6, 'Password must be at least 6 characters').max(128).nullable().optional(),
+    geofenceMode: z.enum(['everywhere', 'restricted']).optional().default('everywhere'),
+    geofenceLocationIds: z.array(z.string().uuid()).max(50).optional().default([]),
   })
-  .strict() as z.ZodType<CreateStaffInput>;
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.geofenceMode === 'restricted' && (!data.geofenceLocationIds || data.geofenceLocationIds.length === 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['geofenceLocationIds'],
+        message: 'Select at least one geofence location when restricted mode is enabled.',
+      });
+    }
+  }) as z.ZodType<CreateStaffInput>;
 
 export const updateStaffSchema: z.ZodType<UpdateStaffInput> = z
   .object({
@@ -321,6 +346,8 @@ export const updateStaffSchema: z.ZodType<UpdateStaffInput> = z
     bloodGroup: optionalNullableText(20),
     skills: z.array(z.string().trim().min(1).max(100)).max(50).nullable().optional(),
     isActive: z.boolean().optional(),
+    geofenceMode: z.enum(['everywhere', 'restricted']).optional(),
+    geofenceLocationIds: z.array(z.string().uuid()).max(50).optional(),
   })
   .strict() as z.ZodType<UpdateStaffInput>;
 

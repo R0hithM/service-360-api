@@ -14,6 +14,7 @@ import { ApiError } from '../../models/api-error';
 import { customerServiceRequestSchemas } from '../customer-service-requests/customer-service-request.schema';
 import { MEDIA_MAX_FILES_PER_REQUEST } from '../media/media.config';
 import { staffAttendanceSchemas } from '../staff/staff-attendance.schema';
+import { StaffAttendanceService } from '../staff/staff-attendance.service';
 import {
   completePortalServiceSchema,
   createAllowanceClaimSchema,
@@ -99,6 +100,16 @@ staffPortalRouter.post('/notifications/read-all', async (_req, res, next) => {
     res.json({ success: true, data });
   } catch (err) {
     next(wrapError('StaffPortal.notificationsReadAll', err));
+  }
+});
+
+staffPortalRouter.get('/geofence-status', async (_req, res, next) => {
+  try {
+    const { organizationId, staffMemberId } = ctx(res);
+    const data = await StaffAttendanceService.getStaffGeofenceStatus(organizationId, staffMemberId);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(wrapError('StaffPortal.geofenceStatus', err));
   }
 });
 
