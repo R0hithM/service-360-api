@@ -67,10 +67,12 @@ export interface ItemSearchStockOption {
   unit: ItemSearchUnitRef | null;
   tax: ItemSearchTaxRef | null;
 }
-/** One matched product with warranty information. */
+/** One matched product with warranty and installation/service information. */
 export interface ItemSearchProductOption extends ItemSearchStockOption {
   warrantyMonths: number | null;
   warrantyName: string | null;
+  installationRequired: boolean;
+  serviceRequired: boolean;
 }
 
 /** Total number of matches per type (products and spare parts only). */

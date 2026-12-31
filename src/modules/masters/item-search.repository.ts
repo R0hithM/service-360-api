@@ -38,6 +38,8 @@ export interface ProductSearchRow extends StockItemSearchRow {
   warrantyMonths: string | number | null;
   warrantyName: string | null;
   warrantyDuration: string | null;
+  installationRequired: boolean | null;
+  serviceRequired: boolean | null;
 }
 
 export interface ItemSearchPage<T> {
@@ -118,6 +120,8 @@ export class ItemSearchRepository {
       .addSelect('t.name', 'taxName')
       .addSelect('t.rate', 'taxRate')
       .addSelect(`${a}.warrantyMonths`, 'warrantyMonths')
+      .addSelect(`${a}.installationRequired`, 'installationRequired')
+      .addSelect(`${a}.serviceRequired`, 'serviceRequired')
       .addSelect('w.name', 'warrantyName')
       .addSelect('w.duration', 'warrantyDuration')
       .where(`${a}.organizationId = :organizationId`)

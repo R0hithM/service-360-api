@@ -3944,29 +3944,80 @@ export class ReportsService {
         const todayIso = toIstIsoDate(unixSeconds());
         const plus90Iso = toIstIsoDate(unixSeconds() + 90 * 86400);
         const rawRows = (await dbConfig.query(
-          `SELECT COALESCE(c.name, 'Customer') AS "customerName",
-                  COALESCE(NULLIF(c.phone, ''), '—') AS "customerPhone",
-                  cp.product_name AS "productName",
-                  COALESCE(NULLIF(cp.serial_number, ''), '—') AS "serialNumber",
-                  cp.warranty_end_date AS "warrantyEndDate",
-                  EXISTS (
-                    SELECT 1 FROM customer_amc_contracts a
-                    WHERE a.organization_id = cp.organization_id
-                      AND (a.customer_product_id = cp.customer_product_id OR a.customer_id = cp.customer_id)
-                  ) AS "hasAmc",
-                  EXISTS (
-                    SELECT 1 FROM customer_service_requests csr
-                    WHERE csr.organization_id = cp.organization_id
-                      AND csr.customer_id = cp.customer_id
-                      AND csr.service_type IN ('Paid Service', 'Out-of-Warranty')
-                      AND csr.scheduled_date >= cp.warranty_end_date
-                  ) AS "hasPaidService"
-           FROM customer_products cp
-           INNER JOIN customers c ON c.customer_id = cp.customer_id AND c.is_deleted = FALSE
-           WHERE cp.organization_id = $1
-             AND COALESCE(NULLIF(TRIM(cp.warranty_end_date), ''), '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-             AND ($2::text IS NULL OR c.name ILIKE $2 OR c.phone ILIKE $2 OR cp.product_name ILIKE $2 OR COALESCE(cp.serial_number, '') ILIKE $2)
-           ORDER BY cp.warranty_end_date DESC`,
+          `SELECT * FROM (
+             SELECT COALESCE(c.name, 'Customer') AS "customerName",
+                    COALESCE(NULLIF(c.phone, ''), '—') AS "customerPhone",
+                    cp.product_name AS "productName",
+                    COALESCE(NULLIF(cp.serial_number, ''), '—') AS "serialNumber",
+                    cp.warranty_end_date AS "warrantyEndDate",
+                    COALESCE(cp.service_required, TRUE) AS "serviceRequired",
+                    EXISTS (
+                      SELECT 1 FROM customer_amc_contracts a
+                      WHERE a.organization_id = cp.organization_id
+                        AND (a.customer_product_id = cp.customer_product_id OR a.customer_id = cp.customer_id)
+                    ) AS "hasAmc",
+                    EXISTS (
+                      SELECT 1 FROM customer_service_requests csr
+                      WHERE csr.organization_id = cp.organization_id
+                        AND csr.customer_id = cp.customer_id
+                        AND csr.service_type IN ('Paid Service', 'Out-of-Warranty')
+                        AND csr.scheduled_date >= cp.warranty_end_date
+                    ) AS "hasPaidService"
+             FROM customer_products cp
+             INNER JOIN customers c ON c.customer_id = cp.customer_id AND c.is_deleted = FALSE
+             WHERE cp.organization_id = $1
+               AND cp.is_deleted = FALSE
+               AND COALESCE(NULLIF(TRIM(cp.warranty_end_date), ''), '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+             UNION ALL
+             SELECT COALESCE(NULLIF(TRIM(so.customer_name), ''), 'Guest Customer') AS "customerName",
+                    COALESCE(NULLIF(TRIM(so.customer_phone), ''), '—') AS "customerPhone",
+                    soi.item_name AS "productName",
+                    '—' AS "serialNumber",
+                    TO_CHAR(
+                      (TO_TIMESTAMP(so.order_date) AT TIME ZONE 'Asia/Kolkata')::date +
+                      make_interval(
+                        months => COALESCE(
+                          NULLIF(p.warranty_months, 0),
+                          CASE
+                            WHEN LOWER(COALESCE(w.duration, w.name, '')) ~ '([0-9]+)\\s*(year|yr)'
+                              THEN (SUBSTRING(LOWER(COALESCE(w.duration, w.name, '')) FROM '([0-9]+)')::int * 12)
+                            WHEN LOWER(COALESCE(w.duration, w.name, '')) ~ '([0-9]+)\\s*(month|mo)'
+                              THEN SUBSTRING(LOWER(COALESCE(w.duration, w.name, '')) FROM '([0-9]+)')::int
+                            ELSE 12
+                          END
+                        )
+                      ),
+                      'YYYY-MM-DD'
+                    ) AS "warrantyEndDate",
+                    COALESCE(p.service_required, TRUE) AS "serviceRequired",
+                    FALSE AS "hasAmc",
+                    FALSE AS "hasPaidService"
+             FROM sales_order_items soi
+             INNER JOIN sales_orders so
+               ON so.sales_order_id = soi.sales_order_id
+              AND so.organization_id = soi.organization_id
+             INNER JOIN products p
+               ON p.product_id = soi.product_id
+              AND p.organization_id = soi.organization_id
+             LEFT JOIN warranties w
+               ON w.warranty_id = p.warranty_id
+              AND w.organization_id = p.organization_id
+             WHERE soi.organization_id = $1
+               AND so.is_deleted = FALSE
+               AND so.status = 'Completed'
+               AND soi.item_type = 'product'
+               AND COALESCE(so.customer_segment, 'B2C') = 'B2C'
+               AND COALESCE(TRIM(so.customer_gstin), '') = ''
+               AND (p.warranty_id IS NOT NULL OR COALESCE(p.warranty_months, 0) > 0)
+               AND NOT EXISTS (
+                 SELECT 1 FROM customer_products cp
+                 WHERE cp.organization_id = soi.organization_id
+                   AND cp.sales_order_item_id = soi.sales_order_item_id
+                   AND cp.is_deleted = FALSE
+               )
+           ) w_all
+           WHERE ($2::text IS NULL OR w_all."customerName" ILIKE $2 OR w_all."customerPhone" ILIKE $2 OR w_all."productName" ILIKE $2 OR w_all."serialNumber" ILIKE $2)
+           ORDER BY w_all."warrantyEndDate" DESC`,
           [organizationId, p.search],
         )) as Array<Record<string, unknown>>;
 
@@ -3980,6 +4031,7 @@ export class ReportsService {
           const endDate = String(r.warrantyEndDate || '');
           const hasAmc = Boolean(r.hasAmc);
           const hasPaidService = Boolean(r.hasPaidService);
+          const serviceRequired = r.serviceRequired !== false;
           const conversionStatus =
             endDate >= todayIso
               ? endDate <= plus90Iso
@@ -3989,7 +4041,9 @@ export class ReportsService {
                 ? 'Converted to AMC'
                 : hasPaidService
                   ? 'Paid Service'
-                  : 'Not Converted';
+                  : !serviceRequired
+                    ? 'Warranty Ended (No Service Plan)'
+                    : 'Not Converted';
 
           if (conversionStatus === 'Not Converted') notConvertedCount += 1;
           else if (conversionStatus === 'Converted to AMC' || conversionStatus === 'Paid Service') convertedCount += 1;

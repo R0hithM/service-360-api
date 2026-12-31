@@ -1,5 +1,5 @@
 import { Container, Service } from 'typedi';
-import { CustomerWarrantyRepository } from '../customer-warranties/customer-warranty.repository';
+import { CustomerWarrantyRepository, parseDurationMonths } from '../customer-warranties/customer-warranty.repository';
 import {
   Between,
   EntityManager,
@@ -532,7 +532,9 @@ export class SalesOrderRepository {
       }),
     );
 
-    await this.insertItems(manager, organizationId, salesOrder.salesOrderId, now, row.items);
+    const isB2BSale =
+      row.customerSegment === 'B2B' || Boolean(row.customerGstin && row.customerGstin.trim());
+    await this.insertItems(manager, organizationId, salesOrder.salesOrderId, now, row.items, isB2BSale);
 
     if (row.payments.length > 0) {
       await manager.getRepository(SalesOrderPayment).insert(
@@ -725,13 +727,18 @@ export class SalesOrderRepository {
           }
         }
 
+        const effectiveSegment = patch.customerSegment ?? existing.customerSegment;
+        const effectiveGstin = patch.customerGstin !== undefined ? patch.customerGstin : existing.customerGstin;
+        const isB2BSale =
+          effectiveSegment === 'B2B' || Boolean(effectiveGstin && effectiveGstin.trim());
+
         for (const entry of matchPlan) {
           if (entry.existingItem) {
             await manager.getRepository(SalesOrderItem).update(
               { organizationId, salesOrderItemId: entry.existingItem.salesOrderItemId },
               {
                 lineNo: entry.index + 1,
-                ...this.toItemRow(entry.incoming),
+                ...this.toItemRow(entry.incoming, isB2BSale),
                 updatedDate: now,
               },
             );
@@ -740,7 +747,7 @@ export class SalesOrderRepository {
               organizationId,
               salesOrderId,
               lineNo: entry.index + 1,
-              ...this.toItemRow(entry.incoming),
+              ...this.toItemRow(entry.incoming, isB2BSale),
               createdDate: now,
               updatedDate: now,
             });
@@ -991,6 +998,7 @@ export class SalesOrderRepository {
     salesOrderId: string,
     now: number,
     items: SalesOrderItemInput[],
+    isB2B = false,
   ): Promise<void> {
     const productIds = Array.from(
       new Set(
@@ -1030,7 +1038,7 @@ export class SalesOrderRepository {
         organizationId,
         salesOrderId,
         lineNo: index + 1,
-        ...this.toItemRow(item),
+        ...this.toItemRow(item, isB2B),
         productCategoryId:
           item.itemType === 'product' && item.productId
             ? (prodCatMap.get(item.productId) ?? null)
@@ -1044,7 +1052,7 @@ export class SalesOrderRepository {
   }
 
   /** Maps a validated item input onto sales_order_items columns. */
-  private toItemRow(item: SalesOrderItemInput) {
+  private toItemRow(item: SalesOrderItemInput, isB2B = false) {
     return {
       itemType: item.itemType,
       productId: item.itemType === 'product' ? (item.productId ?? null) : null,
@@ -1054,6 +1062,10 @@ export class SalesOrderRepository {
       sku: item.sku ?? null,
       hsn: item.hsn ?? null,
       taxId: item.taxId ?? null,
+      addToCustomerProfile:
+        item.itemType === 'product'
+          ? (item.addToCustomerProfile ?? !isB2B)
+          : false,
       quantity: item.quantity,
       unitPrice: item.unitPrice,
       unitMrp: item.unitMrp,
@@ -1176,7 +1188,11 @@ export class SalesOrderRepository {
     const cpIdsToDelete: string[] = [];
     for (const cp of existingProducts) {
       const matchedLine = cp.salesOrderItemId ? productLineByItemId.get(cp.salesOrderItemId) : undefined;
-      if (!matchedLine || (cp.unitIndex ?? 1) > Math.max(1, Number(matchedLine.quantity || 1))) {
+      if (
+        !matchedLine ||
+        matchedLine.addToCustomerProfile === false ||
+        (cp.unitIndex ?? 1) > Math.max(1, Number(matchedLine.quantity || 1))
+      ) {
         cpIdsToDelete.push(cp.customerProductId);
       } else {
         const nextPrice = Number(matchedLine.unitPrice || 0);
@@ -1189,6 +1205,25 @@ export class SalesOrderRepository {
       }
     }
     if (cpIdsToDelete.length > 0) {
+      const [srvCountRows, amcCountRows] = await Promise.all([
+        manager.query(
+          `SELECT COUNT(*)::int AS cnt FROM customer_service_requests
+           WHERE organization_id = $1 AND customer_product_id = ANY($2::uuid[]) AND is_deleted = FALSE`,
+          [organizationId, cpIdsToDelete],
+        ) as Promise<Array<{ cnt: number }>>,
+        manager.query(
+          `SELECT COUNT(*)::int AS cnt FROM customer_amc_contracts
+           WHERE organization_id = $1 AND customer_product_id = ANY($2::uuid[]) AND is_deleted = FALSE AND status IN ('Active', 'Expiring', 'Scheduled')`,
+          [organizationId, cpIdsToDelete],
+        ) as Promise<Array<{ cnt: number }>>,
+      ]);
+      if (Number(srvCountRows[0]?.cnt || 0) > 0 || Number(amcCountRows[0]?.cnt || 0) > 0) {
+        throw new ApiError(
+          'SalesOrders.update',
+          'Cannot remove or uncheck a product line that already has linked service calls or an active AMC contract.',
+          409,
+        );
+      }
       await cpRepo.update(
         { organizationId, customerProductId: In(cpIdsToDelete) },
         { isDeleted: true, updatedDate: now, updatedBy: userId },
@@ -1405,19 +1440,8 @@ export class SalesOrderRepository {
   ): Promise<void> {
     if (!header.customerId) return;
 
-    // B2C vs B2B separation: B2B purchases maintain invoice-only tracking
-    const customer = await manager.getRepository(Customer).findOne({
-      where: { organizationId, customerId: header.customerId },
-      select: ['customerId', 'customerSegment', 'gstin'],
-    });
-
-    const isB2B =
-      customer?.customerSegment === 'B2B' ||
-      Boolean(customer?.gstin && customer.gstin.trim());
-    if (isB2B) {
-      return;
-    }
-
+    // B2B / B2C: Controlled per line item by sales_order_items.add_to_customer_profile.
+    // B2B defaults to false in billing UI so existing invoice-only behavior is preserved unless checked.
     const cpRepo = manager.getRepository(CustomerProduct);
 
     // 1. Idempotency guard: skip (salesOrderItemId, unitIndex) pairs already created
@@ -1438,7 +1462,10 @@ export class SalesOrderRepository {
     });
 
     const productLines = savedItems.filter(
-      (item) => item.itemType === 'product' && Boolean(item.productId || item.itemName),
+      (item) =>
+        item.itemType === 'product' &&
+        Boolean(item.productId || item.itemName) &&
+        item.addToCustomerProfile !== false,
     );
 
     if (productLines.length === 0) return;
@@ -1492,9 +1519,18 @@ export class SalesOrderRepository {
       let lineTimeline = 'None';
       let lineWarrantyCode: string | null = null;
       let lineStartDate: string | null = null;
+      let lineEndDate: string | null = null;
       const resolvedBrand =
         masterProd?.brandId ? (brandMap.get(masterProd.brandId) ?? null) : null;
       const resolvedModelName = line.itemName || masterProd?.name || null;
+
+      const addMonthsToIso = (isoDate: string, months: number): string | null => {
+        if (!months || months <= 0) return null;
+        const d = new Date(isoDate);
+        if (isNaN(d.getTime())) return null;
+        d.setMonth(d.getMonth() + months);
+        return !isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : null;
+      };
 
       if (masterProd) {
         if (masterProd.warrantyId && warrantyMap.has(masterProd.warrantyId)) {
@@ -1502,12 +1538,29 @@ export class SalesOrderRepository {
           lineTimeline = w.name || w.duration || '1 Year';
           lineWarrantyCode = w.code ?? null;
           lineStartDate = purchaseDateStr;
+          const wMonths =
+            (masterProd.warrantyMonths && masterProd.warrantyMonths > 0
+              ? masterProd.warrantyMonths
+              : parseDurationMonths(w.duration || w.name)) || 12;
+          lineEndDate = addMonthsToIso(purchaseDateStr, wMonths);
         } else if (masterProd.warrantyMonths && masterProd.warrantyMonths > 0) {
           const m = masterProd.warrantyMonths;
           lineTimeline = m % 12 === 0 ? `${m / 12} Year${m > 12 ? 's' : ''}` : `${m} Months`;
           lineStartDate = purchaseDateStr;
+          lineEndDate = addMonthsToIso(purchaseDateStr, m);
         }
       }
+
+      const instReq = masterProd ? masterProd.installationRequired !== false : true;
+      const svcReq = masterProd ? masterProd.serviceRequired !== false : true;
+      const isOwnershipOnly = !instReq && !svcReq;
+      const lineInstStatus = instReq ? 'Pending' : 'Not Required';
+      const lineRegStatus = isOwnershipOnly ? 'Completed' : 'Pending';
+      const lineStatus = isOwnershipOnly
+        ? 'Active'
+        : instReq
+          ? 'Pending Setup'
+          : 'Pending Registration';
 
       // Support multi-quantity: create separate records for each physical unit for individual serial numbers
       for (let u = 1; u <= qty; u++) {
@@ -1531,13 +1584,15 @@ export class SalesOrderRepository {
           unitIndex: u,
           serialNumber: null, // Awaits customer product setup
           purchaseDate: purchaseDateStr,
-          installationRequired: true,
-          installationStatus: 'Pending',
-          registrationStatus: 'Pending',
-          status: 'Pending Setup',
+          installationRequired: instReq,
+          serviceRequired: svcReq,
+          installationStatus: lineInstStatus,
+          registrationStatus: lineRegStatus,
+          status: lineStatus,
           warrantyCode: lineWarrantyCode,
           warrantyTimeline: lineTimeline,
           warrantyStartDate: lineStartDate,
+          warrantyEndDate: lineEndDate,
           isDeleted: false,
           createdBy: userId ?? null,
           updatedBy: userId ?? null,
@@ -1603,6 +1658,8 @@ export class SalesOrderRepository {
 
         for (const cp of savedCustomerProducts) {
           if (!cp.productId) continue;
+          // Skip auto-mapping compatible spares for non-install, non-service retail products
+          if (!cp.installationRequired && cp.serviceRequired === false) continue;
           const masterProduct = productMap.get(cp.productId);
           if (
             !masterProduct ||

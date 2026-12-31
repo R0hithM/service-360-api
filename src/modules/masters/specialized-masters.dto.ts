@@ -127,6 +127,8 @@ export interface ProductRecord {
   negativeStockAllowed: boolean;
   specs: unknown[] | null;
   warrantyMonths: number | null;
+  installationRequired: boolean;
+  serviceRequired: boolean;
   warrantyTypeId: string | null;
   warrantyId: string | null;
   barcodeOption: BarcodeOption;

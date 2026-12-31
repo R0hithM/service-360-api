@@ -624,6 +624,7 @@ export class SalesOrderService {
       taxableAmount: item.taxableAmount,
       taxAmount: item.taxAmount,
       lineTotal: item.lineTotal,
+      addToCustomerProfile: item.itemType === 'product' ? item.addToCustomerProfile !== false : false,
       returnedQuantity: returnedQty,
       availableReturnQuantity: Math.max(0, item.quantity - returnedQty),
     };

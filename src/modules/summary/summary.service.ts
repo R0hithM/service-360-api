@@ -125,8 +125,9 @@ export class SummaryService {
       ) as Promise<Array<{ active: number; expiring: number; not_renewed: number; renewed: number }>>,
       dbConfig.query(
         `WITH war_enriched AS (
-           SELECT cp.customer_product_id,
+           SELECT cp.customer_product_id::text AS row_id,
                   cp.warranty_end_date,
+                  COALESCE(cp.service_required, TRUE) AS service_required,
                   EXISTS (
                     SELECT 1 FROM customer_amc_contracts a
                     WHERE a.organization_id = cp.organization_id
@@ -137,10 +138,53 @@ export class SummaryService {
            INNER JOIN customers c ON c.customer_id = cp.customer_id AND c.is_deleted = FALSE AND c.is_guest = FALSE
            WHERE cp.organization_id = $1 AND cp.is_deleted = FALSE
              AND COALESCE(NULLIF(TRIM(cp.warranty_end_date), ''), '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+           UNION ALL
+           SELECT soi.sales_order_item_id::text AS row_id,
+                  TO_CHAR(
+                    (TO_TIMESTAMP(so.order_date) AT TIME ZONE 'Asia/Kolkata')::date +
+                    make_interval(
+                      months => COALESCE(
+                        NULLIF(p.warranty_months, 0),
+                        CASE
+                          WHEN LOWER(COALESCE(w.duration, w.name, '')) ~ '([0-9]+)\\s*(year|yr)'
+                            THEN (SUBSTRING(LOWER(COALESCE(w.duration, w.name, '')) FROM '([0-9]+)')::int * 12)
+                          WHEN LOWER(COALESCE(w.duration, w.name, '')) ~ '([0-9]+)\\s*(month|mo)'
+                            THEN SUBSTRING(LOWER(COALESCE(w.duration, w.name, '')) FROM '([0-9]+)')::int
+                          ELSE 12
+                        END
+                      )
+                    ),
+                    'YYYY-MM-DD'
+                  ) AS warranty_end_date,
+                  COALESCE(p.service_required, TRUE) AS service_required,
+                  FALSE AS has_amc
+           FROM sales_order_items soi
+           INNER JOIN sales_orders so
+             ON so.sales_order_id = soi.sales_order_id
+            AND so.organization_id = soi.organization_id
+           INNER JOIN products p
+             ON p.product_id = soi.product_id
+            AND p.organization_id = soi.organization_id
+           LEFT JOIN warranties w
+             ON w.warranty_id = p.warranty_id
+            AND w.organization_id = p.organization_id
+           WHERE soi.organization_id = $1
+             AND so.is_deleted = FALSE
+             AND so.status = 'Completed'
+             AND soi.item_type = 'product'
+             AND COALESCE(so.customer_segment, 'B2C') = 'B2C'
+             AND COALESCE(TRIM(so.customer_gstin), '') = ''
+             AND (p.warranty_id IS NOT NULL OR COALESCE(p.warranty_months, 0) > 0)
+             AND NOT EXISTS (
+               SELECT 1 FROM customer_products cp
+               WHERE cp.organization_id = soi.organization_id
+                 AND cp.sales_order_item_id = soi.sales_order_item_id
+                 AND cp.is_deleted = FALSE
+             )
          )
          SELECT COUNT(*) FILTER (WHERE warranty_end_date >= $2::text)::int AS active,
                 COUNT(*) FILTER (WHERE warranty_end_date < $2::text AND has_amc)::int AS converted,
-                COUNT(*) FILTER (WHERE warranty_end_date < $2::text AND NOT has_amc)::int AS not_converted
+                COUNT(*) FILTER (WHERE warranty_end_date < $2::text AND NOT has_amc AND COALESCE(service_required, TRUE) = TRUE)::int AS not_converted
          FROM war_enriched`,
         [organizationId, r.todayIso],
       ) as Promise<Array<{ active: number; converted: number; not_converted: number }>>,
@@ -332,7 +376,8 @@ export class SummaryService {
                SELECT
                  cp.customer_id,
                  MAX(CASE WHEN cp.warranty_end_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' THEN cp.warranty_end_date ELSE NULL END) AS max_warranty_end,
-                 COUNT(*)::int AS product_count
+                 COUNT(*)::int AS product_count,
+                 BOOL_OR(COALESCE(cp.service_required, TRUE)) AS has_serviceable_product
                FROM customer_products cp
                WHERE cp.organization_id = $1 AND cp.is_deleted = FALSE
                GROUP BY cp.customer_id
@@ -377,6 +422,7 @@ export class SummaryService {
                END AS "warrantyStatus",
                ls.last_service_date AS "lastServiceDate",
                CASE
+                 WHEN lw.product_count > 0 AND COALESCE(lw.has_serviceable_product, FALSE) = FALSE THEN NULL
                  WHEN ls.last_service_date IS NOT NULL AND ls.last_service_date < $8::text THEN 'No Service in 1+ Year'
                  WHEN ls.last_service_date IS NULL AND c.created_date < $7 THEN 'Never Serviced (1+ Yr Old)'
                  WHEN ls.last_service_date IS NOT NULL AND ls.last_service_date >= $8::text AND ls.last_service_date < $9::text THEN 'Due Follow-up (6-12 Mo)'
@@ -1129,32 +1175,83 @@ export class SummaryService {
 
       case 'warranty': {
         const rows = (await dbConfig.query(
-          `SELECT cp.customer_product_id AS "customerProductId",
-                  COALESCE(c.name, 'Customer') AS "customerName",
-                  COALESCE(NULLIF(c.phone, ''), '—') AS "customerPhone",
-                  cp.product_name AS "productName",
-                  COALESCE(NULLIF(cp.serial_number, ''), '—') AS "serialNumber",
-                  cp.warranty_end_date AS "warrantyEndDate",
-                  EXISTS (
-                    SELECT 1 FROM customer_amc_contracts a
-                    WHERE a.organization_id = cp.organization_id
-                      AND a.is_deleted = FALSE
-                      AND (a.customer_product_id = cp.customer_product_id OR a.customer_id = cp.customer_id)
-                  ) AS "hasAmc",
-                  EXISTS (
-                    SELECT 1 FROM customer_service_requests csr
-                    WHERE csr.organization_id = cp.organization_id
-                      AND csr.is_deleted = FALSE
-                      AND csr.customer_id = cp.customer_id
-                      AND csr.service_type IN ('Paid Service', 'Out-of-Warranty')
-                      AND csr.scheduled_date >= cp.warranty_end_date
-                  ) AS "hasPaidService"
-           FROM customer_products cp
-           INNER JOIN customers c ON c.customer_id = cp.customer_id AND c.is_deleted = FALSE AND c.is_guest = FALSE
-           WHERE cp.organization_id = $1 AND cp.is_deleted = FALSE
-             AND COALESCE(NULLIF(TRIM(cp.warranty_end_date), ''), '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-             AND ($2::text IS NULL OR c.name ILIKE $2 OR c.phone ILIKE $2 OR cp.product_name ILIKE $2 OR COALESCE(cp.serial_number, '') ILIKE $2)
-           ORDER BY cp.warranty_end_date DESC`,
+          `SELECT * FROM (
+             SELECT cp.customer_product_id::text AS "customerProductId",
+                    COALESCE(c.name, 'Customer') AS "customerName",
+                    COALESCE(NULLIF(c.phone, ''), '—') AS "customerPhone",
+                    cp.product_name AS "productName",
+                    COALESCE(NULLIF(cp.serial_number, ''), '—') AS "serialNumber",
+                    cp.warranty_end_date AS "warrantyEndDate",
+                    COALESCE(cp.service_required, TRUE) AS "serviceRequired",
+                    EXISTS (
+                      SELECT 1 FROM customer_amc_contracts a
+                      WHERE a.organization_id = cp.organization_id
+                        AND a.is_deleted = FALSE
+                        AND (a.customer_product_id = cp.customer_product_id OR a.customer_id = cp.customer_id)
+                    ) AS "hasAmc",
+                    EXISTS (
+                      SELECT 1 FROM customer_service_requests csr
+                      WHERE csr.organization_id = cp.organization_id
+                        AND csr.is_deleted = FALSE
+                        AND csr.customer_id = cp.customer_id
+                        AND csr.service_type IN ('Paid Service', 'Out-of-Warranty')
+                        AND csr.scheduled_date >= cp.warranty_end_date
+                    ) AS "hasPaidService"
+             FROM customer_products cp
+             INNER JOIN customers c ON c.customer_id = cp.customer_id AND c.is_deleted = FALSE AND c.is_guest = FALSE
+             WHERE cp.organization_id = $1 AND cp.is_deleted = FALSE
+               AND COALESCE(NULLIF(TRIM(cp.warranty_end_date), ''), '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+             UNION ALL
+             SELECT soi.sales_order_item_id::text AS "customerProductId",
+                    COALESCE(NULLIF(TRIM(so.customer_name), ''), 'Guest Customer') AS "customerName",
+                    COALESCE(NULLIF(TRIM(so.customer_phone), ''), '—') AS "customerPhone",
+                    soi.item_name AS "productName",
+                    '—' AS "serialNumber",
+                    TO_CHAR(
+                      (TO_TIMESTAMP(so.order_date) AT TIME ZONE 'Asia/Kolkata')::date +
+                      make_interval(
+                        months => COALESCE(
+                          NULLIF(p.warranty_months, 0),
+                          CASE
+                            WHEN LOWER(COALESCE(w.duration, w.name, '')) ~ '([0-9]+)\\s*(year|yr)'
+                              THEN (SUBSTRING(LOWER(COALESCE(w.duration, w.name, '')) FROM '([0-9]+)')::int * 12)
+                            WHEN LOWER(COALESCE(w.duration, w.name, '')) ~ '([0-9]+)\\s*(month|mo)'
+                              THEN SUBSTRING(LOWER(COALESCE(w.duration, w.name, '')) FROM '([0-9]+)')::int
+                            ELSE 12
+                          END
+                        )
+                      ),
+                      'YYYY-MM-DD'
+                    ) AS "warrantyEndDate",
+                    COALESCE(p.service_required, TRUE) AS "serviceRequired",
+                    FALSE AS "hasAmc",
+                    FALSE AS "hasPaidService"
+             FROM sales_order_items soi
+             INNER JOIN sales_orders so
+               ON so.sales_order_id = soi.sales_order_id
+              AND so.organization_id = soi.organization_id
+             INNER JOIN products p
+               ON p.product_id = soi.product_id
+              AND p.organization_id = soi.organization_id
+             LEFT JOIN warranties w
+               ON w.warranty_id = p.warranty_id
+              AND w.organization_id = p.organization_id
+             WHERE soi.organization_id = $1
+               AND so.is_deleted = FALSE
+               AND so.status = 'Completed'
+               AND soi.item_type = 'product'
+               AND COALESCE(so.customer_segment, 'B2C') = 'B2C'
+               AND COALESCE(TRIM(so.customer_gstin), '') = ''
+               AND (p.warranty_id IS NOT NULL OR COALESCE(p.warranty_months, 0) > 0)
+               AND NOT EXISTS (
+                 SELECT 1 FROM customer_products cp
+                 WHERE cp.organization_id = soi.organization_id
+                   AND cp.sales_order_item_id = soi.sales_order_item_id
+                   AND cp.is_deleted = FALSE
+               )
+           ) w_all
+           WHERE ($2::text IS NULL OR w_all."customerName" ILIKE $2 OR w_all."customerPhone" ILIKE $2 OR w_all."productName" ILIKE $2 OR w_all."serialNumber" ILIKE $2)
+           ORDER BY w_all."warrantyEndDate" DESC`,
           [organizationId, r.search],
         )) as Array<Record<string, unknown>>;
 
@@ -1168,6 +1265,7 @@ export class SummaryService {
           const endDate = String(row.warrantyEndDate || '');
           const hasAmc = Boolean(row.hasAmc);
           const hasPaidService = Boolean(row.hasPaidService);
+          const serviceRequired = row.serviceRequired !== false;
           const convStatus =
             endDate >= r.todayIso
               ? endDate <= r.plus90Iso
@@ -1177,7 +1275,9 @@ export class SummaryService {
                 ? 'Converted to AMC'
                 : hasPaidService
                   ? 'Paid Service'
-                  : 'Not Converted';
+                  : !serviceRequired
+                    ? 'Warranty Ended (No Service Plan)'
+                    : 'Not Converted';
 
           const item: Record<string, SummaryCellValue> = {
             customerName: String(row.customerName || 'Customer'),
@@ -1196,7 +1296,7 @@ export class SummaryService {
             }
           } else if (hasAmc || hasPaidService) {
             converted.push(item);
-          } else {
+          } else if (serviceRequired) {
             notConverted.push(item);
           }
         }

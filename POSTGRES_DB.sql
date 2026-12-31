@@ -7472,3 +7472,22 @@ INSERT INTO permissions (code, name, description, module, created_date) VALUES
     ('remarks:view', 'View 10-Day Recall Remarks', 'View post-service recall remarks and staff remark history', 'contracts', EXTRACT(EPOCH FROM NOW())::BIGINT),
     ('remarks:edit', 'Manage & Close Remarks', 'Close/classify recall remarks and configure the recycle remark window', 'contracts', EXTRACT(EPOCH FROM NOW())::BIGINT)
 ON CONFLICT (code) DO NOTHING;
+
+-- ===========================================================================
+-- Product Installation & Annual/Periodic Service Flags + Billing Line Snapshot
+-- Defaults to TRUE so existing organizations/products preserve current behavior.
+-- ===========================================================================
+
+ALTER TABLE products
+    ADD COLUMN IF NOT EXISTS installation_required BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS service_required BOOLEAN NOT NULL DEFAULT TRUE;
+
+ALTER TABLE customer_products
+    ADD COLUMN IF NOT EXISTS service_required BOOLEAN NOT NULL DEFAULT TRUE;
+
+ALTER TABLE sales_order_items
+    ADD COLUMN IF NOT EXISTS add_to_customer_profile BOOLEAN NOT NULL DEFAULT TRUE;
+
+CREATE INDEX IF NOT EXISTS idx_customer_products_service_req
+    ON customer_products (organization_id, service_required)
+    WHERE is_deleted = FALSE;

@@ -223,27 +223,14 @@ export class CustomerWarrantyRepository {
       return true;
     });
 
-    if (warrantyProducts.length === 0) {
-      return {
-        items: [],
-        summary: {
-          activeCount: 0,
-          expiringCount: 0,
-          expiredCount: 0,
-          totalRegisteredProducts,
-          allCount: 0,
-        },
-        total: 0,
-        page: filter.page || 1,
-        limit: filter.limit || 100,
-      };
-    }
-
     // 3. Batch fetch customer profiles for all warranty products
     const customerIds = Array.from(new Set(warrantyProducts.map((p) => p.customerId)));
-    const customers = await dbConfig.getRepository(Customer).find({
-      where: { organizationId, customerId: In(customerIds) },
-    });
+    const customers =
+      customerIds.length > 0
+        ? await dbConfig.getRepository(Customer).find({
+            where: { organizationId, customerId: In(customerIds) },
+          })
+        : [];
     const customerMap = new Map(customers.map((c) => [c.customerId, c]));
 
     // 3b. Batch fetch product category names for linked catalog products
@@ -270,10 +257,13 @@ export class CustomerWarrantyRepository {
 
     // 4. Batch fetch service visits to calculate live completion ratios
     const cpIds = warrantyProducts.map((p) => p.customerProductId);
-    const services = await this.repo.find({
-      where: { organizationId, customerProductId: In(cpIds), isDeleted: false },
-      order: { sequenceNumber: 'ASC' },
-    });
+    const services =
+      cpIds.length > 0
+        ? await this.repo.find({
+            where: { organizationId, customerProductId: In(cpIds), isDeleted: false },
+            order: { sequenceNumber: 'ASC' },
+          })
+        : [];
     const servicesMap = new Map<string, CustomerWarrantyService[]>();
     for (const s of services) {
       const list = servicesMap.get(s.customerProductId) || [];
@@ -355,6 +345,138 @@ export class CustomerWarrantyRepository {
         servicesRatio,
       };
     });
+
+    // 5b. Include direct B2C sales-order product warranties that do NOT have a customer_products row
+    // (e.g. non-install, non-service warranty products like P5 sold as Guest B2C without creating a customer profile).
+    // B2B sales are excluded unless explicitly opted into customer_products.
+    const directB2cWarrantyRows = (await dbConfig.query(
+      `SELECT
+         soi.sales_order_item_id AS "salesOrderItemId",
+         so.sales_order_id AS "salesOrderId",
+         so.code AS "invoiceNumber",
+         so.customer_id AS "customerId",
+         COALESCE(NULLIF(TRIM(so.customer_name), ''), 'Guest Customer') AS "customerName",
+         COALESCE(NULLIF(TRIM(so.customer_phone), ''), '—') AS "customerPhone",
+         so.order_date AS "orderDate",
+         soi.product_id AS "productId",
+         soi.item_name AS "productName",
+         soi.sku,
+         pc.name AS "productCategoryName",
+         b.name AS "brand",
+         p.warranty_months AS "warrantyMonths",
+         w.code AS "warrantyCode",
+         w.name AS "warrantyName",
+         w.duration AS "warrantyDuration"
+       FROM sales_order_items soi
+       INNER JOIN sales_orders so
+         ON so.sales_order_id = soi.sales_order_id
+        AND so.organization_id = soi.organization_id
+       INNER JOIN products p
+         ON p.product_id = soi.product_id
+        AND p.organization_id = soi.organization_id
+       LEFT JOIN product_categories pc
+         ON pc.product_category_id = p.category_id
+       LEFT JOIN brands b
+         ON b.brand_id = p.brand_id
+       LEFT JOIN warranties w
+         ON w.warranty_id = p.warranty_id
+        AND w.organization_id = p.organization_id
+       WHERE soi.organization_id = $1
+         AND so.is_deleted = FALSE
+         AND so.status = 'Completed'
+         AND soi.item_type = 'product'
+         AND COALESCE(so.customer_segment, 'B2C') = 'B2C'
+         AND COALESCE(TRIM(so.customer_gstin), '') = ''
+         AND (p.warranty_id IS NOT NULL OR COALESCE(p.warranty_months, 0) > 0)
+         AND NOT EXISTS (
+           SELECT 1
+           FROM customer_products cp
+           WHERE cp.organization_id = soi.organization_id
+             AND cp.sales_order_item_id = soi.sales_order_item_id
+             AND cp.is_deleted = FALSE
+         )
+       ORDER BY so.order_date DESC`,
+      [organizationId],
+    )) as Array<{
+      salesOrderItemId: string;
+      salesOrderId: string;
+      invoiceNumber: string;
+      customerId: string | null;
+      customerName: string;
+      customerPhone: string;
+      orderDate: string | number;
+      productId: string | null;
+      productName: string;
+      sku: string | null;
+      productCategoryName: string | null;
+      brand: string | null;
+      warrantyMonths: number | string | null;
+      warrantyCode: string | null;
+      warrantyName: string | null;
+      warrantyDuration: string | null;
+    }>;
+
+    for (const row of directB2cWarrantyRows) {
+      const rawOrderSec = Number(row.orderDate || 0);
+      const orderDateObj =
+        rawOrderSec > 0
+          ? new Date(rawOrderSec < 10000000000 ? rawOrderSec * 1000 : rawOrderSec)
+          : new Date();
+      const startDate = !isNaN(orderDateObj.getTime())
+        ? orderDateObj.toISOString().slice(0, 10)
+        : todayStr;
+
+      const wm =
+        row.warrantyMonths !== null && row.warrantyMonths !== undefined && Number(row.warrantyMonths) > 0
+          ? Number(row.warrantyMonths)
+          : parseDurationMonths(row.warrantyDuration || row.warrantyName) || 12;
+
+      const endObj = new Date(startDate);
+      endObj.setMonth(endObj.getMonth() + wm);
+      const endDate = !isNaN(endObj.getTime()) ? endObj.toISOString().slice(0, 10) : todayStr;
+
+      const dEnd = new Date(endDate);
+      dEnd.setHours(0, 0, 0, 0);
+      const daysRemaining = Math.ceil((dEnd.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+      let status: 'Active' | 'Expiring' | 'Expired' = 'Active';
+      if (daysRemaining <= 0) status = 'Expired';
+      else if (daysRemaining <= 30) status = 'Expiring';
+
+      const warrantyPeriod =
+        row.warrantyName ||
+        row.warrantyDuration ||
+        (wm % 12 === 0 ? `${wm / 12} Year${wm > 12 ? 's' : ''}` : `${wm} Months`);
+
+      const warrantyReference =
+        row.warrantyCode || `WRT-${row.salesOrderItemId.slice(0, 8).toUpperCase()}`;
+
+      allItems.push({
+        customerProductId: row.salesOrderItemId,
+        warrantyReference,
+        customerId: row.customerId || '',
+        customerName: row.customerName || 'Guest Customer',
+        customerPhone: row.customerPhone || '—',
+        customerEmail: null,
+        customerAddress: '—',
+        productId: row.productId ?? null,
+        productName: row.productName,
+        productCategoryName: row.productCategoryName ?? null,
+        brand: row.brand ?? null,
+        modelName: row.productName,
+        sku: row.sku ?? null,
+        serialNumber: null,
+        invoiceNumber: row.invoiceNumber,
+        purchaseDate: startDate,
+        startDate,
+        endDate,
+        daysRemaining,
+        status,
+        warrantyPeriod,
+        totalServices: 0,
+        completedServices: 0,
+        servicesRatio: '0/0',
+      });
+    }
 
     // 6. Compute global summary metrics across ALL warranties (before view filters)
     const activeCount = allItems.filter((i) => i.status === 'Active').length;

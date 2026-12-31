@@ -134,6 +134,7 @@ export class CustomerProductService {
       firstServiceDate: entity.firstServiceDate,
       serviceIntervalMonths: entity.serviceIntervalMonths ?? null,
       installationRequired: entity.installationRequired,
+      serviceRequired: entity.serviceRequired !== false,
       installationDate: entity.installationDate,
       installationTimeSlot: entity.installationTimeSlot,
       installationTechnicianId: entity.installationTechnicianId,
@@ -226,9 +227,20 @@ export class CustomerProductService {
     }
 
     const instRequired = input.installationRequired ?? false;
+    const svcRequired = input.serviceRequired ?? (masterProduct ? masterProduct.serviceRequired !== false : true);
     const instStatus = input.installationStatus ?? (instRequired ? 'Pending' : 'Not Required');
-    const regStatus = input.registrationStatus ?? (input.serialNumber && input.serialNumber.trim() ? 'Completed' : 'Pending');
-    const status = input.status ?? computeOverallSetupStatus(instStatus, regStatus, instRequired);
+    const regStatus =
+      input.registrationStatus ??
+      (input.serialNumber && input.serialNumber.trim()
+        ? 'Completed'
+        : !instRequired && !svcRequired
+          ? 'Completed'
+          : 'Pending');
+    const status =
+      input.status ??
+      (!instRequired && !svcRequired && regStatus === 'Completed'
+        ? 'Active'
+        : computeOverallSetupStatus(instStatus, regStatus, instRequired));
 
     const inputTl = (input.warrantyTimeline || '').trim().toLowerCase();
     const isNoWarranty = inputTl === 'none' || inputTl === 'no warranty' || inputTl === '0' || inputTl === '0 months';
@@ -265,6 +277,7 @@ export class CustomerProductService {
       firstServiceDate: finalFirstServiceDate,
       serviceIntervalMonths: input.serviceIntervalMonths ?? null,
       installationRequired: instRequired,
+      serviceRequired: svcRequired,
       installationDate: input.installationDate ?? null,
       installationTimeSlot: input.installationTimeSlot ?? null,
       installationTechnicianId: input.installationTechnicianId ?? null,
@@ -335,7 +348,8 @@ export class CustomerProductService {
     await this.customerProductRepo.updateCustomerProductsCount(organizationId, input.customerId, totalCount);
 
     // If product has compatible spares configured in master, automatically map them to the customer profile
-    if (input.productId) {
+    // (skip for non-install, non-service retail products to match sales-order auto-creation)
+    if (input.productId && (instRequired || svcRequired)) {
       try {
         if (!masterProduct) {
           masterProduct = await prodRepo.findOne({
@@ -1175,6 +1189,11 @@ export class CustomerProductService {
        LEFT JOIN open_srv os ON os.customer_product_id = cp.customer_product_id
        WHERE cp.organization_id = $1
          AND cp.is_deleted = FALSE
+         AND (
+           COALESCE(cp.service_required, TRUE) = TRUE
+           OR cs.service_date IS NOT NULL
+           OR os.scheduled_date IS NOT NULL
+         )
          AND (
            COALESCE(c.is_guest, FALSE) = FALSE
            OR cs.service_date IS NOT NULL
