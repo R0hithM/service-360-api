@@ -1,8 +1,11 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { Container, Service } from 'typedi';
 import { In, IsNull, QueryFailedError } from 'typeorm';
 import { dbConfig } from '../../config/db';
+import { env } from '../../config/env';
 import { ApiError } from '../../models/api-error';
+import { Organization } from '../../models/entities/organization';
+import { PasswordResetToken } from '../../models/entities/password-reset-token';
 import { Role } from '../../models/entities/role';
 import { StaffAttendanceBreak } from '../../models/entities/staff-attendance-break';
 import { StaffAttendanceLog } from '../../models/entities/staff-attendance-log';
@@ -11,6 +14,7 @@ import { StaffSalaryStructure } from '../../models/entities/staff-salary-structu
 import { User } from '../../models/entities/user';
 import { hashPassword } from '../../utils/password';
 import { unixSeconds } from '../../utils/unix-time';
+import { EmailService } from '../email/email.service';
 import { SessionTrackingService } from '../superadmin/sessions/sessions.service';
 import { CreateStaffRow, StaffRepository } from './staff.repository';
 import {
@@ -546,6 +550,129 @@ export class StaffService {
       throw new ApiError(scope, 'Role not found for this organization');
     }
     return role;
+  }
+
+  /**
+   * Issues a single-use 24-hour password activation token for a staff member's
+   * portal user account and emails the branded activation template.
+   */
+  async sendActivationEmail(
+    staffMemberId: string,
+    organizationId: string,
+    actorUserId: string,
+    requestOrigin?: string,
+  ): Promise<{ sent: boolean; email: string; expiresInHours: number }> {
+    const scope = 'Staff.sendActivationEmail';
+    const member = await this.requireStaff(scope, organizationId, staffMemberId);
+    const email = member.email?.trim().toLowerCase();
+    if (!email || email.endsWith('@staff.vyavastha.local')) {
+      throw new ApiError(
+        scope,
+        'Please add a valid real email address on this staff profile before sending an activation email.',
+        400,
+      );
+    }
+
+    const now = unixSeconds();
+    const EXPIRY_HOURS = 24;
+    const rawToken = randomBytes(32).toString('hex');
+    const tokenHash = createHash('sha256').update(rawToken).digest('hex');
+
+    let user = member.userId
+      ? await dbConfig.getRepository(User).findOne({
+          where: { userId: member.userId, organizationId },
+        })
+      : await dbConfig.getRepository(User).findOne({
+          where: { staffMemberId: member.staffMemberId, organizationId },
+        });
+
+    if (!user) {
+      const existingByEmail = await dbConfig.getRepository(User).findOne({ where: { email } });
+      if (existingByEmail) {
+        if (existingByEmail.organizationId !== organizationId) {
+          throw new ApiError(scope, 'This email address is already registered to another organization.', 409);
+        }
+        user = existingByEmail;
+      } else {
+        const unusableHash = await hashPassword(randomBytes(24).toString('hex'));
+        user = await dbConfig.getRepository(User).save(
+          dbConfig.getRepository(User).create({
+            organizationId,
+            roleId: member.roleId,
+            securityRoleId: null,
+            staffMemberId: member.staffMemberId,
+            fullName: member.name,
+            email,
+            mobileNumber: member.phone || null,
+            passwordHash: unusableHash,
+            isActive: member.isActive,
+            mustChangePassword: true,
+            createdDate: now,
+            updatedDate: now,
+            createdBy: actorUserId,
+            updatedBy: actorUserId,
+          }),
+        );
+        await dbConfig.getRepository(StaffMember).update(
+          { organizationId, staffMemberId: member.staffMemberId },
+          { userId: user.userId },
+        );
+      }
+    }
+
+    await dbConfig.transaction(async (manager) => {
+      const tokenRepo = manager.getRepository(PasswordResetToken);
+      await tokenRepo
+        .createQueryBuilder()
+        .update(PasswordResetToken)
+        .set({ consumedDate: now })
+        .where('user_id = :userId', { userId: user!.userId })
+        .andWhere("purpose = 'staff_activation'")
+        .andWhere('consumed_date IS NULL')
+        .execute();
+
+      await tokenRepo.save(
+        tokenRepo.create({
+          organizationId,
+          userId: user!.userId,
+          tokenHash,
+          purpose: 'staff_activation',
+          expiresDate: now + EXPIRY_HOURS * 3600,
+          consumedDate: null,
+          createdBy: actorUserId,
+          createdDate: now,
+        }),
+      );
+      await manager.getRepository(User).update(
+        { userId: user!.userId },
+        { mustChangePassword: true, updatedDate: now },
+      );
+    });
+
+    const org = await dbConfig.getRepository(Organization).findOne({
+      where: { organizationId },
+    });
+    const allowedOrigin =
+      requestOrigin && env.UI_URL.includes(requestOrigin)
+        ? requestOrigin
+        : env.UI_URL[0] || 'http://localhost:8080';
+    const resetUrl = `${allowedOrigin}/reset-password?token=${encodeURIComponent(rawToken)}&email=${encodeURIComponent(email)}`;
+
+    const emailService = Container.get(EmailService);
+    const result = await emailService.sendStaffActivation({
+      to: email,
+      recipientName: member.name,
+      organizationName: org?.name || 'VYAVAST',
+      roleName: member.role?.name || member.staffType || 'Staff Member',
+      resetUrl,
+      expiryHours: EXPIRY_HOURS,
+    });
+
+    return {
+      sent: result.sent,
+      email,
+      expiresInHours: EXPIRY_HOURS,
+    };
   }
 
   // ------------------------------------------------------------------ mappers

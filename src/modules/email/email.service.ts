@@ -77,6 +77,27 @@ export class EmailService {
     return this.send({ to, ...buildOtpEmail(otp) });
   }
 
+  /** Sends a staff portal account activation email with a single-use Set Password link. */
+  async sendStaffActivation(input: {
+    to: string;
+    recipientName?: string | null;
+    organizationName: string;
+    roleName?: string | null;
+    resetUrl: string;
+    expiryHours: number;
+  }): Promise<EmailResult> {
+    return this.sendTemplate(input.to, 'staff-activation', {
+      subject: `Activate your ${input.organizationName} account`,
+      preheader: 'Click inside to set your password and activate your login.',
+      recipientName: input.recipientName?.trim() || '',
+      organizationName: input.organizationName,
+      email: input.to,
+      roleName: input.roleName?.trim() || 'Staff Member',
+      resetUrl: input.resetUrl,
+      expiryHours: input.expiryHours,
+    });
+  }
+
   /** Checks the SMTP connection and login without sending anything. */
   async verifyConnection(): Promise<void> {
     await this.getTransporter().verify();

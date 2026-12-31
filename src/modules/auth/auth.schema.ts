@@ -122,9 +122,51 @@ export const refreshSchema: z.ZodType<RefreshInput> = z
   })
   .strict() as z.ZodType<RefreshInput>;
 
+export interface ForgotPasswordOtpInput {
+  email: string;
+}
+
+export interface ForgotPasswordResetInput {
+  email: string;
+  otp: string;
+  newPassword: string;
+}
+
+export interface ActivatePasswordInput {
+  token: string;
+  newPassword: string;
+}
+
+export const forgotPasswordOtpSchema: z.ZodType<ForgotPasswordOtpInput> = z
+  .object({
+    email: z.string().trim().email('A valid email is required').max(255),
+  })
+  .strict() as z.ZodType<ForgotPasswordOtpInput>;
+
+export const forgotPasswordResetSchema: z.ZodType<ForgotPasswordResetInput> = z
+  .object({
+    email: z.string().trim().email('A valid email is required').max(255),
+    otp: z
+      .string({ required_error: 'Verification code is required' })
+      .trim()
+      .regex(/^\d{6}$/, 'Enter the 6-digit code'),
+    newPassword: z.string().min(8, 'Password must be at least 8 characters').max(128),
+  })
+  .strict() as z.ZodType<ForgotPasswordResetInput>;
+
+export const activatePasswordSchema: z.ZodType<ActivatePasswordInput> = z
+  .object({
+    token: z.string().trim().min(16, 'Invalid activation link').max(256),
+    newPassword: z.string().min(8, 'Password must be at least 8 characters').max(128),
+  })
+  .strict() as z.ZodType<ActivatePasswordInput>;
+
 export const authSchemas = {
   refresh: refreshSchema,
   register: registerSchema,
   registrationOtp: registrationOtpSchema,
   login: loginSchema,
+  forgotPasswordOtp: forgotPasswordOtpSchema,
+  forgotPasswordReset: forgotPasswordResetSchema,
+  activatePassword: activatePasswordSchema,
 } as const;

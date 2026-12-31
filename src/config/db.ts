@@ -12,6 +12,7 @@ import { Invoice } from '../models/entities/invoice';
 import { InvoicePayment } from '../models/entities/invoice-payment';
 import { DuePayment } from '../models/entities/due-payment';
 import { PaymentTransaction } from '../models/entities/payment-transaction';
+import { PasswordResetToken } from '../models/entities/password-reset-token';
 import { PaymentAllocation } from '../models/entities/payment-allocation';
 import { Lead } from '../models/entities/lead';
 import { FollowUp } from '../models/entities/follow-up';
@@ -204,6 +205,7 @@ export const dbConfig = new DataSource({
     InvoicePayment,
     DuePayment,
     PaymentTransaction,
+    PasswordResetToken,
     PaymentAllocation,
     Quotation,
     QuotationItem,
@@ -914,6 +916,7 @@ export async function initializeDatabase(): Promise<DataSource> {
     'expense_for_persons.sql',
     'migrate_manual_next_service_date.sql',
     'staff_referrals_and_quotation_source.sql',
+    'password_reset_tokens.sql',
   ]) {
     try {
       const candidates = [
