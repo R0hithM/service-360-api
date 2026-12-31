@@ -265,13 +265,12 @@ export class AuthService {
         { userId: user.userId },
         { passwordHash: newHash, mustChangePassword: false, updatedDate: now },
       );
-      await manager
-        .query(
-          `UPDATE user_sessions SET session_status = 'revoked', logout_reason = 'password_reset'
-           WHERE user_id = $1 AND session_status = 'active'`,
-          [user.userId],
-        )
-        .catch(() => undefined);
+      await manager.query(
+        `UPDATE user_sessions
+         SET session_status = 'revoked', logout_type = 'revoked', logout_at = $2
+         WHERE user_id = $1 AND session_status = 'active'`,
+        [user.userId, now],
+      );
     });
 
     return { message: 'Password updated successfully. You can now sign in.' };
@@ -311,13 +310,12 @@ export class AuthService {
         { userId: user.userId },
         { passwordHash: newHash, mustChangePassword: false, updatedDate: now },
       );
-      await manager
-        .query(
-          `UPDATE user_sessions SET session_status = 'revoked', logout_reason = 'password_activated'
-           WHERE user_id = $1 AND session_status = 'active'`,
-          [user.userId],
-        )
-        .catch(() => undefined);
+      await manager.query(
+        `UPDATE user_sessions
+         SET session_status = 'revoked', logout_type = 'revoked', logout_at = $2
+         WHERE user_id = $1 AND session_status = 'active'`,
+        [user.userId, now],
+      );
 
       return manager.getRepository(User).findOneOrFail({ where: { userId: user.userId } });
     });
