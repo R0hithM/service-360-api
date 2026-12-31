@@ -24,7 +24,9 @@ npm install
 # 2. Copy the environment template and edit
 cp .env.example .env
 
-# 3. Make sure PostgreSQL is running, then
+# 3. Create an empty PostgreSQL database and set the DATABASE_* values in .env.
+#    POSTGRES_DB.sql is the full schema. The API applies it on every start;
+#    to apply it yourself: psql -d <database> -f POSTGRES_DB.sql
 npm run dev
 # → http://localhost:3000
 # → http://localhost:3000/api-docs (Swagger UI)
@@ -146,7 +148,7 @@ npm run email:test -- you@example.com    # check the SMTP login and send one sam
 
 An organization is created only after its email is verified. `POST /api/auth/register/request-otp`
 emails a 6-digit code and `POST /api/auth/register` requires it as `otp`. Codes live in
-`email_otps` (`email_otps.sql`) as an HMAC. Limits are in `OTP_RULES` (`src/modules/otp`): valid for
+`email_otps` (`POSTGRES_DB.sql`) as an HMAC. Limits are in `OTP_RULES` (`src/modules/otp`): valid for
 10 minutes, 5 attempts per code, 3 emails per address and purpose per hour, 60 seconds between
 sends. **Registration needs working email**: with `EMAIL_ENABLED=false` it returns 503.
 
@@ -156,7 +158,7 @@ In a Docker `--env-file`, write values without quotes. The server must allow out
 
 Admins get a push when staff punch in or out, and a technician gets one when a service call is
 assigned to them (`PUT /api/customer-service-requests/:id/assign` or the work-queue bulk assign).
-Pushes arrive even when the app is closed. Tables live in `push_notifications.sql`.
+Pushes arrive even when the app is closed. Tables live in `POSTGRES_DB.sql`.
 
 Generate keys once per environment and set all three `VAPID_*` variables:
 
@@ -179,7 +181,7 @@ on their next visit.
 ## Media storage (Cloudflare R2)
 
 Images are stored in a **public** R2 bucket and tracked in the `media_assets`
-table (`media_assets.sql`). The API boots without the `R2_*` keys; the media
+table (`POSTGRES_DB.sql`). The API boots without the `R2_*` keys; the media
 endpoints then answer `Media.notConfigured` until all five are set.
 
 | Endpoint | Purpose |

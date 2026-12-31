@@ -4310,7 +4310,7 @@ END $$;
 
 
 -- ---------------------------------------------------------------------------
--- media_assets (generic media storage, see media_assets.sql)
+-- media_assets (generic media storage)
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS media_assets (
     media_id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -5504,7 +5504,7 @@ CREATE TABLE IF NOT EXISTS super_admin_settings (
 );
 
 -- ===========================================================================
--- Email one-time codes (OTP) (Parity with email_otps.sql)
+-- Email one-time codes (OTP)
 -- One row per code sent. Keyed by email + purpose, not by organization or user,
 -- because registration codes are sent before either exists.
 -- Rows are removed by the API 24 hours after they are created.
@@ -5550,3 +5550,1925 @@ ALTER TABLE login_activity_logs
 ALTER TABLE login_activity_logs
     ADD CONSTRAINT login_activity_logs_event_type_check
         CHECK (event_type IN ('login_success', 'login_failed', 'logout', 'session_expired', 'session_revoked', 'session_active'));
+
+-- ===========================================================================
+-- Startup compatibility DDL
+-- ===========================================================================
+
+DO $$
+      DECLARE
+        r RECORD;
+      BEGIN
+        FOR r IN (
+          SELECT c.conname
+          FROM pg_constraint c
+          JOIN pg_class t ON c.conrelid = t.oid
+          JOIN pg_class rt ON c.confrelid = rt.oid
+          WHERE t.relname = 'customer_spare_parts'
+            AND rt.relname = 'customers'
+            AND c.contype = 'f'
+        ) LOOP
+          EXECUTE format('ALTER TABLE customer_spare_parts DROP CONSTRAINT IF EXISTS %I', r.conname);
+        END LOOP;
+        ALTER TABLE customer_spare_parts ADD CONSTRAINT fk_customer_spare_parts_customer
+          FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
+
+        IF EXISTS (
+          SELECT 1 FROM information_schema.tables
+          WHERE table_schema = 'public' AND table_name = 'exchange_transactions'
+        ) THEN
+          ALTER TABLE exchange_transactions ALTER COLUMN customer_id DROP NOT NULL;
+          FOR r IN (
+            SELECT c.conname
+            FROM pg_constraint c
+            JOIN pg_class t ON c.conrelid = t.oid
+            JOIN pg_class rt ON c.confrelid = rt.oid
+            WHERE t.relname = 'exchange_transactions'
+              AND rt.relname = 'customers'
+              AND c.contype = 'f'
+          ) LOOP
+            EXECUTE format('ALTER TABLE exchange_transactions DROP CONSTRAINT IF EXISTS %I', r.conname);
+          END LOOP;
+          ALTER TABLE exchange_transactions ADD CONSTRAINT fk_exchange_transactions_customer
+            FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
+        END IF;
+      END $$;
+
+ALTER TABLE complaints
+        ADD COLUMN IF NOT EXISTS is_remark BOOLEAN NOT NULL DEFAULT FALSE,
+        ADD COLUMN IF NOT EXISTS previous_service_request_id UUID NULL
+          REFERENCES customer_service_requests(service_request_id) ON DELETE SET NULL,
+        ADD COLUMN IF NOT EXISTS previous_agent_id UUID NULL,
+        ADD COLUMN IF NOT EXISTS previous_agent_name VARCHAR(150) NULL,
+        ADD COLUMN IF NOT EXISTS days_since_last_service INTEGER NULL,
+        ADD COLUMN IF NOT EXISTS remark_resolution_type VARCHAR(50) NULL,
+        ADD COLUMN IF NOT EXISTS remark_closed_at BIGINT NULL,
+        ADD COLUMN IF NOT EXISTS remark_closed_by VARCHAR(150) NULL,
+        ADD COLUMN IF NOT EXISTS remark_notes TEXT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_complaints_is_remark
+        ON complaints (organization_id, is_remark, created_date);
+
+CREATE INDEX IF NOT EXISTS idx_complaints_prev_agent
+        ON complaints (organization_id, previous_agent_id)
+        WHERE is_remark = TRUE;
+
+ALTER TABLE organizations
+        ADD COLUMN IF NOT EXISTS remark_recycle_days INTEGER NOT NULL DEFAULT 10;
+
+DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint WHERE conname = 'chk_organizations_remark_recycle_days'
+        ) THEN
+          ALTER TABLE organizations
+            ADD CONSTRAINT chk_organizations_remark_recycle_days
+            CHECK (remark_recycle_days BETWEEN 1 AND 365);
+        END IF;
+      END $$;
+
+CREATE INDEX IF NOT EXISTS idx_due_payments_category ON due_payments (invoice_category);
+
+DO $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'invoices') THEN
+          ALTER TABLE invoices ADD COLUMN IF NOT EXISTS exchange_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00;
+          ALTER TABLE invoices ALTER COLUMN customer_id DROP NOT NULL;
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'due_payments') THEN
+          ALTER TABLE due_payments ALTER COLUMN customer_id DROP NOT NULL;
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'invoice_payments') THEN
+          ALTER TABLE invoice_payments ALTER COLUMN customer_id DROP NOT NULL;
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'payment_transactions') THEN
+          ALTER TABLE payment_transactions ALTER COLUMN customer_id DROP NOT NULL;
+        END IF;
+      END $$;
+
+ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS payment_transaction_id UUID;
+
+ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS receipt_number VARCHAR(50);
+
+ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS payment_source VARCHAR(40);
+
+ALTER TABLE invoice_payments ADD COLUMN IF NOT EXISTS is_reversed BOOLEAN NOT NULL DEFAULT FALSE;
+
+DO $$
+      BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'purchase_order_payments') THEN
+          CREATE INDEX IF NOT EXISTS idx_purchase_order_payments_org_date ON purchase_order_payments (organization_id, payment_date DESC);
+        END IF;
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'sales_order_payments') THEN
+          CREATE INDEX IF NOT EXISTS idx_sales_order_payments_org_date ON sales_order_payments (organization_id, payment_date DESC);
+        END IF;
+      END $$;
+
+DO $$
+      DECLARE
+        r RECORD;
+      BEGIN
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'payment_transactions') THEN
+          FOR r IN (
+            SELECT conname FROM pg_constraint 
+            WHERE conrelid = 'payment_transactions'::regclass AND contype = 'f' AND confrelid = 'customers'::regclass
+          ) LOOP
+            EXECUTE 'ALTER TABLE payment_transactions DROP CONSTRAINT ' || quote_ident(r.conname);
+          END LOOP;
+          ALTER TABLE payment_transactions
+            ADD CONSTRAINT fk_payment_transactions_customer
+            FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
+        END IF;
+
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'invoices') THEN
+          FOR r IN (
+            SELECT conname FROM pg_constraint 
+            WHERE conrelid = 'invoices'::regclass AND contype = 'f' AND confrelid = 'customers'::regclass
+          ) LOOP
+            EXECUTE 'ALTER TABLE invoices DROP CONSTRAINT ' || quote_ident(r.conname);
+          END LOOP;
+          ALTER TABLE invoices
+            ADD CONSTRAINT fk_invoices_customer
+            FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
+        END IF;
+
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'invoice_payments') THEN
+          FOR r IN (
+            SELECT conname FROM pg_constraint 
+            WHERE conrelid = 'invoice_payments'::regclass AND contype = 'f' AND confrelid = 'customers'::regclass
+          ) LOOP
+            EXECUTE 'ALTER TABLE invoice_payments DROP CONSTRAINT ' || quote_ident(r.conname);
+          END LOOP;
+          ALTER TABLE invoice_payments
+            ADD CONSTRAINT fk_invoice_payments_customer
+            FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
+        END IF;
+
+        IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'due_payments') THEN
+          FOR r IN (
+            SELECT conname FROM pg_constraint 
+            WHERE conrelid = 'due_payments'::regclass AND contype = 'f' AND confrelid = 'customers'::regclass
+          ) LOOP
+            EXECUTE 'ALTER TABLE due_payments DROP CONSTRAINT ' || quote_ident(r.conname);
+          END LOOP;
+          ALTER TABLE due_payments
+            ADD CONSTRAINT fk_due_payments_customer
+            FOREIGN KEY (customer_id) REFERENCES customers (customer_id) ON DELETE SET NULL;
+        END IF;
+      END $$;
+
+-- ===========================================================================
+-- Credit notes
+-- ===========================================================================
+
+-- ---------------------------------------------------------------------------
+-- 4. Register Code Sequence 'CN-' (CN-00001 style) for all organizations
+-- ---------------------------------------------------------------------------
+DO $$
+DECLARE
+    r RECORD;
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'fn_upsert_org_code_sequence') THEN
+        FOR r IN SELECT organization_id FROM organizations LOOP
+            PERFORM fn_upsert_org_code_sequence(r.organization_id, 'credit_notes', 'CN-');
+        END LOOP;
+    END IF;
+END $$;
+
+-- ===========================================================================
+-- Customer refunds
+-- ===========================================================================
+
+DO $$
+DECLARE
+    r RECORD;
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'fn_upsert_org_code_sequence') THEN
+        FOR r IN SELECT organization_id FROM organizations LOOP
+            PERFORM fn_upsert_org_code_sequence(r.organization_id, 'customer_refunds', 'RFD-');
+        END LOOP;
+    END IF;
+END $$;
+
+-- ===========================================================================
+-- Organization invoice settings
+-- ===========================================================================
+
+ALTER TABLE organization_invoice_settings ADD COLUMN IF NOT EXISTS sales_template_name VARCHAR(64) NOT NULL DEFAULT 'professional-corporate';
+
+ALTER TABLE organization_invoice_settings ADD COLUMN IF NOT EXISTS quotation_template_name VARCHAR(64) NOT NULL DEFAULT 'professional-corporate';
+
+ALTER TABLE organization_invoice_settings ADD COLUMN IF NOT EXISTS purchase_template_name VARCHAR(64) NOT NULL DEFAULT 'professional-corporate';
+
+ALTER TABLE organization_invoice_settings ADD COLUMN IF NOT EXISTS service_template_name VARCHAR(64) NOT NULL DEFAULT 'service-classic';
+
+-- ===========================================================================
+-- Service request work queue
+-- ===========================================================================
+
+-- ===========================================================================
+-- Service Calls Work-Queue & Payment Settlement Schema
+-- Module: Customer Service Requests (Service 360 ERP)
+-- ===========================================================================
+
+ALTER TABLE customer_service_requests
+    ADD COLUMN IF NOT EXISTS payment_status VARCHAR(30) NOT NULL DEFAULT 'not_applicable',
+    ADD COLUMN IF NOT EXISTS collected_at BIGINT,
+    ADD COLUMN IF NOT EXISTS settled_at BIGINT,
+    ADD COLUMN IF NOT EXISTS received_by VARCHAR(150),
+    ADD COLUMN IF NOT EXISTS received_by_id UUID,
+    ADD COLUMN IF NOT EXISTS cancelled_by VARCHAR(150),
+    ADD COLUMN IF NOT EXISTS cancelled_by_id UUID,
+    ADD COLUMN IF NOT EXISTS started_at BIGINT,
+    ADD COLUMN IF NOT EXISTS product_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS barcode_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS barcode_verification_method VARCHAR(30),
+    ADD COLUMN IF NOT EXISTS verified_serial_code VARCHAR(120),
+    ADD COLUMN IF NOT EXISTS barcode_verified_at BIGINT;
+
+ALTER TABLE customer_warranty_services
+    ADD COLUMN IF NOT EXISTS service_request_id UUID,
+    ADD COLUMN IF NOT EXISTS invoice_id UUID,
+    ADD COLUMN IF NOT EXISTS invoice_number VARCHAR(100);
+
+ALTER TABLE amc_service_visits
+    ADD COLUMN IF NOT EXISTS service_request_id UUID,
+    ADD COLUMN IF NOT EXISTS invoice_id UUID,
+    ADD COLUMN IF NOT EXISTS invoice_number VARCHAR(100);
+
+CREATE INDEX IF NOT EXISTS idx_csr_org_payment_status
+    ON customer_service_requests (organization_id, payment_status)
+    WHERE is_deleted = FALSE;
+
+-- Idempotent backfill for existing Completed service calls where payment_status is still default
+UPDATE customer_service_requests
+SET payment_status = CASE
+      WHEN COALESCE(customer_balance_due, 0) > 0 THEN 'customer_unpaid'
+      WHEN COALESCE(customer_paid_amount, 0) > 0
+       AND COALESCE(office_verified_cash, cash_handed_over, 0) < COALESCE(customer_paid_amount, 0)
+        THEN 'with_technician'
+      WHEN COALESCE(customer_paid_amount, 0) > 0 THEN 'settled'
+      ELSE 'not_applicable'
+    END
+WHERE status = 'Completed'
+  AND payment_status = 'not_applicable'
+  AND (
+    COALESCE(customer_balance_due, 0) > 0
+    OR COALESCE(customer_paid_amount, 0) > 0
+  );
+
+-- ===========================================================================
+-- Security roles and rbac
+-- ===========================================================================
+
+-- ===========================================================================
+-- Micro-level UI & API Permission Catalog (Granular View / Create / Edit)
+-- ===========================================================================
+INSERT INTO permissions (code, name, description, module, created_date) VALUES
+    -- Overview
+    ('dashboard:view',            'View Dashboard',                    'Access main ERP dashboard KPIs and quick metrics',     'overview',   EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('summary:view',              'View Summary',                      'Access executive summary and operational overview',    'overview',   EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('notifications:view',        'View & Receive Notifications',      'Receive staff punch-in/out, service completion & support alerts', 'overview', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    -- Sales & CRM
+    ('leads:view',                'View Leads & Funnel',               'Read CRM leads list, funnel, and lead details',        'crm_sales',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('leads:create',              'Create Leads & Bulk Upload',        'Add new leads and import leads via bulk upload',       'crm_sales',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('leads:edit',                'Edit Leads & Follow-ups',           'Update lead status, details, notes, and log follow-ups', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('leads:convert',             'Convert Leads to Customers',        'Convert qualified leads into customer accounts',       'crm_sales',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('customers:view',            'View Customers & Profiles',         'View customer directory, profiles, and guest lookups', 'crm_sales',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('customers:create',          'Create Customers',                  'Create new B2C/B2B customer profiles and add customer products', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('customers:edit',            'Edit Customers',                    'Edit existing customer profiles and customer products', 'crm_sales', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('quotations:view',           'View Quotations',                   'View sales quotations and line-item proposals',        'crm_sales',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('quotations:create',         'Create Quotations',                 'Draft and share new customer quotations',              'crm_sales',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('quotations:edit',           'Edit Quotations',                   'Modify existing quotations and prices',                'crm_sales',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('quotations:approve_discount','Approve Quotation Discounts',      'Authorize custom discounts above baseline limits',     'crm_sales',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('sales:view',                'View Sales Orders',                 'View sales order list and order statuses',             'crm_sales',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('sales:create',              'Create Sales Orders',               'Create new customer sales orders',                     'crm_sales',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('sales:edit',                'Edit Sales Orders',                 'Modify existing sales orders',                         'crm_sales',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('referrals:view',            'View Referrals & Commissions',      'View referral partners and commission summaries',      'crm_sales',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('referrals:create',          'Create Referrals',                  'Create referral partner records',                      'crm_sales',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('referrals:edit',            'Edit Referrals',                    'Modify referral partner records and record payouts',   'crm_sales',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    -- Operations
+    ('inventory:view',            'View Inventory & Stock',            'Check product and spare part stock levels',            'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('inventory:create',          'Create Inventory Items',            'Add new products and spare parts to inventory',        'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('inventory:edit',            'Edit Inventory Items',              'Edit existing products, spares, and adjust stock levels', 'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('inventory:view_cost',       'View Cost Price & Margins',         'View and edit product/spare cost prices, margins, and inventory value at cost', 'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('services:view',             'View Service Calls & Parts Tracker','Read service requests, work queue, service list, and parts tracker','operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('services:create',           'Create Service Requests',           'Book new installation, maintenance, or repair calls',  'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('services:edit',             'Edit Service Calls',                'Edit existing service requests and closures',          'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('services:approve',          'Approve Completed Services',        'Verify & approve or reject pending service closures and settlements', 'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('services:assign',           'Dispatch Techs, Calendar & Routes', 'Assign technicians, manage calendar and route plans',  'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('services:close',            'Execute & Close Service Calls',     'Complete assigned calls, checklists, and closures',    'operations', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    -- Contracts
+    ('amc:view',                  'View AMC Contracts',                'View active and expired AMC contracts',                'contracts',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('amc:create',                'Create AMC Contracts',              'Enroll new AMC agreements',                            'contracts',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('amc:edit',                  'Edit AMC Contracts',                'Modify and renew existing AMC agreements',             'contracts',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('warranty:view',             'View Warranties',                   'Check product and spare part warranty coverage',       'contracts',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('complaints:view',           'View Complaints',                   'View customer complaints and SLA status',              'contracts',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('complaints:create',         'Create Complaints',                 'Raise new customer complaint tickets',                 'contracts',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('complaints:edit',           'Edit Complaints',                   'Update and resolve existing complaint tickets',        'contracts',  EXTRACT(EPOCH FROM NOW())::BIGINT),
+    -- Finance
+    ('billing:view',              'View Invoices & Credit Notes',      'View tax invoices and credit notes',                   'finance',    EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('billing:create',            'Create Invoices & Credit Notes',    'Generate new GST invoices and credit notes',           'finance',    EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('billing:edit',              'Edit Invoices & Sales Returns',     'Modify existing invoices and process sales returns',   'finance',    EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('payments:view',             'View Payments, Dues & EMI',         'Read-only access to payments ledger, due payments, and EMI schedules', 'finance', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('payments:collect',          'Collect Payments & Settlements',    'Record customer payments and staff cash handovers',    'finance',    EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('payments:refund',           'Issue Refunds',                     'Process cancellation refunds and settlements',         'finance',    EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('expenses:view',             'View Expenses',                     'View staff and business expense claims',               'finance',    EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('expenses:create',           'Create Expenses',                   'Submit new expense claims',                            'finance',    EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('expenses:edit',             'Edit Expenses',                     'Modify existing expense claims',                       'finance',    EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('expenses:approve',          'Approve Staff Expense Claims',      'Approve or reject submitted expense claims',           'finance',    EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('purchase:view',             'View Purchases & Suppliers',        'View purchase orders, suppliers, and request orders',  'finance',    EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('purchase:create',           'Create Purchase Orders',            'Create new supplier purchase orders and drafts',       'finance',    EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('purchase:edit',             'Edit Purchase Orders',              'Modify purchase orders and manage suppliers',          'finance',    EXTRACT(EPOCH FROM NOW())::BIGINT),
+    -- Admin
+    ('staff:view',                'View Staff List & Performance',     'View staff directory, attendance, and performance',    'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('staff:create',              'Create Staff Members',              'Onboard new staff profiles',                           'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('staff:edit',                'Edit Staff Members',                'Update staff profiles, salaries, targets, and leaves', 'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('staff:change_password',     'Change Staff Portal Password',      'Change or reset Staff Portal login passwords',         'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('staff_spares:manage',       'Staff Spare Parts Handling',        'Access Staff Spare Parts Handling menu, assign spare parts to field staff, record returns, and view stock reports & movement history', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('masters:view',              'View System Masters',               'View master tables and lookup values',                 'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('masters:create',            'Create Master Records',             'Add new master entries (zones, categories, taxes, etc.)', 'admin',   EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('masters:edit',              'Edit Master Records',               'Modify existing master entries',                       'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('reports:view',              'View GST & Financial Reports',      'Access GST filings and business reports',              'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('audit:view',                'View Audit Trails & Invoice Audits','Access the global Audit Trail and per-invoice Audit History popups (requires at least one Edit permission)', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('settings:manage',           'Modify ERP & Invoice Settings',     'Configure organization, tax, and invoice settings',    'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
+    -- Users & Roles
+    ('users:view',                'View Users & Roles',                'View registered system users and role assignments',    'users',      EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('users:create',              'Create Users',                      'Create new ERP login accounts',                        'users',      EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('users:edit',                'Edit Users',                        'Modify user accounts, role assignments, status & reset passwords', 'users', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('roles:manage',              'Manage Security Roles & Permissions','Create custom security roles and edit permissions',   'roles',      EXTRACT(EPOCH FROM NOW())::BIGINT)
+ON CONFLICT (code) DO UPDATE SET
+    name = EXCLUDED.name,
+    description = EXCLUDED.description,
+    module = EXCLUDED.module;
+
+-- Migrate legacy combined *:manage / inventory:adjust role grants to granular :create / :edit keys
+INSERT INTO security_role_permissions (security_role_id, permission_id)
+SELECT DISTINCT srp.security_role_id, target.permission_id
+FROM security_role_permissions srp
+JOIN permissions legacy ON legacy.permission_id = srp.permission_id
+JOIN (VALUES
+    ('customers:manage',  'customers:create'),
+    ('customers:manage',  'customers:edit'),
+    ('referrals:manage',  'referrals:create'),
+    ('referrals:manage',  'referrals:edit'),
+    ('inventory:adjust',  'inventory:edit'),
+    ('amc:manage',        'amc:create'),
+    ('amc:manage',        'amc:edit'),
+    ('complaints:manage', 'complaints:create'),
+    ('complaints:manage', 'complaints:edit'),
+    ('purchase:manage',   'purchase:create'),
+    ('purchase:manage',   'purchase:edit'),
+    ('staff:manage',      'staff:create'),
+    ('staff:manage',      'staff:edit'),
+    ('masters:manage',    'masters:create'),
+    ('masters:manage',    'masters:edit'),
+    ('users:manage',      'users:create'),
+    ('users:manage',      'users:edit')
+) AS map(old_code, new_code) ON map.old_code = legacy.code
+JOIN permissions target ON target.code = map.new_code
+ON CONFLICT DO NOTHING;
+
+DELETE FROM permissions
+WHERE code IN (
+    'customers:manage', 'referrals:manage', 'inventory:adjust',
+    'amc:manage', 'complaints:manage', 'purchase:manage',
+    'staff:manage', 'masters:manage', 'users:manage',
+    'users:read', 'users:update', 'users:delete',
+    'roles:create', 'roles:read', 'roles:update', 'roles:delete'
+);
+
+-- ===========================================================================
+-- Idempotent Stored Procedure: Seed 6 Permanent Security Roles per Org
+-- ===========================================================================
+CREATE OR REPLACE PROCEDURE sp_seed_organization_security_roles(p_organization_id UUID)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_now BIGINT := EXTRACT(EPOCH FROM NOW())::BIGINT;
+    v_admin_id UUID;
+    v_branch_mgr_id UUID;
+    v_sales_exec_id UUID;
+    v_tech_id UUID;
+    v_accounts_id UUID;
+    v_support_id UUID;
+BEGIN
+    -- 1. Administrator
+    INSERT INTO security_roles (organization_id, code, name, description, color, is_permanent, is_active, created_date, updated_date)
+    VALUES (p_organization_id, 'ADMINISTRATOR', 'Administrator', 'Unrestricted master access to all ERP modules, branch configuration, settings, and staff audit trails.', '#EF4444', TRUE, TRUE, v_now, v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+    SELECT security_role_id INTO v_admin_id FROM security_roles WHERE organization_id = p_organization_id AND code = 'ADMINISTRATOR';
+
+    -- 2. Branch Manager
+    INSERT INTO security_roles (organization_id, code, name, description, color, is_permanent, is_active, created_date, updated_date)
+    VALUES (p_organization_id, 'BRANCH_MANAGER', 'Branch Manager', 'End-to-end branch supervisor. Manages local inventory stock level adjustments, service dispatches, and invoicing.', '#3B82F6', TRUE, TRUE, v_now, v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+    SELECT security_role_id INTO v_branch_mgr_id FROM security_roles WHERE organization_id = p_organization_id AND code = 'BRANCH_MANAGER';
+
+    -- 3. Sales Executive
+    INSERT INTO security_roles (organization_id, code, name, description, color, is_permanent, is_active, created_date, updated_date)
+    VALUES (p_organization_id, 'SALES_EXECUTIVE', 'Sales Executive', 'Standard CRM lead capture pipeline, quotation generation, and converting leads to accounts.', '#10B981', TRUE, TRUE, v_now, v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+    SELECT security_role_id INTO v_sales_exec_id FROM security_roles WHERE organization_id = p_organization_id AND code = 'SALES_EXECUTIVE';
+
+    -- 4. Service Technician
+    INSERT INTO security_roles (organization_id, code, name, description, color, is_permanent, is_active, created_date, updated_date)
+    VALUES (p_organization_id, 'SERVICE_TECHNICIAN', 'Service Technician', 'Workforce field app logins. View assigned installations, upload service checklist reports, and check parts availability.', '#F59E0B', TRUE, TRUE, v_now, v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+    SELECT security_role_id INTO v_tech_id FROM security_roles WHERE organization_id = p_organization_id AND code = 'SERVICE_TECHNICIAN';
+
+    -- 5. Accounts
+    INSERT INTO security_roles (organization_id, code, name, description, color, is_permanent, is_active, created_date, updated_date)
+    VALUES (p_organization_id, 'ACCOUNTS', 'Accounts', 'Core billing audits, payment approvals, tracking business expenses, and compiling tax invoices.', '#8B5CF6', TRUE, TRUE, v_now, v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+    SELECT security_role_id INTO v_accounts_id FROM security_roles WHERE organization_id = p_organization_id AND code = 'ACCOUNTS';
+
+    -- 6. Support Agent
+    INSERT INTO security_roles (organization_id, code, name, description, color, is_permanent, is_active, created_date, updated_date)
+    VALUES (p_organization_id, 'SUPPORT_AGENT', 'Support Agent', 'Customer service desk logins. Handle client complaints, schedule preventive visits, and check AMC coverage.', '#EC4899', TRUE, TRUE, v_now, v_now)
+    ON CONFLICT (organization_id, code) DO NOTHING;
+    SELECT security_role_id INTO v_support_id FROM security_roles WHERE organization_id = p_organization_id AND code = 'SUPPORT_AGENT';
+
+    -- Seed default permissions only if the role currently has none (preserves admin customizations)
+    IF v_admin_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM security_role_permissions WHERE security_role_id = v_admin_id) THEN
+        INSERT INTO security_role_permissions (security_role_id, permission_id)
+        SELECT v_admin_id, permission_id FROM permissions
+        ON CONFLICT DO NOTHING;
+    END IF;
+
+    IF v_branch_mgr_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM security_role_permissions WHERE security_role_id = v_branch_mgr_id) THEN
+        INSERT INTO security_role_permissions (security_role_id, permission_id)
+        SELECT v_branch_mgr_id, permission_id FROM permissions
+        WHERE code IN (
+            'dashboard:view', 'summary:view', 'notifications:view',
+            'leads:view', 'leads:create', 'leads:edit', 'leads:convert',
+            'customers:view', 'customers:create', 'customers:edit',
+            'quotations:view', 'quotations:create', 'quotations:edit', 'quotations:approve_discount',
+            'sales:view', 'sales:create', 'sales:edit',
+            'referrals:view', 'referrals:create', 'referrals:edit',
+            'inventory:view', 'inventory:create', 'inventory:edit', 'inventory:view_cost',
+            'services:view', 'services:create', 'services:edit', 'services:approve', 'services:assign', 'services:close',
+            'amc:view', 'amc:create', 'amc:edit', 'warranty:view',
+            'complaints:view', 'complaints:create', 'complaints:edit',
+            'billing:view', 'billing:create', 'billing:edit',
+            'payments:view', 'payments:collect',
+            'expenses:view', 'expenses:create', 'expenses:edit', 'expenses:approve',
+            'purchase:view', 'purchase:create', 'purchase:edit',
+            'staff:view', 'staff:create', 'staff:edit', 'staff:change_password',
+            'users:view', 'reports:view', 'audit:view'
+        )
+        ON CONFLICT DO NOTHING;
+    END IF;
+
+    IF v_sales_exec_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM security_role_permissions WHERE security_role_id = v_sales_exec_id) THEN
+        INSERT INTO security_role_permissions (security_role_id, permission_id)
+        SELECT v_sales_exec_id, permission_id FROM permissions
+        WHERE code IN (
+            'dashboard:view', 'summary:view',
+            'leads:view', 'leads:create', 'leads:edit', 'leads:convert',
+            'customers:view', 'customers:create', 'customers:edit',
+            'quotations:view', 'quotations:create', 'quotations:edit',
+            'sales:view', 'sales:create', 'sales:edit',
+            'referrals:view', 'inventory:view', 'amc:view', 'warranty:view'
+        )
+        ON CONFLICT DO NOTHING;
+    END IF;
+
+    IF v_tech_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM security_role_permissions WHERE security_role_id = v_tech_id) THEN
+        INSERT INTO security_role_permissions (security_role_id, permission_id)
+        SELECT v_tech_id, permission_id FROM permissions
+        WHERE code IN (
+            'dashboard:view',
+            'customers:view', 'inventory:view',
+            'services:view', 'services:close',
+            'amc:view', 'warranty:view', 'complaints:view', 'expenses:view'
+        )
+        ON CONFLICT DO NOTHING;
+    END IF;
+
+    IF v_accounts_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM security_role_permissions WHERE security_role_id = v_accounts_id) THEN
+        INSERT INTO security_role_permissions (security_role_id, permission_id)
+        SELECT v_accounts_id, permission_id FROM permissions
+        WHERE code IN (
+            'dashboard:view', 'summary:view',
+            'customers:view', 'sales:view', 'quotations:view',
+            'billing:view', 'billing:create', 'billing:edit',
+            'payments:view', 'payments:collect', 'payments:refund',
+            'expenses:view', 'expenses:create', 'expenses:edit', 'expenses:approve',
+            'purchase:view', 'purchase:create', 'purchase:edit',
+            'reports:view', 'audit:view'
+        )
+        ON CONFLICT DO NOTHING;
+    END IF;
+
+    IF v_support_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM security_role_permissions WHERE security_role_id = v_support_id) THEN
+        INSERT INTO security_role_permissions (security_role_id, permission_id)
+        SELECT v_support_id, permission_id FROM permissions
+        WHERE code IN (
+            'dashboard:view',
+            'leads:view', 'customers:view',
+            'services:view', 'services:create', 'services:assign',
+            'amc:view', 'warranty:view', 'complaints:view', 'complaints:create', 'complaints:edit'
+        )
+        ON CONFLICT DO NOTHING;
+    END IF;
+END;
+$$;
+
+-- Backfill existing organizations and users
+DO $$
+DECLARE
+    v_org RECORD;
+BEGIN
+    FOR v_org IN SELECT organization_id FROM organizations LOOP
+        CALL sp_seed_organization_security_roles(v_org.organization_id);
+    END LOOP;
+
+    -- Backfill system admin users only (never escalate legacy staff to ADMINISTRATOR)
+    UPDATE users u
+    SET security_role_id = sr.security_role_id
+    FROM security_roles sr
+    JOIN roles r ON r.organization_id = sr.organization_id
+    WHERE sr.organization_id = u.organization_id
+      AND sr.code = 'ADMINISTRATOR'
+      AND sr.is_active = TRUE
+      AND u.role_id = r.role_id
+      AND u.security_role_id IS NULL
+      AND u.staff_member_id IS NULL
+      AND (r.is_system = TRUE OR UPPER(TRIM(r.name)) IN ('ADMIN', 'ADMINISTRATOR'));
+
+    -- Map matching legacy non-system role names to their corresponding seeded security role
+    UPDATE users u
+    SET security_role_id = sr.security_role_id
+    FROM roles r
+    JOIN security_roles sr ON sr.organization_id = r.organization_id
+    WHERE u.role_id = r.role_id
+      AND u.organization_id = sr.organization_id
+      AND sr.is_active = TRUE
+      AND u.security_role_id IS NULL
+      AND (
+        (LOWER(TRIM(r.name)) = 'branch manager' AND sr.code = 'BRANCH_MANAGER') OR
+        (LOWER(TRIM(r.name)) = 'sales executive' AND sr.code = 'SALES_EXECUTIVE') OR
+        (LOWER(TRIM(r.name)) = 'service technician' AND sr.code = 'SERVICE_TECHNICIAN') OR
+        (LOWER(TRIM(r.name)) = 'accounts' AND sr.code = 'ACCOUNTS') OR
+        (LOWER(TRIM(r.name)) = 'support agent' AND sr.code = 'SUPPORT_AGENT')
+      );
+
+    -- Ensure existing Administrator & Branch Manager roles receive summary:view
+    INSERT INTO security_role_permissions (security_role_id, permission_id)
+    SELECT sr.security_role_id, p.permission_id
+    FROM security_roles sr
+    JOIN permissions p ON p.code = 'summary:view'
+    WHERE sr.code IN ('ADMINISTRATOR', 'BRANCH_MANAGER', 'ACCOUNTS')
+    ON CONFLICT DO NOTHING;
+END $$;
+
+-- ===========================================================================
+-- Public enquiries
+-- ===========================================================================
+
+CREATE TABLE IF NOT EXISTS public_enquiries (
+    enquiry_id        UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    enquiry_type      VARCHAR(30)  NOT NULL,
+    full_name         VARCHAR(200) NOT NULL,
+    organization_name VARCHAR(255),
+    email             VARCHAR(255) NOT NULL,
+    phone             VARCHAR(30),
+    industry          VARCHAR(100),
+    team_size         VARCHAR(50),
+    subject           VARCHAR(255),
+    message           TEXT,
+    status            VARCHAR(30)  NOT NULL DEFAULT 'New',
+    superadmin_notes  TEXT,
+    created_date      BIGINT       NOT NULL
+);
+
+ALTER TABLE public_enquiries ADD COLUMN IF NOT EXISTS status VARCHAR(30) NOT NULL DEFAULT 'New';
+
+ALTER TABLE public_enquiries ADD COLUMN IF NOT EXISTS superadmin_notes TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_public_enquiries_created_date
+    ON public_enquiries (created_date DESC);
+
+-- ===========================================================================
+-- Staff portal and payroll
+-- ===========================================================================
+
+ALTER TABLE customer_service_requests
+  ADD COLUMN IF NOT EXISTS agent_feedback_type VARCHAR(30),
+  ADD COLUMN IF NOT EXISTS agent_feedback_note TEXT,
+  ADD COLUMN IF NOT EXISTS agent_requested_date VARCHAR(30),
+  ADD COLUMN IF NOT EXISTS agent_feedback_at BIGINT,
+  ADD COLUMN IF NOT EXISTS agent_feedback_by UUID;
+
+-- ===========================================================================
+-- Superadmin notifications
+-- ===========================================================================
+
+CREATE TABLE IF NOT EXISTS superadmin_notifications (
+    notification_id   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_type        VARCHAR(50)  NOT NULL,
+    title             VARCHAR(255) NOT NULL,
+    message           TEXT         NOT NULL,
+    organization_name VARCHAR(255),
+    actor_name        VARCHAR(255),
+    reference_id      VARCHAR(120),
+    reference_route   VARCHAR(255),
+    is_read           BOOLEAN      NOT NULL DEFAULT FALSE,
+    created_date      BIGINT       NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_superadmin_notifications_created
+    ON superadmin_notifications (created_date DESC);
+
+CREATE INDEX IF NOT EXISTS idx_superadmin_notifications_unread
+    ON superadmin_notifications (is_read, created_date DESC);
+
+-- ===========================================================================
+-- Support tickets
+-- ===========================================================================
+
+CREATE TABLE IF NOT EXISTS support_tickets (
+    ticket_id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticket_number          VARCHAR(30)  NOT NULL,
+    organization_id        UUID         NOT NULL,
+    organization_name      VARCHAR(255),
+    submitted_by_user_id   UUID         NOT NULL,
+    submitted_by_name      VARCHAR(255) NOT NULL,
+    submitted_by_email     VARCHAR(255),
+    submitted_by_phone     VARCHAR(30),
+    portal_source          VARCHAR(20)  NOT NULL DEFAULT 'admin',
+    category               VARCHAR(60)  NOT NULL,
+    module_name            VARCHAR(80)  NOT NULL DEFAULT 'General',
+    priority               VARCHAR(20)  NOT NULL DEFAULT 'Medium',
+    subject                VARCHAR(255) NOT NULL,
+    description            TEXT         NOT NULL,
+    image_url              TEXT,
+    status                 VARCHAR(30)  NOT NULL DEFAULT 'Open',
+    superadmin_notes       TEXT,
+    resolved_at            BIGINT,
+    created_date           BIGINT       NOT NULL,
+    updated_date           BIGINT       NOT NULL
+);
+
+ALTER TABLE support_tickets ADD COLUMN IF NOT EXISTS image_url TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_support_tickets_org_created
+    ON support_tickets (organization_id, created_date DESC);
+
+CREATE INDEX IF NOT EXISTS idx_support_tickets_status_created
+    ON support_tickets (status, created_date DESC);
+
+-- ===========================================================================
+-- Admin notifications
+-- ===========================================================================
+
+CREATE TABLE IF NOT EXISTS admin_notifications (
+    notification_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID         NOT NULL,
+    event_type      VARCHAR(50)  NOT NULL,
+    title           VARCHAR(255) NOT NULL,
+    message         TEXT         NOT NULL,
+    actor_name      VARCHAR(255),
+    reference_id    VARCHAR(120),
+    reference_route VARCHAR(255),
+    is_read         BOOLEAN      NOT NULL DEFAULT FALSE,
+    created_date    BIGINT       NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_admin_notifications_org_created
+    ON admin_notifications (organization_id, created_date DESC);
+
+CREATE INDEX IF NOT EXISTS idx_admin_notifications_org_unread
+    ON admin_notifications (organization_id, is_read, created_date DESC);
+
+-- ===========================================================================
+-- Push notifications
+-- ===========================================================================
+
+-- ===========================================================================
+-- Web Push Notifications
+-- Tables: push_subscriptions (one row per browser/device endpoint),
+--         staff_notifications (server-side inbox for the staff portal)
+-- ===========================================================================
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    subscription_id   UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id   UUID         NOT NULL,
+    user_id           UUID         NOT NULL REFERENCES users (user_id) ON DELETE CASCADE,
+    endpoint          TEXT         NOT NULL,
+    p256dh            TEXT         NOT NULL,
+    auth              TEXT         NOT NULL,
+    user_agent        VARCHAR(255),
+    failure_count     INTEGER      NOT NULL DEFAULT 0,
+    last_success_date BIGINT,
+    created_date      BIGINT       NOT NULL,
+    updated_date      BIGINT       NOT NULL,
+    CONSTRAINT uq_push_subscriptions_endpoint UNIQUE (endpoint)
+);
+
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_org_user
+    ON push_subscriptions (organization_id, user_id);
+
+CREATE TABLE IF NOT EXISTS staff_notifications (
+    notification_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID         NOT NULL,
+    staff_member_id UUID         NOT NULL,
+    event_type      VARCHAR(50)  NOT NULL,
+    title           VARCHAR(255) NOT NULL,
+    message         TEXT         NOT NULL,
+    reference_id    VARCHAR(120),
+    reference_route VARCHAR(255),
+    is_read         BOOLEAN      NOT NULL DEFAULT FALSE,
+    created_date    BIGINT       NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_staff_notifications_staff_created
+    ON staff_notifications (organization_id, staff_member_id, created_date DESC);
+
+-- One unread notification per (staff, event, record): repeat assigns of the
+-- same service call do not stack up while the first one is still unread.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_staff_notifications_unread_ref
+    ON staff_notifications (organization_id, staff_member_id, event_type, reference_id)
+    WHERE is_read = FALSE AND reference_id IS NOT NULL;
+
+-- ===========================================================================
+-- Organization usage monitoring
+-- ===========================================================================
+
+-- ===========================================================================
+-- Platform Super Admin — Organization Usage, Storage, Activity & Limits
+-- ===========================================================================
+
+CREATE TABLE IF NOT EXISTS organization_usage_snapshots (
+    organization_id         UUID PRIMARY KEY REFERENCES organizations(organization_id) ON DELETE CASCADE,
+    total_users             INTEGER NOT NULL DEFAULT 0,
+    active_users            INTEGER NOT NULL DEFAULT 0,
+    disabled_users          INTEGER NOT NULL DEFAULT 0,
+    total_customers         INTEGER NOT NULL DEFAULT 0,
+    total_leads             INTEGER NOT NULL DEFAULT 0,
+    total_products          INTEGER NOT NULL DEFAULT 0,
+    total_inventory_records INTEGER NOT NULL DEFAULT 0,
+    total_invoices          INTEGER NOT NULL DEFAULT 0,
+    total_quotations        INTEGER NOT NULL DEFAULT 0,
+    total_service_requests  INTEGER NOT NULL DEFAULT 0,
+    database_size_bytes     BIGINT  NOT NULL DEFAULT 0,
+    customer_db_bytes       BIGINT  NOT NULL DEFAULT 0,
+    invoice_db_bytes        BIGINT  NOT NULL DEFAULT 0,
+    product_db_bytes        BIGINT  NOT NULL DEFAULT 0,
+    service_db_bytes        BIGINT  NOT NULL DEFAULT 0,
+    other_db_bytes          BIGINT  NOT NULL DEFAULT 0,
+    file_storage_bytes      BIGINT  NOT NULL DEFAULT 0,
+    file_count              INTEGER NOT NULL DEFAULT 0,
+    calculated_at           BIGINT  NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_usage_snapshots_db_bytes
+    ON organization_usage_snapshots (database_size_bytes DESC);
+
+CREATE INDEX IF NOT EXISTS idx_org_usage_snapshots_file_bytes
+    ON organization_usage_snapshots (file_storage_bytes DESC);
+
+CREATE TABLE IF NOT EXISTS organization_storage_breakdown (
+    storage_breakdown_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id      UUID         NOT NULL REFERENCES organizations(organization_id) ON DELETE CASCADE,
+    storage_category     VARCHAR(64)  NOT NULL,
+    file_count           INTEGER      NOT NULL DEFAULT 0,
+    storage_size_bytes   BIGINT       NOT NULL DEFAULT 0,
+    calculated_at        BIGINT       NOT NULL,
+    UNIQUE (organization_id, storage_category)
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_storage_breakdown_org
+    ON organization_storage_breakdown (organization_id, storage_size_bytes DESC);
+
+CREATE TABLE IF NOT EXISTS organization_activity_logs (
+    activity_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID         NOT NULL REFERENCES organizations(organization_id) ON DELETE CASCADE,
+    user_id         UUID,
+    actor_name      VARCHAR(255),
+    activity_type   VARCHAR(64)  NOT NULL,
+    description     TEXT         NOT NULL,
+    reference_id    VARCHAR(120),
+    created_at      BIGINT       NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_org_activity_logs_org_created
+    ON organization_activity_logs (organization_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_org_activity_logs_user_created
+    ON organization_activity_logs (user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_org_activity_logs_type_created
+    ON organization_activity_logs (activity_type, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS organization_usage_limits (
+    organization_id        UUID PRIMARY KEY REFERENCES organizations(organization_id) ON DELETE CASCADE,
+    max_users              INTEGER,
+    max_customers          INTEGER,
+    max_invoices           INTEGER,
+    max_database_bytes     BIGINT,
+    max_file_storage_bytes BIGINT,
+    enforce_limits         BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_by             UUID,
+    updated_at             BIGINT  NOT NULL
+);
+
+-- ===========================================================================
+-- Audit logs
+-- ===========================================================================
+
+-- ===========================================================================
+-- Audit Logs (Organization-scoped activity, login/logout, edit diff trail)
+-- ===========================================================================
+CREATE TABLE IF NOT EXISTS audit_logs (
+    audit_log_id    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID         NOT NULL,
+    actor_user_id   UUID,
+    actor_name      VARCHAR(150) NOT NULL,
+    actor_role      VARCHAR(100),
+    staff_id        UUID,
+    module          VARCHAR(60)  NOT NULL,
+    action          VARCHAR(40)  NOT NULL,
+    entity_type     VARCHAR(60)  NOT NULL,
+    entity_id       VARCHAR(120),
+    entity_label    VARCHAR(255),
+    description     TEXT         NOT NULL,
+    severity        VARCHAR(20)  NOT NULL DEFAULT 'info',
+    status          VARCHAR(20)  NOT NULL DEFAULT 'Success',
+    old_value       JSONB,
+    new_value       JSONB,
+    ip_address      VARCHAR(64),
+    user_agent      VARCHAR(255),
+    created_date    BIGINT       NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_org_created
+    ON audit_logs (organization_id, created_date DESC);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_org_module_action
+    ON audit_logs (organization_id, module, action);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_org_actor
+    ON audit_logs (organization_id, actor_user_id);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_org_entity
+    ON audit_logs (organization_id, entity_type, entity_id, created_date DESC);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_org_staff
+    ON audit_logs (organization_id, staff_id, created_date DESC);
+
+-- ===========================================================================
+-- Staff spares handling columns
+-- ===========================================================================
+
+-- Extend existing staff_spare_transfers ledger with return condition & idempotency key
+ALTER TABLE staff_spare_transfers
+  ADD COLUMN IF NOT EXISTS condition VARCHAR(20) DEFAULT 'Good';
+
+ALTER TABLE staff_spare_transfers
+  ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(120);
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conrelid = 'staff_spare_transfers'::regclass
+      AND conname = 'chk_sst_condition'
+  ) THEN
+    ALTER TABLE staff_spare_transfers
+      ADD CONSTRAINT chk_sst_condition
+      CHECK (condition IS NULL OR condition IN ('Good', 'Damaged', 'Defective', 'Scrap'));
+  END IF;
+END $$;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_sst_org_idempotency
+  ON staff_spare_transfers (organization_id, idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
+
+-- ===========================================================================
+-- Spare parts category id
+-- ===========================================================================
+
+-- Add category_id to spare_parts (nullable for existing rows; required by API on new creates)
+ALTER TABLE spare_parts
+  ADD COLUMN IF NOT EXISTS category_id UUID NULL
+  REFERENCES product_categories (product_category_id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_spare_parts_category
+  ON spare_parts (organization_id, category_id)
+  WHERE category_id IS NOT NULL;
+
+-- ===========================================================================
+-- Customer products category id
+-- ===========================================================================
+
+-- Add nullable category_id column to customer_products for manually registered existing products
+ALTER TABLE customer_products
+  ADD COLUMN IF NOT EXISTS category_id UUID NULL;
+
+-- Ensure FK constraint exists on both fresh and existing databases without duplicating it
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conname = 'fk_customer_products_category'
+      AND conrelid = 'customer_products'::regclass
+  ) THEN
+    ALTER TABLE customer_products
+      ADD CONSTRAINT fk_customer_products_category
+      FOREIGN KEY (category_id)
+      REFERENCES product_categories (product_category_id)
+      ON DELETE SET NULL;
+  END IF;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_customer_products_category
+  ON customer_products (organization_id, category_id)
+  WHERE category_id IS NOT NULL;
+
+-- ===========================================================================
+-- Customer service requests additional charges
+-- ===========================================================================
+
+-- Add additional_charges JSONB column to customer_service_requests
+-- Stores dynamic extra charge items added during service completion / office closure:
+-- [{ "label": "Extra Pipe Fitting", "amount": 300 }]
+ALTER TABLE customer_service_requests
+  ADD COLUMN IF NOT EXISTS additional_charges JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+-- ===========================================================================
+-- Customer service requests billing breakdown
+-- ===========================================================================
+
+-- Persist exact itemized billing breakdown on customer_service_requests
+-- Eliminates subtraction guessing across Invoices, Edit Closure, Office Approval, and Staff Portal.
+ALTER TABLE customer_service_requests
+  ADD COLUMN IF NOT EXISTS labour_fee NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS tax_amount NUMERIC(12, 2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS tax_mode VARCHAR(20) NOT NULL DEFAULT 'included',
+  ADD COLUMN IF NOT EXISTS is_full_coverage BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS coverage_waiver_amount NUMERIC(12, 2) NOT NULL DEFAULT 0;
+
+-- ===========================================================================
+-- Customer service requests verification notes
+-- ===========================================================================
+
+-- Persist office approval verification notes on customer_service_requests
+-- so they display in Work Completed details even when there is no cash shortfall.
+ALTER TABLE customer_service_requests
+  ADD COLUMN IF NOT EXISTS verification_notes TEXT;
+
+-- ===========================================================================
+-- Service reporting schema readiness
+-- ===========================================================================
+
+-- ===========================================================================
+-- Service Reporting & Spare Part Tax/Coverage Snapshot Schema Readiness
+-- Enables fast SQL GROUP BY reporting across:
+--   • Product-category-wise Service Calls & Payments (Existing + Guest)
+--   • AMC vs Warranty vs Paid call counts & free worth given
+--   • Covered vs chargeable spare parts & GST snapshots
+-- ===========================================================================
+
+-- 1. First-class product category on customer_service_requests (eliminates Guest regex parsing)
+ALTER TABLE customer_service_requests
+  ADD COLUMN IF NOT EXISTS product_category_id UUID NULL
+    REFERENCES product_categories (product_category_id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_csr_org_category_type_date
+  ON customer_service_requests (organization_id, product_category_id, service_type, scheduled_date)
+  WHERE is_deleted = FALSE;
+
+-- 2. Structured coverage & tax snapshot on customer_spare_parts (eliminates free-text parsing)
+ALTER TABLE customer_spare_parts
+  ADD COLUMN IF NOT EXISTS is_covered BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS coverage_type VARCHAR(30) NULL,
+  ADD COLUMN IF NOT EXISTS gst_rate NUMERIC(5, 2) NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(20) NULL;
+
+CREATE INDEX IF NOT EXISTS idx_csp_org_sr_covered
+  ON customer_spare_parts (organization_id, service_request_id, is_covered)
+  WHERE is_deleted = FALSE;
+
+-- ===========================================================================
+-- Reports category stream readiness
+-- ===========================================================================
+
+-- ===========================================================================
+-- Product Category, Revenue Stream & Day-Wise Reporting Schema Readiness
+-- (Option A + Safe Independent Historical Backfill)
+--
+-- Canonical revenue_stream values:
+--   'service' | 'product_sale' | 'spare_part' | 'amc' | 'warranty' | 'mixed'
+-- ===========================================================================
+
+-- 1. Line-level category snapshot on sales_order_items (handles mixed multi-category sales)
+ALTER TABLE sales_order_items
+  ADD COLUMN IF NOT EXISTS product_category_id UUID NULL
+    REFERENCES product_categories (product_category_id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_soi_org_category_type
+  ON sales_order_items (organization_id, product_category_id, item_type);
+
+-- 2. Stream, category & service_type snapshot on invoices (fast 1-join day-wise & stream reports)
+ALTER TABLE invoices
+  ADD COLUMN IF NOT EXISTS revenue_stream VARCHAR(30) NULL,
+  ADD COLUMN IF NOT EXISTS product_category_id UUID NULL
+    REFERENCES product_categories (product_category_id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS service_type VARCHAR(30) NULL;
+
+CREATE INDEX IF NOT EXISTS idx_invoices_org_stream_cat_date
+  ON invoices (organization_id, revenue_stream, product_category_id, invoice_date DESC)
+  WHERE is_deleted = FALSE;
+
+-- 3. Stream & category snapshot on due_payments (instant category-wise due counts & aging)
+ALTER TABLE due_payments
+  ADD COLUMN IF NOT EXISTS revenue_stream VARCHAR(30) NULL,
+  ADD COLUMN IF NOT EXISTS product_category_id UUID NULL
+    REFERENCES product_categories (product_category_id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_due_payments_org_cat_status_due
+  ON due_payments (organization_id, product_category_id, status, due_date)
+  WHERE is_deleted = FALSE;
+
+-- ===========================================================================
+-- Safe Idempotent Historical Backfill
+-- Each step is isolated so a backfill error never rolls back the ALTER TABLEs above.
+-- ===========================================================================
+DO $$
+BEGIN
+  -- A. Backfill sales_order_items.product_category_id from products / spare_parts
+  BEGIN
+    UPDATE sales_order_items soi
+    SET product_category_id = p.category_id
+    FROM products p
+    WHERE soi.product_category_id IS NULL
+      AND soi.product_id IS NOT NULL
+      AND p.product_id = soi.product_id
+      AND p.organization_id = soi.organization_id
+      AND p.category_id IS NOT NULL;
+
+    UPDATE sales_order_items soi
+    SET product_category_id = sp.category_id
+    FROM spare_parts sp
+    WHERE soi.product_category_id IS NULL
+      AND soi.spare_part_id IS NOT NULL
+      AND sp.spare_part_id = soi.spare_part_id
+      AND sp.organization_id = soi.organization_id
+      AND sp.category_id IS NOT NULL;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'Backfill A (sales_order_items.product_category_id) skipped: %', SQLERRM;
+  END;
+
+  -- B. Backfill customer_service_requests.product_category_id from customer_products / products
+  BEGIN
+    UPDATE customer_service_requests csr
+    SET product_category_id = COALESCE(cp.category_id, p.category_id)
+    FROM customer_products cp
+    LEFT JOIN products p ON p.product_id = cp.product_id AND p.organization_id = cp.organization_id
+    WHERE csr.product_category_id IS NULL
+      AND csr.customer_product_id IS NOT NULL
+      AND cp.customer_product_id = csr.customer_product_id
+      AND cp.organization_id = csr.organization_id
+      AND COALESCE(cp.category_id, p.category_id) IS NOT NULL;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'Backfill B (customer_service_requests.product_category_id) skipped: %', SQLERRM;
+  END;
+
+  -- C. Backfill service invoices (revenue_stream, product_category_id, service_type)
+  BEGIN
+    UPDATE invoices inv
+    SET revenue_stream = 'service',
+        product_category_id = COALESCE(inv.product_category_id, csr.product_category_id),
+        service_type = COALESCE(inv.service_type, csr.service_type)
+    FROM customer_service_requests csr
+    WHERE inv.source_type IN ('service_booking', 'service_closure', 'service_request')
+      AND inv.source_id = csr.service_request_id::text
+      AND inv.organization_id = csr.organization_id
+      AND (inv.revenue_stream IS NULL OR inv.service_type IS NULL OR inv.product_category_id IS NULL);
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'Backfill C (service invoices) skipped: %', SQLERRM;
+  END;
+
+  -- D. Backfill sales_order invoices using Option A (mixed if >1 item type or >1 category)
+  BEGIN
+    WITH so_rollup AS (
+      SELECT
+        soi.organization_id,
+        soi.sales_order_id,
+        COUNT(DISTINCT soi.item_type) AS type_count,
+        MIN(soi.item_type) AS single_type,
+        COUNT(DISTINCT soi.product_category_id) FILTER (WHERE soi.product_category_id IS NOT NULL) AS cat_count,
+        MIN(soi.product_category_id::text) FILTER (WHERE soi.product_category_id IS NOT NULL)::uuid AS single_cat
+      FROM sales_order_items soi
+      GROUP BY soi.organization_id, soi.sales_order_id
+    )
+    UPDATE invoices inv
+    SET revenue_stream = CASE
+          WHEN r.cat_count > 1 OR r.type_count > 1 THEN 'mixed'
+          WHEN r.single_type = 'product' THEN 'product_sale'
+          WHEN r.single_type = 'spare_part' THEN 'spare_part'
+          WHEN r.single_type = 'service' THEN 'service'
+          ELSE 'mixed'
+        END,
+        product_category_id = CASE
+          WHEN r.cat_count = 1 THEN r.single_cat
+          ELSE NULL
+        END
+    FROM sales_orders so
+    JOIN so_rollup r
+      ON r.organization_id = so.organization_id
+     AND r.sales_order_id = so.sales_order_id
+    WHERE inv.revenue_stream IS NULL
+      AND inv.organization_id = so.organization_id
+      AND inv.source_type IN ('sales_order', 'sales_billing', 'direct_sale')
+      AND (inv.source_id = so.sales_order_id::text OR inv.invoice_number = so.code);
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'Backfill D (sales_order invoices) skipped: %', SQLERRM;
+  END;
+
+  -- E. Backfill remaining AMC / Warranty / Service invoices by invoice_category
+  BEGIN
+    UPDATE invoices
+    SET revenue_stream = CASE
+          WHEN LOWER(COALESCE(invoice_category, '')) LIKE '%amc%' THEN 'amc'
+          WHEN LOWER(COALESCE(invoice_category, '')) LIKE '%warranty%' THEN 'warranty'
+          WHEN LOWER(COALESCE(invoice_category, '')) LIKE '%service%' THEN 'service'
+          WHEN LOWER(COALESCE(invoice_category, '')) LIKE '%spare%' THEN 'spare_part'
+          ELSE 'product_sale'
+        END
+    WHERE revenue_stream IS NULL;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'Backfill E (remaining invoices) skipped: %', SQLERRM;
+  END;
+
+  -- F. Backfill due_payments from their linked invoices
+  BEGIN
+    UPDATE due_payments dp
+    SET revenue_stream = COALESCE(dp.revenue_stream, inv.revenue_stream),
+        product_category_id = COALESCE(dp.product_category_id, inv.product_category_id)
+    FROM invoices inv
+    WHERE dp.invoice_id = inv.invoice_id
+      AND dp.organization_id = inv.organization_id
+      AND (dp.revenue_stream IS NULL OR (dp.product_category_id IS NULL AND inv.product_category_id IS NOT NULL));
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'Backfill F (due_payments) skipped: %', SQLERRM;
+  END;
+END $$;
+
+-- ===========================================================================
+-- Product categories tax id
+-- ===========================================================================
+
+-- Add optional default GST (tax_id) reference to product_categories
+-- Mirrors hsn so selecting a category in Inventory Products or Spare Parts
+-- auto-fills both HSN and GST (user can still override before saving).
+ALTER TABLE product_categories
+  ADD COLUMN IF NOT EXISTS tax_id UUID NULL
+    REFERENCES taxes (tax_id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_product_categories_tax
+  ON product_categories (organization_id, tax_id);
+
+-- ===========================================================================
+-- Sales orders customer segment
+-- ===========================================================================
+
+-- Persist customer segment ('B2B' | 'B2C') on sales_orders so guest B2B
+-- invoices without a customer profile or GSTIN still display the B2B tag.
+ALTER TABLE sales_orders
+  ADD COLUMN IF NOT EXISTS customer_segment VARCHAR(10);
+
+-- ===========================================================================
+-- Credit note advance invoice trace
+-- ===========================================================================
+
+-- Safe, idempotent migration for Credit Note & Advance Payment Invoice Trace
+-- 1. Link direct refunds & later advance handover payouts back to the originating invoice
+ALTER TABLE customer_refunds
+  ADD COLUMN IF NOT EXISTS source_invoice_id UUID NULL
+  REFERENCES invoices(invoice_id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_customer_refunds_source_invoice
+  ON customer_refunds (organization_id, source_invoice_id)
+  WHERE source_invoice_id IS NOT NULL AND is_deleted = FALSE;
+
+-- 2. Separate non-cash advance wallet credit applied during Billing / Add Product checkout
+ALTER TABLE sales_orders
+  ADD COLUMN IF NOT EXISTS advance_applied_amount NUMERIC(12,2) NOT NULL DEFAULT 0;
+
+-- ===========================================================================
+-- Credit note payments
+-- ===========================================================================
+
+-- Migration: Multi-installment Credit Note deposit payments + invoices.advance_applied_amount
+-- Idempotent and safe to re-run on existing environments.
+
+CREATE TABLE IF NOT EXISTS credit_note_payments (
+  payment_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  organization_id UUID NOT NULL,
+  credit_note_id UUID NOT NULL REFERENCES credit_notes(credit_note_id) ON DELETE CASCADE,
+  receipt_number VARCHAR(50) NOT NULL,
+  amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
+  payment_mode_id UUID NULL,
+  payment_mode VARCHAR(50) NOT NULL,
+  reference_no VARCHAR(100) NULL,
+  payment_date BIGINT NOT NULL,
+  notes TEXT NULL,
+  is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
+  created_by UUID NULL,
+  created_date BIGINT NOT NULL,
+  updated_by UUID NULL,
+  updated_date BIGINT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_cnp_org_receipt
+  ON credit_note_payments (organization_id, receipt_number);
+
+CREATE INDEX IF NOT EXISTS idx_cnp_org_cn
+  ON credit_note_payments (organization_id, credit_note_id)
+  WHERE is_deleted = FALSE;
+
+CREATE INDEX IF NOT EXISTS idx_cnp_org_date
+  ON credit_note_payments (organization_id, payment_date DESC)
+  WHERE is_deleted = FALSE;
+
+-- One-time backfill for existing non-draft, non-cancelled credit notes with credit_amount > 0
+-- so legacy records seamlessly appear with their initial deposit row.
+-- Isolated in an exception block so backfill anomalies can never roll back DDL above.
+DO $$
+BEGIN
+  INSERT INTO credit_note_payments (
+    organization_id,
+    credit_note_id,
+    receipt_number,
+    amount,
+    payment_mode_id,
+    payment_mode,
+    reference_no,
+    payment_date,
+    notes,
+    is_deleted,
+    created_by,
+    created_date,
+    updated_by,
+    updated_date
+  )
+  SELECT
+    cn.organization_id,
+    cn.credit_note_id,
+    'CNP-' || cn.code,
+    cn.credit_amount,
+    cn.payment_mode_id,
+    COALESCE(NULLIF(BTRIM(cn.payment_mode), ''), 'Cash'),
+    cn.reference_no,
+    CASE
+      WHEN cn.issue_date IS NOT NULL AND (cn.issue_date % 86400) <> 0 THEN cn.issue_date
+      ELSE COALESCE(cn.created_date, cn.issue_date, EXTRACT(EPOCH FROM NOW())::BIGINT)
+    END,
+    COALESCE(cn.notes, cn.reason, 'Initial deposit'),
+    FALSE,
+    cn.created_by,
+    COALESCE(cn.created_date, EXTRACT(EPOCH FROM NOW())::BIGINT),
+    cn.updated_by,
+    COALESCE(cn.updated_date, cn.created_date, EXTRACT(EPOCH FROM NOW())::BIGINT)
+  FROM credit_notes cn
+  WHERE cn.is_deleted = FALSE
+    AND cn.status NOT IN ('Draft', 'Cancelled')
+    AND cn.credit_amount > 0
+    AND NOT EXISTS (
+      SELECT 1
+      FROM credit_note_payments cnp
+      WHERE cnp.organization_id = cn.organization_id
+        AND cnp.credit_note_id = cn.credit_note_id
+        AND cnp.is_deleted = FALSE
+    )
+  ON CONFLICT (organization_id, receipt_number) DO NOTHING;
+EXCEPTION
+  WHEN OTHERS THEN
+    RAISE NOTICE 'credit_note_payments backfill skipped: %', SQLERRM;
+END $$;
+
+-- Track customer advance / credit note amount applied directly on invoices
+-- so balance_due excludes applied advance (no false due payment).
+ALTER TABLE invoices
+  ADD COLUMN IF NOT EXISTS advance_applied_amount NUMERIC(12, 2) NOT NULL DEFAULT 0;
+
+-- ===========================================================================
+-- Db hardening indexes and fks
+-- ===========================================================================
+
+-- ===========================================================================
+-- Low-Severity DB Hardening: Tenant Indexes & Composite FK
+-- 1. P3: Add missing organization_id indexes on sales_return_items & notification_preferences
+-- 2. P4: Upgrade product_categories.tax_id FK to composite (organization_id, tax_id)
+-- ===========================================================================
+
+CREATE INDEX IF NOT EXISTS idx_sales_return_items_org
+  ON sales_return_items (organization_id);
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.tables
+    WHERE table_schema = 'public' AND table_name = 'notification_preferences'
+  ) THEN
+    CREATE INDEX IF NOT EXISTS idx_notification_preferences_org
+      ON notification_preferences (organization_id);
+  END IF;
+END $$;
+
+DO $$
+DECLARE
+  r RECORD;
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'uq_taxes_org_id'
+  ) THEN
+    FOR r IN (
+      SELECT c.conname
+      FROM pg_constraint c
+      JOIN pg_class t ON c.conrelid = t.oid
+      JOIN pg_class rt ON c.confrelid = rt.oid
+      WHERE t.relname = 'product_categories'
+        AND rt.relname = 'taxes'
+        AND c.contype = 'f'
+        AND array_length(c.conkey, 1) = 1
+    ) LOOP
+      EXECUTE format('ALTER TABLE product_categories DROP CONSTRAINT IF EXISTS %I', r.conname);
+    END LOOP;
+
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_constraint WHERE conname = 'fk_product_categories_org_tax'
+    ) THEN
+      ALTER TABLE product_categories
+        ADD CONSTRAINT fk_product_categories_org_tax
+        FOREIGN KEY (organization_id, tax_id)
+        REFERENCES taxes (organization_id, tax_id)
+        ON DELETE SET NULL (tax_id);
+    END IF;
+  END IF;
+END $$;
+
+-- ===========================================================================
+-- Expense for persons
+-- ===========================================================================
+
+-- ===========================================================================
+-- Expenses For Master (Operations expense beneficiaries)
+-- ===========================================================================
+CREATE TABLE IF NOT EXISTS expense_for_persons (
+    expense_for_person_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id       UUID         NOT NULL,
+    code                  VARCHAR(50)  NOT NULL,
+    name                  VARCHAR(150) NOT NULL,
+    phone                 VARCHAR(20),
+    reason_category       VARCHAR(120),
+    description           TEXT,
+    display_order         INTEGER      NOT NULL DEFAULT 0,
+    color                 VARCHAR(20),
+    is_default            BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_active             BOOLEAN      NOT NULL DEFAULT TRUE,
+    created_date          BIGINT       NOT NULL,
+    updated_date          BIGINT       NOT NULL,
+    created_by            UUID,
+    updated_by            UUID,
+    CHECK (display_order >= 0),
+    CONSTRAINT fk_efp_organization FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT,
+    CONSTRAINT uq_efp_org_id   UNIQUE (organization_id, expense_for_person_id),
+    CONSTRAINT uq_efp_org_code UNIQUE (organization_id, code),
+    CONSTRAINT uq_efp_org_name UNIQUE (organization_id, name),
+    CONSTRAINT fk_efp_created_by FOREIGN KEY (created_by)
+        REFERENCES users (user_id) ON DELETE SET NULL,
+    CONSTRAINT fk_efp_updated_by FOREIGN KEY (updated_by)
+        REFERENCES users (user_id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_efp_organization_id ON expense_for_persons (organization_id);
+
+CREATE INDEX IF NOT EXISTS idx_efp_is_active       ON expense_for_persons (is_active);
+
+-- Extend expenses table (backward-compatible nullable columns for Operations master / manual entry)
+ALTER TABLE expenses
+    ADD COLUMN IF NOT EXISTS expense_for_person_id UUID NULL REFERENCES expense_for_persons (expense_for_person_id) ON DELETE SET NULL;
+
+ALTER TABLE expenses
+    ADD COLUMN IF NOT EXISTS expense_for_person_name VARCHAR(150) NULL;
+
+ALTER TABLE expenses
+    ADD COLUMN IF NOT EXISTS expense_for_person_phone VARCHAR(20) NULL;
+
+ALTER TABLE expenses
+    ADD COLUMN IF NOT EXISTS expense_for_person_purpose VARCHAR(150) NULL;
+
+CREATE INDEX IF NOT EXISTS idx_expenses_expense_for_person
+    ON expenses (organization_id, expense_for_person_id)
+    WHERE expense_for_person_id IS NOT NULL;
+
+-- ===========================================================================
+-- Migrate manual next service date
+-- ===========================================================================
+
+-- 3. Backfill last_completed_service_date from actual approved completed service requests
+UPDATE customer_products cp
+SET last_completed_service_date = sub.last_date
+FROM (
+  SELECT
+    csr.customer_product_id,
+    MAX(LEFT(COALESCE(csr.completed_date, csr.scheduled_date), 10)) AS last_date
+  FROM customer_service_requests csr
+  WHERE csr.is_deleted = FALSE
+    AND csr.customer_product_id IS NOT NULL
+    AND csr.status = 'Completed'
+    AND COALESCE(csr.approval_status, 'approved') = 'approved'
+    AND LOWER(TRIM(csr.service_category)) <> 'installation'
+    AND COALESCE(csr.completed_date, csr.scheduled_date) ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+  GROUP BY csr.customer_product_id
+) sub
+WHERE cp.customer_product_id = sub.customer_product_id
+  AND cp.last_completed_service_date IS NULL;
+
+-- 4. Backfill next_service_date only from reliable existing records:
+--    (a) earliest open (Scheduled/Assigned/In Progress) service request
+--    (b) otherwise explicit first_service_date if no later completed service exists
+UPDATE customer_products cp
+SET next_service_date = COALESCE(
+  (
+    SELECT LEFT(csr.scheduled_date, 10)
+    FROM customer_service_requests csr
+    WHERE csr.organization_id = cp.organization_id
+      AND csr.customer_product_id = cp.customer_product_id
+      AND csr.is_deleted = FALSE
+      AND csr.status IN ('Scheduled', 'Assigned', 'In Progress')
+      AND csr.scheduled_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+    ORDER BY LEFT(csr.scheduled_date, 10) ASC
+    LIMIT 1
+  ),
+  CASE
+    WHEN cp.first_service_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}'
+         AND (cp.last_completed_service_date IS NULL OR cp.first_service_date > cp.last_completed_service_date)
+    THEN LEFT(cp.first_service_date, 10)
+    ELSE NULL
+  END
+)
+WHERE cp.is_deleted = FALSE
+  AND cp.next_service_date IS NULL;
+
+-- 5. Archive unlinked auto-generated future scheduler rows (preserving all completed & linked rows)
+UPDATE customer_warranty_services
+SET is_deleted = TRUE,
+    cancellation_reason = COALESCE(cancellation_reason, 'Retired auto-generated future scheduler card')
+WHERE is_deleted = FALSE
+  AND status IN ('Upcoming', 'Scheduled')
+  AND service_request_id IS NULL;
+
+UPDATE amc_service_visits
+SET is_deleted = TRUE,
+    cancellation_reason = COALESCE(cancellation_reason, 'Retired auto-generated future scheduler card')
+WHERE is_deleted = FALSE
+  AND status IN ('Upcoming', 'Scheduled')
+  AND service_request_id IS NULL;
+
+-- ===========================================================================
+-- Staff referrals and quotation source
+-- ===========================================================================
+
+-- ===========================================================================
+-- Staff Auto-Referrals, Quotation Referral Attribution & Follow-Ups Unique Index
+-- Idempotent migration registered in src/config/db.ts initializeDatabase().
+-- ===========================================================================
+
+-- 1. Follow-ups unique partial index preventing duplicate links per lead_followup_id
+CREATE UNIQUE INDEX IF NOT EXISTS uq_follow_ups_lead_followup
+    ON follow_ups (lead_followup_id)
+    WHERE lead_followup_id IS NOT NULL AND is_deleted = FALSE;
+
+-- 2. Referrals <-> Staff Members link column and partial unique index
+ALTER TABLE referrals ADD COLUMN IF NOT EXISTS staff_member_id UUID;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_referrals_org_staff
+    ON referrals (organization_id, staff_member_id)
+    WHERE staff_member_id IS NOT NULL AND is_deleted = FALSE;
+
+-- 3. Quotations referral attribution columns & index
+ALTER TABLE quotations ADD COLUMN IF NOT EXISTS source_type VARCHAR(20) NOT NULL DEFAULT 'lead_source';
+
+ALTER TABLE quotations ADD COLUMN IF NOT EXISTS referral_id UUID;
+
+ALTER TABLE quotations ALTER COLUMN lead_source_id DROP NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_quotations_referral
+    ON quotations (organization_id, referral_id)
+    WHERE referral_id IS NOT NULL;
+
+-- 4. Safe isolated backfill for legacy ms timestamps & missing follow_ups rows
+DO $$
+DECLARE
+    rec RECORD;
+    v_last_num INTEGER;
+    v_code VARCHAR(50);
+    v_now BIGINT := FLOOR(EXTRACT(EPOCH FROM NOW()))::BIGINT;
+    v_channel VARCHAR(30);
+    v_products TEXT;
+BEGIN
+    UPDATE lead_followups
+    SET scheduled_at = FLOOR(scheduled_at / 1000)::BIGINT
+    WHERE scheduled_at > 99999999999;
+
+    UPDATE leads
+    SET next_follow_up_at = FLOOR(next_follow_up_at / 1000)::BIGINT
+    WHERE next_follow_up_at IS NOT NULL AND next_follow_up_at > 99999999999;
+
+    UPDATE follow_ups
+    SET scheduled_at = FLOOR(scheduled_at / 1000)::BIGINT
+    WHERE scheduled_at > 99999999999;
+
+    FOR rec IN
+        SELECT
+            lf.lead_followup_id, lf.organization_id, lf.lead_id,
+            lf.follow_up_type_id, lf.scheduled_at, lf.status,
+            lf.outcome_notes, lf.completed_at, lf.created_by,
+            lf.created_date, lf.updated_date,
+            l.customer_name, l.phone, l.address, l.initial_note, l.converted_customer_id
+        FROM lead_followups lf
+        JOIN leads l ON l.lead_id = lf.lead_id AND l.is_deleted = FALSE
+        WHERE NOT EXISTS (
+            SELECT 1 FROM follow_ups f
+            WHERE f.lead_followup_id = lf.lead_followup_id AND f.is_deleted = FALSE
+        )
+        ORDER BY lf.organization_id, lf.created_date, lf.lead_followup_id
+    LOOP
+        INSERT INTO organization_code_sequences (
+            organization_id, master_table, code_prefix, last_number, created_date, updated_date
+        ) VALUES (
+            rec.organization_id, 'follow_ups', 'FU', 0, v_now, v_now
+        ) ON CONFLICT (organization_id, master_table) DO NOTHING;
+
+        SELECT last_number INTO v_last_num
+        FROM organization_code_sequences
+        WHERE organization_id = rec.organization_id AND master_table = 'follow_ups'
+        FOR UPDATE;
+
+        v_last_num := COALESCE(v_last_num, 0) + 1;
+        UPDATE organization_code_sequences
+        SET last_number = v_last_num, updated_date = v_now
+        WHERE organization_id = rec.organization_id AND master_table = 'follow_ups';
+        v_code := 'FU' || LPAD(v_last_num::TEXT, 5, '0');
+
+        SELECT CASE
+            WHEN LOWER(COALESCE(ft.name, '') || ' ' || COALESCE(ft.code, '')) LIKE '%whatsapp%' THEN 'WhatsApp'
+            WHEN LOWER(COALESCE(ft.name, '') || ' ' || COALESCE(ft.code, '')) LIKE '%email%'
+              OR LOWER(COALESCE(ft.name, '') || ' ' || COALESCE(ft.code, '')) LIKE '%mail%' THEN 'Email'
+            WHEN LOWER(COALESCE(ft.name, '') || ' ' || COALESCE(ft.code, '')) LIKE '%in-person%'
+              OR LOWER(COALESCE(ft.name, '') || ' ' || COALESCE(ft.code, '')) LIKE '%in person%'
+              OR LOWER(COALESCE(ft.name, '') || ' ' || COALESCE(ft.code, '')) LIKE '%visit%'
+              OR LOWER(COALESCE(ft.name, '') || ' ' || COALESCE(ft.code, '')) LIKE '%meeting%'
+              OR LOWER(COALESCE(ft.name, '') || ' ' || COALESCE(ft.code, '')) LIKE '%demo%' THEN 'In-person'
+            ELSE 'Call'
+        END INTO v_channel
+        FROM follow_up_types ft
+        WHERE ft.follow_up_type_id = rec.follow_up_type_id;
+        v_channel := COALESCE(v_channel, 'Call');
+
+        SELECT STRING_AGG(
+            CASE WHEN lp.quantity > 1 THEN p.name || ' x' || lp.quantity::TEXT ELSE p.name END,
+            ', ' ORDER BY lp.created_date
+        ) INTO v_products
+        FROM lead_products lp
+        JOIN products p ON p.product_id = lp.product_id
+        WHERE lp.organization_id = rec.organization_id AND lp.lead_id = rec.lead_id;
+
+        INSERT INTO follow_ups (
+            organization_id, code, source_type, lead_id, lead_followup_id,
+            customer_id, converted_lead_id, contact_name, phone, product_interest,
+            address, channel, scheduled_at, status, notes, outcome, completed_at,
+            is_deleted, created_by, updated_by, created_date, updated_date
+        ) VALUES (
+            rec.organization_id, v_code, 'lead', rec.lead_id, rec.lead_followup_id,
+            rec.converted_customer_id, NULL, rec.customer_name, rec.phone,
+            COALESCE(NULLIF(TRIM(v_products), ''), 'General Inquiry'),
+            NULLIF(TRIM(rec.address), ''), v_channel, rec.scheduled_at, rec.status,
+            rec.initial_note, rec.outcome_notes, rec.completed_at,
+            FALSE, rec.created_by, rec.created_by, rec.created_date, rec.updated_date
+        ) ON CONFLICT DO NOTHING;
+    END LOOP;
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'follow_ups backfill skipped: %', SQLERRM;
+END $$;
+
+-- 5. Safe isolated backfill linking/creating referrals for all existing staff_members
+DO $$
+DECLARE
+    rec RECORD;
+    v_existing_id UUID;
+    v_last_num INTEGER;
+    v_code VARCHAR(50);
+    v_category VARCHAR(50);
+    v_phone VARCHAR(20);
+    v_now BIGINT := FLOOR(EXTRACT(EPOCH FROM NOW()))::BIGINT;
+BEGIN
+    FOR rec IN
+        SELECT
+            s.staff_member_id, s.organization_id, s.name, s.phone,
+            s.email, s.residential_address, s.staff_type, s.is_active,
+            s.created_by, s.created_date, s.updated_date
+        FROM staff_members s
+        WHERE s.is_deleted = FALSE
+          AND NOT EXISTS (
+              SELECT 1 FROM referrals r
+              WHERE r.organization_id = s.organization_id
+                AND r.staff_member_id = s.staff_member_id
+                AND r.is_deleted = FALSE
+          )
+        ORDER BY s.organization_id, s.created_date, s.staff_member_id
+    LOOP
+        v_category := CASE
+            WHEN LOWER(COALESCE(rec.staff_type, '')) LIKE '%field%'
+              OR LOWER(COALESCE(rec.staff_type, '')) LIKE '%tech%' THEN 'Technician'
+            ELSE 'Employee'
+        END;
+        v_phone := RIGHT(REGEXP_REPLACE(COALESCE(rec.phone, ''), '[^0-9]', '', 'g'), 10);
+        IF v_phone IS NULL OR v_phone = '' THEN
+            v_phone := COALESCE(NULLIF(TRIM(rec.phone), ''), '0000000000');
+        END IF;
+
+        SELECT r.referral_id INTO v_existing_id
+        FROM referrals r
+        WHERE r.organization_id = rec.organization_id
+          AND r.is_deleted = FALSE
+          AND r.staff_member_id IS NULL
+          AND RIGHT(REGEXP_REPLACE(COALESCE(r.phone, ''), '[^0-9]', '', 'g'), 10) = v_phone
+        LIMIT 1;
+
+        IF v_existing_id IS NOT NULL THEN
+            UPDATE referrals
+            SET staff_member_id = rec.staff_member_id,
+                referral_category = v_category,
+                status = CASE WHEN rec.is_active THEN 'Active' ELSE 'Inactive' END,
+                updated_date = v_now
+            WHERE referral_id = v_existing_id;
+        ELSE
+            INSERT INTO organization_code_sequences (
+                organization_id, master_table, code_prefix, last_number, created_date, updated_date
+            ) VALUES (
+                rec.organization_id, 'referrals', 'REF', 0, v_now, v_now
+            ) ON CONFLICT (organization_id, master_table) DO NOTHING;
+
+            SELECT last_number INTO v_last_num
+            FROM organization_code_sequences
+            WHERE organization_id = rec.organization_id AND master_table = 'referrals'
+            FOR UPDATE;
+
+            v_last_num := COALESCE(v_last_num, 0) + 1;
+            UPDATE organization_code_sequences
+            SET last_number = v_last_num, updated_date = v_now
+            WHERE organization_id = rec.organization_id AND master_table = 'referrals';
+            v_code := 'REF' || LPAD(v_last_num::TEXT, 5, '0');
+
+            INSERT INTO referrals (
+                organization_id, code, name, company_name, referral_category,
+                phone, email, address, city, state, status, remarks,
+                staff_member_id, is_deleted, created_by, updated_by, created_date, updated_date
+            ) VALUES (
+                rec.organization_id, v_code, rec.name, NULL, v_category,
+                v_phone, NULLIF(TRIM(rec.email), ''), NULLIF(TRIM(rec.residential_address), ''),
+                NULL, NULL, CASE WHEN rec.is_active THEN 'Active' ELSE 'Inactive' END,
+                'Auto-created from staff profile',
+                rec.staff_member_id, FALSE, rec.created_by, rec.created_by,
+                COALESCE(rec.created_date, v_now), COALESCE(rec.updated_date, v_now)
+            ) ON CONFLICT DO NOTHING;
+        END IF;
+    END LOOP;
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'staff referrals backfill skipped: %', SQLERRM;
+END $$;
+
+-- 6. Safe isolated backfill linking auto-created quotation leads to their quotation referral
+DO $$
+BEGIN
+    UPDATE leads l
+    SET source_type = 'referral',
+        referral_id = q.referral_id,
+        lead_source_id = NULL
+    FROM quotations q
+    WHERE q.lead_id = l.lead_id
+      AND q.is_deleted = FALSE
+      AND q.referral_id IS NOT NULL
+      AND l.is_deleted = FALSE
+      AND l.referral_id IS NULL;
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'quotation lead referral backfill skipped: %', SQLERRM;
+END $$;
+
+-- ===========================================================================
+-- Password reset tokens
+-- ===========================================================================
+
+-- ===========================================================================
+-- Single-use hashed tokens for Staff Activation & Password Setup emails.
+-- Entity: src/models/entities/password-reset-token.ts
+-- ===========================================================================
+
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+    token_id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id  UUID         NOT NULL,
+    user_id          UUID         NOT NULL,
+    token_hash       VARCHAR(128) NOT NULL,
+    purpose          VARCHAR(30)  NOT NULL DEFAULT 'staff_activation',
+    expires_date     BIGINT       NOT NULL,
+    consumed_date    BIGINT,
+    created_by       UUID,
+    created_date     BIGINT       NOT NULL,
+    CONSTRAINT uq_prt_token_hash UNIQUE (token_hash),
+    CONSTRAINT fk_prt_user FOREIGN KEY (user_id)
+        REFERENCES users (user_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_prt_user_purpose
+    ON password_reset_tokens (user_id, purpose)
+    WHERE consumed_date IS NULL;
+
+-- ===========================================================================
+-- Geofencing attendance
+-- ===========================================================================
+
+-- ===========================================================================
+-- Geofencing Locations Master & GPS-Verified Attendance Logs
+-- Entities:
+--   - src/models/entities/geofence-location.ts
+--   - src/models/entities/staff-geofence-location.ts
+--   - src/models/entities/staff-member.ts (geofence_mode)
+--   - src/models/entities/staff-attendance-log.ts (login/logout GPS & override)
+-- Safe to run multiple times (idempotent).
+-- ===========================================================================
+
+CREATE TABLE IF NOT EXISTS geofence_locations (
+    geofence_location_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id      UUID         NOT NULL,
+    code                 VARCHAR(50)  NOT NULL,
+    name                 VARCHAR(150) NOT NULL,
+    description          TEXT,
+    address              TEXT,
+    is_everywhere        BOOLEAN      NOT NULL DEFAULT FALSE,
+    latitude             NUMERIC(10,7),
+    longitude            NUMERIC(10,7),
+    radius_meters        INTEGER      NOT NULL DEFAULT 100,
+    is_active            BOOLEAN      NOT NULL DEFAULT TRUE,
+    is_deleted           BOOLEAN      NOT NULL DEFAULT FALSE,
+    created_by           UUID,
+    updated_by           UUID,
+    created_date         BIGINT       NOT NULL,
+    updated_date         BIGINT       NOT NULL,
+    CHECK (
+        is_everywhere = TRUE
+        OR (
+            latitude IS NOT NULL
+            AND longitude IS NOT NULL
+            AND latitude BETWEEN -90 AND 90
+            AND longitude BETWEEN -180 AND 180
+            AND radius_meters BETWEEN 10 AND 50000
+        )
+    ),
+    CONSTRAINT fk_geofence_locations_org FOREIGN KEY (organization_id)
+        REFERENCES organizations (organization_id) ON DELETE RESTRICT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_geofence_org_code
+    ON geofence_locations (organization_id, code)
+    WHERE is_deleted = FALSE;
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_geofence_org_everywhere
+    ON geofence_locations (organization_id)
+    WHERE is_everywhere = TRUE AND is_deleted = FALSE;
+
+CREATE INDEX IF NOT EXISTS idx_geofence_org_active
+    ON geofence_locations (organization_id, is_active)
+    WHERE is_deleted = FALSE;
+
+CREATE TABLE IF NOT EXISTS staff_geofence_locations (
+    staff_member_id      UUID NOT NULL,
+    geofence_location_id UUID NOT NULL,
+    organization_id      UUID NOT NULL,
+    PRIMARY KEY (staff_member_id, geofence_location_id),
+    CONSTRAINT fk_staff_geofence_staff FOREIGN KEY (staff_member_id)
+        REFERENCES staff_members (staff_member_id) ON DELETE CASCADE,
+    CONSTRAINT fk_staff_geofence_location FOREIGN KEY (geofence_location_id)
+        REFERENCES geofence_locations (geofence_location_id) ON DELETE RESTRICT
+);
+
+CREATE INDEX IF NOT EXISTS idx_staff_geofence_org_loc
+    ON staff_geofence_locations (organization_id, geofence_location_id);
+
+-- Staff geofencing policy (default everywhere so existing staff keep working)
+ALTER TABLE staff_members
+    ADD COLUMN IF NOT EXISTS geofence_mode VARCHAR(20) NOT NULL DEFAULT 'everywhere';
+
+DO $$
+BEGIN
+    ALTER TABLE staff_members
+        ADD CONSTRAINT chk_staff_members_geofence_mode
+        CHECK (geofence_mode IN ('everywhere', 'restricted'));
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+-- Separate Punch-In and Punch-Out GPS + Geofence + Admin Override audit columns
+ALTER TABLE staff_attendance_logs
+    ADD COLUMN IF NOT EXISTS login_latitude          NUMERIC(10,7),
+    ADD COLUMN IF NOT EXISTS login_longitude         NUMERIC(10,7),
+    ADD COLUMN IF NOT EXISTS login_accuracy_meters   NUMERIC(8,2),
+    ADD COLUMN IF NOT EXISTS login_geofence_id       UUID REFERENCES geofence_locations (geofence_location_id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS login_geofence_name     VARCHAR(150),
+    ADD COLUMN IF NOT EXISTS login_distance_meters   NUMERIC(10,2),
+    ADD COLUMN IF NOT EXISTS login_source            VARCHAR(24) NOT NULL DEFAULT 'staff_portal',
+    ADD COLUMN IF NOT EXISTS login_override_by       UUID,
+    ADD COLUMN IF NOT EXISTS login_override_reason   TEXT,
+    ADD COLUMN IF NOT EXISTS logout_latitude         NUMERIC(10,7),
+    ADD COLUMN IF NOT EXISTS logout_longitude        NUMERIC(10,7),
+    ADD COLUMN IF NOT EXISTS logout_accuracy_meters  NUMERIC(8,2),
+    ADD COLUMN IF NOT EXISTS logout_geofence_id      UUID REFERENCES geofence_locations (geofence_location_id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS logout_geofence_name    VARCHAR(150),
+    ADD COLUMN IF NOT EXISTS logout_distance_meters  NUMERIC(10,2),
+    ADD COLUMN IF NOT EXISTS logout_source           VARCHAR(24),
+    ADD COLUMN IF NOT EXISTS logout_override_by      UUID,
+    ADD COLUMN IF NOT EXISTS logout_override_reason  TEXT;
+
+DO $$
+BEGIN
+    ALTER TABLE staff_attendance_logs
+        ADD CONSTRAINT chk_staff_att_login_source
+        CHECK (login_source IN ('staff_portal', 'admin_override'));
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE staff_attendance_logs
+        ADD CONSTRAINT chk_staff_att_logout_source
+        CHECK (logout_source IS NULL OR logout_source IN ('staff_portal', 'admin_override'));
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
+
+CREATE INDEX IF NOT EXISTS idx_staff_att_logs_org_work_date
+    ON staff_attendance_logs (organization_id, work_date DESC)
+    WHERE is_deleted = FALSE;
+
+-- Auto-seed default "Everywhere (Unrestricted)" geofence option for every existing org
+DO $$
+BEGIN
+    INSERT INTO geofence_locations (
+        organization_id, code, name, description, is_everywhere,
+        latitude, longitude, radius_meters, is_active, is_deleted,
+        created_date, updated_date
+    )
+    SELECT
+        o.organization_id,
+        'GEO-ALL',
+        'Everywhere (Unrestricted)',
+        'Default system policy allowing punch-in and punch-out from any GPS location while recording coordinates.',
+        TRUE,
+        NULL,
+        NULL,
+        0,
+        TRUE,
+        FALSE,
+        EXTRACT(EPOCH FROM NOW())::BIGINT,
+        EXTRACT(EPOCH FROM NOW())::BIGINT
+    FROM organizations o
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM geofence_locations g
+        WHERE g.organization_id = o.organization_id
+          AND g.is_everywhere = TRUE
+          AND g.is_deleted = FALSE
+    );
+EXCEPTION
+    WHEN OTHERS THEN NULL;
+END $$;
+
+-- ===========================================================================
+-- Expense lookups, due-payment lookup and Remarks permissions
+-- ===========================================================================
+
+CREATE INDEX IF NOT EXISTS idx_expenses_category    ON expenses (organization_id, expense_category);
+CREATE INDEX IF NOT EXISTS idx_expenses_expense_for ON expenses (organization_id, expense_for);
+CREATE INDEX IF NOT EXISTS idx_expenses_technician  ON expenses (organization_id, technician_id) WHERE technician_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_expenses_search      ON expenses (organization_id, code, paid_by);
+
+DROP TRIGGER IF EXISTS trg_expenses_ts ON expenses;
+CREATE TRIGGER trg_expenses_ts BEFORE INSERT OR UPDATE ON expenses
+    FOR EACH ROW EXECUTE FUNCTION fn_set_master_timestamps();
+
+CREATE INDEX IF NOT EXISTS idx_due_payments_out ON due_payments (outstanding_amount) WHERE outstanding_amount > 0 AND is_deleted = FALSE;
+
+INSERT INTO permissions (code, name, description, module, created_date) VALUES
+    ('remarks:view', 'View 10-Day Recall Remarks', 'View post-service recall remarks and staff remark history', 'contracts', EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('remarks:edit', 'Manage & Close Remarks', 'Close/classify recall remarks and configure the recycle remark window', 'contracts', EXTRACT(EPOCH FROM NOW())::BIGINT)
+ON CONFLICT (code) DO NOTHING;

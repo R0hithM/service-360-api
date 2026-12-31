@@ -1,7 +1,7 @@
 import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 import { unixTimestampTransformer } from '../../utils/unix-time';
 
-/** A browser/device Web Push subscription owned by one user (see push_notifications.sql). */
+/** A browser/device Web Push subscription owned by one user (see POSTGRES_DB.sql). */
 @Entity({ name: 'push_subscriptions' })
 @Index('idx_push_subscriptions_org_user', ['organizationId', 'userId'])
 export class PushSubscription {

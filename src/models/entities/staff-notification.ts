@@ -1,7 +1,7 @@
 import { Column, Entity, Index, PrimaryGeneratedColumn } from 'typeorm';
 import { unixTimestampTransformer } from '../../utils/unix-time';
 
-/** Per-staff-member notification inbox for the staff portal (see push_notifications.sql). */
+/** Per-staff-member notification inbox for the staff portal (see POSTGRES_DB.sql). */
 @Entity({ name: 'staff_notifications' })
 @Index('idx_staff_notifications_staff_created', ['organizationId', 'staffMemberId', 'createdDate'])
 export class StaffNotification {
