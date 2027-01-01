@@ -32,6 +32,54 @@ type SecurityContext = Awaited<ReturnType<AuthRepository['findUserSecurityContex
 const REGISTRATION_OTP = 'organization_registration' as const;
 const LOGIN_OTP = 'login' as const;
 
+const PASSWORD_LOCKOUT_MAX_ATTEMPTS = 5;
+const PASSWORD_LOCKOUT_WINDOW_SECONDS = 60;
+const PASSWORD_LOCKOUT_DURATION_SECONDS = 10 * 60;
+
+export interface PasswordLockoutState {
+  locked: boolean;
+  retryAfterSeconds: number;
+  lockedUntil: number;
+  attemptsUsed: number;
+  attemptsRemaining: number;
+}
+
+/**
+ * Pure helper evaluating whether >= 5 failed password attempts occurred within
+ * any 60-second window during the last 10 minutes.
+ */
+export function evaluatePasswordLockout(
+  failureTimestampsDesc: number[],
+  nowSec: number,
+): PasswordLockoutState {
+  const sortedDesc = [...failureTimestampsDesc].sort((a, b) => b - a);
+  for (let i = 0; i <= sortedDesc.length - PASSWORD_LOCKOUT_MAX_ATTEMPTS; i++) {
+    const newest = sortedDesc[i];
+    const oldest = sortedDesc[i + PASSWORD_LOCKOUT_MAX_ATTEMPTS - 1];
+    if (newest - oldest <= PASSWORD_LOCKOUT_WINDOW_SECONDS) {
+      const lockedUntil = newest + PASSWORD_LOCKOUT_DURATION_SECONDS;
+      if (nowSec < lockedUntil) {
+        return {
+          locked: true,
+          retryAfterSeconds: Math.max(1, lockedUntil - nowSec),
+          lockedUntil,
+          attemptsUsed: PASSWORD_LOCKOUT_MAX_ATTEMPTS,
+          attemptsRemaining: 0,
+        };
+      }
+    }
+  }
+  const windowStart = nowSec - PASSWORD_LOCKOUT_WINDOW_SECONDS;
+  const attemptsUsed = sortedDesc.filter((ts) => ts >= windowStart).length;
+  return {
+    locked: false,
+    retryAfterSeconds: 0,
+    lockedUntil: 0,
+    attemptsUsed,
+    attemptsRemaining: Math.max(0, PASSWORD_LOCKOUT_MAX_ATTEMPTS - attemptsUsed),
+  };
+}
+
 function isEmailUniqueViolation(error: unknown): boolean {
   if (!(error instanceof QueryFailedError)) {
     return false;
@@ -132,8 +180,67 @@ export class AuthService {
     }
   }
 
+  private async getPasswordLockoutState(email: string): Promise<PasswordLockoutState> {
+    if (!dbConfig.isInitialized) {
+      return {
+        locked: false,
+        retryAfterSeconds: 0,
+        lockedUntil: 0,
+        attemptsUsed: 0,
+        attemptsRemaining: PASSWORD_LOCKOUT_MAX_ATTEMPTS,
+      };
+    }
+    const now = unixSeconds();
+    const lookback = now - (PASSWORD_LOCKOUT_DURATION_SECONDS + PASSWORD_LOCKOUT_WINDOW_SECONDS);
+    const rows = (await dbConfig.query(
+      `
+      SELECT event_timestamp::bigint AS ts
+      FROM login_activity_logs
+      WHERE LOWER(username_or_email) = $1
+        AND failure_reason_code = 'INVALID_PASSWORD'
+        AND event_timestamp >= GREATEST(
+          $2::bigint,
+          COALESCE(
+            (SELECT MAX(event_timestamp)::bigint
+             FROM login_activity_logs
+             WHERE LOWER(username_or_email) = $1
+               AND event_type = 'login_success'),
+            0
+          ) + 1
+        )
+      ORDER BY event_timestamp DESC
+      LIMIT 25
+      `,
+      [email, lookback],
+    )) as Array<{ ts: string | number }>;
+    return evaluatePasswordLockout(
+      rows.map((r) => Number(r.ts)),
+      now,
+    );
+  }
+
+  private buildPasswordLockedError(state: PasswordLockoutState): ApiError {
+    const minutes = Math.max(1, Math.ceil(state.retryAfterSeconds / 60));
+    return new ApiError(
+      'Auth.passwordLocked',
+      `Too many wrong password attempts. Password login is frozen for ${minutes} minute${minutes === 1 ? '' : 's'}. You can use Login with OTP to sign in.`,
+      429,
+      {
+        retryAfterSeconds: state.retryAfterSeconds,
+        lockedUntil: state.lockedUntil,
+        canUseOtp: true,
+      },
+    );
+  }
+
   async login(input: LoginInput, meta?: ClientRequestMeta): Promise<AuthResponse> {
-    const email = input.email.toLowerCase();
+    const email = input.email.trim().toLowerCase();
+
+    const preLock = await this.getPasswordLockoutState(email);
+    if (preLock.locked) {
+      throw this.buildPasswordLockedError(preLock);
+    }
+
     const user = await this.authRepository.findUserByEmail(email);
     if (!user || !user.isActive) {
       await this.sessions.recordLoginFailure({
@@ -155,7 +262,19 @@ export class AuthService {
         failureReasonCode: 'INVALID_PASSWORD',
         meta,
       });
-      throw new AuthCredentialsError();
+      const postLock = await this.getPasswordLockoutState(email);
+      if (postLock.locked) {
+        throw this.buildPasswordLockedError(postLock);
+      }
+      const left = postLock.attemptsRemaining;
+      throw new ApiError(
+        'Auth.login',
+        left <= 2
+          ? `Invalid email or password. ${left} attempt${left === 1 ? '' : 's'} remaining before a 10-minute freeze.`
+          : 'Invalid email or password',
+        401,
+        { attemptsRemaining: left },
+      );
     }
 
     const organization = await this.authRepository.findOrganizationById(user.organizationId);
@@ -267,6 +386,43 @@ export class AuthService {
     return { loggedOut: true };
   }
 
+  /** Signs out every active device/session for the authenticated user. */
+  async logoutAllDevices(
+    payload: JwtPayload,
+    meta?: ClientRequestMeta,
+  ): Promise<{ loggedOutAll: true; revokedSessions: number }> {
+    const revokedSessions = await this.sessions.confirmUserLogoutAllDevices({
+      userId: payload.userId,
+      organizationId: payload.organizationId,
+      email: payload.email,
+      meta,
+    });
+    return { loggedOutAll: true, revokedSessions };
+  }
+
+  /** Works even after the access token expires, using the refresh token to identify the user. */
+  async logoutAllDevicesByRefreshToken(
+    refreshToken: string,
+    meta?: ClientRequestMeta,
+  ): Promise<{ loggedOutAll: true; revokedSessions: number }> {
+    const session = await this.sessions.findSessionByRefreshToken(refreshToken);
+    const user = session && (await this.authRepository.findUserById(session.userId));
+    if (!session || session.sessionStatus !== 'active' || !user) {
+      return { loggedOutAll: true, revokedSessions: 0 };
+    }
+    const revokedSessions = await this.sessions.confirmUserLogoutAllDevices({
+      userId: user.userId,
+      organizationId: user.organizationId,
+      email: user.email,
+      meta,
+    });
+    return { loggedOutAll: true, revokedSessions };
+  }
+
+  async getActiveSessionCount(userId: string): Promise<{ count: number }> {
+    return { count: await this.sessions.countActiveSessions(userId) };
+  }
+
   async heartbeat(payload: JwtPayload): Promise<{ ok: true }> {
     await this.sessions.heartbeatSession(payload.sessionId, payload.userId);
     return { ok: true };
@@ -300,24 +456,29 @@ export class AuthService {
     };
   }
 
-  /** First sign-in on a device: starts a session and issues its tokens. */
+  /** Requests a password-reset OTP email (anti-enumeration safe response). */
   async requestForgotPasswordOtp(
     input: ForgotPasswordOtpInput,
-  ): Promise<{ message: string; resendAfterSeconds: number }> {
+  ): Promise<{ message: string; resendAfterSeconds: number; sendsLeft: number }> {
     const email = input.email.trim().toLowerCase();
     const user = await dbConfig.getRepository(User).findOne({
       where: { email, isActive: true },
     });
+    let sendsLeft = 2;
+    let resendAfterSeconds = 60;
     if (user) {
-      await this.otpService.request({
+      const res = await this.otpService.request({
         email,
         purpose: 'password_reset',
         recipientName: user.fullName,
       });
+      sendsLeft = res.sendsLeft;
+      resendAfterSeconds = res.resendAfterSeconds;
     }
     return {
       message: 'If an active account exists for this email, a 6-digit reset code has been sent.',
-      resendAfterSeconds: 60,
+      resendAfterSeconds,
+      sendsLeft,
     };
   }
 
