@@ -19,6 +19,8 @@ Container.set(EmailService, {
     sentCodes.push(otp);
     return { sent: true };
   },
+  sendNewOrganizationAlert: async () => ({ sent: false }),
+  sendNewUserAlert: async () => ({ sent: false }),
 } as unknown as EmailService);
 
 const PURPOSE = 'organization_registration' as const;
