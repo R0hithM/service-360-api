@@ -104,15 +104,19 @@ export class AuthService {
         mobileNumber: cleanMobile,
         consumeOtp: (manager) => this.otpService.consume(otpId, manager),
       });
-      void Container.get(EmailService)
-        .sendNewOrganizationAlert({
-          organizationId: user.organizationId,
-          organizationName: input.organizationName,
-          ownerName: input.fullName,
-          ownerEmail: email,
-          ownerMobile: cleanMobile,
-        })
-        .catch(() => {});
+      try {
+        void Container.get(EmailService)
+          .sendNewOrganizationAlert?.({
+            organizationId: user.organizationId,
+            organizationName: input.organizationName,
+            ownerName: input.fullName,
+            ownerEmail: email,
+            ownerMobile: cleanMobile,
+          })
+          ?.catch(() => {});
+      } catch {
+        // Non-blocking support alert must never break registration.
+      }
       return this.toAuthResponse(user, meta);
     } catch (error) {
       if (isEmailUniqueViolation(error)) {
