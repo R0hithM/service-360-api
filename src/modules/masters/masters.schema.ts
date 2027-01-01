@@ -576,7 +576,7 @@ export const updateTaxSchema: z.ZodType<UpdateMasterInput> = z
 
 const productFields = {
   sku: z.string().max(100).nullable().optional(),
-  brandId: z.string({ required_error: 'Brand is required' }).uuid('Brand is required'),
+  brandId: optionalUuid,
   categoryId: z.string({ required_error: 'Category is required' }).uuid('Category is required'),
   colorId: optionalUuid,
   mrp: z
