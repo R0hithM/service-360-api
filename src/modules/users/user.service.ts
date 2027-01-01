@@ -171,7 +171,9 @@ export class UserService {
     if (!existing) {
       throw new ApiError('Users.updateUser', 'User not found');
     }
-    if (existing.securityRole?.code === 'ADMINISTRATOR') {
+    // Protect only permanent org-owner Administrator accounts from role edits;
+    // staff members who were accidentally granted Administrator can still be downgraded by an Administrator.
+    if (existing.securityRole?.code === 'ADMINISTRATOR' && !existing.staffMemberId) {
       throw new ApiError(
         'Users.updateUser',
         'Default Administrator user cannot be edited; only password reset is permitted',
@@ -207,6 +209,16 @@ export class UserService {
     if (!updated) {
       throw new ApiError('Users.updateUser', 'User not found');
     }
+
+    // Revoke active sessions immediately whenever a user's role changes or account is deactivated
+    const roleChanged =
+      input.securityRoleId !== undefined &&
+      input.securityRoleId !== (existing.securityRoleId ?? null);
+    const deactivated = input.isActive === false;
+    if (roleChanged || deactivated) {
+      await Container.get(SessionTrackingService).revokeUserSessions(userId);
+    }
+
     return updated;
   }
 

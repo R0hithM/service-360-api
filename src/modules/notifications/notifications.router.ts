@@ -16,9 +16,10 @@ async function resolveAllowedEventTypes(
   res: Response,
 ): Promise<AdminNotificationEventType[] | undefined> {
   const user = res.locals.user as JwtPayload | undefined;
-  if (!user) return undefined;
+  if (!user) return [];
   const resolved = await resolveUserPermissions(res, user);
-  if (!resolved || resolved.roleCode === 'ADMINISTRATOR') return undefined;
+  if (!resolved) return [];
+  if (resolved.roleCode === 'ADMINISTRATOR') return undefined;
   const set = new Set<AdminNotificationEventType>();
   if (resolved.granted.has('staff:view') || resolved.granted.has('staff:manage')) {
     set.add('staff_leave_applied');
