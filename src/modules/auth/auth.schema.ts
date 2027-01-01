@@ -137,6 +137,31 @@ export interface ActivatePasswordInput {
   newPassword: string;
 }
 
+export interface LoginOtpRequestInput {
+  email: string;
+}
+
+export interface LoginOtpVerifyInput {
+  email: string;
+  otp: string;
+}
+
+export const loginOtpRequestSchema: z.ZodType<LoginOtpRequestInput> = z
+  .object({
+    email: z.string().trim().email('A valid email is required').max(255),
+  })
+  .strict() as z.ZodType<LoginOtpRequestInput>;
+
+export const loginOtpVerifySchema: z.ZodType<LoginOtpVerifyInput> = z
+  .object({
+    email: z.string().trim().email('A valid email is required').max(255),
+    otp: z
+      .string({ required_error: 'Verification code is required' })
+      .trim()
+      .regex(/^\d{6}$/, 'Enter the 6-digit code'),
+  })
+  .strict() as z.ZodType<LoginOtpVerifyInput>;
+
 export const forgotPasswordOtpSchema: z.ZodType<ForgotPasswordOtpInput> = z
   .object({
     email: z.string().trim().email('A valid email is required').max(255),
@@ -166,6 +191,8 @@ export const authSchemas = {
   register: registerSchema,
   registrationOtp: registrationOtpSchema,
   login: loginSchema,
+  loginOtpRequest: loginOtpRequestSchema,
+  loginOtpVerify: loginOtpVerifySchema,
   forgotPasswordOtp: forgotPasswordOtpSchema,
   forgotPasswordReset: forgotPasswordResetSchema,
   activatePassword: activatePasswordSchema,

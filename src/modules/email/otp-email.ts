@@ -34,9 +34,9 @@ export const OTP_PURPOSES = {
   login: {
     subject: 'Your sign-in code',
     heading: 'Sign in to your account',
-    intro: 'Enter this code to finish signing in.',
+    intro: 'Enter this code to finish signing in to VYAVAST.',
     ignoreNote:
-      "If you didn't try to sign in, someone may know your password. Change it as soon as you can.",
+      "If you didn't request this sign-in code, you can safely ignore this email. No one can sign in without this code.",
   },
   staff_email_change: {
     subject: 'Verify your new login email address',
