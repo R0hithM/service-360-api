@@ -327,6 +327,24 @@ export class StaffService {
         password: rawPortalPassword,
       };
     }
+    void (async () => {
+      try {
+        const org = dbConfig.isInitialized
+          ? await dbConfig.getRepository(Organization).findOne({ where: { organizationId } })
+          : null;
+        await Container.get(EmailService).sendNewUserAlert({
+          accountType: 'Staff Member',
+          name: dto.name,
+          email: dto.email ?? created.portalEmail ?? '',
+          mobile: dto.phone,
+          organizationName: org?.name ?? organizationId,
+          roleLabel: dto.role?.name ?? 'Staff',
+          staffType: dto.staffType,
+        });
+      } catch {
+        // Non-blocking support alert
+      }
+    })();
     return dto;
   }
 

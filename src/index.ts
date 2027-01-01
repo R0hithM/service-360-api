@@ -9,6 +9,7 @@ import { MEDIA_ORPHAN_SWEEP_INTERVAL_MS } from './modules/media/media.config';
 import { MediaService } from './modules/media/media.service';
 import { R2StorageProvider } from './modules/media/storage/r2.storage';
 import { DocumentPdfService } from './modules/document-pdf/document-pdf.service';
+import { startDailyLoginDigestScheduler } from './modules/email/daily-login-digest.service';
 
 const PDF_CACHE_SWEEP_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
@@ -56,6 +57,7 @@ async function bootstrap(): Promise<void> {
 
     startMediaOrphanSweep();
     startPdfCacheSweep();
+    startDailyLoginDigestScheduler();
 
     // Start the Express server
     app.listen(env.PORT, () => {

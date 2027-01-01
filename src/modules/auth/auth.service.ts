@@ -12,6 +12,7 @@ import { unixSeconds } from '../../utils/unix-time';
 import { ClientRequestMeta, SessionTrackingService } from '../superadmin/sessions/sessions.service';
 import { OrganizationActivityService } from '../superadmin/activity-logs/org-activity.service';
 import { AuthCredentialsError, AuthRepository } from './auth.repository';
+import { EmailService } from '../email/email.service';
 import { OtpSentResult, OtpService } from '../otp/otp.service';
 import {
   ActivatePasswordInput,
@@ -103,6 +104,15 @@ export class AuthService {
         mobileNumber: cleanMobile,
         consumeOtp: (manager) => this.otpService.consume(otpId, manager),
       });
+      void Container.get(EmailService)
+        .sendNewOrganizationAlert({
+          organizationId: user.organizationId,
+          organizationName: input.organizationName,
+          ownerName: input.fullName,
+          ownerEmail: email,
+          ownerMobile: cleanMobile,
+        })
+        .catch(() => {});
       return this.toAuthResponse(user, meta);
     } catch (error) {
       if (isEmailUniqueViolation(error)) {

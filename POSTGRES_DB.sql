@@ -7625,3 +7625,11 @@ CREATE TRIGGER trg_guard_staff_admin_escalation
     BEFORE INSERT OR UPDATE OF security_role_id, staff_member_id ON users
     FOR EACH ROW
     EXECUTE FUNCTION fn_guard_staff_admin_escalation();
+
+-- Deduplication log for scheduled daily email jobs (e.g. 10:00 PM IST login digest).
+CREATE TABLE IF NOT EXISTS scheduled_email_logs (
+    job_key VARCHAR(100) NOT NULL,
+    run_date DATE NOT NULL,
+    sent_at BIGINT NOT NULL DEFAULT EXTRACT(EPOCH FROM NOW())::BIGINT,
+    PRIMARY KEY (job_key, run_date)
+);
