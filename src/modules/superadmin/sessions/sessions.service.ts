@@ -370,7 +370,7 @@ export class SessionTrackingService {
           logoutAt: now,
           lastSeenAt: now,
           sessionStatus: 'logged_out',
-          logoutType: 'logout_all_devices',
+          logoutType: 'confirmed_logout',
           durationSeconds: () => `GREATEST(0, ${now} - login_at)`,
         })
         .where('user_id = :userId', { userId: params.userId })

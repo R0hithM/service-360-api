@@ -43,7 +43,9 @@ export async function authMiddleware(
           us.session_status AS "sessionStatus"
         FROM users u
         JOIN organizations o ON o.organization_id = u.organization_id
-        LEFT JOIN user_sessions us ON us.session_id = $2
+        LEFT JOIN user_sessions us
+          ON us.session_id = $2
+         AND us.user_id = u.user_id
         WHERE u.user_id = $1 AND u.organization_id = $3
         LIMIT 1`,
         [decoded.userId, decoded.sessionId ?? null, decoded.organizationId],
@@ -65,7 +67,7 @@ export async function authMiddleware(
         });
         return;
       }
-      if (decoded.sessionId && row.sessionStatus && row.sessionStatus !== 'active') {
+      if (decoded.sessionId && row.sessionStatus !== 'active') {
         _res.status(401).json({ message: 'Session has been revoked or expired' });
         return;
       }
