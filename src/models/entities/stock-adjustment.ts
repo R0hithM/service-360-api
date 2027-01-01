@@ -37,6 +37,9 @@ export class StockAdjustment {
   @Column({ type: 'uuid', name: 'spare_part_id', nullable: true })
   sparePartId!: string | null;
 
+  @Column({ type: 'uuid', name: 'batch_id', nullable: true })
+  batchId!: string | null;
+
   @ManyToOne(() => SparePart, { onDelete: 'RESTRICT', nullable: true })
   @JoinColumn({ name: 'spare_part_id' })
   sparePart?: SparePart | null;

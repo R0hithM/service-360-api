@@ -75,6 +75,12 @@ export interface SalesOrderItemInput {
   lineTotal: number;
   /** Whether this product line creates/updates a customer_products profile record. */
   addToCustomerProfile?: boolean;
+  /** Optional batch allocation (used only when org has Batch-wise Inventory enabled). */
+  batchAllocationMode?: 'FEFO' | 'MANUAL';
+  batchAllocations?: Array<{
+    batchId: string;
+    quantity: number;
+  }>;
   returnedQuantity?: number;
   availableReturnQuantity?: number;
 }
@@ -189,6 +195,12 @@ export interface SalesOrderItemDto {
   lineTotal: number;
   /** Whether this product line creates/updates a customer_products profile record. */
   addToCustomerProfile?: boolean;
+  /** Optional batch allocation (used only when org has Batch-wise Inventory enabled). */
+  batchAllocationMode?: 'FEFO' | 'MANUAL';
+  batchAllocations?: Array<{
+    batchId: string;
+    quantity: number;
+  }>;
   returnedQuantity?: number;
   availableReturnQuantity?: number;
 }
@@ -404,6 +416,17 @@ const salesOrderItemSchema = z
     taxAmount: money,
     lineTotal: money,
     addToCustomerProfile: z.boolean().optional(),
+    batchAllocationMode: z.enum(['FEFO', 'MANUAL']).optional(),
+    batchAllocations: z
+      .array(
+        z
+          .object({
+            batchId: z.string().uuid(),
+            quantity: z.number().int().min(1),
+          })
+          .strict(),
+      )
+      .optional(),
   })
   .strict()
   .superRefine((item, ctx) => {

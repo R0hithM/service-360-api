@@ -34,6 +34,9 @@ export class SalesReturnItem {
   @Column({ type: 'uuid', name: 'spare_part_id', nullable: true })
   sparePartId!: string | null;
 
+  @Column({ type: 'uuid', name: 'batch_id', nullable: true })
+  batchId!: string | null;
+
   @Column({ type: 'uuid', name: 'service_type_id', nullable: true })
   serviceTypeId!: string | null;
 

@@ -65,6 +65,10 @@ export interface PurchaseOrderItemInput {
   taxableAmount: number;
   taxAmount: number;
   lineTotal: number;
+  /** Optional batch fields (used only when org has Batch-wise Inventory enabled). */
+  batchNumber?: string | null;
+  manufacturingDate?: string | null;
+  expiryDate?: string | null;
 }
 
 /** One payment made to the supplier against a purchase order. */
@@ -164,6 +168,10 @@ export interface PurchaseOrderItemDto {
   taxableAmount: number;
   taxAmount: number;
   lineTotal: number;
+  batchNumber?: string | null;
+  manufacturingDate?: string | null;
+  expiryDate?: string | null;
+  batchId?: string | null;
 }
 
 export interface PurchaseOrderPaymentDto {
@@ -300,9 +308,27 @@ const purchaseOrderItemSchema = z
     taxableAmount: money,
     taxAmount: money,
     lineTotal: money,
+    batchNumber: optionalNullableText(100),
+    manufacturingDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Manufacturing date must be YYYY-MM-DD')
+      .nullable()
+      .optional(),
+    expiryDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Expiry date must be YYYY-MM-DD')
+      .nullable()
+      .optional(),
   })
   .strict()
   .superRefine((item, ctx) => {
+    if (item.manufacturingDate && item.expiryDate && item.expiryDate < item.manufacturingDate) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['expiryDate'],
+        message: 'Expiry date cannot be before manufacturing date',
+      });
+    }
     // Mirrors ck_purchase_order_items_item_ref: exactly one ref, matching itemType.
     const hasProduct = item.productId != null;
     const hasSparePart = item.sparePartId != null;

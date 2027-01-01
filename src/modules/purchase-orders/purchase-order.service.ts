@@ -445,6 +445,12 @@ export class PurchaseOrderService {
       taxableAmount: item.taxableAmount,
       taxAmount: item.taxAmount,
       lineTotal: item.lineTotal,
+      batchNumber: item.batchNumber ?? null,
+      manufacturingDate: item.manufacturingDate
+        ? String(item.manufacturingDate).slice(0, 10)
+        : null,
+      expiryDate: item.expiryDate ? String(item.expiryDate).slice(0, 10) : null,
+      batchId: item.batchId ?? null,
     };
   }
 

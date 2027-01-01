@@ -1,4 +1,6 @@
-import { Service } from 'typedi';
+import { Container, Service } from 'typedi';
+import { InventoryBatchService } from '../inventory/inventory-batch.service';
+import { InventorySettingsService } from '../inventory/inventory-settings.service';
 import {
   Between,
   EntityManager,
@@ -22,6 +24,7 @@ import { Supplier } from '../../models/entities/supplier';
 import { Tax } from '../../models/entities/tax';
 import {
   PurchaseOrderItemInput,
+  PurchaseOrderItemType,
   PurchaseOrderListFilter,
   PurchaseOrderPaymentInput,
   PurchaseOrderStatus,
@@ -375,7 +378,20 @@ export class PurchaseOrderRepository {
       }
 
       if (isCompleted) {
-        await this.postStock(manager, organizationId, row.items);
+        const savedItems = await manager.getRepository(PurchaseOrderItem).find({
+          where: { organizationId, purchaseOrderId: purchaseOrder.purchaseOrderId },
+          order: { lineNo: 'ASC' },
+        });
+        await this.postStock(
+          manager,
+          organizationId,
+          savedItems,
+          {
+            supplierId: row.supplierId,
+            purchaseOrderId: purchaseOrder.purchaseOrderId,
+            userId,
+          },
+        );
       }
 
       return purchaseOrder;
@@ -544,10 +560,15 @@ export class PurchaseOrderRepository {
         return false;
       }
 
+      const po = await manager.getRepository(PurchaseOrder).findOneBy({ organizationId, purchaseOrderId });
       const items = await manager.getRepository(PurchaseOrderItem).find({
         where: { organizationId, purchaseOrderId },
       });
-      await this.postStock(manager, organizationId, items);
+      await this.postStock(manager, organizationId, items, {
+        supplierId: po?.supplierId ?? null,
+        purchaseOrderId,
+        userId,
+      });
       return true;
     });
   }
@@ -661,6 +682,9 @@ export class PurchaseOrderRepository {
       taxableAmount: item.taxableAmount,
       taxAmount: item.taxAmount,
       lineTotal: item.lineTotal,
+      batchNumber: item.batchNumber?.trim() || null,
+      manufacturingDate: item.manufacturingDate || null,
+      expiryDate: item.expiryDate || null,
     };
   }
 
@@ -677,12 +701,76 @@ export class PurchaseOrderRepository {
   /**
    * Adds line quantities to products.stock / spare_parts.stock. Quantities are
    * aggregated per item first so each catalog row is updated once.
+   * When Batch-wise Inventory is enabled for the organization, also creates
+   * or merges inventory_batches rows inside the same transaction.
    */
   private async postStock(
     manager: EntityManager,
     organizationId: string,
-    items: Array<{ productId?: string | null; sparePartId?: string | null; quantity: number }>,
+    items: Array<{
+      itemType?: PurchaseOrderItemType | string;
+      productId?: string | null;
+      sparePartId?: string | null;
+      quantity: number;
+      unitCost?: number;
+      unitMrp?: number;
+      batchNumber?: string | null;
+      manufacturingDate?: string | null;
+      expiryDate?: string | null;
+      purchaseOrderItemId?: string | null;
+    }>,
+    batchContext?: {
+      supplierId?: string | null;
+      purchaseOrderId?: string | null;
+      userId?: string | null;
+    },
   ): Promise<void> {
+    const isBatchMode = await Container.get(InventorySettingsService).isBatchModeEnabled(
+      organizationId,
+      manager,
+    );
+
+    if (isBatchMode) {
+      const batchService = Container.get(InventoryBatchService);
+      for (const item of items) {
+        const batchNo = String(item.batchNumber ?? '').trim();
+        if (!batchNo) {
+          throw new ApiError(
+            'PurchaseOrders.batch',
+            'Batch number is required for all purchase items when Batch-wise Inventory is enabled.',
+            400,
+          );
+        }
+        const itemType = item.sparePartId ? 'spare_part' : 'product';
+        const batch = await batchService.upsertBatchInTransaction(
+          manager,
+          organizationId,
+          batchContext?.userId ?? '',
+          {
+            itemType,
+            productId: itemType === 'product' ? (item.productId ?? null) : null,
+            sparePartId: itemType === 'spare_part' ? (item.sparePartId ?? null) : null,
+            batchNumber: batchNo,
+            supplierId: batchContext?.supplierId ?? null,
+            purchaseOrderId: batchContext?.purchaseOrderId ?? null,
+            purchaseOrderItemId: item.purchaseOrderItemId ?? null,
+            manufacturingDate: item.manufacturingDate ?? null,
+            expiryDate: item.expiryDate ?? null,
+            purchasePrice: Number(item.unitCost ?? 0),
+            mrp: Number(item.unitMrp ?? 0),
+            quantity: item.quantity,
+          },
+        );
+        if (item.purchaseOrderItemId) {
+          await manager.update(
+            PurchaseOrderItem,
+            { organizationId, purchaseOrderItemId: item.purchaseOrderItemId },
+            { batchId: batch.batchId },
+          );
+        }
+      }
+    }
+
     const productQty = new Map<string, number>();
     const sparePartQty = new Map<string, number>();
     for (const item of items) {
