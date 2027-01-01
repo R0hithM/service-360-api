@@ -30,6 +30,9 @@ import { MasterAuditLog } from '../models/entities/master-audit-log';
 import { Organization } from '../models/entities/organization';
 import { OrganizationCodeSequence } from '../models/entities/organization-code-sequence';
 import { OrganizationInvoiceSettings } from '../models/entities/organization-invoice-settings';
+import { OrganizationInventorySettings } from '../models/entities/organization-inventory-settings';
+import { InventoryBatch } from '../models/entities/inventory-batch';
+import { SalesOrderItemBatch } from '../models/entities/sales-order-item-batch';
 import { GstFilingBundle } from '../models/entities/gst-filing-bundle';
 import { GstFilingBundleItem } from '../models/entities/gst-filing-bundle-item';
 import { DocumentSnapshot } from '../models/entities/document-snapshot';
@@ -145,6 +148,9 @@ export const dbConfig = new DataSource({
     Organization,
     OrganizationCodeSequence,
     OrganizationInvoiceSettings,
+    OrganizationInventorySettings,
+    InventoryBatch,
+    SalesOrderItemBatch,
     GstFilingBundle,
     GstFilingBundleItem,
     DocumentSnapshot,

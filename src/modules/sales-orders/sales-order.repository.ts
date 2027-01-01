@@ -1,5 +1,8 @@
 import { Container, Service } from 'typedi';
 import { CustomerWarrantyRepository, parseDurationMonths } from '../customer-warranties/customer-warranty.repository';
+import { InventoryBatch } from '../../models/entities/inventory-batch';
+import { SalesOrderItemBatch } from '../../models/entities/sales-order-item-batch';
+import { InventorySettingsService } from '../inventory/inventory-settings.service';
 import {
   Between,
   EntityManager,
@@ -1095,10 +1098,32 @@ export class SalesOrderRepository {
       SalesOrder,
       'salesOrderId' | 'customerId' | 'customerName' | 'customerPhone' | 'grandTotal' | 'code' | 'orderDate'
     >,
-    items: StockLine[],
+    items: Array<
+      StockLine & {
+        salesOrderItemId?: string | null;
+        itemName?: string;
+        batchAllocationMode?: 'FEFO' | 'MANUAL';
+        batchAllocations?: Array<{ batchId: string; quantity: number }>;
+      }
+    >,
     now: number,
     userId?: string | null,
   ): Promise<void> {
+    const invSettings = await Container.get(InventorySettingsService).getSettings(
+      organizationId,
+      manager,
+    );
+    if (invSettings.trackingMode === 'batch') {
+      await this.deductBatchesForOrder(
+        manager,
+        organizationId,
+        header.salesOrderId,
+        items,
+        invSettings.blockExpiredSales,
+        now,
+      );
+    }
+
     const { productQty, sparePartQty } = aggregateStockLines(items);
     await this.deductStock(
       manager,
@@ -1742,6 +1767,169 @@ export class SalesOrderRepository {
           const spareEntities = spareRowsToInsert.map((s) => cspRepo.create(s));
           await cspRepo.save(spareEntities);
         }
+      }
+    }
+  }
+
+  /**
+   * Deducts batch stock atomically when Batch-wise Inventory is enabled.
+   * Supports FEFO auto-allocation (splitting across multiple batches if needed)
+   * and explicit MANUAL batch selection. Blocks expired batches when enabled.
+   */
+  private async deductBatchesForOrder(
+    manager: EntityManager,
+    organizationId: string,
+    salesOrderId: string,
+    items: Array<
+      StockLine & {
+        salesOrderItemId?: string | null;
+        itemName?: string;
+        batchAllocationMode?: 'FEFO' | 'MANUAL';
+        batchAllocations?: Array<{ batchId: string; quantity: number }>;
+      }
+    >,
+    blockExpiredSales: boolean,
+    now: number,
+  ): Promise<void> {
+    const scope = 'SalesOrders.batch';
+    const today = new Date().toISOString().slice(0, 10);
+    const savedItems = await manager.getRepository(SalesOrderItem).find({
+      where: { organizationId, salesOrderId },
+      order: { lineNo: 'ASC' },
+    });
+    const batchRepo = manager.getRepository(InventoryBatch);
+    const soibRepo = manager.getRepository(SalesOrderItemBatch);
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!item.productId && !item.sparePartId) continue;
+
+      const isSpare = Boolean(item.sparePartId);
+      const itemId = (isSpare ? item.sparePartId : item.productId)!;
+      const savedLine =
+        (item.salesOrderItemId
+          ? savedItems.find((s) => s.salesOrderItemId === item.salesOrderItemId)
+          : undefined) ?? savedItems[i];
+      const salesOrderItemId = savedLine?.salesOrderItemId;
+      if (!salesOrderItemId) continue;
+
+      const mode = item.batchAllocationMode ?? (item.batchAllocations?.length ? 'MANUAL' : 'FEFO');
+      const requiredQty = item.quantity;
+
+      if (mode === 'MANUAL' && item.batchAllocations && item.batchAllocations.length > 0) {
+        const allocatedSum = item.batchAllocations.reduce((s, a) => s + a.quantity, 0);
+        if (allocatedSum !== requiredQty) {
+          throw new ApiError(
+            scope,
+            `Allocated batch quantities (${allocatedSum}) must equal line quantity (${requiredQty}) for "${item.itemName ?? 'item'}".`,
+            400,
+          );
+        }
+
+        for (const alloc of item.batchAllocations) {
+          const locked = await batchRepo
+            .createQueryBuilder('b')
+            .setLock('pessimistic_write')
+            .where('b.batch_id = :batchId AND b.organization_id = :organizationId AND b.is_deleted = FALSE', {
+              batchId: alloc.batchId,
+              organizationId,
+            })
+            .getOne();
+
+          if (!locked) {
+            throw new ApiError(scope, 'Selected batch not found for this organization.', 404);
+          }
+          if (isSpare ? locked.sparePartId !== itemId : locked.productId !== itemId) {
+            throw new ApiError(scope, 'Selected batch does not belong to this item.', 400);
+          }
+          const expStr = locked.expiryDate ? String(locked.expiryDate).slice(0, 10) : null;
+          if (blockExpiredSales && expStr && expStr < today) {
+            throw new ApiError(
+              scope,
+              `Batch "${locked.batchNumber}" expired on ${expStr} and cannot be sold.`,
+              400,
+            );
+          }
+          if (Number(locked.availableQuantity ?? 0) < alloc.quantity) {
+            throw new ApiError(
+              scope,
+              `Insufficient stock in batch "${locked.batchNumber}" (available ${locked.availableQuantity}, required ${alloc.quantity}).`,
+              400,
+            );
+          }
+
+          const nextAvail = Number(locked.availableQuantity ?? 0) - alloc.quantity;
+          locked.availableQuantity = nextAvail;
+          locked.status = nextAvail === 0 ? 'DEPLETED' : locked.status;
+          locked.updatedDate = now;
+          await batchRepo.save(locked);
+
+          await soibRepo.insert({
+            organizationId,
+            salesOrderId,
+            salesOrderItemId,
+            batchId: locked.batchId,
+            batchNumber: locked.batchNumber,
+            manufacturingDate: locked.manufacturingDate ? String(locked.manufacturingDate).slice(0, 10) : null,
+            expiryDate: expStr,
+            quantity: alloc.quantity,
+            unitCost: Number(locked.purchasePrice ?? 0),
+            createdDate: now,
+          });
+        }
+        continue;
+      }
+
+      // FEFO auto-allocation (earliest expiry first, non-expiring NULL last)
+      const idCol = isSpare ? 'b.spare_part_id' : 'b.product_id';
+      const qb = batchRepo
+        .createQueryBuilder('b')
+        .setLock('pessimistic_write')
+        .where(`b.organization_id = :organizationId AND ${idCol} = :itemId AND b.is_deleted = FALSE AND b.available_quantity > 0 AND b.status = 'ACTIVE'`, {
+          organizationId,
+          itemId,
+        });
+      if (blockExpiredSales) {
+        qb.andWhere('(b.expiry_date IS NULL OR b.expiry_date >= CURRENT_DATE)');
+      }
+      const candidates = await qb
+        .orderBy('b.expiry_date', 'ASC', 'NULLS LAST')
+        .addOrderBy('b.created_date', 'ASC')
+        .getMany();
+
+      let remaining = requiredQty;
+      for (const batch of candidates) {
+        if (remaining <= 0) break;
+        const avail = Number(batch.availableQuantity ?? 0);
+        if (avail <= 0) continue;
+        const take = Math.min(avail, remaining);
+        remaining -= take;
+
+        batch.availableQuantity = avail - take;
+        batch.status = batch.availableQuantity === 0 ? 'DEPLETED' : batch.status;
+        batch.updatedDate = now;
+        await batchRepo.save(batch);
+
+        await soibRepo.insert({
+          organizationId,
+          salesOrderId,
+          salesOrderItemId,
+          batchId: batch.batchId,
+          batchNumber: batch.batchNumber,
+          manufacturingDate: batch.manufacturingDate ? String(batch.manufacturingDate).slice(0, 10) : null,
+          expiryDate: batch.expiryDate ? String(batch.expiryDate).slice(0, 10) : null,
+          quantity: take,
+          unitCost: Number(batch.purchasePrice ?? 0),
+          createdDate: now,
+        });
+      }
+
+      if (remaining > 0) {
+        throw new ApiError(
+          scope,
+          `Insufficient non-expired batch stock for "${item.itemName ?? 'item'}" (short by ${remaining} unit(s)).`,
+          400,
+        );
       }
     }
   }

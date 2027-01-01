@@ -51,6 +51,18 @@ export class PurchaseOrderItem {
   @Column({ type: 'uuid', name: 'tax_id', nullable: true })
   taxId!: string | null;
 
+  @Column({ type: 'varchar', length: 100, name: 'batch_number', nullable: true })
+  batchNumber!: string | null;
+
+  @Column({ type: 'date', name: 'manufacturing_date', nullable: true })
+  manufacturingDate!: string | null;
+
+  @Column({ type: 'date', name: 'expiry_date', nullable: true })
+  expiryDate!: string | null;
+
+  @Column({ type: 'uuid', name: 'batch_id', nullable: true })
+  batchId!: string | null;
+
   @Column({ type: 'int', default: 1 })
   quantity!: number;
 

@@ -7491,3 +7491,99 @@ ALTER TABLE sales_order_items
 CREATE INDEX IF NOT EXISTS idx_customer_products_service_req
     ON customer_products (organization_id, service_required)
     WHERE is_deleted = FALSE;
+
+-- ===========================================================================
+-- Optional Batch-Wise Inventory Configuration (DEFAULT 'normal')
+-- Existing organizations & products remain in Normal Inventory mode unless
+-- explicitly switched by an authorized administrator.
+-- ===========================================================================
+
+CREATE TABLE IF NOT EXISTS organization_inventory_settings (
+    setting_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES organizations(organization_id) ON DELETE CASCADE,
+    tracking_mode VARCHAR(20) NOT NULL DEFAULT 'normal'
+        CHECK (tracking_mode IN ('normal', 'batch')),
+    default_allocation_strategy VARCHAR(10) NOT NULL DEFAULT 'FEFO'
+        CHECK (default_allocation_strategy IN ('FEFO', 'MANUAL')),
+    allow_manual_batch_selection BOOLEAN NOT NULL DEFAULT TRUE,
+    block_expired_sales BOOLEAN NOT NULL DEFAULT TRUE,
+    expiry_alert_days INTEGER NOT NULL DEFAULT 30 CHECK (expiry_alert_days >= 0),
+    updated_by UUID NULL REFERENCES users(user_id) ON DELETE SET NULL,
+    created_date BIGINT NOT NULL DEFAULT EXTRACT(EPOCH FROM NOW())::BIGINT,
+    updated_date BIGINT NOT NULL DEFAULT EXTRACT(EPOCH FROM NOW())::BIGINT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_org_inventory_settings_org_id
+    ON organization_inventory_settings (organization_id);
+
+CREATE TABLE IF NOT EXISTS inventory_batches (
+    batch_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES organizations(organization_id) ON DELETE CASCADE,
+    item_type VARCHAR(20) NOT NULL DEFAULT 'product'
+        CHECK (item_type IN ('product', 'spare_part')),
+    product_id UUID NULL REFERENCES products(product_id) ON DELETE RESTRICT,
+    spare_part_id UUID NULL REFERENCES spare_parts(spare_part_id) ON DELETE RESTRICT,
+    batch_number VARCHAR(100) NOT NULL,
+    supplier_id UUID NULL REFERENCES suppliers(supplier_id) ON DELETE SET NULL,
+    purchase_order_id UUID NULL REFERENCES purchase_orders(purchase_order_id) ON DELETE SET NULL,
+    purchase_order_item_id UUID NULL,
+    manufacturing_date DATE NULL,
+    expiry_date DATE NULL,
+    purchase_price NUMERIC(12,2) NOT NULL DEFAULT 0,
+    mrp NUMERIC(12,2) NOT NULL DEFAULT 0,
+    initial_quantity INTEGER NOT NULL DEFAULT 0 CHECK (initial_quantity >= 0),
+    available_quantity INTEGER NOT NULL DEFAULT 0 CHECK (available_quantity >= 0),
+    reserved_quantity INTEGER NOT NULL DEFAULT 0 CHECK (reserved_quantity >= 0),
+    damaged_quantity INTEGER NOT NULL DEFAULT 0 CHECK (damaged_quantity >= 0),
+    status VARCHAR(20) NOT NULL DEFAULT 'ACTIVE'
+        CHECK (status IN ('ACTIVE', 'EXPIRED', 'DEPLETED', 'BLOCKED')),
+    notes TEXT NULL,
+    is_deleted BOOLEAN NOT NULL DEFAULT FALSE,
+    created_by UUID NULL REFERENCES users(user_id) ON DELETE SET NULL,
+    created_date BIGINT NOT NULL DEFAULT EXTRACT(EPOCH FROM NOW())::BIGINT,
+    updated_date BIGINT NOT NULL DEFAULT EXTRACT(EPOCH FROM NOW())::BIGINT,
+    CONSTRAINT ck_inventory_batches_item_ref CHECK (
+        (item_type = 'product' AND product_id IS NOT NULL AND spare_part_id IS NULL)
+        OR (item_type = 'spare_part' AND spare_part_id IS NOT NULL AND product_id IS NULL)
+    )
+);
+CREATE INDEX IF NOT EXISTS idx_inv_batches_org_product_fefo
+    ON inventory_batches (organization_id, product_id, expiry_date ASC NULLS LAST, created_date ASC)
+    WHERE is_deleted = FALSE AND available_quantity > 0;
+CREATE INDEX IF NOT EXISTS idx_inv_batches_org_spare_fefo
+    ON inventory_batches (organization_id, spare_part_id, expiry_date ASC NULLS LAST, created_date ASC)
+    WHERE is_deleted = FALSE AND available_quantity > 0;
+CREATE INDEX IF NOT EXISTS idx_inv_batches_org_expiry
+    ON inventory_batches (organization_id, expiry_date)
+    WHERE is_deleted = FALSE AND available_quantity > 0;
+
+ALTER TABLE purchase_order_items
+    ADD COLUMN IF NOT EXISTS batch_number VARCHAR(100) NULL,
+    ADD COLUMN IF NOT EXISTS manufacturing_date DATE NULL,
+    ADD COLUMN IF NOT EXISTS expiry_date DATE NULL,
+    ADD COLUMN IF NOT EXISTS batch_id UUID NULL REFERENCES inventory_batches(batch_id) ON DELETE SET NULL;
+
+CREATE TABLE IF NOT EXISTS sales_order_item_batches (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    organization_id UUID NOT NULL REFERENCES organizations(organization_id) ON DELETE CASCADE,
+    sales_order_id UUID NOT NULL REFERENCES sales_orders(sales_order_id) ON DELETE CASCADE,
+    sales_order_item_id UUID NOT NULL REFERENCES sales_order_items(sales_order_item_id) ON DELETE CASCADE,
+    batch_id UUID NOT NULL REFERENCES inventory_batches(batch_id) ON DELETE RESTRICT,
+    batch_number VARCHAR(100) NOT NULL,
+    manufacturing_date DATE NULL,
+    expiry_date DATE NULL,
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    unit_cost NUMERIC(12,2) NOT NULL DEFAULT 0,
+    created_date BIGINT NOT NULL DEFAULT EXTRACT(EPOCH FROM NOW())::BIGINT
+);
+CREATE INDEX IF NOT EXISTS idx_soib_org_order ON sales_order_item_batches (organization_id, sales_order_id);
+CREATE INDEX IF NOT EXISTS idx_soib_item ON sales_order_item_batches (sales_order_item_id);
+CREATE INDEX IF NOT EXISTS idx_soib_batch ON sales_order_item_batches (batch_id);
+
+ALTER TABLE stock_adjustments
+    ADD COLUMN IF NOT EXISTS batch_id UUID NULL REFERENCES inventory_batches(batch_id) ON DELETE SET NULL;
+ALTER TABLE sales_return_items
+    ADD COLUMN IF NOT EXISTS batch_id UUID NULL REFERENCES inventory_batches(batch_id) ON DELETE SET NULL;
+
+INSERT INTO permissions (code, name, description, module, created_date) VALUES
+    ('inventory:configure', 'Configure Inventory Tracking Mode', 'Switch organization between Normal and Batch-wise inventory tracking', 'inventory', EXTRACT(EPOCH FROM NOW())::BIGINT)
+ON CONFLICT (code) DO NOTHING;
