@@ -38,6 +38,13 @@ export const OTP_PURPOSES = {
     ignoreNote:
       "If you didn't try to sign in, someone may know your password. Change it as soon as you can.",
   },
+  staff_email_change: {
+    subject: 'Verify your new login email address',
+    heading: 'Verify your new email address',
+    intro: 'Enter this code to confirm your updated Staff Portal login email address.',
+    ignoreNote:
+      "If you didn't ask to update your staff login email, you can ignore this email.",
+  },
   generic: {
     subject: 'Your verification code',
     heading: 'Your verification code',

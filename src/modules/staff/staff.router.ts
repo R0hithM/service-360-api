@@ -29,6 +29,19 @@ const changePortalPasswordSchema = z
   })
   .strict();
 
+const requestPortalEmailOtpSchema = z
+  .object({
+    email: z.string().trim().email('Please enter a valid email address').max(255),
+  })
+  .strict();
+
+const verifyPortalEmailChangeSchema = z
+  .object({
+    email: z.string().trim().email('Please enter a valid email address').max(255),
+    otp: z.string().trim().regex(/^\d{6}$/, 'OTP must be a 6-digit code'),
+  })
+  .strict();
+
 const upsertSalaryStructureSchema = z
   .object({
     basicSalary: z.coerce.number().min(0),
@@ -694,6 +707,57 @@ staffRouter.post(
         return;
       }
       next(wrapError('Staff.changePortalPassword', error));
+    }
+  },
+);
+
+// POST /api/staff/:id/portal-email/request-otp — send OTP to proposed new login email.
+staffRouter.post(
+  '/:id/portal-email/request-otp',
+  requirePermission('staff:change_password'),
+  validate({ params: staffSchemas.idParams, body: requestPortalEmailOtpSchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await staffService.requestPortalEmailChangeOtp(
+        req.params.id,
+        req.body.email,
+        organizationId,
+        userId,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Staff.requestPortalEmailChangeOtp', error));
+    }
+  },
+);
+
+// POST /api/staff/:id/portal-email/verify — verify OTP and update staff + login email.
+staffRouter.post(
+  '/:id/portal-email/verify',
+  requirePermission('staff:change_password'),
+  validate({ params: staffSchemas.idParams, body: verifyPortalEmailChangeSchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await staffService.confirmPortalEmailChange(
+        req.params.id,
+        req.body.email,
+        req.body.otp,
+        organizationId,
+        userId,
+      );
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Staff.confirmPortalEmailChange', error));
     }
   },
 );

@@ -17,6 +17,7 @@ import { User } from '../../models/entities/user';
 import { hashPassword } from '../../utils/password';
 import { unixSeconds } from '../../utils/unix-time';
 import { EmailService } from '../email/email.service';
+import { OtpService } from '../otp/otp.service';
 import { SessionTrackingService } from '../superadmin/sessions/sessions.service';
 import { CreateStaffRow, StaffRepository } from './staff.repository';
 import {
@@ -516,6 +517,153 @@ export class StaffService {
       );
 
     return { success: true, email: portalEmail };
+  }
+
+  private async assertCanManageStaffPortalAccount(
+    scope: string,
+    member: StaffMember,
+    organizationId: string,
+    actorUserId: string,
+  ): Promise<void> {
+    if (!member.userId) return;
+    const targetRows = (await dbConfig.query(
+      `
+      SELECT u.user_id, sr.code AS role_code
+      FROM users u
+      LEFT JOIN security_roles sr ON sr.security_role_id = u.security_role_id
+      WHERE u.user_id = $1 AND u.organization_id = $2
+      LIMIT 1
+      `,
+      [member.userId, organizationId],
+    )) as Array<{ user_id: string; role_code: string | null }>;
+
+    if (targetRows[0]?.role_code === 'ADMINISTRATOR') {
+      const actorRows = (await dbConfig.query(
+        `
+        SELECT sr.code AS role_code
+        FROM users u
+        JOIN security_roles sr ON sr.security_role_id = u.security_role_id
+        WHERE u.user_id = $1 AND u.organization_id = $2 AND u.is_active = TRUE AND sr.is_active = TRUE
+        LIMIT 1
+        `,
+        [actorUserId, organizationId],
+      )) as Array<{ role_code: string }>;
+
+      if (actorRows[0]?.role_code !== 'ADMINISTRATOR') {
+        throw new ApiError(
+          'Forbidden',
+          'Forbidden: only an Administrator can change an Administrator login email',
+          403,
+        );
+      }
+    }
+  }
+
+  /**
+   * Sends a 6-digit OTP to a staff member's proposed new login email address.
+   */
+  async requestPortalEmailChangeOtp(
+    staffMemberId: string,
+    newEmail: string,
+    organizationId: string,
+    actorUserId: string,
+  ): Promise<{
+    email: string;
+    expiresInSeconds: number;
+    resendAfterSeconds: number;
+    sendsLeft: number;
+  }> {
+    const scope = 'Staff.requestPortalEmailChangeOtp';
+    const member = await this.requireStaff(scope, organizationId, staffMemberId);
+    await this.assertCanManageStaffPortalAccount(scope, member, organizationId, actorUserId);
+
+    const normalizedEmail = newEmail.trim().toLowerCase();
+    const currentEmail = member.email?.trim().toLowerCase() ?? '';
+    if (currentEmail && normalizedEmail === currentEmail) {
+      throw new ApiError(scope, 'New email address must be different from the current email address', 400);
+    }
+
+    const existingUser = await dbConfig
+      .getRepository(User)
+      .findOne({ where: { email: normalizedEmail } });
+    if (existingUser && existingUser.userId !== member.userId) {
+      throw new ApiError(
+        scope,
+        'This email address is already registered to another user account',
+        409,
+      );
+    }
+
+    const otpResult = await Container.get(OtpService).request({
+      email: normalizedEmail,
+      purpose: 'staff_email_change',
+      recipientName: member.name,
+    });
+
+    return {
+      email: normalizedEmail,
+      ...otpResult,
+    };
+  }
+
+  /**
+   * Verifies the 6-digit OTP and atomically updates both staff_members.email
+   * and linked users.email, then revokes active sessions for that user.
+   */
+  async confirmPortalEmailChange(
+    staffMemberId: string,
+    newEmail: string,
+    otp: string,
+    organizationId: string,
+    actorUserId: string,
+  ): Promise<{ success: boolean; email: string }> {
+    const scope = 'Staff.confirmPortalEmailChange';
+    const member = await this.requireStaff(scope, organizationId, staffMemberId);
+    await this.assertCanManageStaffPortalAccount(scope, member, organizationId, actorUserId);
+
+    const normalizedEmail = newEmail.trim().toLowerCase();
+    const existingUser = await dbConfig
+      .getRepository(User)
+      .findOne({ where: { email: normalizedEmail } });
+    if (existingUser && existingUser.userId !== member.userId) {
+      throw new ApiError(
+        scope,
+        'This email address is already registered to another user account',
+        409,
+      );
+    }
+
+    const otpService = Container.get(OtpService);
+    const otpId = await otpService.verify({
+      email: normalizedEmail,
+      purpose: 'staff_email_change',
+      otp: otp.trim(),
+    });
+
+    const now = unixSeconds();
+    await dbConfig.transaction(async (manager) => {
+      await otpService.consume(otpId, manager);
+      await manager
+        .getRepository(StaffMember)
+        .update(
+          { organizationId, staffMemberId },
+          { email: normalizedEmail, updatedDate: now, updatedBy: actorUserId || null },
+        );
+      if (member.userId) {
+        await manager
+          .getRepository(User)
+          .update(
+            { organizationId, userId: member.userId },
+            { email: normalizedEmail, updatedDate: now, updatedBy: actorUserId || null },
+          );
+      }
+    });
+
+    if (member.userId) {
+      await Container.get(SessionTrackingService).revokeUserSessions(member.userId);
+    }
+
+    return { success: true, email: normalizedEmail };
   }
 
   async getSalaryStructure(staffMemberId: string, organizationId: string) {
