@@ -1,7 +1,10 @@
 import { Container, Service } from 'typedi';
+import { dbConfig } from '../../config/db';
 import { ApiError } from '../../models/api-error';
+import { Organization } from '../../models/entities/organization';
 import { SecurityRole } from '../../models/entities/security-role';
 import { hashPassword } from '../../utils/password';
+import { EmailService } from '../email/email.service';
 import { UserRepository } from './user.repository';
 import { SessionTrackingService } from '../superadmin/sessions/sessions.service';
 import { OrganizationUsageLimitsService } from '../superadmin/usage/usage-limits.service';
@@ -135,7 +138,7 @@ export class UserService {
       }
     }
 
-    return this.userRepository.createUser({
+    const created = await this.userRepository.createUser({
       organizationId,
       actorUserId,
       roleId: legacyRoleId,
@@ -147,6 +150,23 @@ export class UserService {
       passwordHash,
       isActive: input.isActive ?? true,
     });
+
+    void dbConfig
+      .getRepository(Organization)
+      .findOne({ where: { organizationId } })
+      .then((org) =>
+        Container.get(EmailService).sendNewUserAlert({
+          accountType: 'ERP User',
+          name: created.fullName,
+          email: created.email,
+          mobile: created.mobileNumber,
+          organizationName: org?.name ?? organizationId,
+          roleLabel: securityRole.name,
+        }),
+      )
+      .catch(() => {});
+
+    return created;
   }
 
   async getUsers(organizationId: string): Promise<UserDto[]> {

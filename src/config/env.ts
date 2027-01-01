@@ -115,6 +115,11 @@ const envSchema = z.object({
   /** Sender address; defaults to SMTP_USER. Zoho rejects anything but the mailbox or its aliases. */
   SMTP_FROM_EMAIL: z.preprocess(blankToUndefined, z.string().trim().email().optional()),
   SMTP_FROM_NAME: z.preprocess(blankToUndefined, z.string().trim().default('VYAVAST')),
+  /** Internal operations / support email for registration, user creation & daily 10 PM IST digest. */
+  SUPPORT_NOTIFY_EMAIL: z.preprocess(
+    blankToUndefined,
+    z.string().trim().email().default('support@vyavast.in'),
+  ),
   /** Public folder holding the logo images used in emails, no trailing slash. */
   EMAIL_ASSETS_BASE_URL: z.preprocess(
     blankToUndefined,
