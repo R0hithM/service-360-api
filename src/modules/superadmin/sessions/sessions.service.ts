@@ -351,6 +351,69 @@ export class SessionTrackingService {
     );
   }
 
+  /** Revokes every active session for the given user across all devices immediately. */
+  async confirmUserLogoutAllDevices(params: {
+    userId: string;
+    organizationId: string;
+    email: string;
+    meta?: ClientRequestMeta;
+  }): Promise<number> {
+    if (!dbConfig.isInitialized) return 0;
+    const now = unixSeconds();
+    const { deviceType, browserInfo } = parseUserAgent(params.meta?.userAgent);
+
+    return dbConfig.transaction(async (manager) => {
+      const result = await manager
+        .createQueryBuilder()
+        .update(UserSession)
+        .set({
+          logoutAt: now,
+          lastSeenAt: now,
+          sessionStatus: 'logged_out',
+          logoutType: 'logout_all_devices',
+          durationSeconds: () => `GREATEST(0, ${now} - login_at)`,
+        })
+        .where('user_id = :userId', { userId: params.userId })
+        .andWhere('session_status = :status', { status: 'active' })
+        .execute();
+
+      await manager.getRepository(LoginActivityLog).save(
+        manager.getRepository(LoginActivityLog).create({
+          userId: params.userId,
+          organizationId: params.organizationId,
+          usernameOrEmail: params.email,
+          roleName: null,
+          sessionId: null,
+          eventType: 'logout',
+          authenticationResult: 'success',
+          failureReasonCode: null,
+          deviceType,
+          browserInfo,
+          ipAddress: params.meta?.ipAddress ?? null,
+          eventTimestamp: now,
+          createdAt: now,
+        }),
+      );
+
+      return result.affected ?? 0;
+    });
+  }
+
+  /** Counts active, non-expired sessions for a user. */
+  async countActiveSessions(userId: string): Promise<number> {
+    if (!dbConfig.isInitialized) return 0;
+    const now = unixSeconds();
+    const rows = (await dbConfig.query(
+      `SELECT COUNT(*)::int AS count
+       FROM user_sessions
+       WHERE user_id = $1
+         AND session_status = 'active'
+         AND expires_at > $2`,
+      [userId, now],
+    )) as Array<{ count: number }>;
+    return Number(rows?.[0]?.count ?? 0);
+  }
+
   async heartbeatSession(sessionId: string | undefined, userId: string): Promise<void> {
     if (!dbConfig.isInitialized || !sessionId) return;
     const now = unixSeconds();

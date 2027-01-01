@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { ApiError } from '../../models/api-error';
 
 const WINDOW_MS = 60 * 60 * 1000;
-export const MAX_OTP_REQUESTS_PER_IP = 20;
+export const MAX_OTP_REQUESTS_PER_IP = 10;
 
 /**
  * Stops one client from emailing many different addresses. In memory and per

@@ -60,6 +60,10 @@ authRouter.post('/login', validate({ body: authSchemas.login }), async (req, res
       });
       return;
     }
+    if (error instanceof ApiError) {
+      next(error);
+      return;
+    }
     next(new ApiError('Auth.login', error instanceof Error ? error.message : String(error)));
   }
 });
@@ -191,6 +195,49 @@ authRouter.post('/logout', authMiddleware, async (req, res, next) => {
     res.json({ success: true, data });
   } catch (error: unknown) {
     next(new ApiError('Auth.logout', error instanceof Error ? error.message : String(error)));
+  }
+});
+
+// With a refresh token, logout-all also works after the access token has expired.
+authRouter.post('/logout-all', async (req, res, next) => {
+  const refreshToken: unknown = req.body?.refreshToken;
+  if (typeof refreshToken !== 'string' || !refreshToken) {
+    next();
+    return;
+  }
+  try {
+    const data = await authService.logoutAllDevicesByRefreshToken(refreshToken, {
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+    res.json({ success: true, data });
+  } catch (error: unknown) {
+    next(new ApiError('Auth.logoutAll', error instanceof Error ? error.message : String(error)));
+  }
+});
+
+authRouter.post('/logout-all', authMiddleware, async (req, res, next) => {
+  try {
+    const payload = res.locals.user as JwtPayload;
+    const data = await authService.logoutAllDevices(payload, {
+      ipAddress: req.ip,
+      userAgent: req.get('user-agent'),
+    });
+    res.json({ success: true, data });
+  } catch (error: unknown) {
+    next(new ApiError('Auth.logoutAll', error instanceof Error ? error.message : String(error)));
+  }
+});
+
+authRouter.get('/active-sessions/count', authMiddleware, async (_req, res, next) => {
+  try {
+    const { userId } = res.locals.user as JwtPayload;
+    const data = await authService.getActiveSessionCount(userId);
+    res.json({ success: true, data });
+  } catch (error: unknown) {
+    next(
+      new ApiError('Auth.activeSessions', error instanceof Error ? error.message : String(error)),
+    );
   }
 });
 
