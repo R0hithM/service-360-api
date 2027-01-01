@@ -5266,12 +5266,18 @@ BEGIN
         CALL sp_seed_organization_security_roles(v_org.organization_id);
     END LOOP;
 
+    -- Only backfill non-staff system admin users; NEVER escalate Staff Portal users (staff_member_id IS NOT NULL)
     UPDATE users u
     SET security_role_id = sr.security_role_id
     FROM security_roles sr
+    JOIN roles r ON r.organization_id = sr.organization_id
     WHERE sr.organization_id = u.organization_id
       AND sr.code = 'ADMINISTRATOR'
-      AND u.security_role_id IS NULL;
+      AND sr.is_active = TRUE
+      AND u.role_id = r.role_id
+      AND u.security_role_id IS NULL
+      AND u.staff_member_id IS NULL
+      AND (r.is_system = TRUE OR UPPER(TRIM(r.name)) IN ('ADMIN', 'ADMINISTRATOR'));
 
     -- Ensure existing Administrator & Branch Manager roles receive summary:view
     INSERT INTO security_role_permissions (security_role_id, permission_id)
@@ -6097,7 +6103,7 @@ BEGIN
       AND u.staff_member_id IS NULL
       AND (r.is_system = TRUE OR UPPER(TRIM(r.name)) IN ('ADMIN', 'ADMINISTRATOR'));
 
-    -- Map matching legacy non-system role names to their corresponding seeded security role
+    -- Map matching legacy non-system role names to their corresponding seeded security role (non-staff ERP users only)
     UPDATE users u
     SET security_role_id = sr.security_role_id
     FROM roles r
@@ -6106,6 +6112,7 @@ BEGIN
       AND u.organization_id = sr.organization_id
       AND sr.is_active = TRUE
       AND u.security_role_id IS NULL
+      AND u.staff_member_id IS NULL
       AND (
         (LOWER(TRIM(r.name)) = 'branch manager' AND sr.code = 'BRANCH_MANAGER') OR
         (LOWER(TRIM(r.name)) = 'sales executive' AND sr.code = 'SALES_EXECUTIVE') OR
@@ -7587,3 +7594,34 @@ ALTER TABLE sales_return_items
 INSERT INTO permissions (code, name, description, module, created_date) VALUES
     ('inventory:configure', 'Configure Inventory Tracking Mode', 'Switch organization between Normal and Batch-wise inventory tracking', 'inventory', EXTRACT(EPOCH FROM NOW())::BIGINT)
 ON CONFLICT (code) DO NOTHING;
+
+-- ===========================================================================
+-- Multi-Layer RBAC Guard: Block implicit Staff -> ADMINISTRATOR escalation
+-- Prevents any buggy migration, backfill, or raw UPDATE from silently granting
+-- ADMINISTRATOR privileges to a Staff Portal user (staff_member_id IS NOT NULL).
+-- ===========================================================================
+
+CREATE OR REPLACE FUNCTION fn_guard_staff_admin_escalation()
+RETURNS TRIGGER AS $$
+DECLARE
+    v_role_code TEXT;
+BEGIN
+    IF NEW.staff_member_id IS NOT NULL AND NEW.security_role_id IS NOT NULL THEN
+        SELECT code INTO v_role_code
+        FROM security_roles
+        WHERE security_role_id = NEW.security_role_id;
+
+        IF v_role_code = 'ADMINISTRATOR'
+           AND COALESCE(current_setting('app.allow_staff_admin', true), 'off') <> 'on' THEN
+            RAISE EXCEPTION 'Security policy violation: staff member (%) cannot be escalated to ADMINISTRATOR implicitly.', NEW.staff_member_id;
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_guard_staff_admin_escalation ON users;
+CREATE TRIGGER trg_guard_staff_admin_escalation
+    BEFORE INSERT OR UPDATE OF security_role_id, staff_member_id ON users
+    FOR EACH ROW
+    EXECUTE FUNCTION fn_guard_staff_admin_escalation();
