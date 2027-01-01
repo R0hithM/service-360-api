@@ -21,6 +21,8 @@ import {
   ForgotPasswordOtpInput,
   ForgotPasswordResetInput,
   LoginInput,
+  LoginOtpRequestInput,
+  LoginOtpVerifyInput,
   RegisterInput,
   RegistrationOtpInput,
 } from './auth.schema';
@@ -28,6 +30,7 @@ import {
 type SecurityContext = Awaited<ReturnType<AuthRepository['findUserSecurityContext']>>;
 
 const REGISTRATION_OTP = 'organization_registration' as const;
+const LOGIN_OTP = 'login' as const;
 
 function isEmailUniqueViolation(error: unknown): boolean {
   if (!(error instanceof QueryFailedError)) {
@@ -167,6 +170,69 @@ export class AuthService {
       });
       throw new AuthCredentialsError();
     }
+
+    return this.toAuthResponse(user, meta);
+  }
+
+  /** Step 1 of OTP sign-in: verifies user + org are active, otherwise rejects with 403. */
+  async requestLoginOtp(
+    input: LoginOtpRequestInput,
+    meta?: ClientRequestMeta,
+  ): Promise<OtpSentResult> {
+    const email = input.email.trim().toLowerCase();
+    const user = await this.authRepository.findUserByEmail(email);
+    if (!user || !user.isActive) {
+      await this.sessions.recordLoginFailure({
+        userId: user?.userId ?? null,
+        organizationId: user?.organizationId ?? null,
+        usernameOrEmail: email,
+        failureReasonCode: !user ? 'USER_NOT_FOUND' : 'USER_INACTIVE',
+        meta,
+      });
+      throw new ApiError('Auth.loginOtp', 'You are not authorized', 403);
+    }
+
+    const organization = await this.authRepository.findOrganizationById(user.organizationId);
+    const orgStatus = organization?.status ?? (organization?.isActive ? 'active' : 'inactive');
+    if (!organization || !organization.isActive || orgStatus !== 'active') {
+      await this.sessions.recordLoginFailure({
+        userId: user.userId,
+        organizationId: user.organizationId,
+        usernameOrEmail: email,
+        failureReasonCode: orgStatus === 'suspended' ? 'ORG_SUSPENDED' : 'ORG_INACTIVE',
+        meta,
+      });
+      throw new ApiError('Auth.loginOtp', 'You are not authorized', 403);
+    }
+
+    return this.otpService.request({
+      email,
+      purpose: LOGIN_OTP,
+      recipientName: user.fullName,
+    });
+  }
+
+  /** Step 2 of OTP sign-in: verifies code, consumes it atomically, and starts a session. */
+  async loginWithOtp(input: LoginOtpVerifyInput, meta?: ClientRequestMeta): Promise<AuthResponse> {
+    const email = input.email.trim().toLowerCase();
+    const user = await this.authRepository.findUserByEmail(email);
+    if (!user || !user.isActive) {
+      throw new ApiError('Auth.loginOtp', 'You are not authorized', 403);
+    }
+
+    const organization = await this.authRepository.findOrganizationById(user.organizationId);
+    const orgStatus = organization?.status ?? (organization?.isActive ? 'active' : 'inactive');
+    if (!organization || !organization.isActive || orgStatus !== 'active') {
+      throw new ApiError('Auth.loginOtp', 'You are not authorized', 403);
+    }
+
+    const otpId = await this.otpService.verify({
+      email,
+      purpose: LOGIN_OTP,
+      otp: input.otp,
+    });
+
+    await dbConfig.transaction((manager) => this.otpService.consume(otpId, manager));
 
     return this.toAuthResponse(user, meta);
   }

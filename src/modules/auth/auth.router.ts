@@ -65,6 +65,39 @@ authRouter.post('/login', validate({ body: authSchemas.login }), async (req, res
 });
 
 authRouter.post(
+  '/login/request-otp',
+  createOtpIpLimiter(),
+  validate({ body: authSchemas.loginOtpRequest }),
+  async (req, res, next) => {
+    try {
+      const data = await authService.requestLoginOtp(req.body, {
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      });
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      next(error);
+    }
+  },
+);
+
+authRouter.post(
+  '/login/verify-otp',
+  validate({ body: authSchemas.loginOtpVerify }),
+  async (req, res, next) => {
+    try {
+      const result = await authService.loginWithOtp(req.body, {
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+      });
+      res.json(result);
+    } catch (error: unknown) {
+      next(error);
+    }
+  },
+);
+
+authRouter.post(
   '/forgot-password/request-otp',
   createOtpIpLimiter(),
   validate({ body: authSchemas.forgotPasswordOtp }),
