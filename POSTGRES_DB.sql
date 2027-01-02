@@ -7633,3 +7633,48 @@ CREATE TABLE IF NOT EXISTS scheduled_email_logs (
     sent_at BIGINT NOT NULL DEFAULT EXTRACT(EPOCH FROM NOW())::BIGINT,
     PRIMARY KEY (job_key, run_date)
 );
+
+-- ===========================================================================
+-- Bulk CSV Import Tracking Columns (Additive, idempotent, zero impact on live rows)
+-- Supports generic migrations (e.g. Tally, Zoho, Excel, Servewell) with
+-- idempotent upsert by (organization_id, external_ref) and historical flags.
+-- ===========================================================================
+
+ALTER TABLE customers
+    ADD COLUMN IF NOT EXISTS import_source VARCHAR(50),
+    ADD COLUMN IF NOT EXISTS external_ref  VARCHAR(120);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_customers_org_external_ref
+    ON customers (organization_id, external_ref)
+    WHERE external_ref IS NOT NULL;
+
+ALTER TABLE customer_products
+    ADD COLUMN IF NOT EXISTS import_source VARCHAR(50),
+    ADD COLUMN IF NOT EXISTS external_ref  VARCHAR(120);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_customer_products_org_external_ref
+    ON customer_products (organization_id, external_ref)
+    WHERE external_ref IS NOT NULL;
+
+ALTER TABLE customer_amc_contracts
+    ADD COLUMN IF NOT EXISTS import_source VARCHAR(50),
+    ADD COLUMN IF NOT EXISTS external_ref  VARCHAR(120),
+    ADD COLUMN IF NOT EXISTS is_historical BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_amc_contracts_org_external_ref
+    ON customer_amc_contracts (organization_id, external_ref)
+    WHERE external_ref IS NOT NULL;
+
+ALTER TABLE invoices
+    ADD COLUMN IF NOT EXISTS import_source VARCHAR(50),
+    ADD COLUMN IF NOT EXISTS external_ref  VARCHAR(120),
+    ADD COLUMN IF NOT EXISTS is_historical BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS historical_line_items JSONB;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_invoices_org_external_ref
+    ON invoices (organization_id, external_ref)
+    WHERE external_ref IS NOT NULL;
+
+ALTER TABLE customer_service_requests
+    ADD COLUMN IF NOT EXISTS import_source VARCHAR(50),
+    ADD COLUMN IF NOT EXISTS external_ref  VARCHAR(120),
+    ADD COLUMN IF NOT EXISTS is_historical BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_csr_org_external_ref
+    ON customer_service_requests (organization_id, external_ref)
+    WHERE external_ref IS NOT NULL;

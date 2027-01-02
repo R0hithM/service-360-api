@@ -2,15 +2,21 @@ import { Router, Response } from 'express';
 import { Container } from 'typedi';
 import { dbConfig } from '../../config/db';
 import { JwtPayload } from '../../middlewares/auth';
+import { requirePermission } from '../../middlewares/permission';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { z } from 'zod';
 import { CustomerController } from './customer.controller';
+import {
+  CustomerBulkImportService,
+  customerBulkImportBodySchema,
+} from './customer-bulk-import.service';
 import { CustomerProfileService } from './customer-profile.service';
 import { CustomerFullReportService } from './customer-full-report.service';
 import { CustomerOptionsQuery, ListCustomersQuery, customersSchemas } from './customers.schema';
 
 const customerController = Container.get(CustomerController);
+const customerBulkImportService = Container.get(CustomerBulkImportService);
 const customerProfileService = Container.get(CustomerProfileService);
 const customersRouter = Router();
 
@@ -190,6 +196,26 @@ customersRouter.post('/', validate({ body: customersSchemas.create }), async (re
     next(wrapError('Customers.create', error));
   }
 });
+
+// POST /api/customers/bulk-import — dry-run validation preview & idempotent batched upsert.
+customersRouter.post(
+  '/bulk-import',
+  requirePermission('customers:create'),
+  validate({ body: customerBulkImportBodySchema }),
+  async (req, res, next) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await customerBulkImportService.run(organizationId, userId, req.body);
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) {
+        next(error);
+        return;
+      }
+      next(wrapError('Customers.bulkImport', error));
+    }
+  },
+);
 
 // GET /api/customers/:id/overview — aggregated 4-card overview for Customer Profile.
 customersRouter.get(

@@ -105,6 +105,28 @@ export class Invoice {
   @Column({ type: 'boolean', name: 'is_deleted', default: false })
   isDeleted!: boolean;
 
+  @Column({ type: 'varchar', length: 50, name: 'import_source', nullable: true })
+  importSource?: string | null;
+
+  @Column({ type: 'varchar', length: 120, name: 'external_ref', nullable: true })
+  externalRef?: string | null;
+
+  @Column({ type: 'boolean', name: 'is_historical', default: false })
+  isHistorical?: boolean;
+
+  @Column({ type: 'jsonb', name: 'historical_line_items', nullable: true })
+  historicalLineItems?: Array<{
+    name: string;
+    hsn?: string;
+    quantity: number;
+    unitPrice: number;
+    discountAmount?: number;
+    taxableAmount: number;
+    gstRate: number;
+    taxAmount: number;
+    lineTotal: number;
+  }> | null;
+
   @Column({ type: 'bigint', name: 'created_date', transformer: unixTimestampTransformer })
   createdDate!: number;
 
