@@ -189,12 +189,33 @@ export class SummaryService {
         [organizationId, r.todayIso],
       ) as Promise<Array<{ active: number; converted: number; not_converted: number }>>,
       dbConfig.query(
-        `SELECT COUNT(*)::int AS total,
-                COALESCE(SUM(grand_total), 0)::numeric AS invoiced,
-                COALESCE(SUM(tax_amount), 0)::numeric AS gst
-         FROM sales_orders
-         WHERE organization_id = $1 AND is_deleted = FALSE AND status NOT IN ('Draft', 'Cancelled')
-           AND order_date >= $2 AND order_date <= $3`,
+        `SELECT (
+           (SELECT COUNT(*)::int FROM sales_orders
+            WHERE organization_id = $1 AND is_deleted = FALSE AND status NOT IN ('Draft', 'Cancelled')
+              AND order_date >= $2 AND order_date <= $3)
+           +
+           (SELECT COUNT(*)::int FROM invoices
+            WHERE organization_id = $1 AND is_deleted = FALSE AND source_type = 'legacy_import'
+              AND invoice_date >= $2 AND invoice_date <= $3)
+         )::int AS total,
+         (
+           (SELECT COALESCE(SUM(grand_total), 0) FROM sales_orders
+            WHERE organization_id = $1 AND is_deleted = FALSE AND status NOT IN ('Draft', 'Cancelled')
+              AND order_date >= $2 AND order_date <= $3)
+           +
+           (SELECT COALESCE(SUM(grand_total), 0) FROM invoices
+            WHERE organization_id = $1 AND is_deleted = FALSE AND source_type = 'legacy_import'
+              AND invoice_date >= $2 AND invoice_date <= $3)
+         )::numeric AS invoiced,
+         (
+           (SELECT COALESCE(SUM(tax_amount), 0) FROM sales_orders
+            WHERE organization_id = $1 AND is_deleted = FALSE AND status NOT IN ('Draft', 'Cancelled')
+              AND order_date >= $2 AND order_date <= $3)
+           +
+           (SELECT COALESCE(SUM(tax_amount), 0) FROM invoices
+            WHERE organization_id = $1 AND is_deleted = FALSE AND source_type = 'legacy_import'
+              AND invoice_date >= $2 AND invoice_date <= $3)
+         )::numeric AS gst`,
         [organizationId, r.fromDate, r.toDate],
       ) as Promise<Array<{ total: number; invoiced: string; gst: string }>>,
       dbConfig.query(

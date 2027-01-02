@@ -208,36 +208,62 @@ export class ReportsService {
         const paidExpr = `GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0))`;
         const dueExpr = `GREATEST(0, so.grand_total - ${paidExpr})`;
         const displayStatusExpr = `CASE WHEN ${dueExpr} > 0 THEN 'Due' ELSE 'Completed' END`;
-        const where = `so.organization_id = $1 AND so.is_deleted = FALSE AND so.status <> 'Draft'
-          AND so.order_date >= $2 AND so.order_date <= $3
-          AND ($4::text IS NULL OR so.code ILIKE $4 OR so.customer_name ILIKE $4 OR COALESCE(so.customer_phone,'') ILIKE $4)
-          AND ($5::text IS NULL OR ($5 = 'Due' AND ${dueExpr} > 0) OR ($5 = 'Completed' AND ${dueExpr} <= 0))`;
+        const salesUnionSql = `
+          SELECT so.code,
+                 so.order_date AS "orderDate",
+                 so.created_date AS "createdDate",
+                 so.customer_name AS "customerName",
+                 COALESCE(so.customer_phone, '—') AS "customerPhone",
+                 so.taxable_amount::numeric AS "taxableAmount",
+                 so.tax_amount::numeric AS "taxAmount",
+                 so.grand_total::numeric AS "grandTotal",
+                 ${paidExpr}::numeric AS "amountPaid",
+                 ${dueExpr}::numeric AS "balanceDue",
+                 ${displayStatusExpr} AS status
+          FROM sales_orders so
+          ${invJoin}
+          WHERE so.organization_id = $1 AND so.is_deleted = FALSE AND so.status <> 'Draft'
+            AND so.order_date >= $2 AND so.order_date <= $3
+          UNION ALL
+          SELECT inv.invoice_number AS code,
+                 inv.invoice_date AS "orderDate",
+                 inv.created_date AS "createdDate",
+                 inv.customer_name AS "customerName",
+                 COALESCE(NULLIF(inv.customer_phone, ''), '—') AS "customerPhone",
+                 inv.subtotal::numeric AS "taxableAmount",
+                 inv.tax_amount::numeric AS "taxAmount",
+                 inv.grand_total::numeric AS "grandTotal",
+                 inv.amount_paid::numeric AS "amountPaid",
+                 inv.balance_due::numeric AS "balanceDue",
+                 CASE WHEN inv.balance_due > 0 THEN 'Due' ELSE 'Completed' END AS status
+          FROM invoices inv
+          WHERE inv.organization_id = $1
+            AND inv.is_deleted = FALSE
+            AND inv.source_type = 'legacy_import'
+            AND inv.invoice_date >= $2 AND inv.invoice_date <= $3
+        `;
+        const where = `($4::text IS NULL OR s.code ILIKE $4 OR s."customerName" ILIKE $4 OR s."customerPhone" ILIKE $4)
+          AND ($5::text IS NULL OR s.status = $5)`;
         const params = [organizationId, p.fromDate, p.toDate, p.search, p.status];
 
         if (p.granularity === 'month') {
           const [rawRows, agg] = await Promise.all([
             dbConfig.query(
-              `SELECT TO_CHAR(TO_TIMESTAMP(so.order_date) AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM') AS month,
-                      so.code, so.order_date AS "orderDate", so.customer_name AS "customerName",
-                      COALESCE(so.customer_phone,'—') AS "customerPhone",
-                      so.taxable_amount::numeric AS "taxableAmount", so.tax_amount::numeric AS "taxAmount",
-                      so.grand_total::numeric AS "grandTotal",
-                      ${paidExpr}::numeric AS "amountPaid",
-                      ${dueExpr}::numeric AS "balanceDue",
-                      ${displayStatusExpr} AS status
-               FROM sales_orders so
-               ${invJoin}
+              `SELECT TO_CHAR(TO_TIMESTAMP(s."orderDate") AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM') AS month,
+                      s.code, s."orderDate", s."customerName", s."customerPhone",
+                      s."taxableAmount", s."taxAmount", s."grandTotal",
+                      s."amountPaid", s."balanceDue", s.status
+               FROM (${salesUnionSql}) s
                WHERE ${where}
-               ORDER BY month DESC, so.order_date DESC, so.created_date DESC`,
+               ORDER BY month DESC, s."orderDate" DESC, s."createdDate" DESC`,
               params,
             ) as Promise<Array<Record<string, ReportCellValue>>>,
             dbConfig.query(
               `SELECT COUNT(*)::int AS total,
-                      COALESCE(SUM(so.grand_total),0)::numeric AS "totalInvoiced",
-                      COALESCE(SUM(${paidExpr}),0)::numeric AS "totalPaid",
-                      COALESCE(SUM(${dueExpr}),0)::numeric AS "totalDue"
-               FROM sales_orders so
-               ${invJoin}
+                      COALESCE(SUM(s."grandTotal"),0)::numeric AS "totalInvoiced",
+                      COALESCE(SUM(s."amountPaid"),0)::numeric AS "totalPaid",
+                      COALESCE(SUM(s."balanceDue"),0)::numeric AS "totalDue"
+               FROM (${salesUnionSql}) s
                WHERE ${where}`,
               params,
             ) as Promise<Array<Record<string, number | string>>>,
@@ -325,27 +351,21 @@ export class ReportsService {
 
         const [rows, agg] = await Promise.all([
           dbConfig.query(
-            `SELECT so.code, so.order_date AS "orderDate", so.customer_name AS "customerName",
-                    COALESCE(so.customer_phone,'—') AS "customerPhone",
-                    so.taxable_amount::numeric AS "taxableAmount", so.tax_amount::numeric AS "taxAmount",
-                    so.grand_total::numeric AS "grandTotal",
-                    ${paidExpr}::numeric AS "amountPaid",
-                    ${dueExpr}::numeric AS "balanceDue",
-                    ${displayStatusExpr} AS status
-             FROM sales_orders so
-             ${invJoin}
+            `SELECT s.code, s."orderDate", s."customerName", s."customerPhone",
+                    s."taxableAmount", s."taxAmount", s."grandTotal",
+                    s."amountPaid", s."balanceDue", s.status
+             FROM (${salesUnionSql}) s
              WHERE ${where}
-             ORDER BY so.order_date DESC, so.created_date DESC
+             ORDER BY s."orderDate" DESC, s."createdDate" DESC
              LIMIT $6 OFFSET $7`,
             [...params, p.limit, p.offset],
           ) as Promise<ReportRow[]>,
           dbConfig.query(
             `SELECT COUNT(*)::int AS total,
-                    COALESCE(SUM(so.grand_total),0)::numeric AS "totalInvoiced",
-                    COALESCE(SUM(${paidExpr}),0)::numeric AS "totalPaid",
-                    COALESCE(SUM(${dueExpr}),0)::numeric AS "totalDue"
-             FROM sales_orders so
-             ${invJoin}
+                    COALESCE(SUM(s."grandTotal"),0)::numeric AS "totalInvoiced",
+                    COALESCE(SUM(s."amountPaid"),0)::numeric AS "totalPaid",
+                    COALESCE(SUM(s."balanceDue"),0)::numeric AS "totalDue"
+             FROM (${salesUnionSql}) s
              WHERE ${where}`,
             params,
           ) as Promise<Array<Record<string, number | string>>>,
@@ -1549,28 +1569,50 @@ export class ReportsService {
           LIMIT 1
         ) inv ON TRUE`;
         const dueExpr = `GREATEST(0, so.grand_total - GREATEST(so.amount_paid, COALESCE(inv.amount_paid, 0)))`;
-        const where = `so.organization_id = $1 AND so.is_deleted = FALSE AND so.status <> 'Draft' AND ${dueExpr} > 0
-          AND ($2::text IS NULL OR so.code ILIKE $2 OR so.customer_name ILIKE $2 OR COALESCE(so.customer_phone,'') ILIKE $2)`;
-        const params = [organizationId, p.search];
+        const dueUnionSql = `
+          SELECT so.code,
+                 so.order_date AS "orderDate",
+                 so.customer_name AS "customerName",
+                 COALESCE(NULLIF(so.customer_phone, ''), '—') AS "customerPhone",
+                 so.grand_total::numeric AS "grandTotal",
+                 ${dueExpr}::numeric AS "balanceDue"
+          FROM sales_orders so
+          ${invJoin}
+          WHERE so.organization_id = $1 AND so.is_deleted = FALSE AND so.status <> 'Draft' AND ${dueExpr} > 0
+            AND so.order_date >= $3 AND so.order_date <= $4
+          UNION ALL
+          SELECT inv.invoice_number AS code,
+                 inv.invoice_date AS "orderDate",
+                 inv.customer_name AS "customerName",
+                 COALESCE(NULLIF(inv.customer_phone, ''), '—') AS "customerPhone",
+                 inv.grand_total::numeric AS "grandTotal",
+                 inv.balance_due::numeric AS "balanceDue"
+          FROM invoices inv
+          WHERE inv.organization_id = $1
+            AND inv.is_deleted = FALSE
+            AND inv.source_type = 'legacy_import'
+            AND inv.balance_due > 0
+            AND inv.invoice_date >= $3 AND inv.invoice_date <= $4
+        `;
+        const where = `($2::text IS NULL OR d.code ILIKE $2 OR d."customerName" ILIKE $2 OR d."customerPhone" ILIKE $2)`;
+        const params = [organizationId, p.search, p.fromDate, p.toDate];
 
         if (p.granularity === 'month') {
           const rawRows = (await dbConfig.query(
-            `SELECT TO_CHAR(TO_TIMESTAMP(so.order_date) AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM') AS month,
-                    so.code, so.order_date AS "orderDate", so.customer_name AS "customerName",
-                    COALESCE(NULLIF(so.customer_phone, ''), '—') AS "customerPhone",
-                    GREATEST(0, FLOOR(($3 - so.order_date) / 86400))::int AS "ageDays",
+            `SELECT TO_CHAR(TO_TIMESTAMP(d."orderDate") AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM') AS month,
+                    d.code, d."orderDate", d."customerName", d."customerPhone",
+                    GREATEST(0, FLOOR(($5 - d."orderDate") / 86400))::int AS "ageDays",
                     CASE
-                      WHEN ($3 - so.order_date) / 86400 <= 30 THEN '0-30 Days'
-                      WHEN ($3 - so.order_date) / 86400 <= 60 THEN '31-60 Days'
-                      WHEN ($3 - so.order_date) / 86400 <= 90 THEN '61-90 Days'
+                      WHEN ($5 - d."orderDate") / 86400 <= 30 THEN '0-30 Days'
+                      WHEN ($5 - d."orderDate") / 86400 <= 60 THEN '31-60 Days'
+                      WHEN ($5 - d."orderDate") / 86400 <= 90 THEN '61-90 Days'
                       ELSE '90+ Days'
                     END AS "agingBucket",
-                    so.grand_total::numeric AS "grandTotal", ${dueExpr}::numeric AS "balanceDue"
-             FROM sales_orders so
-             ${invJoin}
+                    d."grandTotal", d."balanceDue"
+             FROM (${dueUnionSql}) d
              WHERE ${where}
-             ORDER BY so.order_date DESC, "balanceDue" DESC`,
-            [organizationId, p.search, nowSec],
+             ORDER BY d."orderDate" DESC, d."balanceDue" DESC`,
+            [...params, nowSec],
           )) as Array<Record<string, ReportCellValue>>;
 
           const monthMap = new Map<
@@ -1647,27 +1689,24 @@ export class ReportsService {
 
         const [rows, agg] = await Promise.all([
           dbConfig.query(
-            `SELECT so.code, so.order_date AS "orderDate", so.customer_name AS "customerName",
-                    COALESCE(so.customer_phone,'—') AS "customerPhone",
-                    GREATEST(0, FLOOR(($3 - so.order_date) / 86400))::int AS "ageDays",
+            `SELECT d.code, d."orderDate", d."customerName", d."customerPhone",
+                    GREATEST(0, FLOOR(($5 - d."orderDate") / 86400))::int AS "ageDays",
                     CASE
-                      WHEN ($3 - so.order_date) / 86400 <= 30 THEN '0-30 Days'
-                      WHEN ($3 - so.order_date) / 86400 <= 60 THEN '31-60 Days'
-                      WHEN ($3 - so.order_date) / 86400 <= 90 THEN '61-90 Days'
+                      WHEN ($5 - d."orderDate") / 86400 <= 30 THEN '0-30 Days'
+                      WHEN ($5 - d."orderDate") / 86400 <= 60 THEN '31-60 Days'
+                      WHEN ($5 - d."orderDate") / 86400 <= 90 THEN '61-90 Days'
                       ELSE '90+ Days'
                     END AS "agingBucket",
-                    so.grand_total::numeric AS "grandTotal", ${dueExpr}::numeric AS "balanceDue"
-             FROM sales_orders so
-             ${invJoin}
+                    d."grandTotal", d."balanceDue"
+             FROM (${dueUnionSql}) d
              WHERE ${where}
-             ORDER BY "balanceDue" DESC
-             LIMIT $4 OFFSET $5`,
-            [organizationId, p.search, nowSec, p.limit, p.offset],
+             ORDER BY d."balanceDue" DESC
+             LIMIT $6 OFFSET $7`,
+            [...params, nowSec, p.limit, p.offset],
           ) as Promise<ReportRow[]>,
           dbConfig.query(
-            `SELECT COUNT(*)::int AS total, COALESCE(SUM(${dueExpr}),0)::numeric AS "totalDue"
-             FROM sales_orders so
-             ${invJoin}
+            `SELECT COUNT(*)::int AS total, COALESCE(SUM(d."balanceDue"),0)::numeric AS "totalDue"
+             FROM (${dueUnionSql}) d
              WHERE ${where}`,
             params,
           ) as Promise<Array<Record<string, number | string>>>,

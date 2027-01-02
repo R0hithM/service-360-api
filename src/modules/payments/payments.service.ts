@@ -688,6 +688,12 @@ export class PaymentsService {
         throw new Error(`Payment transaction '${receiptNumberOrId}' not found`);
       }
 
+      if (tx.isHistorical) {
+        throw new Error(
+          `Cannot reverse historical imported receipt '${tx.receiptNumber}'. Use Data Migration rollback if this batch must be removed.`,
+        );
+      }
+
       if (tx.status !== 'Completed') {
         throw new Error(`Cannot reverse payment '${tx.receiptNumber}' with current status '${tx.status}'`);
       }
