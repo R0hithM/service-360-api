@@ -161,6 +161,12 @@ function toCustomEventDto(row: CalendarEvent): CalendarEventDto {
 
 function toServiceRequestDto(row: CustomerServiceRequest): CalendarEventDto {
   const category = row.serviceCategory || row.serviceType || 'Service Visit';
+  const productMatch = row.requestNumber?.startsWith('IMP-REM-')
+    ? row.internalNotes?.match(/(?:^|\|\s*)Product:\s*([^|]+)/i)
+    : null;
+  const readableTitle = productMatch?.[1]?.trim()
+    ? `${productMatch[1].trim()} — ${category}`
+    : `${row.requestNumber} — ${category}`;
   return {
     id: row.serviceRequestId,
     code: row.requestNumber,
@@ -170,7 +176,7 @@ function toServiceRequestDto(row: CustomerServiceRequest): CalendarEventDto {
     dateStr: row.scheduledDate,
     start: parseTimeSlotToHour(row.timeSlot),
     dur: 2,
-    title: `${row.requestNumber} — ${category}`,
+    title: readableTitle,
     tone: resolveCategoryTone(category, row.status),
     tech: row.technicianName || 'Unassigned',
     techId: row.technicianId,

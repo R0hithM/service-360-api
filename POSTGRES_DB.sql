@@ -5117,6 +5117,7 @@ INSERT INTO permissions (code, name, description, module, created_date) VALUES
     ('masters:view',              'View System Masters',               'View master tables and lookup values',                 'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
     ('masters:manage',            'Edit System Masters',               'Create and edit system master records',                'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
     ('reports:view',              'View GST & Financial Reports',      'Access GST filings and business reports',              'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('reports:export',            'Export Reports to CSV',             'Download filtered report data as CSV files',           'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
     ('audit:view',                'View Audit Trail Logs',             'Inspect system activity and audit trail logs',         'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
     ('settings:manage',           'Modify ERP & Invoice Settings',     'Configure organization, tax, and invoice settings',    'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT)
 ON CONFLICT (code) DO UPDATE SET
@@ -5896,6 +5897,7 @@ INSERT INTO permissions (code, name, description, module, created_date) VALUES
     ('masters:create',            'Create Master Records',             'Add new master entries (zones, categories, taxes, etc.)', 'admin',   EXTRACT(EPOCH FROM NOW())::BIGINT),
     ('masters:edit',              'Edit Master Records',               'Modify existing master entries',                       'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
     ('reports:view',              'View GST & Financial Reports',      'Access GST filings and business reports',              'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
+    ('reports:export',            'Export Reports to CSV',             'Download filtered report data as CSV files',           'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
     ('audit:view',                'View Audit Trails & Invoice Audits','Access the global Audit Trail and per-invoice Audit History popups (requires at least one Edit permission)', 'admin', EXTRACT(EPOCH FROM NOW())::BIGINT),
     ('settings:manage',           'Modify ERP & Invoice Settings',     'Configure organization, tax, and invoice settings',    'admin',      EXTRACT(EPOCH FROM NOW())::BIGINT),
     -- Users & Roles
@@ -7677,4 +7679,13 @@ ALTER TABLE customer_service_requests
     ADD COLUMN IF NOT EXISTS is_historical BOOLEAN NOT NULL DEFAULT FALSE;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_csr_org_external_ref
     ON customer_service_requests (organization_id, external_ref)
+    WHERE external_ref IS NOT NULL;
+
+ALTER TABLE payment_transactions
+    ADD COLUMN IF NOT EXISTS gst_amount    NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+    ADD COLUMN IF NOT EXISTS import_source VARCHAR(50),
+    ADD COLUMN IF NOT EXISTS external_ref  VARCHAR(120),
+    ADD COLUMN IF NOT EXISTS is_historical BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_payment_transactions_org_external_ref
+    ON payment_transactions (organization_id, external_ref)
     WHERE external_ref IS NOT NULL;

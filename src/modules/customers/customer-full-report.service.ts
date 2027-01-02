@@ -107,9 +107,10 @@ export class CustomerFullReportService {
       sparesRows,
       complaintsRows,
       invoicesRows,
-      paymentsRows,
+      invoicePaymentsRows,
       creditNotesRows,
       refundsRows,
+      historicalPtRows,
     ] = await Promise.all([
       dbConfig.query(
         `SELECT
@@ -192,6 +193,8 @@ export class CustomerFullReportService {
            sr.coverage_waiver_amount AS "coverageWaiverAmount",
            sr.payment_mode AS "paymentMode",
            sr.payment_status AS "paymentStatus",
+           sr.internal_notes AS "internalNotes",
+           sr.is_historical AS "isHistorical",
            (
              SELECT STRING_AGG(sp.part_name || ' (x' || COALESCE(sp.quantity, 1) || ')', ', ')
              FROM customer_spare_parts sp
@@ -336,7 +339,63 @@ export class CustomerFullReportService {
          ORDER BY refund_date ASC NULLS LAST, created_date ASC`,
         [organizationId, customerId],
       ) as Promise<Array<Record<string, unknown>>>,
+
+      dbConfig.query(
+        `SELECT
+           payment_transaction_id AS id,
+           receipt_number AS "receiptNumber",
+           transaction_reference AS "referenceNo",
+           payment_mode AS "paymentMode",
+           'historical_import' AS "paymentSource",
+           total_amount AS amount,
+           payment_date AS "paymentDate",
+           notes,
+           created_date AS "createdDate",
+           NULL AS "invoiceNumber"
+         FROM payment_transactions
+         WHERE organization_id = $1
+           AND customer_id = $2
+           AND is_deleted = FALSE
+           AND status = 'Completed'
+           AND is_historical = TRUE
+         ORDER BY payment_date ASC NULLS LAST, created_date ASC`,
+        [organizationId, customerId],
+      ) as Promise<Array<Record<string, unknown>>>,
     ]);
+
+    // Merge live invoice_payments with imported historical payment_transactions (dedup by receiptNumber)
+    const seenReceipts = new Set(
+      invoicePaymentsRows.map((p) => String(p.receiptNumber || '').trim()).filter(Boolean),
+    );
+    const paymentsRows = [
+      ...invoicePaymentsRows,
+      ...historicalPtRows.filter((p) => {
+        const rn = String(p.receiptNumber || '').trim();
+        return !rn || !seenReceipts.has(rn);
+      }),
+    ].sort((a, b) => Number(a.paymentDate || a.createdDate || 0) - Number(b.paymentDate || b.createdDate || 0));
+
+    // Helper: parse read-only Spares entries from historical service call internal_notes
+    const parseHistoricalSpares = (notes: unknown): Array<{ name: string; quantity: number; remark?: string }> => {
+      if (typeof notes !== 'string' || !notes) return [];
+      const m = notes.match(/(?:^|\|\s*)Spares:\s*([^|]+)/i);
+      if (!m || !m[1]) return [];
+      return m[1]
+        .split(';')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((entry) => {
+          const parsed = entry.match(/^(.*?)\s+x(\d+(?:\.\d+)?)(?:\s*\(([^)]+)\))?$/i);
+          if (parsed) {
+            return {
+              name: parsed[1].trim(),
+              quantity: Number(parsed[2]) > 0 ? Number(parsed[2]) : 1,
+              remark: parsed[3]?.trim() || undefined,
+            };
+          }
+          return { name: entry, quantity: 1 };
+        });
+    };
 
     // Map Services & compute coverage breakdown
     let paidServicesCount = 0;
@@ -367,6 +426,15 @@ export class CustomerFullReportService {
         paidCoveredAmount += paid;
       }
 
+      const parsedHistSpares = !sr.sparesUsed ? parseHistoricalSpares(sr.internalNotes) : [];
+      const sparesUsedText = sr.sparesUsed
+        ? String(sr.sparesUsed)
+        : parsedHistSpares.length > 0
+          ? parsedHistSpares
+              .map((s) => `${s.name} (x${s.quantity}${s.remark ? `, ${s.remark}` : ''})`)
+              .join(', ')
+          : null;
+
       return {
         id: String(sr.id),
         requestNumber: String(sr.requestNumber || '—'),
@@ -380,7 +448,7 @@ export class CustomerFullReportService {
         status: String(sr.status || 'Scheduled'),
         complaintRemarks: sr.complaintRemarks ? String(sr.complaintRemarks) : null,
         completionNotes: sr.completionNotes ? String(sr.completionNotes) : null,
-        sparesUsed: sr.sparesUsed ? String(sr.sparesUsed) : null,
+        sparesUsed: sparesUsedText,
         checkInAt: formatEpochIso(sr.startedAt),
         checkOutAt: formatEpochIso(sr.completedDate ?? sr.closureTimestamp),
         totalAmount: total,
@@ -416,6 +484,33 @@ export class CustomerFullReportService {
       };
     });
 
+    // Append read-only historical spare parts parsed from IMP-HIS-* internal_notes
+    for (const sr of servicesRows) {
+      const parsedHist = parseHistoricalSpares(sr.internalNotes);
+      if (parsedHist.length === 0) continue;
+      for (let i = 0; i < parsedHist.length; i++) {
+        const hs = parsedHist[i];
+        spares.push({
+          id: `hist-sp-${String(sr.id)}-${i}`,
+          partName: hs.name,
+          partCode: null,
+          quantity: hs.quantity,
+          unitPrice: 0,
+          totalPrice: 0,
+          saleDate: formatEpochIso(sr.completedDate ?? sr.scheduledDate),
+          technicianName: sr.technicianName ? String(sr.technicianName) : '—',
+          coverage: classifySpareCoverage(
+            hs.remark || null,
+            Boolean(hs.remark && /amc|warrant/i.test(hs.remark)),
+          ),
+          parentProductName: sr.productName ? String(sr.productName) : null,
+          serviceRequestNumber: sr.requestNumber ? String(sr.requestNumber) : null,
+          status: 'Historical',
+          notes: hs.remark || null,
+        });
+      }
+    }
+
     // Map Products
     const products = productsRows.map((cp) => ({
       id: String(cp.id),
@@ -438,7 +533,7 @@ export class CustomerFullReportService {
       notes: cp.notes ? String(cp.notes) : null,
     }));
 
-    // Build Schedule (AMC visits + fallback product next_service_date if no AMC visits)
+    // Build Schedule (AMC visits + imported/scheduled IMP-REM-* service reminders)
     const schedule = scheduleRows.map((v) => ({
       id: String(v.id),
       productName: v.productName ? String(v.productName) : '—',
@@ -449,6 +544,31 @@ export class CustomerFullReportService {
       technicianName: v.technicianName ? String(v.technicianName) : null,
       status: String(v.status || 'Scheduled'),
     }));
+
+    for (const sr of servicesRows) {
+      const reqNo = String(sr.requestNumber || '');
+      const statusStr = String(sr.status || '');
+      if (reqNo.startsWith('IMP-REM-') || statusStr === 'Scheduled' || statusStr === 'Assigned') {
+        const prodMatch =
+          typeof sr.internalNotes === 'string'
+            ? sr.internalNotes.match(/(?:^|\|\s*)Product:\s*([^|]+)/i)
+            : null;
+        schedule.push({
+          id: `sr-sched-${String(sr.id)}`,
+          productName:
+            sr.productName && String(sr.productName) !== '—'
+              ? String(sr.productName)
+              : prodMatch?.[1]?.trim() || '—',
+          visitNumber: reqNo || '—',
+          serviceType: sr.serviceCategory ? String(sr.serviceCategory) : 'Scheduled Service',
+          coverage: sr.serviceType ? String(sr.serviceType) : 'AMC',
+          scheduledDate: formatEpochIso(sr.scheduledDate),
+          technicianName: sr.technicianName ? String(sr.technicianName) : 'Unassigned',
+          status: statusStr || 'Scheduled',
+        });
+      }
+    }
+    schedule.sort((a, b) => (a.scheduledDate || '').localeCompare(b.scheduledDate || ''));
 
     // Map Complaints
     const complaints = complaintsRows.map((c) => ({
@@ -493,6 +613,14 @@ export class CustomerFullReportService {
       status: string;
     };
 
+    const cleanInvoiceDescription = (rawCategory: string | null | undefined, rawSource: string | null | undefined): string => {
+      const cat = String(rawCategory || rawSource || 'Sales').trim();
+      if (/historical\s*invoice/i.test(cat)) return 'Historical Invoice';
+      if (/opening\s*balance/i.test(cat)) return 'Opening Balance';
+      if (/invoice$/i.test(cat)) return cat;
+      return `${cat} Invoice`;
+    };
+
     const rawLedger: LedgerEntry[] = [];
     for (const inv of activeInvoices) {
       const iso = formatEpochIso(inv.invoiceDate ?? inv.createdDate);
@@ -501,7 +629,7 @@ export class CustomerFullReportService {
         date: iso,
         refNumber: String(inv.invoiceNumber || '—'),
         type: 'Invoice',
-        description: `${String(inv.invoiceCategory || inv.sourceType || 'Sales')} Invoice`,
+        description: cleanInvoiceDescription(inv.invoiceCategory as string | null, inv.sourceType as string | null),
         mode: 'Billed',
         debit: toNum(inv.grandTotal),
         credit: 0,
@@ -553,9 +681,56 @@ export class CustomerFullReportService {
       });
     }
 
-    rawLedger.sort((a, b) => a.sortTs - b.sortTs);
+    // Chronological sort with same-day Invoice -> matching Payment pairing
+    const extractRefToken = (ref: string): string | null => {
+      const m1 = ref.match(/^IMP-INV-([A-Za-z0-9]+)/i);
+      if (m1) return m1[1].toLowerCase();
+      const m2 = ref.match(/^IMP-([A-Za-z0-9]+)-/i);
+      if (m2 && !/^DUE/i.test(m2[1])) return m2[1].toLowerCase();
+      return null;
+    };
+
+    const byDate = new Map<string, LedgerEntry[]>();
+    for (const e of rawLedger) {
+      const key = e.date || '0000-00-00';
+      const bucket = byDate.get(key);
+      if (bucket) bucket.push(e);
+      else byDate.set(key, [e]);
+    }
+
+    const pairedLedger: LedgerEntry[] = [];
+    const sortedDates = [...byDate.keys()].sort((a, b) => a.localeCompare(b));
+    for (const dateKey of sortedDates) {
+      const dayItems = byDate.get(dateKey)!;
+      const invoices = dayItems.filter((e) => e.type === 'Invoice');
+      const payments = dayItems.filter((e) => e.type === 'Payment');
+      const others = dayItems.filter((e) => e.type !== 'Invoice' && e.type !== 'Payment');
+      const usedPayments = new Set<number>();
+
+      for (const inv of invoices) {
+        pairedLedger.push(inv);
+        const invToken = extractRefToken(inv.refNumber);
+        const matchIdx = payments.findIndex((p, i) => {
+          if (usedPayments.has(i)) return false;
+          const payToken = extractRefToken(p.refNumber);
+          if (invToken && payToken && invToken === payToken) return true;
+          if (p.description.includes(inv.refNumber)) return true;
+          if (inv.debit > 0 && Math.abs(inv.debit - p.credit) < 0.01) return true;
+          return false;
+        });
+        if (matchIdx >= 0) {
+          usedPayments.add(matchIdx);
+          pairedLedger.push(payments[matchIdx]);
+        }
+      }
+      payments.forEach((p, i) => {
+        if (!usedPayments.has(i)) pairedLedger.push(p);
+      });
+      pairedLedger.push(...others);
+    }
+
     let runningBalance = 0;
-    const transactions = rawLedger.map((entry) => {
+    const transactions = pairedLedger.map((entry) => {
       runningBalance = Math.round((runningBalance + entry.debit - entry.credit) * 100) / 100;
       return {
         date: entry.date,

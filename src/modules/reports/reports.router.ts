@@ -1,5 +1,6 @@
 import { Router, Response } from 'express';
 import { JwtPayload } from '../../middlewares/auth';
+import { requirePermission } from '../../middlewares/permission';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { ReportKey, ReportQueryParams, reportsSchemas } from './reports.schema';
@@ -23,6 +24,7 @@ reportsRouter.get('/catalog', (_req, res) => {
 // GET /api/reports/:reportKey/export — streams RFC-4180 CSV for the filtered report.
 reportsRouter.get(
   '/:reportKey/export',
+  requirePermission('reports:export'),
   validate({ params: reportsSchemas.params, query: reportsSchemas.query }),
   async (req, res, next) => {
     try {

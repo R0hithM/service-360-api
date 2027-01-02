@@ -8,6 +8,10 @@ import {
   openingDueBulkImportBodySchema,
 } from './opening-dues-bulk-import.service';
 import {
+  PaymentReceiptsBulkImportService,
+  paymentReceiptsBulkImportBodySchema,
+} from './payment-receipts-bulk-import.service';
+import {
   CollectPaymentSchema,
   OrgDuesQuerySchema,
   OrgLedgerQuerySchema,
@@ -68,6 +72,35 @@ router.post('/dues/bulk-import', requirePermission('payments:collect'), async (r
       return;
     }
     const data = await Container.get(OpeningDuesBulkImportService).run(
+      orgId,
+      userId ?? orgId,
+      parsed.data,
+    );
+    res.json({ success: true, data });
+  } catch (error: unknown) {
+    next(error);
+  }
+});
+
+/**
+ * POST /api/payments/receipts/bulk-import
+ * Dry-run validation preview & idempotent upsert for historical payment receipts
+ * (is_historical = true, zero auto-deduction against live due_payments).
+ */
+router.post('/receipts/bulk-import', requirePermission('payments:collect'), async (req: Request, res: Response, next) => {
+  try {
+    const orgId = getOrgId(res, req);
+    const userId = getUserId(res);
+    const parsed = paymentReceiptsBulkImportBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Validation failed',
+        errors: parsed.error.errors,
+      });
+      return;
+    }
+    const data = await Container.get(PaymentReceiptsBulkImportService).run(
       orgId,
       userId ?? orgId,
       parsed.data,
