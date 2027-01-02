@@ -1,12 +1,18 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { Container } from 'typedi';
 import { JwtPayload } from '../../middlewares/auth';
+import { requirePermission } from '../../middlewares/permission';
 import { validate } from '../../middlewares/validation';
 import { ApiError } from '../../models/api-error';
 import { AmcContractController } from './amc-contract.controller';
+import {
+  AmcBulkImportService,
+  amcBulkImportBodySchema,
+} from './amc-bulk-import.service';
 import { amcContractSchemas } from './amc-contract.schema';
 
 const amcContractController = Container.get(AmcContractController);
+const amcBulkImportService = Container.get(AmcBulkImportService);
 const amcContractsRouter = Router();
 
 function currentUser(res: Response): JwtPayload {
@@ -35,6 +41,23 @@ amcContractsRouter.post(
       next(wrapError('AmcContracts.createContract', error));
     }
   }
+);
+
+// POST /api/amc-contracts/bulk-import - Dry-run preview & idempotent import of equipment + warranty + AMC.
+amcContractsRouter.post(
+  '/bulk-import',
+  requirePermission('amc:create'),
+  validate({ body: amcBulkImportBodySchema }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const data = await amcBulkImportService.run(organizationId, userId, req.body);
+      res.json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('AmcContracts.bulkImport', error));
+    }
+  },
 );
 
 // GET /api/amc-contracts/overview - Lightweight KPIs for AMC overview cards

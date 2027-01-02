@@ -1,6 +1,12 @@
 import { Request, Response, Router } from 'express';
+import { Container } from 'typedi';
 import { dbConfig } from '../../config/db';
+import { requirePermission } from '../../middlewares/permission';
 import { Customer } from '../../models/entities/customer';
+import {
+  OpeningDuesBulkImportService,
+  openingDueBulkImportBodySchema,
+} from './opening-dues-bulk-import.service';
 import {
   CollectPaymentSchema,
   OrgDuesQuerySchema,
@@ -43,6 +49,34 @@ async function resolveCustomerUuid(
   const customerId = await resolveTenantCustomer(idOrCode, organizationId, { allowWalkin: true });
   return { customerId: customerId!, orgId: organizationId };
 }
+
+/**
+ * POST /api/payments/dues/bulk-import
+ * Dry-run validation preview & idempotent upsert for opening dues / legacy balances.
+ */
+router.post('/dues/bulk-import', requirePermission('payments:collect'), async (req: Request, res: Response, next) => {
+  try {
+    const orgId = getOrgId(res, req);
+    const userId = getUserId(res);
+    const parsed = openingDueBulkImportBodySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: 'Validation failed',
+        errors: parsed.error.errors,
+      });
+      return;
+    }
+    const data = await Container.get(OpeningDuesBulkImportService).run(
+      orgId,
+      userId ?? orgId,
+      parsed.data,
+    );
+    res.json({ success: true, data });
+  } catch (error: unknown) {
+    next(error);
+  }
+});
 
 /**
  * POST /api/payments/collect

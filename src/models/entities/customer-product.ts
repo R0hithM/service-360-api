@@ -178,6 +178,12 @@ export class CustomerProduct {
   @Column({ type: 'uuid', name: 'referral_id', nullable: true })
   referralId!: string | null;
 
+  @Column({ type: 'varchar', length: 50, name: 'import_source', nullable: true })
+  importSource?: string | null;
+
+  @Column({ type: 'varchar', length: 120, name: 'external_ref', nullable: true })
+  externalRef?: string | null;
+
   @Column({ type: 'uuid', name: 'created_by', nullable: true })
   createdBy!: string | null;
 

@@ -19,8 +19,13 @@ import { consumeCustomerAdvanceFifo } from '../../utils/advance-balance';
 import { assertWithinEditWindow } from '../../utils/edit-window';
 import { computeProductCommissionPaise } from '../referrals/referrals.service';
 import { requireOrgId, resolveTenantCustomer } from '../../utils/tenant-context';
-import { resolveUserPermissions } from '../../middlewares/permission';
+import { resolveUserPermissions, requirePermission } from '../../middlewares/permission';
 import type { JwtPayload } from '../../middlewares/auth';
+import { Container } from 'typedi';
+import {
+  HistoricalInvoiceBulkImportService,
+  historicalInvoiceBulkImportBodySchema,
+} from './historical-invoice-bulk-import.service';
 
 class InvoiceValidationError extends Error {
   constructor(message: string) {
@@ -78,7 +83,41 @@ router.get('/', async (req: Request, res: Response) => {
 
     qb.orderBy('inv.createdDate', 'DESC');
     const invoices = await qb.getMany();
-    res.json({ success: true, data: invoices.map((i) => ({ ...i, id: i.invoiceId })), total: invoices.length });
+
+    const customerIds = [...new Set(invoices.map((i) => i.customerId).filter((id): id is string => Boolean(id)))];
+    const custMeta = new Map<string, { gstin: string | null; address: string | null; phone: string | null; email: string | null }>();
+    if (customerIds.length > 0 && category === 'Historical Invoice') {
+      const rows = (await dbConfig.query(
+        `SELECT customer_id AS "customerId", gstin, address, phone, email
+         FROM customers
+         WHERE organization_id = $1 AND customer_id = ANY($2::uuid[])`,
+        [orgId, customerIds],
+      )) as Array<{ customerId: string; gstin: string | null; address: string | null; phone: string | null; email: string | null }>;
+      for (const r of rows) {
+        custMeta.set(r.customerId, {
+          gstin: r.gstin,
+          address: r.address,
+          phone: r.phone,
+          email: r.email,
+        });
+      }
+    }
+
+    res.json({
+      success: true,
+      data: invoices.map((i) => {
+        const cm = i.customerId ? custMeta.get(i.customerId) : undefined;
+        return {
+          ...i,
+          id: i.invoiceId,
+          customerGstin: cm?.gstin ?? null,
+          customerAddress: i.customerAddress || cm?.address || null,
+          customerPhone: i.customerPhone || cm?.phone || null,
+          customerEmail: i.customerEmail || cm?.email || null,
+        };
+      }),
+      total: invoices.length,
+    });
   } catch (err: unknown) {
     if (err instanceof ApiError) {
       res.status(err.statusCode || 403).json({ success: false, message: err.message });
@@ -92,6 +131,36 @@ router.get('/', async (req: Request, res: Response) => {
     res.status(500).json({ success: false, error: msg });
   }
 });
+
+/**
+ * POST /api/invoices/bulk-import
+ * Dry-run & chunked commit for historical invoices (zero stock deduction, never overwrites due_payments)
+ */
+router.post(
+  '/bulk-import',
+  requirePermission('billing:create'),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const orgId = getOrgId(res, req);
+      const userId = getUserId(res);
+      const parsed = historicalInvoiceBulkImportBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          success: false,
+          message: parsed.error.issues[0]?.message || 'Invalid bulk import payload',
+          errors: parsed.error.issues,
+        });
+        return;
+      }
+      const service = Container.get(HistoricalInvoiceBulkImportService);
+      const data = await service.run(orgId, userId || '', parsed.data);
+      res.status(200).json({ success: true, data });
+    } catch (err: unknown) {
+      if (err instanceof ApiError) return next(err);
+      next(new ApiError('Invoices.bulkImport', err instanceof Error ? err.message : String(err)));
+    }
+  },
+);
 
 /**
  * GET /api/invoices/due-payments/overview

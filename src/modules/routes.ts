@@ -44,6 +44,7 @@ import supportTicketsRouter from './support-tickets/support-tickets.router';
 import globalSearchRouter from './global-search/global-search.router';
 import pushRouter from './push/push.router';
 import auditRouter from './audit/audit.router';
+import migrationRouter from './imports/migration.router';
 import { auditTrailMiddleware } from './audit/audit.middleware';
 
 const mainRouter = express.Router();
@@ -60,6 +61,7 @@ mainRouter.use(
   }),
   auditRouter,
 );
+mainRouter.use('/migration', migrationRouter);
 
 // Overview
 mainRouter.use('/dashboard', requireMethodPermissions({ GET: ['dashboard:view'] }), dashboardRouter);

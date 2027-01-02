@@ -19,6 +19,7 @@ import {
   type WorkQueueTransitionInput,
 } from './service-work-queue.schema';
 import { ServiceWorkQueueService } from './service-work-queue.service';
+import { ServiceBulkImportService, serviceBulkImportBodySchema } from './service-bulk-import.service';
 
 const controller = Container.get(CustomerServiceRequestController);
 const customerServiceRequestsRouter = Router();
@@ -92,6 +93,24 @@ customerServiceRequestsRouter.get(
       next(wrapError('CustomerServiceRequests.list', error));
     }
   }
+);
+
+// POST /api/customer-service-requests/bulk-import — Reminders & Historical Service Calls CSV import
+customerServiceRequestsRouter.post(
+  '/bulk-import',
+  requirePermission('services:create'),
+  validate({ body: serviceBulkImportBodySchema }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { organizationId, userId } = currentUser(res);
+      const service = Container.get(ServiceBulkImportService);
+      const data = await service.run(organizationId, userId, req.body);
+      res.status(200).json({ success: true, data });
+    } catch (error: unknown) {
+      if (error instanceof ApiError) return next(error);
+      next(wrapError('CustomerServiceRequests.bulkImport', error));
+    }
+  },
 );
 
 // GET /api/customer-service-requests/work-queue/summary — Summary cards + 7 tab counts
