@@ -2223,9 +2223,11 @@ export class ReportsService {
 
       case 'amc-contracts': {
         const where = `amc.organization_id = $1
+          AND amc.is_deleted = FALSE
+          AND amc.created_date >= $4 AND amc.created_date <= $5
           AND ($2::text IS NULL OR amc.contract_number ILIKE $2 OR c.name ILIKE $2 OR COALESCE(ap.name,'') ILIKE $2)
           AND ($3::text IS NULL OR amc.status = $3)`;
-        const params = [organizationId, p.search, p.status];
+        const params = [organizationId, p.search, p.status, p.fromDate, p.toDate];
         const [rows, agg] = await Promise.all([
           dbConfig.query(
             `SELECT amc.contract_number AS "contractNumber", COALESCE(c.name,'Customer') AS "customerName",
@@ -2237,7 +2239,7 @@ export class ReportsService {
              LEFT JOIN amc_plans ap ON ap.amc_plan_id = amc.amc_plan_id
              WHERE ${where}
              ORDER BY amc.end_date ASC
-             LIMIT $4 OFFSET $5`,
+             LIMIT $6 OFFSET $7`,
             [...params, p.limit, p.offset],
           ) as Promise<ReportRow[]>,
           dbConfig.query(
@@ -2937,9 +2939,31 @@ export class ReportsService {
                  COALESCE(NULLIF(cp.purchase_date, ''), TO_CHAR(TO_TIMESTAMP(cp.created_date) AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD')) AS "lastDate"
           FROM customer_products cp
           INNER JOIN customers c ON c.customer_id = cp.customer_id
-          WHERE cp.organization_id = $1 AND c.is_deleted = FALSE
+          WHERE cp.organization_id = $1 AND cp.is_deleted = FALSE AND c.is_deleted = FALSE
             AND cp.product_type = 'existing'
             AND cp.created_date >= $2 AND cp.created_date <= $3
+          UNION ALL
+          SELECT COALESCE(NULLIF(TRIM(item->>'name'), ''), 'Historical Item') AS "productName",
+                 COALESCE(NULLIF(TRIM(item->>'hsn'), ''), '—') AS sku,
+                 COALESCE(NULLIF(TRIM(inv.customer_name), ''), 'Customer') AS "customerName",
+                 COALESCE(NULLIF(TRIM(inv.customer_phone), ''), '—') AS "customerPhone",
+                 CASE
+                   WHEN COALESCE(c.customer_segment, '') = 'B2B'
+                     OR COALESCE(TRIM(c.gstin), '') <> ''
+                     THEN 'B2B'
+                   ELSE 'B2C'
+                 END AS "customerType",
+                 'Historical' AS source,
+                 COALESCE((item->>'quantity')::numeric, 1) AS quantity,
+                 COALESCE((item->>'lineTotal')::numeric, 0) AS "totalSpent",
+                 TO_CHAR(TO_TIMESTAMP(inv.invoice_date) AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS "lastDate"
+          FROM invoices inv
+          CROSS JOIN LATERAL jsonb_array_elements(COALESCE(inv.historical_line_items, '[]'::jsonb)) AS item
+          LEFT JOIN customers c ON c.customer_id = inv.customer_id
+          WHERE inv.organization_id = $1
+            AND inv.is_deleted = FALSE
+            AND inv.source_type = 'legacy_import'
+            AND inv.invoice_date >= $2 AND inv.invoice_date <= $3
         `;
         const where = `($4::text IS NULL OR "productName" ILIKE $4 OR sku ILIKE $4 OR "customerName" ILIKE $4 OR "customerPhone" ILIKE $4)
           AND ($5::text IS NULL OR source = $5)
@@ -3483,10 +3507,10 @@ export class ReportsService {
       case 'customer-master-directory': {
         const typeExpr = `CASE WHEN COALESCE(c.customer_segment, '') = 'B2B' OR COALESCE(TRIM(c.gstin), '') <> '' THEN 'B2B' ELSE 'B2C' END`;
         const statusExpr = `COALESCE(NULLIF(TRIM(c.status), ''), 'Active')`;
-        const hasAmcExpr = `EXISTS (SELECT 1 FROM customer_amc_contracts a WHERE a.customer_id = c.customer_id AND a.organization_id = $1)`;
-        const hasWarrantyExpr = `EXISTS (SELECT 1 FROM customer_products cp WHERE cp.customer_id = c.customer_id AND cp.organization_id = $1 AND COALESCE(cp.warranty_end_date,'') <> '')`;
+        const hasAmcExpr = `EXISTS (SELECT 1 FROM customer_amc_contracts a WHERE a.customer_id = c.customer_id AND a.organization_id = $1 AND a.is_deleted = FALSE)`;
+        const hasWarrantyExpr = `EXISTS (SELECT 1 FROM customer_products cp WHERE cp.customer_id = c.customer_id AND cp.organization_id = $1 AND cp.is_deleted = FALSE AND COALESCE(cp.warranty_end_date,'') <> '')`;
         const hasProductExpr = `(
-          EXISTS (SELECT 1 FROM customer_products cp WHERE cp.customer_id = c.customer_id AND cp.organization_id = $1 AND cp.product_name = $7)
+          EXISTS (SELECT 1 FROM customer_products cp WHERE cp.customer_id = c.customer_id AND cp.organization_id = $1 AND cp.is_deleted = FALSE AND cp.product_name = $7)
           OR EXISTS (
             SELECT 1 FROM sales_order_items soi
             INNER JOIN sales_orders so ON so.sales_order_id = soi.sales_order_id
@@ -3512,7 +3536,7 @@ export class ReportsService {
           `SELECT DISTINCT name AS "itemName" FROM (
              SELECT cp.product_name AS name
              FROM customer_products cp
-             WHERE cp.organization_id = $1 AND COALESCE(TRIM(cp.product_name), '') <> ''
+             WHERE cp.organization_id = $1 AND cp.is_deleted = FALSE AND COALESCE(TRIM(cp.product_name), '') <> ''
              UNION
              SELECT soi.item_name AS name
              FROM sales_order_items soi
@@ -3548,8 +3572,8 @@ export class ReportsService {
                           THEN COALESCE('Referral — ' || NULLIF(TRIM(r.name), ''), 'Referral')
                         ELSE COALESCE(src.name, 'Direct')
                       END AS "sourceName",
-                      (SELECT COUNT(*)::int FROM customer_amc_contracts a WHERE a.customer_id = c.customer_id AND a.organization_id = $1) AS "amcCount",
-                      (SELECT COUNT(*)::int FROM customer_products cp WHERE cp.customer_id = c.customer_id AND cp.organization_id = $1 AND COALESCE(cp.warranty_end_date,'') <> '') AS "warrantyCount",
+                      (SELECT COUNT(*)::int FROM customer_amc_contracts a WHERE a.customer_id = c.customer_id AND a.organization_id = $1 AND a.is_deleted = FALSE) AS "amcCount",
+                      (SELECT COUNT(*)::int FROM customer_products cp WHERE cp.customer_id = c.customer_id AND cp.organization_id = $1 AND cp.is_deleted = FALSE AND COALESCE(cp.warranty_end_date,'') <> '') AS "warrantyCount",
                       c.created_date AS "createdDate"
                FROM customers c
                LEFT JOIN lead_sources src ON src.lead_source_id = c.customer_source_id
@@ -3659,8 +3683,8 @@ export class ReportsService {
                         THEN COALESCE('Referral — ' || NULLIF(TRIM(r.name), ''), 'Referral')
                       ELSE COALESCE(src.name, 'Direct')
                     END AS "sourceName",
-                    (SELECT COUNT(*)::int FROM customer_amc_contracts a WHERE a.customer_id = c.customer_id AND a.organization_id = $1) AS "amcCount",
-                    (SELECT COUNT(*)::int FROM customer_products cp WHERE cp.customer_id = c.customer_id AND cp.organization_id = $1 AND COALESCE(cp.warranty_end_date,'') <> '') AS "warrantyCount",
+                    (SELECT COUNT(*)::int FROM customer_amc_contracts a WHERE a.customer_id = c.customer_id AND a.organization_id = $1 AND a.is_deleted = FALSE) AS "amcCount",
+                    (SELECT COUNT(*)::int FROM customer_products cp WHERE cp.customer_id = c.customer_id AND cp.organization_id = $1 AND cp.is_deleted = FALSE AND COALESCE(cp.warranty_end_date,'') <> '') AS "warrantyCount",
                     c.created_date AS "createdDate"
              FROM customers c
              LEFT JOIN lead_sources src ON src.lead_source_id = c.customer_source_id
@@ -3806,6 +3830,7 @@ export class ReportsService {
                   EXISTS (
                     SELECT 1 FROM customer_amc_contracts newer
                     WHERE newer.organization_id = amc.organization_id
+                      AND newer.is_deleted = FALSE
                       AND newer.customer_id = amc.customer_id
                       AND newer.amc_contract_id <> amc.amc_contract_id
                       AND (newer.start_date >= amc.end_date OR newer.created_date > amc.created_date)
@@ -3814,10 +3839,12 @@ export class ReportsService {
            LEFT JOIN customers c ON c.customer_id = amc.customer_id
            LEFT JOIN amc_plans ap ON ap.amc_plan_id = amc.amc_plan_id
            WHERE amc.organization_id = $1
+             AND amc.is_deleted = FALSE
+             AND amc.created_date >= $4 AND amc.created_date <= $5
              AND COALESCE(NULLIF(TRIM(amc.end_date), ''), '') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
              AND ($3::text IS NULL OR amc.contract_number ILIKE $3 OR COALESCE(c.name,'') ILIKE $3 OR COALESCE(c.phone,'') ILIKE $3)
            ORDER BY amc.end_date DESC`,
-          [organizationId, todayIso, p.search],
+          [organizationId, todayIso, p.search, p.fromDate, p.toDate],
         )) as Array<Record<string, unknown>>;
 
         const filtered: ReportRow[] = [];
@@ -3954,11 +3981,13 @@ export class ReportsService {
                     EXISTS (
                       SELECT 1 FROM customer_amc_contracts a
                       WHERE a.organization_id = cp.organization_id
+                        AND a.is_deleted = FALSE
                         AND (a.customer_product_id = cp.customer_product_id OR a.customer_id = cp.customer_id)
                     ) AS "hasAmc",
                     EXISTS (
                       SELECT 1 FROM customer_service_requests csr
                       WHERE csr.organization_id = cp.organization_id
+                        AND csr.is_deleted = FALSE
                         AND csr.customer_id = cp.customer_id
                         AND csr.service_type IN ('Paid Service', 'Out-of-Warranty')
                         AND csr.scheduled_date >= cp.warranty_end_date
