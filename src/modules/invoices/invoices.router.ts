@@ -58,7 +58,9 @@ const isUuid = (val?: string | null): boolean =>
 
 /**
  * GET /api/invoices
- * List all invoices with optional category & status filtering
+ * List invoices with optional category, status, search, and server-side pagination.
+ * Historical Invoice queries are always paginated (default limit 20, max 200) to avoid
+ * returning thousands of archived rows at once.
  */
 router.get('/', async (req: Request, res: Response) => {
   try {
@@ -66,6 +68,17 @@ router.get('/', async (req: Request, res: Response) => {
     const category = req.query.category as string | undefined;
     const status = req.query.status as string | undefined;
     const search = req.query.search as string | undefined;
+    const hasExplicitPagination = req.query.page !== undefined || req.query.limit !== undefined;
+    const shouldPaginate = hasExplicitPagination || category === 'Historical Invoice';
+
+    const rawPage = Number(req.query.page);
+    const rawLimit = Number(req.query.limit);
+    const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+    const defaultLimit = category === 'Historical Invoice' ? 20 : 50;
+    const limit =
+      Number.isFinite(rawLimit) && rawLimit >= 1
+        ? Math.min(Math.floor(rawLimit), 200)
+        : defaultLimit;
 
     const repo = dbConfig.getRepository(Invoice);
     const qb = repo.createQueryBuilder('inv')
@@ -78,11 +91,27 @@ router.get('/', async (req: Request, res: Response) => {
       qb.andWhere('inv.status = :status', { status });
     }
     if (search && search.trim()) {
-      qb.andWhere('(LOWER(inv.invoiceNumber) LIKE :q OR LOWER(inv.customerName) LIKE :q)', { q: `%${search.toLowerCase().trim()}%` });
+      qb.andWhere(
+        `(LOWER(inv.invoiceNumber) LIKE :q OR LOWER(inv.customerName) LIKE :q OR LOWER(COALESCE(inv.customerPhone, '')) LIKE :q)`,
+        { q: `%${search.toLowerCase().trim()}%` },
+      );
     }
 
-    qb.orderBy('inv.createdDate', 'DESC');
-    const invoices = await qb.getMany();
+    if (category === 'Historical Invoice') {
+      qb.orderBy('inv.invoiceDate', 'DESC')
+        .addOrderBy('inv.createdDate', 'DESC')
+        .addOrderBy('inv.invoiceId', 'DESC');
+    } else {
+      qb.orderBy('inv.createdDate', 'DESC')
+        .addOrderBy('inv.invoiceId', 'DESC');
+    }
+
+    if (shouldPaginate) {
+      qb.skip((page - 1) * limit).take(limit);
+    }
+
+    const [invoices, total] = await qb.getManyAndCount();
+    const totalPages = shouldPaginate ? Math.max(1, Math.ceil(total / limit)) : 1;
 
     const customerIds = [...new Set(invoices.map((i) => i.customerId).filter((id): id is string => Boolean(id)))];
     const custMeta = new Map<string, { gstin: string | null; address: string | null; phone: string | null; email: string | null }>();
@@ -116,7 +145,11 @@ router.get('/', async (req: Request, res: Response) => {
           customerEmail: i.customerEmail || cm?.email || null,
         };
       }),
-      total: invoices.length,
+      total,
+      totalElements: total,
+      page: shouldPaginate ? page : 1,
+      limit: shouldPaginate ? limit : total,
+      totalPages,
     });
   } catch (err: unknown) {
     if (err instanceof ApiError) {
