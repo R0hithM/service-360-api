@@ -2717,33 +2717,7 @@ BEGIN
 
     -- locations & customer_categories: no pre-filled seed data (user-managed)
 
-    -- customer_types
-    INSERT INTO customer_types (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
-    VALUES
-        (p_organization_id,'CTP001','Individual','B2C walk-in customer','#3B82F6',10,TRUE,TRUE,v_now,v_now),
-        (p_organization_id,'CTP002','Business','B2B / GST-registered','#10B981',20,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'CTP003','Dealer','Reseller channel','#F59E0B',30,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'CTP004','Distributor','Regional distributor','#8B5CF6',40,FALSE,TRUE,v_now,v_now)
-    ON CONFLICT (organization_id, code) DO NOTHING;
-
-    -- customer_tags
-    INSERT INTO customer_tags (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
-    VALUES
-        (p_organization_id,'TAG001','VIP','High-value / priority','#EF4444',10,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'TAG002','Repeat Buyer','3+ orders in 12 months','#10B981',20,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'TAG003','At Risk','Payment or churn concern','#F59E0B',30,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'TAG004','New Lead','Onboarded < 30 days','#3B82F6',40,FALSE,TRUE,v_now,v_now)
-    ON CONFLICT (organization_id, code) DO NOTHING;
-
-    -- lead_sources
-    INSERT INTO lead_sources (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
-    VALUES
-        (p_organization_id,'SRC001','Website','Inbound web form','#3B82F6',10,TRUE,TRUE,v_now,v_now),
-        (p_organization_id,'SRC002','Referral','Existing customer referral','#10B981',20,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'SRC003','Google Ads','Paid search','#F59E0B',30,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'SRC004','Walk-in','Store walk-in','#8B5CF6',40,FALSE,TRUE,v_now,v_now),
-        (p_organization_id,'SRC005','Cold Call','Outbound cold outreach','#64748B',50,FALSE,TRUE,v_now,v_now)
-    ON CONFLICT (organization_id, code) DO NOTHING;
+    -- customer_types, customer_tags, lead_sources: no pre-filled seed data (user-managed)
 
     -- lead_statuses
     INSERT INTO lead_statuses (organization_id, code, name, description, color, display_order, is_default, is_active, created_date, updated_date)
