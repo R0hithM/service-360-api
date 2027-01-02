@@ -18,6 +18,7 @@ interface BatchSummary {
   amcContracts: number;
   invoices: number;
   serviceRequests: number;
+  paymentReceipts: number;
   total: number;
   lastUpdated: number;
 }
@@ -41,6 +42,7 @@ migrationRouter.get(
           COALESCE(SUM(CASE WHEN src.tbl = 'customer_amc_contracts' THEN src.cnt ELSE 0 END), 0)::int AS "amcContracts",
           COALESCE(SUM(CASE WHEN src.tbl = 'invoices' THEN src.cnt ELSE 0 END), 0)::int AS invoices,
           COALESCE(SUM(CASE WHEN src.tbl = 'customer_service_requests' THEN src.cnt ELSE 0 END), 0)::int AS "serviceRequests",
+          COALESCE(SUM(CASE WHEN src.tbl = 'payment_transactions' THEN src.cnt ELSE 0 END), 0)::int AS "paymentReceipts",
           COALESCE(SUM(src.cnt), 0)::int AS total,
           COALESCE(MAX(src.max_ts), 0)::bigint AS "lastUpdated"
         FROM (
@@ -62,6 +64,10 @@ migrationRouter.get(
           UNION ALL
           SELECT 'customer_service_requests' AS tbl, import_source, COUNT(*)::int AS cnt, MAX(updated_date) AS max_ts
           FROM customer_service_requests WHERE organization_id = $1 AND is_deleted = FALSE AND import_source IS NOT NULL
+          GROUP BY import_source
+          UNION ALL
+          SELECT 'payment_transactions' AS tbl, import_source, COUNT(*)::int AS cnt, MAX(updated_date) AS max_ts
+          FROM payment_transactions WHERE organization_id = $1 AND is_deleted = FALSE AND import_source IS NOT NULL
           GROUP BY import_source
         ) src
         GROUP BY src.import_source
@@ -112,6 +118,7 @@ migrationRouter.post(
         amcContracts: 0,
         customerProducts: 0,
         customers: 0,
+        paymentReceipts: 0,
       };
 
       await dbConfig.transaction(async (manager) => {
@@ -192,6 +199,15 @@ migrationRouter.post(
           [organizationId, importSource, now, actorUserId],
         )) as [unknown, number?];
         deleted.customers = Array.isArray(custRes) && typeof custRes[1] === 'number' ? custRes[1] : 0;
+
+        // 6b. Soft-delete imported historical payment receipts
+        const ptRes = (await manager.query(
+          `UPDATE payment_transactions
+           SET is_deleted = TRUE, external_ref = NULL, updated_date = $3, updated_by = $4
+           WHERE organization_id = $1 AND import_source = $2 AND is_deleted = FALSE`,
+          [organizationId, importSource, now, actorUserId],
+        )) as [unknown, number?];
+        deleted.paymentReceipts = Array.isArray(ptRes) && typeof ptRes[1] === 'number' ? ptRes[1] : 0;
 
         // 7. Recompute products_count on remaining active customers whose products were rolled back
         await manager.query(

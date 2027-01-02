@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { dbConfig } from '../../config/db';
 import {
   CustomerServiceRequest,
+  type PaymentStatus,
   type ServiceRequestType,
 } from '../../models/entities/customer-service-request';
 import { StaffMember } from '../../models/entities/staff-member';
@@ -88,6 +89,7 @@ interface ResolvedServiceRow {
   totalCharges: number | null;
   customerPaidAmount: number | null;
   customerBalanceDue: number | null;
+  paymentStatus: PaymentStatus;
   paymentMode: string | null;
   isHistorical: boolean;
   createdDate: number;
@@ -262,6 +264,17 @@ export class ServiceBulkImportService {
       const reqNum = `IMP-${prefix}-${stableKey.replace(/[^A-Za-z0-9-]/g, '').slice(0, 36)}-${row.rowNum}`;
       const createdDate = parseIstDateToEpochSeconds(row.callRegDate ?? scheduledIso!) ?? now;
 
+      const histTotal = isHistory ? parseMoney(row.totalAmt) : 0;
+      const histReceived = isHistory ? parseMoney(row.amountReceived) : 0;
+      const histBalance = isHistory ? parseMoney(row.balanceAmt) : 0;
+      const histPaymentStatus: PaymentStatus = !isHistory
+        ? 'not_applicable'
+        : histBalance === 0 && histTotal > 0
+          ? 'settled'
+          : histBalance > 0
+            ? 'customer_unpaid'
+            : 'not_applicable';
+
       resolved.push({
         rowNum: row.rowNum,
         externalRef,
@@ -279,9 +292,10 @@ export class ServiceBulkImportService {
         status: isHistory ? 'Completed' : 'Scheduled',
         complaintRemarks: cleanCsvText(row.complaint),
         internalNotes,
-        totalCharges: isHistory ? parseMoney(row.totalAmt) : null,
-        customerPaidAmount: isHistory ? parseMoney(row.amountReceived) : null,
-        customerBalanceDue: isHistory ? parseMoney(row.balanceAmt) : null,
+        totalCharges: isHistory ? histTotal : null,
+        customerPaidAmount: isHistory ? (histBalance === 0 && histTotal > 0 ? histTotal : histReceived) : null,
+        customerBalanceDue: isHistory ? histBalance : null,
+        paymentStatus: histPaymentStatus,
         paymentMode: isHistory ? cleanCsvText(row.paymentMode) : null,
         isHistorical: isHistory,
         createdDate,
@@ -328,6 +342,7 @@ export class ServiceBulkImportService {
             totalCharges: r.totalCharges,
             customerPaidAmount: r.customerPaidAmount,
             customerBalanceDue: r.customerBalanceDue,
+            paymentStatus: r.paymentStatus,
             paymentMode: r.paymentMode,
             isHistorical: r.isHistorical,
             importSource,
